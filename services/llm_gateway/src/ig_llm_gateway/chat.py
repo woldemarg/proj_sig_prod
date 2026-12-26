@@ -7,12 +7,14 @@ sent, since the model refuses a value other than its default; the route's effort
 without tools only text reaches the caller: thinking blocks are dropped, whole or streamed. One with tools is answered
 with the model's calls, what the provider shows of its thinking as `reasoning` and, as `replay`, its turn as the
 provider sent it, thinking included, which goes back as it came; streamed, its text and reasoning come in pieces
-first. The SDK logs every request's body at debug level, so its logger is held at info: no body is logged (08 §4).
+first. The SDK logs every request's body at debug level, so its logger is held at info: no body is logged (08 §4). A
+request that the provider refused is logged with its reason, less what may quote the request or the key (`told`).
 """
 
 import contextlib
 import json
 import logging
+import re
 from collections.abc import AsyncGenerator, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
@@ -44,8 +46,16 @@ STOPS = {
     "tool_use": "tool_calls",
 }
 SPENT = {"enforced_spend_limit_reached", "contract_spend_limit_reached"}  # requests fail until access resumes
+ACCOUNT = {  # how the message of a 400 about the account begins, and the type and error code of its like (08 §6)
+    "Your credit balance is too low": ("billing_error", None),
+    "You have reached your specified API usage limits": ("rate_limit_error", "enforced_spend_limit_reached"),
+    "You have reached your specified workspace API usage limits": ("rate_limit_error", "enforced_spend_limit_reached"),
+}
+LOGGED = CONFIGURATION - {"authentication_error"} | {"rate_limit_error"}  # their messages quote no request and no key
+POSITION = re.compile(r"(?:messages|system|tools)\.\d+(?:\.content\.\d+)?")  # in a request, as a message begins
 CACHED: CacheControlEphemeralParam = {"type": "ephemeral"}
 logging.getLogger("anthropic").setLevel(logging.INFO)
+log = logging.getLogger("ig_llm_gateway.chat")
 
 
 def client(base_url: str, key: str) -> anthropic.AsyncAnthropic:
@@ -101,6 +111,13 @@ def offered(tools: list[Tool]) -> list[ToolParam]:
     return out
 
 
+def named(error: anthropic.APIStatusError) -> tuple[str | None, str | None]:
+    """The provider's error type and error code. A 400 about the account has a malformed request's type and no code, so
+    it is known by its message and named as its like."""
+    said = str(error.api_message)
+    return next((like for start, like in ACCOUNT.items() if said.startswith(start)), (error.type, error.error_code))
+
+
 def failure(error: anthropic.APIError, backend: str) -> ApiError:
     """The error of 08 §6 for the SDK's `error`, by the provider's error type, then by status: an error inside a stream
     carries no useful status."""
@@ -110,17 +127,28 @@ def failure(error: anthropic.APIError, backend: str) -> ApiError:
         return ApiError("upstream_error", f"backend {backend} could not be reached")
     if not isinstance(error, anthropic.APIStatusError):
         return shapeless(backend)
-    kind, status = error.type, error.status_code
+    (kind, code), status = named(error), error.status_code
     if kind == "timeout_error" or status == 504:
         return ApiError("upstream_timeout", f"backend {backend} timed out")
     if kind in CONFIGURATION or status in (401, 402, 403, 404):  # the gateway's configuration, not the request
         return misconfigured(backend)
+    if kind == "rate_limit_error" or status == 429:
+        return limited(backend, error.response.headers.get("Retry-After"), code in SPENT)
     if kind in INVALID or status in (400, 413):
         details = {"status": status} if status >= 400 else None  # an error inside a stream has the stream's 200
         return ApiError("invalid_request", f"backend {backend} rejected the request", details)
-    if kind == "rate_limit_error" or status == 429:
-        return limited(backend, error.response.headers.get("Retry-After"), error.error_code in SPENT)
     return ApiError("upstream_error", f"backend {backend} failed")
+
+
+def told(error: anthropic.APIStatusError) -> str:
+    """What the log may hold of the provider's message (08 §6): the whole of one about the account, the model or a
+    limit. One about the request may quote it, and one about the key the key: of these it is the position in the request
+    that the message begins with, if it does."""
+    said, (kind, _) = str(error.api_message), named(error)
+    if kind in LOGGED:
+        return said
+    position = POSITION.match(said)
+    return position[0] if position else "withheld"
 
 
 def counted(fresh: int, read: int | None, written: int | None, output: int) -> dict[str, int]:
@@ -161,7 +189,7 @@ def answered(message: Message, backend: str, tools: bool) -> Answer:
 @dataclass(frozen=True)
 class Call:
     """What one attempt sends: the route's provider model, effort, thinking mode and timeouts, and the request's
-    `system` text, messages, `max_tokens` and tools with their choice."""
+    `system` text, messages, `max_tokens` and tools with their choice; and the request's correlation id, for the log."""
 
     model: str
     effort: Effort
@@ -172,6 +200,7 @@ class Call:
     max_tokens: int
     tools: list[ToolParam]
     choice: Literal["auto", "none"]
+    correlation_id: str
 
     def arguments(self) -> dict[str, Any]:
         """The SDK's arguments. With tools the provider is asked to cache the request up to its last block, since the
@@ -197,12 +226,24 @@ class Call:
 
 
 @contextlib.contextmanager
-def sending(backend: str) -> Iterator[None]:
-    """A request to `backend`, its failure as the gateway's. The SDK does not check an answer's shape: a body that is no
-    JSON, or JSON without a message's fields, fails here as `upstream_error`."""
+def sending(backend: str, correlation_id: str) -> Iterator[None]:
+    """A request to `backend`, its failure as the gateway's, logged under `correlation_id` where the provider refused it
+    or broke it off inside a stream. The SDK does not check an answer's shape: a body that is no JSON, or JSON without a
+    message's fields, fails here as `upstream_error`."""
     try:
         yield
     except anthropic.APIError as error:
+        if isinstance(error, anthropic.APIStatusError) and error.status_code < 500:
+            log.warning(
+                "backend %s answered with an error: status=%d type=%s code=%s request=%s: %s",
+                backend,
+                error.status_code,
+                error.type,
+                error.error_code,
+                error.request_id,
+                told(error),
+                extra={"correlation_id": correlation_id},
+            )
         raise failure(error, backend) from None
     except ValueError, LookupError, AttributeError, TypeError, AssertionError:  # what the SDK trips on
         raise shapeless(backend) from None
@@ -215,7 +256,7 @@ async def complete(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> A
         *_, answer = [piece async for piece in streamed(sdk, backend, call)]
         assert isinstance(answer, Answer)  # the last piece is
         return answer
-    with sending(backend):
+    with sending(backend, call.correlation_id):
         return answered(await sdk.messages.create(**call.arguments()), backend, tools=False)
 
 
@@ -223,7 +264,7 @@ async def streamed(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> A
     """One streamed attempt at `call` on `backend`: each piece of its text as it comes, and with tools of its reasoning,
     then the closing `Answer`, whole. It fails as `complete` does, also after text came: an error event, a broken,
     shapeless or unfinished stream, a refusal. Closing it closes the provider's stream."""
-    with sending(backend):
+    with sending(backend, call.correlation_id):
         async with sdk.messages.stream(**call.arguments()) as events:
             async for event in events:
                 if event.type == "text" and event.text:

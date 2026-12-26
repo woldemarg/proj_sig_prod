@@ -13,11 +13,11 @@ as the provider's events, a text delta per word. A model name switches it: `summ
 routes file's summary route; and for the gateway's tests (08 §10), `think` leads with a thinking block of `THINKING`
 tokens, `refuse` declines, `late-refusal` declines after its text, `empty` answers no text, `slow` answers after two
 seconds, `shapeless` answers JSON without a message's fields, `plain` answers text that is no JSON, and
-`error:<status>:<type>[:<error code>]` answers that provider error. A stream only: `break` breaks the connection after
-the first word, `fail` sends an error event after it and `fail-first` before it, `pause` waits after it until the reader
-leaves, which sets `app.state.left`, and `recorded` replays `RECORDED`, the provider's own stream of one request,
-recorded by WP8.2's smoke with its message id replaced. `app.state.asked` holds the bodies of its latest Messages
-requests.
+`error:<status>:<type>[:<error code>[:<message>]]` answers that provider error. A stream only: `break` breaks the
+connection after the first word, `fail` sends an error event after it and `fail-first` before it, `pause` waits after it
+until the reader leaves, which sets `app.state.left`, and `recorded` replays `RECORDED`, the provider's own stream of
+one request, recorded by WP8.2's smoke with its message id replaced. `app.state.asked` holds the bodies of its latest
+Messages requests.
 
 The model `agent` runs a script of tool calls over a request's tools, told by the request alone (docs/agent/04 §9): one
 call of the first tool, once its result is there two calls in one turn, the first tool's and the last one's, then text,
@@ -98,10 +98,12 @@ def message(body: dict[str, Any]) -> dict[str, Any] | Response:
     if model == "plain":
         return PlainTextResponse("An answer.")
     if model.startswith("error:"):
-        _, status, kind, *code = model.split(":")
-        error = {"type": kind, "message": "the stub's error"} | ({"details": {"error_code": code[0]}} if code else {})
-        retry = {"Retry-After": "7"} if status == "429" else None
-        return JSONResponse({"type": "error", "error": error}, status_code=int(status), headers=retry)
+        _, status, kind, *more = str(model).split(":", 4)
+        code, said, *_ = more + ["", ""]
+        details = {"details": {"error_code": code}} if code else {}
+        error = {"type": kind, "message": said or "the stub's error"} | details
+        headers = {"request-id": "req_stub"} | ({"Retry-After": "7"} if status == "429" else {})
+        return JSONResponse({"type": "error", "error": error}, status_code=int(status), headers=headers)
     parts = [body.get("system") or ""] + [m["content"] for m in body["messages"]]
     blocks = [block for part in parts if isinstance(part, list) for block in part]
     texts = [part for part in parts if isinstance(part, str)]

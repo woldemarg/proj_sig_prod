@@ -40,6 +40,10 @@ ENVIRON = {
 AS_DESCRIPTION = {"Authorization": "Bearer t-description", "X-Caller": "description"}
 ASK = {"model": "summary", "messages": [{"role": "user", "content": "three words here"}], "max_tokens": 50}
 STREAM = ASK | {"stream": True}
+REJECTED = "error:400:invalid_request_error"
+CREDIT = "Your credit balance is too low to access the API. Please go to Plans & Billing."
+LIMIT = "You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."
+WORKSPACE_LIMIT = LIMIT.replace("specified", "specified workspace")
 CONTRACT = Path(__file__).parents[3] / "docs" / "ssd" / "contracts" / "llm-gateway.openapi.yaml"
 SCHEMAS = Resource.from_contents(yaml.safe_load(CONTRACT.read_text(encoding="utf-8")), DRAFT202012)
 
@@ -187,6 +191,10 @@ def test_an_answer_the_cap_cut_is_length_also_when_no_text_came(chat: Any, model
         ("refuse", (422, "content_rejected", False)),
         ("empty", (422, "content_rejected", False)),  # no fallback left
         ("error:400:invalid_request_error", (400, "invalid_request", False)),
+        (f"{REJECTED}::{CREDIT}", (502, "upstream_error", False)),  # an account without credit, as a 402 is
+        (f"{REJECTED}::{LIMIT}", (429, "rate_limited", False)),  # a limit the account's owner set, as the provider's is
+        (f"{REJECTED}::{WORKSPACE_LIMIT}", (429, "rate_limited", False)),
+        (f"{REJECTED}::messages.0: {CREDIT} {LIMIT}", (400, "invalid_request", False)),  # quoted from the request
         ("error:413:request_too_large", (400, "invalid_request", False)),
         ("error:401:authentication_error", (502, "upstream_error", False)),  # the gateway's configuration
         ("error:402:billing_error", (502, "upstream_error", False)),
@@ -215,19 +223,23 @@ def test_a_provider_answer_maps_to_its_error_after_exactly_one_attempt(
 
 
 @pytest.mark.parametrize(
-    ("kind", "expected"),
+    ("kind", "said", "expected"),
     [
-        ("invalid_request_error", ("invalid_request", None)),  # None: the code's own (10 §7)
-        ("request_too_large", ("invalid_request", None)),
-        ("authentication_error", ("upstream_error", False)),
-        ("rate_limit_error", ("rate_limited", True)),
-        ("timeout_error", ("upstream_timeout", None)),
-        ("overloaded_error", ("upstream_error", None)),
+        ("invalid_request_error", "the provider's error", ("invalid_request", None)),  # None: the code's own (10 §7)
+        ("invalid_request_error", CREDIT, ("upstream_error", False)),
+        ("invalid_request_error", LIMIT, ("rate_limited", False)),
+        ("request_too_large", "the provider's error", ("invalid_request", None)),
+        ("authentication_error", "the provider's error", ("upstream_error", False)),
+        ("rate_limit_error", "the provider's error", ("rate_limited", True)),
+        ("timeout_error", "the provider's error", ("upstream_timeout", None)),
+        ("overloaded_error", "the provider's error", ("upstream_error", None)),
     ],
 )
-def test_an_error_inside_a_stream_maps_by_its_type_alone(kind: str, expected: tuple[str, bool | None]) -> None:
+def test_an_error_inside_a_stream_maps_without_its_status(
+    kind: str, said: str, expected: tuple[str, bool | None]
+) -> None:
     response = httpx2.Response(200, request=httpx2.Request("POST", "http://provider/v1/messages"))  # the stream's
-    body = {"type": "error", "error": {"type": kind, "message": "the provider's error"}}
+    body = {"type": "error", "error": {"type": kind, "message": said}}
     mapped = adapter.failure(anthropic.APIStatusError("an error event", response=response, body=body), "first")
     assert (mapped.code, mapped.retryable, mapped.details) == (*expected, None)  # no status: the stream's is 200
 
@@ -281,7 +293,7 @@ def test_a_provider_that_cannot_be_reached_is_an_upstream_error() -> None:
     assert error(response) == (502, "upstream_error", True)
 
 
-@pytest.mark.parametrize("failing", ["error:500:api_error", "slow", "empty", "shapeless"])
+@pytest.mark.parametrize("failing", ["error:500:api_error", f"{REJECTED}::{CREDIT}", "slow", "empty", "shapeless"])
 def test_the_fallback_answers_after_a_failure_before_any_output_and_is_named(chat: Any, failing: str) -> None:
     response, asked = chat(model=failing, fallback=[{"backend": "second", "model": "stub"}])  # acceptance criterion 4
     assert response.status_code == 200
@@ -316,6 +328,47 @@ def test_no_message_text_reaches_the_log(provider: Any, caplog: pytest.LogCaptur
     libraries = {record.name.partition(".")[0] for record in caplog.records}
     assert not libraries & {"httpx", "httpcore", "httpx2", "httpcore2"}  # they name the provider's address (11 §4)
     assert "chat route=summary" in logged and "confidential" not in logged and "An answer" not in logged
+
+
+@pytest.mark.parametrize("body", [ASK, STREAM])
+@pytest.mark.parametrize(
+    ("model", "told"),
+    [
+        (f"{REJECTED}::{CREDIT}", f"status=400 type=invalid_request_error code=None request=req_stub: {CREDIT}"),
+        (f"{REJECTED}::{LIMIT}", f"status=400 type=invalid_request_error code=None request=req_stub: {LIMIT}"),
+        (
+            "error:404:not_found_error::model: no-such-model",
+            "status=404 type=not_found_error code=None request=req_stub: model: no-such-model",
+        ),
+        (
+            f"error:429:rate_limit_error:enforced_spend_limit_reached:{LIMIT}",
+            f"status=429 type=rate_limit_error code=enforced_spend_limit_reached request=req_stub: {LIMIT}",
+        ),
+        (  # one about the request may quote it, one about the key the key: the position alone, or nothing
+            f"{REJECTED}::messages.1.content.0: 'confidential' is no value",
+            "status=400 type=invalid_request_error code=None request=req_stub: messages.1.content.0",
+        ),
+        (
+            f"{REJECTED}:organization_on_hold:confidential",
+            "status=400 type=invalid_request_error code=organization_on_hold request=req_stub: withheld",
+        ),
+        (
+            "error:401:authentication_error::the key confidential is unknown",
+            "status=401 type=authentication_error code=None request=req_stub: withheld",
+        ),
+        ("error:422:::confidential", "status=422 type= code=None request=req_stub: withheld"),  # as a proxy answers
+    ],
+)
+def test_a_refused_request_is_logged_with_the_provider_s_reason_and_nothing_that_may_quote_it(
+    provider: Any, caplog: pytest.LogCaptureFixture, body: dict[str, Any], model: str, told: str
+) -> None:  # 08 §4
+    url, _ = provider
+    caplog.set_level(logging.INFO)
+    with TestClient(api.create(api.Config.model_validate(config(url, model=model)), ENVIRON, 4096)) as client:
+        response = client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=body)
+    [warning] = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert warning.getMessage() == f"backend first answered with an error: {told}"
+    assert warning.correlation_id == response.json()["error"]["correlation_id"]
 
 
 def test_a_chat_route_at_its_concurrency_limit_answers_429_without_reaching_a_provider(provider: Any) -> None:
@@ -660,6 +713,8 @@ def test_a_stream_is_logged_as_the_backend_that_answered_and_counted_with_its_ti
         metrics = client.get("/metrics").text.splitlines()
     lines = [record.getMessage() for record in caplog.records if record.getMessage().startswith("chat ")]
     assert "provider=second model=stub outcome=ok" in lines[0] and f"tokens={used['total_tokens']}" in lines[0]
+    told = "backend first answered with an error: status=200 type=overloaded_error code=None request=None: withheld"
+    assert told in caplog.messages  # an error inside a stream, which has the stream's status
     assert (error(failed), "outcome=invalid_request" in lines[1]) == ((400, "invalid_request", False), True)
     assert 'ig_gateway_first_tokens_total{route="summary",caller="description"} 1' in metrics
     [seconds] = [line for line in metrics if line.startswith("ig_gateway_first_token_seconds_total{")]
@@ -747,7 +802,7 @@ def pieces(events: list[dict[str, Any]]) -> list[Piece]:
     carried = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda _: answer))
     sdk = anthropic.AsyncAnthropic(api_key="k", base_url="http://p", max_retries=0, http_client=carried)
     call = adapter.Call(
-        "m", "low", "disabled", {"connect": 1, "read": 1, "write": 1, "pool": 1}, "", [], 10, [], "auto"
+        "m", "low", "disabled", {"connect": 1, "read": 1, "write": 1, "pool": 1}, "", [], 10, [], "auto", "c"
     )
 
     async def streamed() -> list[Piece]:
