@@ -425,6 +425,21 @@ turn runs the tab says so.
 The session a corpus's chat was last on is kept for the browser's session under the corpus's name; signing out clears it.
 Stop works once the service has given the turn its id.
 
+### 7.7 The baselines
+
+`ig_agent.baseline` is what the agent's answers are held against ([Flows §7.2](../../agent/05-reference-flows.md)):
+plain retrieval with one call of the model. It is a command of the service's container, `python -m ig_agent.baseline
+<corpus>`, with the service's settings, and no operation leads to it. It reads questions from its standard input, a line
+each, and prints an answer in the form of a turn as soon as it has it, four questions at once.
+
+1. **The first baseline** makes one `search` with the question, `bridge`, `k` 20. **The second** makes it in a scope:
+   where the entities of the question's name are mentioned, the exact matches of `find_entities` or, where none is
+   exact, its first item; for a question without a name, in the first topic that `find_nodes` gives for it.
+2. The chunks are read whole with `read`, asked again for those that had no room in a result.
+3. The model is asked once on the agent's route, without tools, under the agent's own sentences on sources, dates and
+   what is not known. A reply that is no answer is asked for once more, as in section 7.2.
+4. The answer is held to the rule of section 7.4. A mark that fails is taken out, and there is no repair.
+
 ---
 
 ## 8. Integration requirements
@@ -461,6 +476,7 @@ policy starts it again.
 | Notes | each command and each rule on a workspace by hand; a chain after a rename and a deletion; three thousand commands at random, after which the rules hold and the store has what the memory has; a note written as a file and read back; an archive; what a context opens with at every bound; a hand-off, a budget's end and an answer with a table; through the API, a second turn, another reader, a deletion, and a write that fails with its step |
 | Sources | each kind of mark, valid, listed only, unknown and malformed; a bracket with several; what is text and no mark; what is left of a text |
 | Turns | through the API, on the database: an answer that cites what an earlier turn of its session read, and the same answer in another session; the stream against the stored turn and the contract; a cancel and a reader that leaves in the middle of an answer; what refuses a turn, and the place it gives back; two questions in one session; a cancel and a deletion while the turn runs; each failure's code; a step that outlasts the lease, a process that stopped, a thread that hangs; a turn that may reach no address but its three |
+| Baselines | on recorded answers of navigation and a scripted model: what each asks and in which order, with two exact names, with none and with as many as a request lists; chunks read in several goes; a reply that is no answer; a failure; its sentences on sources held to the agent's |
 | Contract | the generated OpenAPI document against the committed one |
 | Process | registers three profiles, the same twice; ends without its database; a graph of two nodes run and streamed by the library on the services' Python |
 | Edge | every path of the contract reaches `agent-api` through the proxy |
