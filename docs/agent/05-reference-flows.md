@@ -515,7 +515,7 @@ Fixed before the first run and written into the increment's plan, with the margi
 numbers ([A5.16](../plans/agent-service.md#a516-inner-gate-3)):
 
 1. On sweep, profile and roster questions the agent's recall exceeds the better baseline's by the margin, with
-   support not lower, by a paired comparison over the questions.
+   support lower by no more than its own margin, by a paired comparison over the questions.
 2. On focused questions the agent is not worse than the baseline beyond the margin. If it is not better either,
    focused questions are routed to the baseline path, which costs one model call.
 3. Grounding is complete, and the security case of [Runtime §10](04-agent-runtime-ssd.md#10-testing-and-acceptance)

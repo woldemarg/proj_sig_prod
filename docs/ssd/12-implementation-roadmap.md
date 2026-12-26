@@ -62,7 +62,7 @@ flowchart LR
 | **S2 Lifelong adaptive centring** (after S1; owner, 2026-12-19) | no roadmap stage: script means that follow a corpus's current chunks for its whole life (statistics with retired rows subtracted, a prior that fades, a deadband, centroids re-projected from an anchor), behind two optional growth-profile keys, built only if its harness verdict is `build`, or on the owner's word after `review` | a corpus under the keys centres on its own running means and an existing one behaves as today; a live gate in waves with a retirement equals the harness | proposal Phase 2 (part) |
 | **A1–A2 Node descriptions** (after S2; owner, 2026-12-23) | no roadmap stage: increments A1 and A2 of the [agent's roadmap](../agent/06-roadmap.md): a passport's entity profile, without a model, with the `repassport` campaign that brings it to existing corpora; then descriptions of version 3, one model call per node from its largest parts, with their sources, in one language per corpus | every node of the lifelong demonstration's corpus has an entity profile equal to a count from the read contracts, after a campaign that calls no model; a cold node is described in one call and then served from the store; the owner reads the sample and sets the default profile | — |
 | **A3–A4 Scope and tool calling** (after A1–A2; owner, 2026-12-25) | no roadmap stage: increments A3 and A4 of the [agent's roadmap](../agent/06-roadmap.md), side by side: one way to say which chunks a read works on, with the five read operations and the scoped search that take it; tool calling in the gateway's chat, on the `anthropic` backend and on OpenAI-compatible servers | on a copy of the lifelong demonstration's corpus every count, search and extract of a scope equals one made from the read contracts; the provider accepts every replayed turn of the recorded tool exchanges and reads their history from its cache | — |
-| **A5 Agent service** (after A3–A4; owner, 2026-12-25) | no roadmap stage: increment A5 of the [agent's roadmap](../agent/06-roadmap.md): a ninth service, `agent`, that answers a question over a corpus by calling navigation's operations through a chat model, with sessions, notes and a check of every citation; a chat on the map's page that shows each step and the answer in one canvas; the gateway's chat with tools, streamed | on a synthetic corpus the agent recalls more than plain retrieval by the margin its plan fixes before the first run, on the questions that take many steps, and cites nothing it did not read | proposal Phase 4 (part) |
+| **A5 Agent service** (after A3–A4; owner, 2026-12-25) | no roadmap stage: increment A5 of the [agent's roadmap](../agent/06-roadmap.md): a ninth service, `agent`, that answers a question over a corpus by calling navigation's operations through a chat model, with sessions, notes and a check of every citation; a chat on the map's page that shows each step and the answer in one canvas; the gateway's chat with tools, streamed | on a synthetic corpus the agent recalls more than plain retrieval by the margin its plan fixes before the first run, on the questions that take many steps, and cites nothing whose text it was not given | proposal Phase 4 (part) |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
@@ -141,10 +141,10 @@ sources of a node leave out where they leave out none (PL-146).
 
 A5 Agent service follows A3–A4 (owner, 2026-12-25): it adds no stage. It answers O-6 with an agent
 ([ADR 0012](adr/0012-question-answering-agent.md)). Its plan:
-[`docs/plans/agent-service.md`](../plans/agent-service.md). A5.1 to A5.4 built the ninth service, its catalogue of tools
-and its loop, and A5.2 the gateway's return of what a model says it thinks; A5.5, the first gate, ran a turn on the stub.
-A5.6 checks what an answer cites, A5.7 keeps the notes of a session, A5.8 gives the other seven tools and a topic its
-name in a graph answer; A5.9, the second gate, carried the flows out on a copy of the lifelong demonstration's corpus.
+[`docs/plans/agent-service.md`](../plans/agent-service.md). A5.1, A5.3 and A5.4 built the ninth service, its catalogue of
+tools and its loop, and A5.2 the gateway's return of what a model says it thinks; A5.5, the first gate, ran a turn on
+the stub. A5.6 checks what an answer cites, A5.7 keeps the notes of a session, A5.8 gives the other six tools of the
+graph and a topic its name in a graph answer; A5.9, the second gate, carried the flows out on a copy of the lifelong demonstration's corpus.
 A5.10 and A5.11 stream a turn as it is written, A5.12 and A5.13 are the chat on the map's page. A5.14 makes the synthetic
 corpora with their questions and the scorer, A5.15 the two baselines, and A5.16 is the third gate: paid runs against
 plain retrieval on two models. Migrations 0043 to 0047.
@@ -197,9 +197,10 @@ provider accepts every replayed turn and reads the history from its cache, but 2
 without being told that no tool can be called, ended without one. A rule added for that held, and the owner closed the
 gate the same day: the agent's loop says it with every such request ([report](../reports/scope-and-tool-calling.md)).
 A5 Agent service adds no stage ([plan](../plans/agent-service.md)); its three gates were read on 2026-12-25 and 26.
-All three hold. On a synthetic corpus asked once, the agent states more of what was planted than plain retrieval with
-one call of the same model, by 0.233 on the configured chat model and 0.257 on `claude-sonnet-5-5`, and cites nothing
-that it had not read ([report](../reports/agent-service.md)).
+All three hold. On the questions of sweeps, profiles and rosters over a synthetic corpus, each asked once, the agent
+states more of what was planted than plain retrieval with one call of the same model, by 0.233 on the configured chat
+model and 0.257 on `claude-sonnet-5-5`, and it cites nothing whose text it was not given
+([report](../reports/agent-service.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the

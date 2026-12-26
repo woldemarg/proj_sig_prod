@@ -436,7 +436,7 @@ Built, and specified where the contracts are:
 | With | Interaction |
 |---|---|
 | the page | the panel's marks, coverage, rewrite action and table of names: [07 §9](../ssd/services/07-navigation-ssd.md#9-deployment-and-configuration), "Web application" |
-| the agent | [Proposed] `describe` returns the same row ([Toolset §5.2](01-toolset-ssd.md#52-describe)); `map` returns the leads and the entity counts of a level. The agent cites a description by its node and follows its sources with `read` |
+| the agent | `describe` returns the same row ([Toolset §5.2](01-toolset-ssd.md#52-describe)); `map` returns the leads and the entity counts of a level. The agent cites a description by its node and follows its sources with `read` |
 
 ---
 

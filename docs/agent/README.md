@@ -87,17 +87,18 @@ docs/agent/
 - **[Descriptions](02-node-descriptions-ssd.md)** gives the reasons for what the description service
   ([06](../ssd/services/06-description-reconciliation-ssd.md)) does: the text a node's panel shows, and what the tool
   `describe` returns.
-- **[Memory](03-working-memory-ssd.md)** and **[Runtime](04-agent-runtime-ssd.md)** specify the new service, `agent`;
-  **[Loop](07-loop-library.md)** says what the Runtime's loop takes from its library and what it does not.
+- **[Memory](03-working-memory-ssd.md)** and **[Runtime](04-agent-runtime-ssd.md)** give the design of the service
+  `agent`, built as [13](../ssd/services/13-agent-ssd.md) says; **[Loop](07-loop-library.md)** says what the Runtime's
+  loop takes from its library and what it does not.
 - **[Flows](05-reference-flows.md)** tests the tool design on paper and later on a corpus;
   **[Roadmap](06-roadmap.md)** orders the work.
 
 ### How the set relates to `docs/ssd`
 
 `docs/ssd` stays the specification of the built system. Names of jobs, events, read contracts and identifiers are
-defined only in [document 10](../ssd/infrastructure/10-contracts-and-data-models.md). This set proposes new names (a
-service id, operations, columns, a profile kind); each enters document 10, its service's specification and the
-contract files in the pull request that builds it, and until then is a proposal that may be renamed.
+defined only in [document 10](../ssd/infrastructure/10-contracts-and-data-models.md). The names of this set that are
+built (a service id, operations, columns, a profile kind) stand there, in their service's specification and in the
+contract files; one of a part that waits enters them in the pull request that builds it, and may be renamed until then.
 [Roadmap §5](06-roadmap.md#5-what-each-increment-changes-in-docsssd) lists those changes per increment.
 
 ---
