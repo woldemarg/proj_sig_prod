@@ -61,7 +61,7 @@ class Service:
             lines = [one for took in EACH[:written] for one in ({"request": {}}, {"reply": {"usage": took}})]
             lines.append({"request": {}})
             (self.aside / f"{number}.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
-        state = "running" if self.reads[number] == 1 else "answered"
+        state = "running" if self.reads[number] == 1 else "answered" if self.replies else "failed"
         usage = {"model": self.model if self.replies else None, "calls": self.replies}
         usage |= {key: self.replies * tokens for key, tokens in TOOK.items()}
         return httpx.Response(
@@ -183,8 +183,8 @@ def test_a_turn_that_failed_before_any_reply_is_a_record_that_cost_nothing(
 ) -> None:
     (tmp_path / "aside").mkdir()
     run(service=Service(tmp_path / "aside", replies=0)).run(["sweep"])
-    assert [(row["requests"], float(row["usd"])) for row in paid(spend)] == [("0", 0.0)]
-    assert capsys.readouterr().out == "sweep-1 answered 0 calls 0.0000 USD\n"
+    assert [(row["requests"], float(row["usd"])) for row in paid(spend)] == [("0", 0.0)] and not run().left(["sweep"])
+    assert capsys.readouterr().out == "sweep-1 failed 0 calls 0.0000 USD\n"
 
 
 def test_what_is_chosen_is_asked_with_the_parent_of_a_follow_up(run: Callable[..., Run]) -> None:
