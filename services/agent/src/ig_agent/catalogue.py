@@ -188,12 +188,15 @@ def counted(item: dict[str, Any]) -> dict[str, Any]:
 
 def facet(call: Call, asked: Facet) -> Result:
     """A page that does not fit is asked for again as long as what fits of it, so that its `next_cursor` goes on from
-    the last item shown."""
+    the last item shown. One of which nothing fits has none, since that would pass over the whole page."""
     body: dict[str, Any] = {"scope": {"all": []}} | asked.model_dump(by_alias=True, exclude_none=True)
     for _ in range(PAGES):
         answer = call.ask("chunks:facet", body)
-        result = listing(call, answer, "items", [counted(one) for one in answer["items"]])
-        if not (shown := result.counts["items"]) or shown == len(answer["items"]):
+        items = [counted(one) for one in answer["items"]]
+        result = listing(call, answer, "items", items)
+        if not (shown := result.counts["items"]):
+            return listing(call, answer | {"next_cursor": None}, "items", items)
+        if shown == len(items):
             break
         body["limit"] = shown
     return result

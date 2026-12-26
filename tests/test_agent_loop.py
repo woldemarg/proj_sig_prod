@@ -504,6 +504,7 @@ def test_what_a_repair_is_told_of_is_bounded() -> None:
 def test_each_shipped_profile_fits_its_window_with_the_tools_and_the_text_it_sends(name: str) -> None:
     given = profile(name)
     assert given.unfit(WINDOWS[name], MOST, loop.fixed(given)) is None
+    assert "footnote" in loop.system(given)  # an answer may hold none, and a note that is opened shows its own
 
 
 @pytest.mark.parametrize(

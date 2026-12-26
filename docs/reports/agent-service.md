@@ -181,34 +181,35 @@ the estimate; seconds, tokens and the cost of a turn, from which the spend of th
 
 ### Results (2026-12-25 and 26)
 
-**Passed.** Blocks 1 and 2 held from the first. Block 3 was read seven times: the first three failed rule 5, the first
-also rule 6, and the sixth rule 4; the fourth, the fifth and the seventh hold every rule. Five faults were found on the
-way and mended. The table is of the last build, on which all three blocks were read. Between the fifth reading and the
-sixth lies the package's review, which changed the loop, the check and the script, and so asked for another.
+**Passed.** Blocks 1 and 2 held from the first. Block 3 was read eight times: the first three failed rule 5, the first
+also rule 6, and the sixth rule 4; the other four hold every rule. Five faults were found on the way and mended. The
+table is of the last build, on which all three blocks were read. Two readings were asked for by a review: the sixth by
+this package's own, which changed the loop, the check and the script, and the eighth by that of A5.8, which gave the
+system text a sentence on how a note's footnote is cited.
 
 | # | Read, on the last build | |
 |---|---|---|
-| 1 | holds | tools and system text take 20,034 characters in the two larger profiles and 12,707 in the smallest; the card takes 20,341 of 29,960, 11,950 of 11,960 and 2,954 of 2,960; no profile's rule fails |
+| 1 | holds | tools and system text take 20,054 characters in the two larger profiles and 12,727 in the smallest; the card takes 20,351 of 29,960, 11,902 of 11,960 and 2,905 of 2,960; no profile's rule fails |
 | 2 | holds | 28 of 28 walks under each of the two profiles; none of 784 calls failed, none was cancelled, no result passed its bound |
 | 3 | holds | 10 of 10 `answered` |
-| 4 | holds | 3 of 146 calls refused as `invalid_arguments`, 2.1 %, no two in a row |
-| 5 | holds | all 7 turns wrote a note |
-| 6 | holds | 10 of 10 `grounded`, each citing something, four after a repair that kept their marks |
+| 4 | holds | none of 129 calls refused as `invalid_arguments` |
+| 5 | holds | 6 of 7 turns wrote a note, all but the chain's |
+| 6 | holds | 10 of 10 `grounded`, each citing something, three after a repair that kept their marks |
 
-**The seven readings of block 3**, on the same ten questions:
+**The eight readings of block 3**, on the same ten questions:
 
-| | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-|---|---|---|---|---|---|---|---|
-| turns `answered` | 10 | 10 | 10 | 10 | 10 | 10 | 10 |
-| calls, and those refused as `invalid_arguments` | 119, 2 | 140, 2 | 127, 4 | 150, 7 | 130, 0 | 120, 7 | 146, 3 |
-| of 7 turns, those that wrote a note | 0 | 0 | 2 | 5 | 6 | 6 | 7 |
-| writes of notes, and those refused | 0 | 0 | 4, 2 | 16, 10 | 13, 1 | 9, 3 | 11, 4 |
-| answers `grounded`, and those that cite something | 10, 9 | 9, 10 | 9, 10 | 10, 10 | 10, 10 | 10, 10 | 10, 10 |
-| repairs | 2 | 3 | 3 | 4 | 2 | 1 | 4 |
-| calls of the model | 54 | 60 | 63 | 77 | 63 | 61 | 65 |
-| prompt tokens, thousands, and the share read from the cache | 1,656, 82 % | 1,905, 83 % | 1,996, 84 % | 2,647, 87 % | 2,015, 84 % | 1,899, 84 % | 2,373, 86 % |
-| seconds a turn, median and most | 24, 68 | 24, 68 | 22, 57 | 36, 78 | 32, 51 | 27, 55 | 23, 81 |
-| USD | 0.073 | 0.084 | 0.084 | 0.104 | 0.084 | 0.080 | 0.095 |
+| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| turns `answered` | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 |
+| calls, and those refused as `invalid_arguments` | 119, 2 | 140, 2 | 127, 4 | 150, 7 | 130, 0 | 120, 7 | 146, 3 | 129, 0 |
+| of 7 turns, those that wrote a note | 0 | 0 | 2 | 5 | 6 | 6 | 7 | 6 |
+| writes of notes, and those refused | 0 | 0 | 4, 2 | 16, 10 | 13, 1 | 9, 3 | 11, 4 | 11, 2 |
+| answers `grounded`, and those that cite something | 10, 9 | 9, 10 | 9, 10 | 10, 10 | 10, 10 | 10, 10 | 10, 10 | 10, 10 |
+| repairs | 2 | 3 | 3 | 4 | 2 | 1 | 4 | 3 |
+| calls of the model | 54 | 60 | 63 | 77 | 63 | 61 | 65 | 67 |
+| prompt tokens, thousands, and the share read from the cache | 1,656, 82 % | 1,905, 83 % | 1,996, 84 % | 2,647, 87 % | 2,015, 84 % | 1,899, 84 % | 2,373, 86 % | 2,319, 86 % |
+| seconds a turn, median and most | 24, 68 | 24, 68 | 22, 57 | 36, 78 | 32, 51 | 27, 55 | 23, 81 | 32, 68 |
+| USD | 0.073 | 0.084 | 0.084 | 0.104 | 0.084 | 0.080 | 0.095 | 0.091 |
 
 **What was wrong, and what mended it.**
 
@@ -233,38 +234,38 @@ sixth lies the package's review, which changed the loop, the check and the scrip
 
 **Beside the rules.**
 
-- **Navigation's timeout** cancelled no call in either block. The slowest call of block 2 took 0.75 s, a search, and
-  that of the facet by entity 0.39 s, with the stored degrees in the build.
+- **Navigation's timeout** cancelled no call in either block. The slowest call of block 2 took 1.03 s, a search, and
+  that of the facet by entity 0.65 s, with the stored degrees in the build.
 - **Refusals**, by reading:
 
-  | Tool | Code | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-  |---|---|---|---|---|---|---|---|---|
-  | `search` | `invalid_arguments` | 1 | 1 | 2 | 2 | 0 | 6 | 2 |
-  | `facet` | `invalid_arguments` | 1 | 1 | 2 | 2 | 0 | 1 | 0 |
-  | `notes` | `invalid_arguments` | 0 | 0 | 0 | 3 | 0 | 0 | 1 |
-  | `notes` | `unread` | 0 | 0 | 1 | 7 | 1 | 3 | 3 |
-  | `notes` | `unsourced` | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-  | `search` | `not_found` | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
+  | Tool | Code | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | `search` | `invalid_arguments` | 1 | 1 | 2 | 2 | 0 | 6 | 2 | 0 |
+  | `facet` | `invalid_arguments` | 1 | 1 | 2 | 2 | 0 | 1 | 0 | 0 |
+  | `notes` | `invalid_arguments` | 0 | 0 | 0 | 3 | 0 | 0 | 1 | 0 |
+  | `notes` | `unread` | 0 | 0 | 1 | 7 | 1 | 3 | 3 | 1 |
+  | `notes` | `unsourced` | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 |
+  | `search` | `not_found` | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 
   Beside the bare clause, the arguments were a word of fewer than three letters or two words in one item of a `text`
   clause, an empty list, two clauses written as one object, the plan created anew, and what fault 4 names.
   A refusal says what the field takes, and no turn had more than two in a row. The writes refused as `unread` at the
-  last two readings cited a document of which only a listing was read, numbers without their kind, or a chunk with
+  last three readings cited a document of which only a listing was read, numbers without their kind, or a chunk with
   words beside it; each turn then wrote its note, but for one at the sixth.
 - **Results cut.** Under the largest profile 74 of 102 readings, by their own bounds; under the second also 24 of 45
   searches and 28 of 38 maps. With `window-32k`'s bounds and all nine tools, which it does not ship with, 25 of 28 walks
   hold, with more steps, since a step has room for fewer calls: its card names no entity type, so a sweep by type has no
   way in.
-- **No hand-off, no end of a budget and no reply that was no answer** in seventy turns. The longest turn made 15 calls
+- **No hand-off, no end of a budget and no reply that was no answer** in eighty turns. The longest turn made 15 calls
   of the model of its 40.
-- **What a reader sees before the calls.** At the last reading a sentence stood before 45 of 51 sets of calls, a
-  reasoning before 48, and one or the other before the first set of each turn. At the probe of A5.2 the later sets were
+- **What a reader sees before the calls.** At the last reading a sentence stood before 43 of 54 sets of calls, a
+  reasoning before 50, and one or the other before the first set of each turn. At the probe of A5.2 the later sets were
   mostly bare.
-- **The fixed prefix**, as the gateway counts it: 7,434 tokens against the estimate of 9,015 for the two larger
-  profiles, 4,993 against 5,685 for the smallest. The estimate errs high, as it is meant to. The window's rules take 91
+- **The fixed prefix**, as the gateway counts it: 7,444 tokens against the estimate of 9,025 for the two larger
+  profiles, 5,003 against 5,694 for the smallest. The estimate errs high, as it is meant to. The window's rules take 91
   tokens more, for the words with which the loop opens a context.
 - **A follow-up** asked for what the session's first turn had read. Once that turn kept a note, the second made two
   calls of the model, then four and four, against three to eight before.
-- **The cost of a turn** is 0.0095 USD at the mean of the last reading and 0.028 at the most, the roster's. The plan
-  assumed 0.03. The same tokens on `claude-sonnet-5-5` cost 0.17 USD at the mean, where the plan assumed 0.50. So the
+- **The cost of a turn** is 0.0091 USD at the mean of the last reading and 0.023 at the most, the roster's. The plan
+  assumed 0.03. The same tokens on `claude-sonnet-5-5` cost 0.16 USD at the mean, where the plan assumed 0.50. So the
   third gate is now estimated at about 30 USD in place of 86, the share for runs repeated in it; its cap stands.
