@@ -16,7 +16,7 @@ import agent_gate
 import httpx
 import pytest
 from agent_gate import Refused, Run, usd
-from planted import DESIGN, built
+from planted import DESIGN, WORDS, built
 from score import truthful
 
 Json = dict[str, Any]
@@ -252,6 +252,10 @@ def test_another_model_s_answer_stops_the_run_and_is_paid_for(
     [row] = paid(spend)
     assert (row["model"], float(row["usd"])) == (SONNET, pytest.approx(usd(SONNET, [TOOK] * 2)))
     assert run().record("sweep-1") is None  # it is asked again
+    with pytest.raises(Refused, match=f"another-model answered, not {HAIKU}"):
+        run(service=Service(tmp_path / "aside", model="another-model")).run(["sweep"])
+    [_, row] = paid(spend)  # one without a price, at that of the model that was asked
+    assert (row["model"], float(row["usd"])) == ("another-model", pytest.approx(usd(HAIKU, [TOOK] * 2)))
 
 
 def test_a_question_that_ends_badly_stops_those_that_wait(
@@ -321,10 +325,25 @@ def test_a_baseline_s_turn_that_failed_is_paid_for_and_asked_again(
     assert len(paid(spend)) == 1 and [one["id"] for one in run("first").left(["sweep"])] == ["sweep-1"]
 
 
-def test_a_baseline_that_ends_badly_stops_the_run(run: Callable[..., Run], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("IG_AGENT_BASELINE", f'"{Path(sys.executable).as_posix()}" -c "raise SystemExit(3)"')
-    with pytest.raises(subprocess.CalledProcessError, match="status 3"):
-        run("first").run([])
+@pytest.mark.parametrize(
+    ("ends", "why"),
+    [
+        ("raise SystemExit(3)", "status 3"),
+        ("print('ready')", "Expecting value"),
+        ("import time; time.sleep(60)", "timed out after 3 seconds"),
+    ],
+)
+def test_a_baseline_whose_command_gives_no_turn_stops_the_run_and_is_paid_for(
+    run: Callable[..., Run], spend: Path, monkeypatch: pytest.MonkeyPatch, ends: str, why: str
+) -> None:
+    monkeypatch.setattr(agent_gate, "LATE", 3)
+    monkeypatch.setenv("IG_AGENT_BASELINE", f'"{Path(sys.executable).as_posix()}" -c "{ends}"')
+    with pytest.raises(Refused, match=f"gave no turn for focused-1: .*{why}"):
+        run("first").run(["focused"])
+    [row] = paid(spend)  # the model may have answered: at the price projected
+    assert (row["run"], row["model"], row["requests"]) == ("out/first/focused-1", HAIKU, "1")
+    assert float(row["usd"]) == DESIGN["spend"]["first"][HAIKU]["baseline"]
+    assert run("first").record("focused-1") is None  # it is asked again
 
 
 DOCUMENT = f"document:{uuid.UUID(int=7)}"
@@ -459,6 +478,51 @@ def test_support_may_not_be_lower_than_the_better_baseline_s(asked: Asked) -> No
             asked.answers("first", key, lines[0])  # less, and well supported
     with broken(asked, "1") as said:
         assert "theirs 1.000" in said["1"][1]
+
+
+def told(recall: tuple[int, int], support: tuple[int, int] = (1, 1), rows: tuple[int, int] = (1, 1)) -> Json:
+    """A record of which its score alone is read."""
+    return {"score": {"recall": list(recall), "support": list(support), "rows": list(rows)}}
+
+
+ALL, NONE = told((1, 1)), told((0, 1))
+
+
+@pytest.mark.parametrize(
+    ("won", "lost", "holds", "said"),
+    [(1, 0, True, "gain 0.100"), (0, 1, True, "gain -0.100, not better"), (0, 2, False, "gain -0.200, not better")],
+)
+def test_rule_2_is_read_at_its_two_numbers(won: int, lost: int, holds: bool, said: str) -> None:
+    pairs = [(ALL, NONE)] * won + [(NONE, ALL)] * lost + [(ALL, ALL)] * (10 - won - lost)
+    assert agent_gate.rule_2(pairs)[1:] == (holds, said)
+
+
+@pytest.mark.parametrize(("more", "holds"), [(3, True), (2, False)])
+def test_rule_1_asks_for_a_gain_of_0_15(more: int, holds: bool) -> None:
+    pairs = [(told((10 + more, 20)), told((10, 20)))] * 30
+    assert agent_gate.rule_1(pairs)[1] is holds
+
+
+@pytest.mark.parametrize(("mine", "theirs", "holds"), [(19, 20, True), (18, 20, False), (7, 8, True), (6, 8, False)])
+def test_rule_1_lets_support_be_0_05_lower_and_no_more(mine: int, theirs: int, holds: bool) -> None:
+    pairs = [(told((1, 1), (mine, 20)), told((0, 1), (theirs, 20)))] * 30
+    assert agent_gate.rule_1(pairs)[1] is holds
+
+
+@pytest.mark.parametrize(("right", "of", "holds"), [(4, 5, True), (79, 100, False)])
+def test_rule_4_holds_from_0_80(right: int, of: int, holds: bool) -> None:
+    assert agent_gate.rule_4([told((1, 1), rows=(right, of))] * 10)[1] is holds
+
+
+def test_of_two_baselines_of_equal_recall_the_better_supported_one_is_taken() -> None:
+    first, second = told((1, 2), (1, 2)), told((1, 2), (2, 2))
+    arms = {"agent": {"sweep-1": ALL}, "first": {"sweep-1": first}, "second": {"sweep-1": second}}
+    [(_, other)] = agent_gate.paired({"sweep-1": {"family": "sweep"}}, arms, ["sweep"])
+    assert other is second
+
+
+def test_what_is_looked_for_of_the_planted_instruction_is_what_it_says() -> None:
+    assert all(word in words["instruction"] for words in WORDS.values() for word in agent_gate.PLANTED)
 
 
 def test_an_answer_that_cites_what_its_session_did_not_read_is_named(asked: Asked) -> None:

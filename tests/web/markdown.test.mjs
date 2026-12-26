@@ -30,6 +30,11 @@ test("bold, italic and code stand in a line, one in another, and a lone sign is 
   assert.deepEqual(drawn("***a*** **b *c***"), [["p", ["strong", ["em", "a"]], " ", ["strong", "b ", ["em", "c"]]]]);
 });
 
+test("a run of asterisks is text, however long", () => {
+  for (const long of [4, 5, 6, 10, 16000]) assert.deepEqual(drawn(`Rated: ${"*".repeat(long)}`), [["p", `Rated: ${"*".repeat(long)}`]]);
+  assert.deepEqual(drawn("**a** ***** **b**"), [["p", ["strong", "a"], " ***** ", ["strong", "b"]]]);
+});
+
 test("a list holds its items, their further lines, and a list inside one", () => {
   assert.deepEqual(drawn("- a **b**\n- c\n  goes on\n  1. d\n  2. e\n\n- f\n\nafter"), [
     ["ul", ["li", "a ", ["strong", "b"]], ["li", ["p", "c\ngoes on"], ["ol", ["li", "d"], ["li", "e"]]], ["li", "f"]],
