@@ -5,7 +5,7 @@ import { box, el } from "./panels.mjs";
 
 const REF = "(?:(?:chunk|entity|concept|community):[1-9]\\d*|document:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})";
 const CODE = "`[^`\\n]+`";
-const BOLD = "\\*\\*(?=\\S)(?:(?!\\*\\*(?!\\*)).)+(?<=\\S)\\*\\*"; // to the next sign, the last two of three
+const BOLD = "\\*\\*(?=\\*?[^\\s*])(?:(?!\\*\\*(?!\\*)).)+(?<=\\S)\\*\\*"; // to the next sign, the last two of three; a longer run is text
 const ITALIC = "(?<![\\p{L}\\p{N}_*])\\*[^\\s*](?:[^*\\n]*[^\\s*])?\\*(?![\\p{L}\\p{N}_*])";
 const INLINE = new RegExp(`(${CODE}|${BOLD}|${ITALIC}|\\[${REF}(?:, ${REF})*\\])`, "u");
 

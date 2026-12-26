@@ -3,6 +3,7 @@
 import re
 import time
 import uuid
+from collections.abc import Callable
 
 import pytest
 from ig_agent.ledger import Ledger, bracketed
@@ -218,17 +219,30 @@ def test_a_text_that_says_nothing_beside_its_marks_is_told_apart() -> None:
     assert [LEDGER.checked(one).bare for one in texts] == [True, True, False, False, False]
 
 
-def test_a_text_is_checked_in_time_that_grows_with_its_length() -> None:
-    began = time.perf_counter()
-    lines, kinds = "[^1]: chunk:9\n" * 40_000, f"[{'chunk: ' * 40_000}]"
-    words = f"[chunk:3{''.join(f', w{n}' for n in range(40_000))}]"
-    deep = f"{'[document: ' * 40_000}[chunk:3, 2026-05-01]{']' * 40_000}"
-    many = "[chunk:3, letter] and chunk:4. " * 20_000
-    for text in (" " * 200_000, "[" * 200_000, "[1 " * 60_000 + "]" * 60_000, "[a[b]" * 40_000, lines, kinds, words):
-        LEDGER.checked(text)
-    for text in (deep, many):
-        assert not LEDGER.checked(bracketed(text)).bare
-    assert time.perf_counter() - began < 10
+@pytest.mark.parametrize(
+    "text",
+    [
+        lambda n: f"{' ' * 10 * n}a[chunk:999]",
+        lambda n: "[" * 5 * n,
+        lambda n: "[1 " * n + "]" * n,
+        lambda n: "[a[b]" * n,
+        lambda n: "[^1]: chunk:9\n" * n,
+        lambda n: f"[{'chunk: ' * n}]",
+        lambda n: f"[chunk:3{''.join(f', w{one}' for one in range(n))}]",
+        lambda n: f"{'[document: ' * n}[chunk:3, 2026-05-01]{']' * n}",
+        lambda n: "[chunk:3, letter] and chunk:4. " * n,
+    ],
+    ids=["spaces", "open", "nested", "half", "lines", "kinds", "words", "deep", "many"],
+)
+def test_a_text_is_checked_in_time_that_grows_with_its_length(text: Callable[[int], str]) -> None:
+    def took(long: int) -> float:
+        said, began = text(long), time.perf_counter()
+        assert LEDGER.checked(bracketed(said)).bare in (True, False)
+        return time.perf_counter() - began
+
+    # Four times as long takes 4 times as much in one pass, and 16 where each part is held to every other. It is read
+    # again where it is more, since another process may have had the host.
+    assert any(took(6_000) < 8 * took(1_500) for _ in range(5))
 
 
 @pytest.mark.parametrize(

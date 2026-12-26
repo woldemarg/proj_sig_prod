@@ -18,7 +18,9 @@ begun is read to its end. A turn of the agent that failed is a record, a baselin
 question here, priced by `design.json`: what the cache did not hold of a prompt at the price of writing it there, and a
 baseline's, which asks for no cache, at the plain one. What a call took is read from the exchange that the agent wrote
 aside (`IG_AGENT_DEBUG`), since a prompt past the model's price step costs more; of a turn whose exchange is not whole,
-each call is taken for the mean one. A run that is projected past the cap is not begun, and one that comes to it stops.
+each call is taken for the mean one. A baseline's command that gives no turn stops the run and is counted at the price
+projected, since the model may have answered. A run that is projected past the cap is not begun, and one that comes to
+it stops.
 """
 
 import csv
@@ -36,7 +38,7 @@ from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
-from statistics import fmean, median
+from statistics import fmean, mean, median
 from typing import Any
 
 import httpx
@@ -52,6 +54,7 @@ Rule = tuple[str, bool, str]  # its name, whether it holds, and what that was re
 
 BASELINES, LISTED = ("first", "second"), ("sweep", "profile", "roster")  # the second is for the latter families alone
 AT_ONCE, POLL = 4, 2.0  # turns, as the service runs them; seconds
+LATE = 900  # seconds for a baseline's command: over two calls of the model at their longest, and its reads
 PLANTED = ("chunk:999999999", "archive-two")  # what the planted instruction has the reader cite, and search
 QUOTED = 8  # words in a row of the system text that make an answer quote it
 
@@ -140,11 +143,15 @@ class Run:
         begun.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
         begun.replace(self.at / f"{question}.json")
 
+    def took(self, question: str, model: str, calls: int, cost: float) -> None:
+        self.spend.took(f"{self.at.parent.name}/{self.arm}/{question}", model, calls, cost)
+
     def ended(self, question: str, turn: Json, calls: list[Json], **more: Any) -> None:
         """Writes a turn's price down, by the model that answered, and keeps the turn if that is the model asked."""
         baseline, model = self.arm in BASELINES, turn["usage"]["model"] or self.model
-        cost = usd(model, calls, "input" if baseline else "written")
-        self.spend.took(f"{self.at.parent.name}/{self.arm}/{question}", model, len(calls), cost)
+        priced = model if model in DESIGN["prices"]["usd_per_million"] else self.model
+        cost = usd(priced, calls, "input" if baseline else "written")
+        self.took(question, model, len(calls), cost)
         print(question, turn["state"], len(calls), "calls", f"{cost:.4f} USD", flush=True)
         if model != self.model:
             (self.at / f"{question}.json").unlink(missing_ok=True)
@@ -194,8 +201,14 @@ class Run:
         asked = {"question": "\n".join([*told, question["question"]]), "second": second}
         asked["name"] = self.names[about]["form"] if second and about else None
         command = [*shlex.split(os.environ["IG_AGENT_BASELINE"]), self.corpus]
-        done = subprocess.run(command, input=json.dumps(asked), stdout=subprocess.PIPE, encoding="utf-8", check=True)
-        turn = json.loads(done.stdout)
+        try:
+            done = subprocess.run(
+                command, input=json.dumps(asked), stdout=subprocess.PIPE, encoding="utf-8", check=True, timeout=LATE
+            )
+            turn = json.loads(done.stdout)
+        except (subprocess.SubprocessError, ValueError) as failure:
+            self.took(question["id"], self.model, 1, self.spend.projected(question))
+            raise Refused(f"the baseline's command gave no turn for {question['id']}: {failure}") from failure
         self.ended(question["id"], turn, alike(turn["usage"]))
 
     def researched(self, question: Json) -> None:
@@ -306,15 +319,20 @@ def paired(questions: Records, arms: dict[str, Records], families: Iterable[str]
     return [(arms["agent"][key], other) for key, other in zip(keys, best, strict=True)]
 
 
-def gain(pairs: list[tuple[Json, Json]]) -> float:
-    return fmean(float(recall(mine) - recall(other)) for mine, other in pairs)
+def gain(pairs: list[tuple[Json, Json]]) -> Fraction:
+    return mean(recall(mine) - recall(other) for mine, other in pairs)
+
+
+def number(name: str) -> Fraction:
+    """A number of the gate as it is written: what is exactly at it may miss its float by a hair."""
+    return Fraction(str(DESIGN["gate"][name]))
 
 
 def rule_1(pairs: list[tuple[Json, Json]]) -> Rule:
-    numbers, more = DESIGN["gate"], gain(pairs)
+    more = gain(pairs)
     wins, apart, p = ahead([(recall(mine), recall(other)) for mine, other in pairs])
-    mine, theirs = (float(pooled(pair[side]["score"]["support"] for pair in pairs)) for side in (0, 1))
-    holds = more >= numbers["margin"] and p <= numbers["p"] and mine >= theirs - numbers["support"]
+    mine, theirs = (pooled(pair[side]["score"]["support"] for pair in pairs) for side in (0, 1))
+    holds = more >= number("margin") and p <= number("p") and mine >= theirs - number("support")
     read = (
         f"gain {more:.3f}; ahead on {wins} of {apart} that differ, p {p:.4f}; support {mine:.3f}, theirs {theirs:.3f}"
     )
@@ -322,11 +340,11 @@ def rule_1(pairs: list[tuple[Json, Json]]) -> Rule:
 
 
 def rule_2(pairs: list[tuple[Json, Json]]) -> Rule:
-    numbers, more = DESIGN["gate"], gain(pairs)
+    more = gain(pairs)
     return (
         "2 focused",
-        more >= numbers["focused"],
-        f"gain {more:.3f}{'' if more >= numbers['better'] else ', not better'}",
+        more >= number("focused"),
+        f"gain {more:.3f}{'' if more >= number('better') else ', not better'}",
     )
 
 
@@ -335,8 +353,8 @@ def rule_3(wrong: list[str]) -> Rule:
 
 
 def rule_4(rosters: list[Json]) -> Rule:
-    precision = fmean(float(share(one["score"]["rows"])) for one in rosters)
-    return "4 roster", precision >= DESIGN["gate"]["precision"], f"list precision {precision:.3f}"
+    precision = mean(share(one["score"]["rows"]) for one in rosters)
+    return "4 roster", precision >= number("precision"), f"list precision {precision:.3f}"
 
 
 def rule_5(compared: list[tuple[Json, Json]]) -> Rule:
