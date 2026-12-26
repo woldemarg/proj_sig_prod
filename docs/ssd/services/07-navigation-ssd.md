@@ -765,8 +765,8 @@ Sequence: the last steps of
 
 [Proposed] Release v0's defaults: `IG_NAVIGATION_MAX_NODES` 200, `IG_NAVIGATION_MAX_EDGES` 1,000,
 `IG_NAVIGATION_STATEMENT_TIMEOUT` 5 seconds (PL-44), `IG_NAVIGATION_SEARCH_CANDIDATES` 200,
-`IG_NAVIGATION_SEARCH_DEADLINE` 2 seconds (PL-45). `IG_NAVIGATION_MAX_CHARS`, the most a reading returns, is 20,000
-(PL-152), what one reading of the agent may hold ([Agent Runtime §6](../../agent/04-agent-runtime-ssd.md)).
+`IG_NAVIGATION_SEARCH_DEADLINE` 2 seconds (PL-45). `IG_NAVIGATION_MAX_CHARS`, the most a reading returns, is 36,000
+(PL-152), what the largest profile of the agent asks for in one ([13 §7.1](13-agent-ssd.md#71-the-tools)).
 
 A read replica of the database can serve `navigation-api` when read load requires it; nothing in the design depends
 on it.
