@@ -88,12 +88,13 @@ A turn takes its profile and the route's window as they are when it starts, and 
 cannot run (`conflict`, `details.keys` naming the keys that it cannot: `prompt.version`, or `tools` where one is not
 known or `notes` is not among them) or that fails one of the four rules of the window ([the Runtime,
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
-(`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Every profile
-offers `notes`: what a turn leaves a context with is in them. The two for the larger windows offer all nine tools, which
-take 20,775 characters with version 1 of the text, or 9,443 tokens as the profiles estimate. With them `window-32k`
-would fail rule 2, so it offers `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on
-the others: 12,736 characters, 5,789 tokens. All three fit; the least room is 2 tokens, under rule 2 in `window-32k`,
-so there a longer text or tool is paid for with another part.
+(`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Version 1 is the
+text that the third gate was read under, and the rule holds from there. Every profile offers `notes`: what a turn leaves
+a context with is in them. The two for the larger windows offer all nine tools, which take 20,775 characters with
+version 1 of the text, or 9,443 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
+`search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others:
+12,736 characters, 5,789 tokens. All three fit; the least room is 2 tokens, under rule 2 in `window-32k`, so there a
+longer text or tool is paid for with another part.
 
 ---
 
@@ -395,8 +396,9 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   note and those that continue it. The answer keeps one copy of each (`inclusions`), under the first mark that reaches
   it, a footnote's mark written as the reference it stands for, and `citations` numbers the marks of the copies where
   they stand. A deprecated note is left out. The mark of a note that is not there or is the plan, or that has nothing
-  left to stand for, fails as a source's does. A note's mark within a line names the note and includes nothing: it is
-  left as its path, which the page's list of notes has.
+  left to stand for, fails as a source's does. A mark that shares its line is given one of its own where the line says
+  nothing else, but for a list's sign, emphasis, punctuation and sources, which go to the next line. Beside words, or in
+  a table's cell, it names the note and includes nothing: it is left as its path, which the page's list of notes has.
 - **A note that an answer used is `stable`**: one it included, and one that its turn wrote or opened and that rests on a
   source the answer cites. The answer names them in `notes`.
 - **As files** ([the Open Knowledge Format's](../../agent/03-working-memory-ssd.md) layout): a note is Markdown under

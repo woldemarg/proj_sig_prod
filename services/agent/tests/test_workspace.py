@@ -433,7 +433,39 @@ def test_a_source_that_a_note_names_bare_is_one_of_its_sources() -> None:
     assert copy.body == "- [chunk:1] (a letter): so.\n- to be read: chunk:5"
 
 
-@pytest.mark.parametrize("line", ["So: {}", "- {}", "My notes are in {}.", "{} [chunk:1]", "  {} {}", "| {} |"])
+@pytest.mark.parametrize(
+    ("line", "left"),
+    [
+        ("- {}", "{}"),
+        ("  2. {}", "{}"),
+        ("**{}**", "{}"),
+        ("__{}__:", "{}"),
+        ("{}.", "{}"),
+        ("{} [chunk:1]", "{}\n[chunk:1]"),
+        ("* [entity:7] {}, [chunk:1, chunk:2].", "{}\n[entity:7] [chunk:1, chunk:2]"),
+        ("{} {}", "{}\n"),
+        ("### {}", "{}"),
+    ],
+)
+def test_a_note_s_mark_with_no_word_beside_it_includes_the_note(line: str, left: str) -> None:
+    mark, space = "[[findings/x.md]]", made({})
+    found, copies = space.checked(f"A.\n{line.replace('{}', mark)}\nB.", LEDGER)
+    assert found.text == f"A.\n{left.replace('{}', mark)}\nB." and not found.failed
+    assert [one.path for one in copies] == ["findings/x.md"]
+
+
+def test_a_line_without_a_note_s_mark_stays_as_it_is() -> None:
+    text = "# A\n\n---\n - \n[chunk:1]\n```\n* **[entity:7]**.\n"
+    found, copies = made({}).checked(text, LEDGER)
+    assert found.text == text and not (copies or found.failed)
+
+
+def test_a_line_that_names_a_note_that_cannot_be_included_is_left_as_a_name() -> None:
+    found, copies = made({}).checked("- [[plan.md]]\n- [[findings/none.md]]\n- [[findings/x.md]] [[plan.md]]", LEDGER)
+    assert found.text == "- plan.md\n- [[findings/none.md]]\n- findings/x.md plan.md" and not (copies or found.failed)
+
+
+@pytest.mark.parametrize("line", ["So: {}", "My notes are in {}.", "{} [chunk:1] (a letter)", "- x {}", "| {} |"])
 def test_a_note_that_a_sentence_names_is_named_and_not_included(line: str) -> None:
     mark, space = "[[findings/x.md]]", made({})
     found, copies = space.checked(f"A [chunk:1].\n{line.replace('{}', mark)}", LEDGER)
@@ -452,6 +484,7 @@ def test_a_note_s_name_within_a_line_takes_its_brackets_with_it(mark: str) -> No
 def test_the_notes_that_a_text_names_are_found_in_time_that_grows_with_its_length() -> None:
     began = time.perf_counter()
     made({}).checked("[" * 100_000, LEDGER)
+    made({}).checked(f"[[findings/x.md]]{' ' * 100_000}a", LEDGER)
     assert time.perf_counter() - began < 2
 
 

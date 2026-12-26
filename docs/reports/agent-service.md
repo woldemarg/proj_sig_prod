@@ -536,6 +536,11 @@ brackets of what a mark says are kept. All replies, stored answers and notes of 
 again with the check before and after the change: no source and no failure of any differs, and nine differ in form alone.
 So the results above are those of the shipped code as well.
 
+A review of the pull request changed one rule more: a note's mark that shares its line with no word, but a list's sign,
+emphasis, punctuation or sources, includes the note, where it was left as a name. None of the same texts holds such a
+line. On test no answer includes a note; four on the first model name one that holds a table (`sweep-2`, `sweep-4`,
+`sweep-10`, `roster-9`), and each writes the rows itself.
+
 One reply of the second baseline was lost to a command that hung on the host after the model had answered; the question,
 `roster-5`, was asked again, as the rules say, and both replies are paid for in the sum above.
 
