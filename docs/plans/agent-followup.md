@@ -29,6 +29,10 @@ can be is read for Ukrainian on its own, on texts whose names change by case.
 
 The owner merges every pull request.
 
+**Changed by the owner on 2026-12-26:** the two models cannot be asked for now, so the tuning and the gate
+are planned on the open model of package 3 alone. The cap stays 20 USD and may go up to 30 where needed; before 20 is
+passed it is said. Haiku 5.5 and Sonnet 5.5 are to confirm the gate later, on a budget of its own.
+
 Decided by the owner the same day, on A5's measurements: the model of the route `agent` is `claude-haiku-5-5` (AG-9),
 and focused questions stay with the agent.
 
@@ -133,6 +137,12 @@ shows how a passage begins, which package 1 makes untrue, and version 1 may not 
 - Tuned on `dev-cases` with Haiku, at most four passes, then frozen before `test-cases` is asked. **The first pass runs
   version 1 on the new previews:** it shows what a corpus that is not rebound gets, and parts the effect of the previews
   from that of the instruction.
+
+**Added by the owner on 2026-12-26, while the package was built:** the agent is to serve models of small to medium size
+as well as large ones, so its tools are part of this package too. An open model of 26 billion parameters is asked the
+questions of dev, on synthetic texts and within the same cap. Its refused and repeated calls say what is changed: each
+change is first tried on recorded contexts, and what holds there is confirmed by a full pass. It is also the model that
+the instruction is tuned on and that the gate asks, until the two others can be asked (see "What the approval allows").
 
 ### 4. The gate, the report, the documents
 
