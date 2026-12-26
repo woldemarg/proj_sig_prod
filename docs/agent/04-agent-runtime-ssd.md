@@ -673,8 +673,9 @@ question already uses.
    continue it, in their order: a table of several notes is named once, by its first, and a note that two marks reach is
    copied under the first of them alone ([Memory §5](03-working-memory-ssd.md#5-a-note)). The mark is valid when the
    note is in the session's workspace, is not `plan.md` and is not deprecated, or has a note after it that is not; a
-   deprecated note of the chain is left out. The mark of a note within a line names the note and includes nothing: it is
-   left as the path, which the reader finds among the session's notes. A mark that fails is repaired as a citation that
+   deprecated note of the chain is left out. A mark that shares its line with a list's sign, emphasis,
+   punctuation or sources alone counts as one on a line of its own, the sources after it. Beside words it names the note
+   and includes nothing: it is left as the path, which the reader finds among the session's notes. A mark that fails is repaired as a citation that
    fails is. The stored answer keeps the mark, and beside it the service stores what the mark stood for when it was
    checked: `inclusions[]` `{path, under, title, body}`, one per note, `under` being the path of the mark it stands for,
    copied with no model call. In the copy each footnote mark is written as the reference it names, by its own note's

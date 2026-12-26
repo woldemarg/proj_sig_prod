@@ -31,7 +31,10 @@ PLANNED = "## Found\n\n## Looked, and found nothing\n\n## Left to look at"
 INCLUDED = re.compile(r"^[ \t]*\[\[([^\[\]\n]+\.md)\]\][ \t]*$", re.MULTILINE)  # a line that stands for a note
 FOOTNOTE = re.compile(r"\^[A-Za-z0-9_-]+")
 DEFINED = re.compile(r"^[ \t]*\[\^[^\]\n]+\]:", re.MULTILINE)
-MARKED = re.compile(rf"{INCLUDED.pattern}|(?:\[\[){{1,3}}([^\[\]\n]+\.md)(?:\]\]){{1,3}}", re.MULTILINE)  # or in one
+NAMED = re.compile(r"(?:\[\[){1,3}([^\[\]\n]+\.md)(?:\]\]){1,3}")  # a note's mark wherever it stands
+MARKED = re.compile(rf"{INCLUDED.pattern}|{NAMED.pattern}", re.MULTILINE)
+SOURCES = re.compile(r"\[[^\[\]\n]*\]")
+WORDLESS = re.compile(r"(?:\d+[.)]\s)?(?:[^\w|]|_)*")  # a list's sign, emphasis, punctuation; a table's cell is not
 NO_NOTE = "no note to include"
 Changed = dict[str, StoredNote | None]  # each path's note now, or None where there is none any more
 
@@ -315,10 +318,18 @@ class Workspace:
             chain.append(note)
         return [one for one in chain if one.status != "deprecated"]
 
+    def _apart(self, line: str) -> str:
+        """A line that says nothing beside its marks of notes: each on a line of its own, its sources on the next."""
+        paths, rest = NAMED.findall(line), NAMED.sub("", line).lstrip()
+        if not (paths and all(map(self._included, paths)) and WORDLESS.fullmatch(SOURCES.sub("", rest))):
+            return line
+        sources = " ".join(SOURCES.findall(rest))
+        return "\n".join([*(f"[[{path}]]" for path in paths), *([sources] if sources else [])])
+
     def checked(self, text: str, ledger: Ledger) -> tuple[Checked, list[Inclusion]]:
         """An answer's `text` by the ledger's rule, and what its marks of notes stand for now. That of a note that
-        cannot be included fails; one that shares its line names a note there, by its path, and does not include it.
-        Each note is copied once, under the first mark that reaches it, and a mark that is left with none goes."""
+        cannot be included fails; one that shares its line with words names a note there, by its path, and does not
+        include it. Each note is copied once, under the first mark that reaches it, and a mark left with none goes."""
         found, copies, missing = ledger.checked(text), dict[str, Inclusion](), list[tuple[str, str]]()
 
         def kept(mark: re.Match[str]) -> str:
@@ -333,7 +344,7 @@ class Workspace:
                 copies[note.path] = Inclusion(path=note.path, under=path, title=note.title, body=cited(note))
             return mark[0] if new else ""
 
-        said = MARKED.sub(kept, found.text)
+        said = MARKED.sub(kept, "\n".join(map(self._apart, found.text.split("\n"))))
         return replace(found, text=said, failed=[*found.failed, *missing]), [*copies.values()]
 
     def used(self, refs: set[str], copies: list[Inclusion]) -> list[str]:
