@@ -146,6 +146,17 @@ def test_a_stream_is_the_whole_answer_in_parts_with_the_usage_asked_for_and_last
     assert (done, {part["id"] for part in parts}) == ("[DONE]", {parts[0]["id"]})
 
 
+def test_a_streamed_turn_with_tools_is_its_closing_chunk_alone(ask: Ask) -> None:
+    body = ASK | {"tools": TOOLS}
+    (whole, [one]), (response, [two]) = ask(body), ask(body | {"stream": True})
+    assert one == two and "stream" not in one
+    closing, done = response.text.split("\n\n")[:-1]
+    chunk = json.loads(closing.removeprefix("data: "))
+    [choice] = whole.json()["choices"]
+    assert (chunk["choices"], done) == ([choice | {"delta": {"role": "assistant"}}], "data: [DONE]")
+    assert chunk["usage"] == whole.json()["usage"]
+
+
 @pytest.mark.parametrize(
     ("model", "expected", "falls_back"),
     [

@@ -14,6 +14,7 @@ import {
   named,
   percent,
   SEEDS,
+  showEntity,
   showNode,
   showSummary,
   summarisable,
@@ -165,6 +166,15 @@ test("a node's entities are a table by type, a community's lower bounds marked, 
   for (const none of [null, { entities: 0, capped: false, labels: [] }]) {
     assert.deepEqual(said(entities("concept:1", none)), ["Entities", "bridge (2)"]);
   }
+  delete globalThis.document;
+});
+
+test("an entity's panel names each topic, and one without a name by its reference", () => {
+  globalThis.document = { createElement: element };
+  const concepts = [{ node_ref: "concept:3", label: "tides, moon, sea" }, { node_ref: "concept:4", label: null }];
+  const panel = element("aside");
+  showEntity(panel, { detail: { node_ref: "entity:1", status: "active" }, chunks: [], concepts, cut: {} }, {});
+  assert.deepEqual(said(panel).slice(-3), ["Concepts of those chunks", "tides, moon, sea", "concept:4"]);
   delete globalThis.document;
 });
 

@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 from ig_common.http import ApiError
 
-from ig_llm_gateway.wire import Finish, ToolCall
+from ig_llm_gateway.wire import AssistantMessage, Finish, ToolCall
 
 
 class Empty(ApiError):
@@ -38,6 +38,15 @@ class Answer(Piece):
     usage: dict[str, int]  # prompt_tokens, completion_tokens, total_tokens and, when reported, cached_prompt_tokens
     calls: list[ToolCall] = field(default_factory=list)
     replay: dict[str, Any] | None = None  # the provider's message of a finished turn, in a request with tools
+
+    def message(self) -> AssistantMessage:
+        return AssistantMessage(
+            role="assistant",
+            content=self.text,
+            tool_calls=self.calls or None,
+            replay=self.replay,
+            reasoning=self.reasoning or None,
+        )
 
 
 def finished(stop: str | None, text: bool, backend: str) -> Finish:

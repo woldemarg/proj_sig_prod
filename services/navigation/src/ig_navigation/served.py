@@ -2,6 +2,8 @@
 add to its row of `expand.NODES`, a node's children, a run's health report, and the map.
 """
 
+from ig_navigation.expand import topic
+
 # A node's circle in the served layout, null for a node the layout does not hold, and its passport and summary as the
 # description service publishes them, null without one (07 §6.1).
 DETAIL = """
@@ -20,14 +22,14 @@ SELECT (SELECT jsonb_build_object('level', n.level, 'x', n.x, 'y', n.y, 'r', n.r
 # active growth run no longer holds is no node and no child, as for `PART_OF` (`expand.ARMS`). A page is `limit`
 # rows from `offset`. ponytail: an offset pages through a node's children sorted again for each page; a key cursor when
 # a node has too many to sort.
-CHILDREN = """
+CHILDREN = f"""
 SELECT type, id, status, label, size FROM (
-    SELECT 'community' AS type, c.community_id AS id, 'active' AS status, NULL AS label, c.memberships AS size,
-           c.memberships::float8 AS weight
+    SELECT 'community' AS type, c.community_id AS id, 'active' AS status,
+           {topic("'community:' || c.community_id")} AS label, c.memberships AS size, c.memberships::float8 AS weight
     FROM analytics_api.communities_v1 c
     WHERE %(type)s = 'community' AND c.corpus_id = %(corpus)s AND c.run_id = %(run)s AND c.parent_id = %(id)s
     UNION ALL
-    SELECT 'concept', k.concept_id, k.status, NULL, k.member_count, k.member_count
+    SELECT 'concept', k.concept_id, k.status, {topic("'concept:' || k.concept_id")}, k.member_count, k.member_count
     FROM analytics_api.community_members_v1 m JOIN graph_api.concepts_v1 k USING (concept_id)
     WHERE %(type)s = 'community' AND m.corpus_id = %(corpus)s AND m.run_id = %(run)s AND m.community_id = %(id)s
     UNION ALL

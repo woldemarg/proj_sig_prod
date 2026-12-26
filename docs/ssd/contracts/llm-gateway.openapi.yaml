@@ -37,8 +37,8 @@ paths:
         '200':
           description: >
             The completion. With `stream: true` the body is `text/event-stream`: one `data:` line per
-            ChatChunk, the last chunk before `data: [DONE]` carrying `usage`. A failure after the first
-            chunk is sent as `event: error` with an ErrorResponse and the stream ends.
+            ChatChunk, the last chunk before `data: [DONE]` carrying `usage` and, with `tools`, the whole turn.
+            A failure after the first chunk is sent as `event: error` with an ErrorResponse and the stream ends.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
@@ -362,7 +362,6 @@ components:
         stream:
           type: boolean
           default: false
-          description: Not with `tools`, whose answer comes whole.
         tools:
           type: array
           default: []
@@ -435,6 +434,15 @@ components:
                 properties:
                   role: { type: string, const: assistant }
                   content: { type: string }
+                  reasoning:
+                    type: string
+                    description: A piece of the turn's `reasoning`, in the answer to a request with tools.
+              message:
+                description: >
+                  In the closing chunk of an answer to a request with tools: the whole turn, with its `tool_calls` and
+                  `replay`, as the same request without `stream` answers it. A backend whose turn cannot be read in
+                  pieces sends this chunk alone.
+                $ref: '#/components/schemas/AssistantMessage'
               finish_reason:
                 type: [string, 'null']
                 enum: [stop, length, content_filter, tool_calls, null]
