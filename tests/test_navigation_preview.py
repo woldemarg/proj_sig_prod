@@ -20,8 +20,8 @@ UK = "Стіл витерто, лампу заправлено, а журнал 
 SOFT = str.maketrans({"й": "и\u0306", "ї": "і\u0308"})  # as two characters each
 
 
-def shown(text: str, *words: str, begun: tuple[str, ...] = (), beside: tuple[str, ...] = ()) -> str:
-    return preview.previews({1: text, **dict(enumerate(beside, 2))}, preview.Asked(words, begun))[1]
+def shown(text: str, *words: str, items: tuple[str, ...] = (), beside: tuple[str, ...] = ()) -> str:
+    return preview.previews({1: text, **dict(enumerate(beside, 2))}, preview.Asked(words, items))[1]
 
 
 @pytest.mark.parametrize(
@@ -41,6 +41,10 @@ def shown(text: str, *words: str, begun: tuple[str, ...] = (), beside: tuple[str
         ("ПК-12", "ПК-12"),
         ("Tropur", "TROPUR"),
         ("Tropur's", "Tropur’s"),
+        ("O'Tropur", "O’Tropur"),
+        ("Tropur", "Tropur-Velmar"),  # a compound of letters is met by its parts, and by its parts alone
+        ("Тропур", "Вельмаро-Тропуром"),
+        ("Tropur-Velmar", "Velmar"),
         ("KV-14.02/C", "KV-14.02/C"),
     ],
 )
@@ -57,6 +61,7 @@ def test_a_word_is_met_in_the_forms_it_takes(word: str, written: str) -> None:
         ("Тропур", "Тропуровими"),  # an ending of five
         ("Тропуровими", "Тропур"),
         ("ПК-12", "ПК-125"),  # another designation
+        ("AB-14", "AB-15"),
         ("valve", "valves"),  # a Latin word is met as it is written
         ("Tropurin", "Tropurina"),
         ("Tropur", "Тропур"),
@@ -75,16 +80,22 @@ def test_a_word_is_not_met_by_another(word: str, written: str) -> None:
         ("14.02", "KV-14.02/C"),
         ("вузол", "«Вузолний-7»,"),
         ("п’ят", "п'ятиденний"),
+        ("п'ят", "п’ятиденний"),
+        ("Поїзд", "Поїздинський".translate(SOFT)),
+        ("O'Trop", "O’Tropur"),
+        ('"Tropur"', "Tropur"),
+        ("~200", "200"),
+        ("Tropur", "Velmar-Tropur"),
     ],
 )
 def test_an_item_of_a_text_clause_is_met_by_what_begins_with_it(item: str, written: str) -> None:
     text = f"{UK}Тут стоїть {written} і більше нічого. {UK}"
-    assert written in shown(text, begun=(item,))
+    assert written in shown(text, items=(item,))
 
 
 def test_an_item_of_a_text_clause_is_not_met_inside_a_word() -> None:
     text = f"{UK}Тут стоїть перегідний XKV-14 і більше нічого. {UK}"
-    assert shown(text, begun=("гід", "KV-14")) == text[:200]
+    assert shown(text, items=("гід", "KV-14")) == text[:200]
 
 
 def test_a_passage_that_holds_nothing_asked_shows_its_beginning_as_it_is() -> None:
@@ -92,6 +103,14 @@ def test_a_passage_that_holds_nothing_asked_shows_its_beginning_as_it_is() -> No
     assert shown(text, "насос") == shown(text) == shown(text, "") == text[:200]
     assert shown("short", "насос") == "short"
     assert preview.previews({}, preview.Asked(["one"])) == {}
+
+
+@pytest.mark.parametrize("length", [198, 199, 200, 201])
+def test_a_passage_that_fits_is_shown_whole(length: int) -> None:
+    text = f"{EN[: length - 7].rstrip()} Tropur".rjust(length, "-")
+    found = shown(text, "Tropur")
+    assert len(text) == length and found.endswith("Tropur") and len(found) <= 200
+    assert (found == text) == (length <= 200)
 
 
 def test_a_preview_is_cut_between_words_and_says_so() -> None:
@@ -112,10 +131,21 @@ def test_a_preview_is_cut_between_words_and_says_so() -> None:
     assert shown("All of it: Tropur.", "Tropur") == "All of it: Tropur."
 
 
-def test_a_word_longer_than_a_preview_is_cut_inside() -> None:
-    long = "Tropur-" + "x" * 400
-    assert shown(f"{EN}{long} {EN}", begun=("Tropur",)).strip("…") in long
-    assert len(shown(f"{EN}{long} {EN}", begun=("Tropur",))) <= 200
+@pytest.mark.parametrize("before", [EN, ""])
+@pytest.mark.parametrize("after", [f" {EN}", ""])
+def test_a_word_longer_than_a_preview_is_cut_inside(before: str, after: str) -> None:
+    found = shown(f"{before}Tropur-{'x' * 400}{after}", items=("Tropur",))
+    assert found.startswith("…Tropur-x" if before else "Tropur-x") and found.endswith("x…")
+    assert 199 <= len(found) <= 200
+
+
+def test_two_words_are_shown_together_where_both_have_room() -> None:
+    def between(gap: int) -> str:
+        return f"{EN}Tropur {'x' * (gap - 14)} Velmar {EN}"  # from the first letter of the one to the last of the other
+
+    assert "Velmar" in (both := shown(between(198), "Tropur Velmar")) and "Tropur" in both and len(both) == 200
+    assert "Velmar" not in (one := shown(between(199), "Tropur Velmar")) and "Tropur" in one
+    assert "Tropur of Velmar" in shown(f"{between(199)}Tropur of Velmar. {EN}", "Tropur Velmar")  # one holds both
 
 
 def test_the_place_that_holds_most_of_what_was_asked_is_shown() -> None:
@@ -135,6 +165,32 @@ def test_a_word_that_many_passages_hold_does_not_choose_the_place() -> None:
     assert "насос" in shown(alone, "лампа стоїть насос", beside=beside)
 
 
+@pytest.mark.parametrize(
+    ("asked", "incidental", "named", "filler"),
+    [
+        ("When was the pump of Tropur replaced?", "Nobody says when it rains.", "Here Tropur rests.", EN),
+        ("Коли замінено насос Тропура?", "Ніхто не знає, коли буде дощ.", "Тут стоїть Тропур.", UK),
+        ("Коли замінено насос Тропура?", "Ніхто не знає, коли буде дощ.", "Він стоїть за Тропухами.", UK),
+    ],
+)
+def test_a_word_of_a_few_letters_does_not_choose_the_place_over_a_longer_one(
+    asked: str, incidental: str, named: str, filler: str
+) -> None:
+    """It is rare in the passages that the name found, so it would choose the place."""
+    beside = tuple(f"{filler}{named} {n}." for n in range(9))
+    assert named in shown(f"{filler}{incidental} {filler}{named} {filler}", asked, beside=beside)
+    assert incidental in shown(f"{filler}{incidental} {filler}", asked, beside=beside)  # where no longer one is met
+
+
+def test_a_short_name_a_designation_and_an_item_are_asked_for() -> None:
+    text, asked = f"{EN}The valve is shut. {EN}The pump of Gor rests, and so does KV7. {EN}", "Is the valve in use?"
+    assert "Gor" in shown(text, asked, "Gor", beside=(EN + "valve",) * 9)  # a name beside the question
+    assert "KV7" in shown(text, f"{asked} KV7", beside=(EN + "valve",) * 9)
+    assert "pump" in shown(text, asked, items=("pump",), beside=(EN + "valve",) * 9)
+    texts = {1: text, **dict.fromkeys(range(2, 9), "valve")}
+    assert "Gor" in preview.previews(texts, preview.Asked([asked]), {1: preview.Asked(["Gor"])})[1]
+
+
 def test_a_name_of_one_result_moves_its_preview_alone() -> None:
     texts = {n: f"{EN}Here stands Tropur. {EN}" for n in (1, 2)}
     found = preview.previews(texts, preview.Asked(["basin"]), {2: preview.Asked(["Tropur"])})
@@ -148,10 +204,11 @@ def test_a_scope_asks_by_the_items_of_its_text_clauses() -> None:
                 {"text": ["насос"]},
                 {"any": [{"text": ["valve", "basin"]}, {"in": ["concept:1"]}]},
                 {"mentions": ["entity:1"]},
+                {"not": {"text": ["ledger"]}},
             ]
         }
     )
-    assert preview.begun(scope) == ["насос", "valve", "basin"]
+    assert preview.items(scope) == ["насос", "valve", "basin"]
 
 
 def test_a_text_in_two_characters_a_letter_is_shown_as_it_is_written() -> None:

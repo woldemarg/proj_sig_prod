@@ -326,17 +326,22 @@ Previews. [Proposed, PL-179] The preview of a passage, in an answer of search or
 text that holds most of what it was asked by, at most 200 characters (`ig_navigation.preview`). It shows and does no
 more: no result, count or order depends on it.
 
-- **What it is asked by**: the words of the question; the items of the scope's `text` clauses; the own names of the
-  entities that its `mentions` clauses name, merged ones followed; and for a bridge the names of the entities in its
-  `via`, for that result alone. The names are read by one statement, and only here.
-- **What a word meets.** An item of a `text` clause meets what begins with it, as the index does. Another word meets a
-  word of the text that the entities' forms join with it (`ig_common.forms`): the same word, letter case aside, and for
-  a Cyrillic one the same lemma. The dictionary knows few names, so two Cyrillic words also meet when they begin with
-  five letters alike and end in four others at most. That joins some words that are not akin, which costs a preview
-  its place and nothing else; it is why no search and no count may use it. A Latin word has no such rule.
-- **Which place.** A word weighs one part in as many as there are places of it in the passages listed together, so that
-  a common word does not choose the place; a word met twice in one place counts once. The heaviest 200 characters are
-  shown, the first of equals, cut between words, with `…` at an end that was cut.
+- **What it is asked by**: the words of the question; the items of the scope's `text` clauses, but for one under `not`;
+  the own names of the entities that its `mentions` clauses name, merged ones followed; and for a bridge the names of
+  the entities in its `via`, for that result alone. The names are read by one statement, and only here.
+- **What a word meets.** An item of a `text` clause meets a word that begins with it. Another word meets a word of the
+  text that the entities' forms join with it (`ig_common.forms`): the same word, letter case aside, and for a Cyrillic
+  one the same lemma. A compound of letters meets by its parts too, as in the index; `AB 14.5`, which the index finds by
+  `AB-14`, is not met by that. The dictionary knows few names, so two Cyrillic words also meet when they begin with five
+  letters alike and end in four others at most. That joins some words that are not akin, which costs a preview its
+  place and nothing else; it is why no search and no count may use it. A Latin word has no such rule.
+- **Which words come first.** A word of up to four letters most often names nothing (`when`, `with`, `коли`), and in the
+  passages that a name found it is the rare one. So where the question or name that holds it has a longer word, or a
+  designation, it counts only in a passage that holds none of the others.
+- **Which place.** The more places of a word there are in the passages listed together, the less it weighs (by the
+  square root), so that a common word does not choose the place; a word met twice in one place counts once. The
+  heaviest 200 characters are shown, the first of equals, cut between words, with `…` at an end that was cut. A passage
+  of up to 200 characters is shown whole.
 - **Nothing met**: the first 200 characters. So it is where a scope names a topic or a document and nothing else.
 
 Reference resolution. A request for a node whose status is `merged` or `split` returns `200` with `status` and

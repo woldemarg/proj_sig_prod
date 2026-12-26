@@ -631,3 +631,27 @@ model, one more than this reading does; the cause of that one was not looked for
 
 To cut the 1,249 passages of the 61 listings took 0.6 seconds in all, the dictionary's first look at each word among
 them.
+
+### Whole questions (2026-12-26)
+
+The review of the change asked what a question's own words do: in the passages that a name found, `when` or `with` is the
+rare word, and the rarest word chose the place. Neither rule above would show it, so it was read apart, and it decided
+how words are weighed. The first baseline of the gate had asked every question as a search, word for word. Its stored
+listings are cut again by the question alone, on both corpora; the choice was made on dev. Counted are the passages that
+hold the name which the question asks about, and the planted facts that stand in a listed passage.
+
+| Shown in the preview | dev: name, en | uk | fact, en | uk | test: name, en | uk | fact, en | uk |
+|---|---|---|---|---|---|---|---|---|
+| the first 200 characters | 81 of 213 | 28 of 68 | 70 of 204 | 17 of 57 | 98 of 216 | 44 of 83 | 77 of 223 | 31 of 72 |
+| every word by its rarity | 187 | 65 | 107 | 42 | 180 | 81 | 113 | 50 |
+| **as built** | **205** | **67** | **126** | **47** | **201** | **82** | **144** | **55** |
+
+As built, a word of up to four letters counts only in a passage that holds no longer one, and rarity counts by its square
+root. A place no longer begins at such a word far before the name, which had left the name at the cut end of 54 of 269
+previews on test, and now does of 3 of 258. The first rule was read again on the code as built, with the same result:
+67 of 67, and 17 of 27. To leave the short words out altogether read as well here and worse there, 61 of 67, since a
+search for `too dark to see` has little else.
+
+### Rule 2, real text
+
+Not read yet. Until it is, that previews find real Ukrainian names rests on the tests and on the synthetic corpora.
