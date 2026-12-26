@@ -135,6 +135,10 @@ def test_a_streamed_turn_gives_what_it_shows_and_then_its_closing_chunk_and_is_n
     until = time.monotonic() + 5
     assert gateway.turn(client, BODY, shown.append, until, before=lambda: begun.append(len(answers))) == last
     assert shown == [{"role": "assistant", "reasoning": "So."}, {"content": "Hello."}] and begun == [2, 1]
+    del last["choices"][0]["message"]  # as of a request without tools
+    answers[:] = [httpx.Response(200, text=thought + chunk("Hel") + chunk("lo.") + f"data: {json.dumps(last)}\n\n")]
+    said = gateway.turn(client, BODY, shown.append, until)["choices"][0]
+    assert (said["message"], said["finish_reason"]) == ({"role": "assistant", "content": "Hello."}, "stop")
     answers[:] = [httpx.Response(200, text=thought + FAILED), busy]
     with pytest.raises(JobFailed) as raised:
         gateway.turn(client, BODY, shown.append, time.monotonic() + 5)

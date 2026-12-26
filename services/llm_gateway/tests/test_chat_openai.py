@@ -87,7 +87,7 @@ def error(response: Any) -> tuple[int, str, bool]:
 
 def test_a_text_chat_goes_out_as_it_came_and_only_the_contract_s_fields_come_back(ask: Ask) -> None:
     response, [sent] = ask(ASK | {"temperature": 0})
-    assert sent == {"model": "agent", "messages": ASK["messages"], "max_tokens": 50, "temperature": 0}
+    assert sent == ASK | {"model": "agent", "max_tokens": 50, "temperature": 0, "reasoning_effort": "low"}
     body = response.json()
     assert (body["model"], body["provider"], body["route"]) == ("agent", "first", "agent")
     message = {"role": "assistant", "content": "An answer to 4 words."}  # the server's own field stays behind
@@ -98,6 +98,21 @@ def test_a_text_chat_goes_out_as_it_came_and_only_the_contract_s_fields_come_bac
     [choice] = response.json()["choices"]
     assert "temperature" not in sent
     assert (choice["message"]["content"], choice["finish_reason"]) == ("An answer", "length")
+
+
+@pytest.mark.parametrize(
+    ("route", "sent"),
+    [
+        ({"effort": "low"}, "low"),
+        ({"effort": "medium"}, "medium"),
+        ({"effort": "max"}, "high"),  # the levels above it are not every server's
+        ({"effort": "high", "thinking": "disabled"}, None),
+    ],
+)
+def test_a_route_that_thinks_says_how_much(ask: Ask, route: dict[str, str], sent: str | None) -> None:
+    for body in (ASK, ASK | {"tools": TOOLS}):
+        _, [request] = ask(body, **route)
+        assert request.get("reasoning_effort") == sent
 
 
 def test_two_rounds_of_tools_end_in_text_and_every_turn_goes_back_as_the_server_sent_it(ask: Ask) -> None:
@@ -246,7 +261,7 @@ async def answer(handler: Callable[[httpx.Request], httpx.Response], stream: boo
         timeouts = {"connect": 1, "read": 1, "write": 1, "pool": 1}
         server = openai_chat.Server(client, "first", "http://server/v1", "k1", timeouts, {})
         if not stream:
-            return await openai_chat.complete(server, {"model": "m", "tools": TOOLS})
+            return await openai_chat.complete(server, {"model": "m", "tools": TOOLS, "max_tokens": 100})
         return [piece async for piece in openai_chat.streamed(server, {"model": "m"})]
 
 
@@ -288,6 +303,15 @@ def test_every_way_a_turn_with_tools_stops_is_mapped_and_only_a_finished_one_giv
     whole = {"role": "assistant", "content": None} | message
     assert given.replay == (None if end == "length" or not message else whole)
     assert given.usage == {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+
+@pytest.mark.parametrize(("tokens", "end"), [(99, "tool_calls"), (100, "length"), (101, "length")])
+def test_a_turn_of_calls_that_took_the_whole_cap_was_cut_whatever_the_server_says(tokens: int, end: str) -> None:
+    call = CALL | {"function": {"name": "list", "arguments": '{"scope": {"all": [{"any": [{"any": ['}}
+    choice = {"index": 0, "message": {"role": "assistant", "tool_calls": [call]}, "finish_reason": "tool_calls"}
+    whole = {"id": "a", "choices": [choice], "usage": {"prompt_tokens": 7, "completion_tokens": tokens}}
+    given = asyncio.run(answer(lambda request: httpx.Response(200, json=whole)))
+    assert (given.finish, len(given.calls)) == (end, int(end == "tool_calls"))
 
 
 def test_the_input_that_a_server_read_from_its_cache_is_counted() -> None:

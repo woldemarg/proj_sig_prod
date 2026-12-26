@@ -117,7 +117,7 @@ projects have different route sets and release cycles ([ADR 0008](../adr/0008-ll
 | `fallback` | chat only: further (`backend`, `model`) pairs; not tried for a request with tools (section 7, rule 3) |
 | `max_tokens` | chat only. [Proposed] The most a request may ask for; a request above it is `invalid_request`, so a caller cannot run up the provider's bill (section 4; PL-86) |
 | `context_tokens` | chat only. [Proposed, PL-160] The window of the route's model, in tokens, which `GET /v1/routes` lists beside `max_tokens`: an agent plans by both how much it may send and ask for. Of a route with a `fallback` it is the smallest window of its models, since any of them may answer a request without tools. The gateway checks neither a request's size nor the number itself: it is the deployment's statement about its model. Required of a route that names the caller `agent` |
-| `effort`, `thinking` | chat only. [Proposed] The provider's effort level (`low` to `max`) and its thinking mode (`disabled` or `adaptive`; the chat model accepts `disabled` up to effort `high`), sent with every request of the route (PL-62) to an `anthropic` backend; an `openai` one is sent neither (PL-162). Every chat route states both, since its backend or a fallback may be of either type |
+| `effort`, `thinking` | chat only. [Proposed] The provider's effort level (`low` to `max`) and its thinking mode (`disabled` or `adaptive`; the chat model accepts `disabled` up to effort `high`), sent with every request of the route (PL-62) to an `anthropic` backend; an `openai` one is sent the effort alone, where the mode is `adaptive` (PL-162). Every chat route states both, since its backend or a fallback may be of either type |
 | `dimensions`, `normalize`, `query_prefix`, `passage_prefix`, `max_input_tokens`, `max_batch` | embeddings only |
 | `callers` | services allowed to use the route: `ingestion`, `navigation`, `description` or, [Proposed, PL-160], `agent` ([13](13-agent-ssd.md)) |
 
@@ -309,15 +309,19 @@ Chat on an `openai` backend. [Proposed, PL-162] The contract is in that API's sh
   field, such as its reasoning, returns to it;
 - [Proposed, PL-166] a turn's `reasoning` is the field a server has for it, `reasoning` or `reasoning_content`, where it
   holds text: the API itself names none;
-- not sent: the route's `effort` and `thinking`, a `reasoning` in a turn sent back, a tool result's `is_error`, whose
-  text says it, and any mark that a tool is strict, since which servers enforce a schema differs and the caller checks
-  the arguments;
+- the route's `effort` as `reasoning_effort`, where its `thinking` is `adaptive`; `xhigh` and `max` go as `high`, since
+  the levels above it are not every server's. A route whose thinking is off says nothing of either: servers differ in
+  how they are told so, and some think unasked;
+- not sent: a `reasoning` in a turn sent back, a tool result's `is_error`, whose text says it, and any mark that a tool
+  is strict, since which servers enforce a schema differs and the caller checks the arguments;
 - beside the key, the headers of the caller's correlation id and trace context (GW-12);
 - a stream asks for its usage (`stream_options.include_usage`). A request with tools is not read as a stream: the
   route's read timeout bounds the whole turn, and a caller that asked for a stream gets the closing chunk alone.
 
 A `finish_reason` of `stop` and `length` is passed on; `content_filter`, or a text in the message's own `refusal` field,
 is `content_rejected`; and a turn of calls is `tool_calls` also where the server ends it with `stop`, as some do.
+[Measured] Some end a turn with `tool_calls` where the cap cut it inside a call: a turn that ends so and took all of
+`max_tokens` is `length`.
 Everything else follows the table above: any other end of a turn with tools is `upstream_error`, and an answer without
 text an empty completion. Failures follow the table below by their status. A server that reports no usage is counted as
 zero tokens. Servers differ in how they write a stream: only a line break ends a line of it, `[DONE]` ends it where it
