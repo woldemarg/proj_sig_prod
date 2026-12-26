@@ -37,7 +37,16 @@ export function el(tag, text, props = {}) {
   return node;
 }
 
+export function box(tag, nodes, props) {
+  const node = el(tag, null, props);
+  node.append(...nodes);
+  return node;
+}
+
 export const percent = (share) => (share > 0 && share < 0.005 ? "<1%" : `${Math.round(share * 100)}%`);
+
+export const seconds = (ms) => (ms < 50 ? "<0.1 s" : `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)} s`);
+export const thousands = (n) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`);
 
 export const button = (text, onclick) => el("button", text, { type: "button", onclick });
 

@@ -184,11 +184,18 @@ test("the agent is asked in a session: its turn is streamed under a key, read ag
   await api.session("s/1");
   await api.turn("s1", "t1");
   await api.cancel("s1", "t1");
+  await api.sessions();
+  await api.forget("s/1");
+  await api.notes("s1");
   const base = "/v1/corpora/a%20b/agent/sessions";
   assert.deepEqual(
     calls.map(({ url, init }) => [init.method ?? "GET", url]),
-    [["POST", base], ["GET", `${base}/s%2F1`], ["GET", `${base}/s1/turns/t1`], ["POST", `${base}/s1/turns/t1:cancel`]],
+    [
+      ["POST", base], ["GET", `${base}/s%2F1`], ["GET", `${base}/s1/turns/t1`], ["POST", `${base}/s1/turns/t1:cancel`],
+      ["GET", `${base}?limit=100`], ["DELETE", `${base}/s%2F1`], ["GET", `${base}/s1/workspace`],
+    ],
   );
+  assert.equal(calls.at(-1).init.headers.Accept, "application/json"); // or the service may give the archive
   const body = new Response("event: done\ndata: {}\n\n").body;
   const asked = [];
   const { signal } = new AbortController();

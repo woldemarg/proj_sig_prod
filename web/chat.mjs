@@ -1,31 +1,40 @@
-// The chat's canvas (docs/plans/agent-service.md, decisions 5 and 17): a turn of the agent as its stream or its stored
-// rows give it, one model for both, and the nodes that show it: the question, what the model thought and wrote, each
-// tool it called with a short account of what it was asked and what came back, what the loop did, and the answer.
+// The chat's canvas (docs/plans/agent-service.md, decisions 5, 16 and 17): a turn of the agent as its stream or its
+// stored rows give it, one model for both, and the nodes that show it: the question, what the model thought and wrote,
+// each tool it called with a short account of what it was asked and what came back, what the loop did, the draft of the
+// reply that is being written, and the answer.
 // Every string of a corpus or a model is set as text (11 §6).
 
-import { button, el } from "./panels.mjs";
+import { answered, link, titled, written } from "./answer.mjs";
+import { box, el, seconds, thousands } from "./panels.mjs";
 
 // The turn.
 
-export const asked = (question) => ({ question, rows: [], answer: null, error: null, state: "running", ended: false });
+export const asked = (question) => ({ question, rows: [], draft: null, answer: null, error: null, state: "running", ended: false });
 
-export const stored = ({ steps, ...turn }) => ({ ...turn, rows: steps, ended: turn.state !== "running" });
+export const stored = ({ steps, ...turn }) => ({ ...turn, rows: steps, draft: null, ended: turn.state !== "running" });
 
 // Ended: a call that was still running then has no row, and none is stored.
-const over = (turn, end) => ({ ...turn, ...end, rows: turn.rows.filter((row) => row.outcome !== "started"), ended: true });
+const over = (turn, end) => ({ ...turn, ...end, draft: null, rows: turn.rows.filter((row) => row.outcome !== "started"), ended: true });
 
-// A turn after an event of its stream. A call's row comes twice, `started` and whole, under one `seq`.
+// A turn after an event of its stream. A call's row comes twice, `started` and whole, under one `seq`. The pieces of a
+// reply are a draft, which what comes next replaces; the row of its reasoning, that part of it alone.
 export function stepped(turn, event, data) {
   switch (event) {
     case "turn":
       return { ...stored(data), ended: false }; // its rows and its end come, though it may have ended before
+    case "delta": {
+      const { call, kind, text } = data;
+      const draft = turn.draft?.call === call ? turn.draft : { call, think: "", say: "" };
+      return { ...turn, draft: { ...draft, [kind]: draft[kind] + text } };
+    }
     case "think":
+      return { ...stepped(turn, "say", data), draft: turn.draft && { ...turn.draft, think: "" } };
     case "say":
     case "step":
     case "mark":
-      return { ...turn, rows: [...turn.rows.filter((row) => row.seq !== data.seq), data].sort((a, b) => a.seq - b.seq) };
+      return { ...turn, draft: null, rows: [...turn.rows.filter((row) => row.seq !== data.seq), data].sort((a, b) => a.seq - b.seq) };
     case "answer":
-      return { ...turn, answer: data };
+      return { ...turn, draft: null, answer: data };
     case "done":
       return over(turn, data);
     case "error":
@@ -74,9 +83,6 @@ export function account({ tool, input }) {
   return [...words, ...rest].join(" · ");
 }
 
-export const seconds = (ms) => (ms < 50 ? "<0.1 s" : `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)} s`);
-export const thousands = (n) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`);
-
 // What came back of a call.
 export function came({ outcome, error, counts, duration_ms: took }) {
   if (outcome === "started") return "running";
@@ -88,6 +94,8 @@ export function came({ outcome, error, counts, duration_ms: took }) {
   return [...sizes, seconds(took)].join(" · ");
 }
 
+const NONE = { cut: "was cut short", empty: "was empty", crowded: "made too many calls", broken: "broke off" };
+
 // What the loop did, by its code.
 const DID = {
   notice: (left) => {
@@ -96,58 +104,51 @@ const DID = {
   },
   budget: ({ budget }) => `its budget of ${budget} has ended: the answer is written from the notes`,
   handoff: () => "a fresh context, started again from the notes",
-  again: () => "that reply was no answer: asked for once more",
+  again: ({ reason }) => `that reply ${NONE[reason] ?? "was no answer"}: asked for once more`,
   repair: ({ failed }) => `${failed} of its sources did not hold: the answer is written once more`,
   basis: ({ before, epoch }) => `the graph moved on while it worked: epoch ${before} to ${epoch}`,
 };
 
 // How it is shown.
 
-// Opens a reference in the details: a document at a chunk of it that was read, and null where there is none yet.
-export function opener(ref, go, chunks = new Map()) {
-  const [kind, id] = ref.split(":");
-  if (kind === "document") return chunks.has(ref) ? () => go.document(chunks.get(ref)) : null;
-  if (kind === "chunk") return () => go.chunk(id);
-  return () => (kind === "entity" ? go.entity(ref) : go.node(ref));
-}
-
 // A thought is its first lines until it is opened (style.css).
-function thought({ text }) {
-  const box = el("details", null, { className: "row think" });
-  box.append(el("summary", text.trim()));
-  return box;
-}
+const thought = (text) => box("details", [el("summary", text)], { className: "row think" });
 
 function called(row, go) {
-  const box = el("details", null, { className: `row tool ${row.outcome}` });
   const head = el("summary");
   head.append(el("b", row.tool), ` ${account(row)}`, el("span", came(row), { className: "came" }));
   const chunks = new Map(row.refs.filter((r) => r.document && r.read).map((r) => [r.document, r.ref.split(":")[1]]));
   const list = el("ul", null, { className: "refs" });
-  for (const { ref, title, read } of row.refs) {
-    const open = opener(ref, go, chunks);
-    const name = title ? `${title} · ${ref}` : ref;
+  for (const one of row.refs) {
     const item = el("li");
-    item.append(open ? button(name, open) : el("span", name), ...(read ? [el("span", "read", { className: "meta" })] : []));
+    item.append(link(titled(one), one.ref, go, chunks.get(one.ref)), ...(one.read ? [el("span", "read", { className: "meta" })] : []));
     list.append(item);
   }
-  box.append(head, el("pre", JSON.stringify(row.input, null, 1)), ...(row.refs.length ? [list] : []));
-  return box;
+  const parts = [head, el("pre", JSON.stringify(row.input, null, 1)), ...(row.refs.length ? [list] : [])];
+  return box("details", parts, { className: `row tool ${row.outcome}` });
 }
 
 export function rowed(row, go) {
   if (row.kind === "tool") return called(row, go);
   if (row.kind === "mark") return el("p", DID[row.code]?.(row.details) ?? row.code, { className: "row did" });
-  return row.kind === "think" ? thought(row) : el("p", row.text.trim(), { className: "row say" });
+  return wrote(row.kind, row.text.trim(), go);
+}
+
+const wrote = (kind, text, go) => (kind === "think" ? thought(text) : box("div", written(text, go), { className: "row say md" }));
+
+// The draft of a reply, a row for each part of it; busy, so that a reader who listens hears it once it is whole.
+function drafted(draft, go) {
+  const parts = ["think", "say"].map((kind) => [kind, draft?.[kind].trim()]).filter(([, text]) => text);
+  return parts.map(([kind, text]) => Object.assign(wrote(kind, text, go), { ariaBusy: "true" }));
 }
 
 // What stands under a turn's rows: its answer, why it has none, or how far it is.
-function ending(turn) {
-  if (turn.answer) return [el("p", turn.answer.text, { className: "answer text" })];
+function ending(turn, go) {
+  if (turn.answer) return answered(turn, go);
   if (turn.state === "failed") return [el("p", `No answer: ${turn.error.message} (${turn.error.code})`, { className: "row failed" })];
   if (turn.state === "cancelled") return [el("p", "stopped", { className: "row did" })];
   const step = Math.max(0, ...turn.rows.map((row) => row.call));
-  return [el("p", turn.budget && step ? `working · step ${step} of ${turn.budget.steps}` : "working", { className: "row busy" })];
+  return [...drafted(turn.draft, go), el("p", turn.budget && step ? `working · step ${step} of ${turn.budget.steps}` : "working", { className: "row busy" })];
 }
 
 // A turn's part of the canvas, empty; `paint` fills it.
@@ -178,7 +179,7 @@ export function paint(part, turn, go) {
     }
     part.kept.set(row.seq, { outcome: row.outcome, node });
   }
-  const shown = ending(turn);
+  const shown = ending(turn, go);
   const said = shown.map((one) => one.textContent).join();
   if (said !== part.last) end.replaceChildren(...shown);
   part.last = said;

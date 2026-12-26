@@ -207,6 +207,13 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
     busy(null);
   }
 
+  // Leaves the session for a new one, which the next question opens.
+  function fresh() {
+    close();
+    named(null);
+    form.question.focus();
+  }
+
   close(); // nothing of the corpus before
-  return { open, ask, stop, close, seen, follow, session: () => session };
+  return { open, ask, fresh, stop, close, seen, follow, session: () => session };
 }
