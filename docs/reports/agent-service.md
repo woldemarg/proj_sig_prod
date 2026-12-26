@@ -1,4 +1,4 @@
-# The agent as a service: the probe and the gates of increment A5 (epic #404)
+# The agent as a service: the probe and the gates of increment A5 (epic #404) and of its follow-up (epic #441)
 
 The plan is [`docs/plans/agent-service.md`](../plans/agent-service.md). The rules of each measurement are written here
 with their date before its first run. The report gives counts and codes only: no name, title or text of a corpus.
@@ -584,3 +584,30 @@ short documents, facts of one sentence, names that are ambiguous only where that
 exist and to have been given with its text, of which a listing shows 200 characters, not to say what the answer claims;
 the support measured is that of planted statements. Two questions alone test two things of one name. Each question was
 asked once on each model, and on dev one question moved by its whole recall between two passes.
+
+## The follow-up: previews around the match (issue #442)
+
+A listing of passages, by `search` or by `facet` over `chunk`, showed the first 200 characters of each. The gate above
+lost 67 of its 648 planted items on the configured model to passages that were listed so and never read. A preview is
+now the part of the passage that holds most of what it was found by. It changes no result and no order.
+
+### Rules (2026-12-26, before the first reading)
+
+No model is called. Each rule is read by itself, and one that fails is reported as it is.
+
+1. **The stored listings.** Of the turns of the gate on `claude-haiku-5-5`, on test, those items of sweep, profile and
+   roster are taken that no answer states and of whose passages none was read and one at least was listed: 67. Every
+   listing that held such a passage is cut again, with the words of its own call and the same passages beside it. An item
+   is shown when a preview of a passage where it stands states it, by the scorer's own reading of a sentence. **At least
+   60 of the 67 are shown.** The same is read on `claude-sonnet-5-5`, and by the language of the passage, and decides
+   nothing.
+2. **Real text.** On a copy of the lifelong demonstration's corpus 500 links of a passage to an entity that it mentions
+   are drawn by a fixed seed for each of two languages, English and Ukrainian, among passages longer than 200 characters.
+   Each passage is cut by the name of the entity alone, as a listing under `mentions` cuts it. The truth is the
+   extractor's: the places in the text that made the link. **The preview holds one of them whole for at least 95 % of
+   the links of each language, and for Ukrainian no more than 3 points below English.** Beside it stand the share that
+   the first 200 characters hold, and how many links were met by lemma, by a shared beginning and by neither.
+
+While the change was planned a sketch of it was read on the same 67 items and showed 65, and the letters that two forms
+share were chosen on 43 case forms written for that. So the first rule guards the build against the sketch, and is no
+independent evidence; the second and the gate of the follow-up are.
