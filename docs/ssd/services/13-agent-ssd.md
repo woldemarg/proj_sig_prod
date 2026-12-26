@@ -434,7 +434,8 @@ prints its answer in the form of a turn.
 
 1. **The first baseline** makes one `search` with the question, `bridge`, `k` 20. **The second** makes it in a scope:
    where the entities of the question's name are mentioned, the exact matches of `find_entities` or, where none is
-   exact, its first item; for a question without a name, in the first topic that `find_nodes` gives for it.
+   exact, its first item; for a question without a name, or whose name is not found, in the first topic that
+   `find_nodes` gives for it. Where that gives none, it searches the whole corpus as the first does.
 2. The chunks are read whole with `read`, asked again for those that had no room in a result.
 3. The model is asked once on the agent's route, without tools, under the agent's own sentences on sources, dates and
    what is not known. A reply that the cap cut is asked for once more with twice the cap; an empty one the gateway
