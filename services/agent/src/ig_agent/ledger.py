@@ -13,6 +13,10 @@ from ig_agent.results import clipped
 from ig_agent.transcript import Citation, StepRef
 
 FORMED = re.compile(REFERENCE)
+RUN = re.compile(r"chunk:([1-9]\d{0,17})\s*[-–]\s*(?:chunk:)?([1-9]\d{0,17})")  # neighbours, by the first and the last
+RUNS = 10  # chunks in one, at the most
+TIGHT = RUN.pattern.replace(r"\s*", "")  # in a line of text a dash with a space beside it is the text's own
+LOOSE = re.compile(rf"(?<![\w:/.?#&=-])(?<!\]\()(?:{TIGHT}|{REFERENCE.strip('^$')})(?!\w)")  # and in no address
 KIND = r"\b(?:chunk|entity|concept|community|document)"
 NAMED = re.compile(rf"{KIND}:(?:\S|\s+\S{{0,40}}\d)", re.IGNORECASE)  # a reference, well formed or not
 NUMBERED = re.compile(rf"{KIND}\W{{1,2}}\d+|\d+", re.IGNORECASE)  # one without its kind or its colon
@@ -22,7 +26,12 @@ UNREAD, UNKNOWN, UNFORMED = "not read", "given by no tool", "no reference"  # wh
 
 
 def parts(inside: str) -> list[str]:
-    return [one for part in inside.split(",") if (one := part.strip())]
+    """What a mark names between its commas, a run of chunks each by itself."""
+    found = list[str]()
+    for one in filter(None, map(str.strip, inside.split(","))):
+        first, last = map(int, run.groups()) if (run := RUN.fullmatch(one)) else (0, 0)
+        found += [f"chunk:{n}" for n in range(first, last + 1)] if 0 < last - first < RUNS else [one]
+    return found
 
 
 def marks(text: str) -> list[tuple[int, int]]:
@@ -48,6 +57,17 @@ def marks(text: str) -> list[tuple[int, int]]:
         elif opened:
             opened[-1][1].append(token[0])
     return found
+
+
+def bracketed(text: str) -> str:
+    """An answer's `text`, each reference that it leaves outside a mark given its brackets: a model writes some of them
+    bare or in round ones, and each is a source that a reader opens and that is held to the rule."""
+    held = marks(text)
+
+    def given(one: re.Match[str]) -> str:
+        return one[0] if any(start <= one.start() < stop for start, stop in held) else f"[{one[0]}]"
+
+    return LOOSE.sub(given, text)
 
 
 @dataclass

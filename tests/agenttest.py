@@ -99,7 +99,8 @@ def found(count: int = 2, **more: Any) -> dict[str, Any]:
 
 def extract(text: str, chunk: int = 1) -> dict[str, Any]:
     """Navigation's answer to a reading of one chunk, whole."""
-    one = {"document": DOCUMENT, "chunks": [f"chunk:{chunk}"], "complete": True, "next": None, "text": text}
+    one = {"document": DOCUMENT, "chunks": [f"chunk:{chunk}"], "starts": [0], "text": text}
+    one |= {"complete": True, "next": None}
     body = {"extracts": [one], "chars": len(text), "truncated": False, "left": {"documents": 0, "chunks": 0}}
     valid("navigation", "ReadResponse", body | {"basis": BASIS})
     return body | {"basis": BASIS}

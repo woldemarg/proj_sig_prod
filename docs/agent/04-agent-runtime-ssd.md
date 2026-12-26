@@ -164,8 +164,8 @@ send, and every size is taken at its bound: a question at most 2,000 characters,
 ([Memory §6](03-working-memory-ssd.md#6-the-notes-tool)), the log's tail 1,000. A profile that fails starts no turn:
 `conflict`, naming the rule and its numbers.
 
-Starting values by window, computed from the rules with `c` at 2.2 and the tools and the system text as they ship. None
-was run with a provider:
+Starting values by window, computed from the rules with `c` at 2.2 and the tools and the system text as they ship. The
+first answered the questions of the second inner gate; the two others were not run with a provider:
 
 | | 200,000 or more | 64,000 | 32,000 |
 |---|---|---|---|
@@ -180,9 +180,9 @@ was run with a provider:
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
 | tokens to spare under rule 1 | 8,182 | 545 | 27 |
-| `F`: the tools and the system text, in tokens | 9,119 | 9,119 | 5,788, with four tools of the nine |
-| tokens to spare under rule 2 | 65,154 | 518 | 3 |
-| tokens to spare under rule 3 | 84,791 | 7,245 | 1,939 |
+| `F`: the tools and the system text, in tokens | 9,115 | 9,115 | 5,785, with four tools of the nine |
+| tokens to spare under rule 2 | 65,157 | 521 | 6 |
+| tokens to spare under rule 3 | 84,794 | 7,248 | 1,942 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full
@@ -479,7 +479,7 @@ turn(question):
           results := execute every call, read-only ones in parallel,    # section 7.6
                      the results together within limits.step_chars
           record each call in steps with its refs; apply note writes
-          history += results (+ a budget notice when due)
+          history += results (+ a budget notice when due, or a word on the notes at a second reading without any)
       if a budget is spent, or budget.steps leaves no more than two calls:
           last := budget
           history += "write what the answer needs into your notes: after your next reply you answer from them, without tools"
@@ -507,8 +507,11 @@ it asks of the model:
 - a list of everything of a kind is taken to its end, and the answer says how far; a kind that is no type has no list;
 - of several sources each is read and set down with its date and kind before a difference is called a contradiction;
 - one name may be several entities, and one thing may stand under several; a name may stand where it was not recognised;
-- notes for what a longer task needs, with sources, `plan.md` current, a list as one note with a row an item, included
-  in the answer by its path; no note for a question that a few steps answer;
+- notes as the work goes, sent with the next calls, with sources, `plan.md` current, a list as one note with a row an
+  item, included in the answer by its path; no note for a question that one reading answers. The reason is told with it,
+  that what was read is gone once the answer is given: asked for "a longer task" alone, the model of the second gate
+  wrote none. A context that reads for the second time with no note written is told so once, at the end of those
+  results, while there are steps left to write one in;
 - a statement cites what was read, by the reference as a tool gave it, in a note as in an answer; a count or a part of
   the map cites its node or its entity; a footnote of a note is cited by what it stands for; a description's own marks
   are not copied;
@@ -617,7 +620,10 @@ question already uses.
    that holds a reference and something else, a bracket of its own among them, or numbers alone (`[3]`, `[1, 2]`), is a
    mark that fails, and so is a footnote mark (`[^c1203]`) in an answer. Each part between commas is checked by itself.
    Any other bracket is text and is left alone: a Markdown link, a year, a word. So a chunk's number without its kind is
-   seen as a mark, but for one between 1000 and 2999, which cannot be told from a year.
+   seen as a mark, but for one between 1000 and 2999, which cannot be told from a year. A run of at most ten
+   neighbouring chunks, `[chunk:12-15]`, stands for each of them. A whole reference that an answer leaves outside a
+   mark, but for one in a link or another address, is given its brackets and held to the same rule; in a note it is
+   text.
 2. The service checks every citation. The same table is the rule for a source of a note
    ([Memory §5](03-working-memory-ssd.md#5-a-note)):
 

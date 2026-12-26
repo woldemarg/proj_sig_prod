@@ -90,9 +90,9 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Every profile
 offers `notes`: what a turn leaves a context with is in them. The two for the larger windows offer all nine tools, which
-take 20,061 characters with version 1 of the text, or 9,119 tokens as the profiles estimate. With them `window-32k`
+take 20,054 characters with version 1 of the text, or 9,115 tokens as the profiles estimate. With them `window-32k`
 would fail rule 2, so it offers `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on
-the others: 12,734 characters, 5,788 tokens. All three fit; the least room is 3 tokens, under rule 2 in `window-32k`,
+the others: 12,727 characters, 5,785 tokens. All three fit; the least room is 6 tokens, under rule 2 in `window-32k`,
 so there a longer text or tool is paid for with another part.
 
 ---
@@ -180,7 +180,7 @@ same tools for another agent would copy nothing of it.
 | Tool | Navigation's operation | The result opens with | and lists |
 |---|---|---|---|
 | `search` | `POST /search` ([07 §7.3](07-navigation-ssd.md#73-search)) | `mode_used` | `results`: `ref`, `rank`, `score`, `role`, `via`, `in_scope`, the document, the snippet |
-| `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `chars`, `truncated`, `left` | `extracts`: the document, `chunks`, `complete`, `next`, the text |
+| `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `chars`, `truncated`, `left` | `extracts`: the document, `complete`, `next`, the text of each chunk under its reference |
 | `find_entities` | `POST /entities:search` | `total` | `entities`: `ref`, `name`, `label`, `match`, `chunks` (in a scope), the two degrees, `anchor_status`; `status` and `became` of one that is not active |
 | `find_nodes` | `POST /nodes:search` | `mode_used`; `total` where it is `lexical`, since by meaning every node is ranked | `nodes`: `ref`, `title`, five leading `terms`, `size`, `score`, `community`, `domain`, `concepts` |
 | `facet` | `POST /chunks:facet` ([07 §7.6](07-navigation-ssd.md#76-the-facet)), the whole corpus where no scope is given | `total`, `truncated`, `next_cursor` | `items`: `ref` with what it is called, `chunks`, `share`, `of_item`, and what the dimension adds |
@@ -194,7 +194,8 @@ a node is called is its title or, without one, its three leading terms.
 - **The arguments.** The corpus, the reader and the bound of the result are arguments of every call and stand in no
   definition: nothing the model writes chooses them. What it writes is held to the whole schema, whatever its provider
   enforced. A call that breaks it is not sent, and is told the first three wrong fields and what each takes. A clause of
-  a scope is read as the form whose one key it holds, so its error is that form's alone. A tool that takes a scope is
+  a scope is read as the form whose one key it holds, so its error is that form's alone; and one written by itself,
+  `{"in": [...]}`, is taken as the scope that holds it, `{"all": [{"in": [...]}]}`. A tool that takes a scope is
   sent `strict: false` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)); the four that take none are strict,
   and what a provider does not enforce in their schemas, as a bound on a number, is held here.
 - **The grammar of a scope** is the shared library's (`ig_common.scope`), with what each clause means beside its form in
@@ -257,7 +258,8 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 - **The loop's own lines** (`ig_agent.prompt`) stand at the end of the last result of a step, never in a message of
   their own after it, and are a message where a reply was left out and there is no result ([08
   §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)): what is left of the budgets once the notice share of any is
-  spent, that calls were not run, that the graph moved on, and the request to write the notes.
+  spent, that calls were not run, that the graph moved on, that a second reading ended with no note written but the plan, and
+  the request to write the notes.
 - **The budgets** are read before each request with `auto`. Of the steps two are kept, for the reply that writes the
   notes and for the answer, so a turn makes `budget.steps` calls and three more at the most: a repeat of the answer's
   request, the repair, and its repeat. A call begun before the turn's time ended is waited for, and of a step's calls
@@ -314,6 +316,11 @@ the session's steps, those of its earlier turns first: every reference a tool ga
   word, a note's path, numbers that all have a year's four digits, and one that its paragraph does not close. The
   brackets are read in one pass, so a mark inside another or over two lines is not missed, and the time grows with the
   length alone.
+- **Two forms are written out before the check**, as a model writes them on its own. A run of neighbours,
+  `chunk:12-15`, at most ten, stands for each chunk in it. In an answer a whole reference that stands outside a mark,
+  bare or in round brackets, is given its own: a reader opens it and it is held to the rule. A dash with a space beside
+  it is the sentence's there (`chunk:12 – 14 units`), and what stands in a link or another address is left alone. A
+  note's bare reference is text, since a plan names what is still to be read.
 - **It holds** part by part, between commas. A part holds when it is a reference in navigation's forms and in the
   ledger: a chunk with its text, a document with the text of a chunk of it, a node by any tool that gave it.
 - **It fails** as `not read`, `given by no tool` or `no reference`. The model is told each part that failed once, by its
@@ -325,9 +332,10 @@ the session's steps, those of its earlier turns first: every reference a tool ga
   document's title and the chunk that a reader opens, which for a document is the first of its chunks that the session
   read.
 
-The check says that a source exists and was read, not that it says what the answer claims. Three limits are known: a
+The check says that a source exists and was read, not that it says what the answer claims. Four limits are known: a
 bracket of numbers in a piece of code (`row[0]`) or in an interval (`[0, 10]`) is taken for a mark, a chunk's bare
-number between 1000 and 2999 for a year, and the line that defines a footnote keeps its text when its mark goes.
+number between 1000 and 2999 for a year, a reference that an answer names as not read yet for a source that fails (the
+system text asks for words there), and the line that defines a footnote keeps its text when its mark goes.
 
 ### 7.5 The notes
 
