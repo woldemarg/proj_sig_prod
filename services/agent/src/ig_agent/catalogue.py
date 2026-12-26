@@ -110,7 +110,7 @@ class Read(Strict):
         Field(
             ge=0,
             le=3,
-            description="So many chunks before and after each too: the next may go on without the name.",
+            description="With so many chunks before and after each: the next may go on without the name.",
         ),
     ] = 0
     max_chars: Annotated[

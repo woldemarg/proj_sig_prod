@@ -4,7 +4,6 @@ whether the text of each was given too."""
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from itertools import chain
 from types import MappingProxyType
 
 from ig_common.scope import REFERENCE
@@ -23,20 +22,22 @@ NUMBERED = re.compile(rf"{KIND}\W{{1,2}}\d+|\d+", re.IGNORECASE)  # one without 
 YEAR = re.compile(r"[12]\d{3}")
 BETWEEN = re.compile("[,;]")
 TOKEN = re.compile(r"(?P<gap>\n[ \t]*\n)|[\[\]\n]|[^\[\]\n]+")
+BRACKETS = str.maketrans("", "", "[]()")
+SAID = re.compile(r" \([^()]*\)")  # what a checked mark says of its sources
 UNREAD, UNKNOWN, UNFORMED = "not read", "given by no tool", "no reference"  # why a mark fails
 
 
 def parts(inside: str) -> list[str]:
-    """What a mark names between its commas or semicolons, a run of chunks each by itself, and what follows a reference
+    """What a mark names between its commas or semicolons, a run of chunks each by itself, and what follows a source
     apart."""
     found = list[str]()
     for one in filter(None, map(str.strip, BETWEEN.split(inside))):
-        first, last = map(int, run.groups()) if (run := RUN.fullmatch(one)) else (0, 0)
-        ref, _, more = one.partition(" ")
-        if 0 < last - first < RUNS:
-            found += [f"chunk:{n}" for n in range(first, last + 1)]
-        else:
-            found += [ref, more] if more and FORMED.search(ref) and not NAMED.search(more) else [one]
+        ref, *more = [one] if RUN.fullmatch(one) else one.split(None, 1)
+        if more and (NAMED.search(more[0]) or not (ref[0] == "^" or FORMED.search(ref) or RUN.fullmatch(ref))):
+            ref, more = one, []
+        first, last = map(int, run.groups()) if (run := RUN.fullmatch(ref)) else (0, 0)
+        found += [f"chunk:{n}" for n in range(first, last + 1)] if 0 < last - first < RUNS else [ref]
+        found += more
     return found
 
 
@@ -69,10 +70,12 @@ def bracketed(text: str, fault: Callable[[str], str | None] = lambda _: None) ->
     """The `text`, each reference that it leaves outside a mark given its brackets: a model writes some of them bare or
     in round ones, and each is a source that a reader opens. One in which there is a `fault` stays text, as a note's is
     that names what is still to be read; an answer's are all held to the rule."""
-    held = marks(text)
+    held = marks(text)[::-1]  # the next one last
 
     def given(one: re.Match[str]) -> str:
-        inside = any(start <= one.start() < stop for start, stop in held)
+        while held and held[-1][1] <= one.start():
+            held.pop()
+        inside = held and held[-1][0] < one.start()
         return one[0] if inside or any(map(fault, parts(one[0]))) else f"[{one[0]}]"
 
     return LOOSE.sub(given, text)
@@ -86,9 +89,12 @@ class Checked:
 
     @property
     def bare(self) -> bool:
-        """Whether it says nothing beside its marks."""
-        ends = [0, *chain(*marks(self.text)), len(self.text)]
-        return not any(re.search(r"\w", self.text[start:end]) for start, end in zip(ends[::2], ends[1::2], strict=True))
+        """Whether it says nothing beside its marks and what they say of their sources."""
+        end, left = 0, list[str]()
+        for start, stop in marks(self.text):
+            left.append(self.text[end:start])
+            end = said.end() if (said := SAID.match(self.text, stop)) else stop
+        return not re.search(r"\w", "".join([*left, self.text[end:]]))
 
     def faults(self) -> str:
         """The marks that failed by why they did, each once and none at length, for the model that wrote them."""
@@ -117,13 +123,25 @@ class Ledger:
             return None if ref in self.read else UNREAD
         return None if ref in self.given else UNKNOWN
 
-    def aside(self, names: list[str]) -> dict[str, None]:
-        """What a mark says of its sources beside their references, as a date and a kind: its parts that are no
-        reference, well formed or not, unless they are numbers alone."""
-        rest = [one for one in names if not (one.startswith("^") or NAMED.search(one))]
-        digits = [one for one in rest if one.isdigit() and not YEAR.fullmatch(one)]
-        rest = [one for one in rest if one.isdigit() or not NUMBERED.fullmatch(one)]
-        return {} if len(digits) == len(rest) else dict.fromkeys(rest)
+    def turns(self, names: list[str]) -> list[tuple[list[str], list[str]]]:
+        """The sources of a mark, well formed or not, a few at a time with the words said after them, as a date and a
+        kind; what is said before the first is of the first. A number is a source until something is said, and right
+        after a chunk it is the chunk of that number, where the session was given one."""
+        found, near = [(list[str](), list[str]())], False
+        for name in names:
+            one = name if NAMED.search(name) else name.translate(BRACKETS).strip()
+            if near and f"chunk:{one}" in self.given:
+                one = f"chunk:{one}"
+            number = one.isdecimal() and not YEAR.fullmatch(one) and not found[-1][1]
+            if number or one[:1] == "^" or NAMED.search(one) or (NUMBERED.fullmatch(one) and not one.isdecimal()):
+                near = one.startswith("chunk:") or (near and number)
+                if all(found[-1]):
+                    found.append(([], []))
+                found[-1][0].append(one)
+            elif one:
+                near = False
+                found[-1][1].append(one)
+        return found if found[0][0] else [(found[0][1], [])]
 
     def citations(self, text: str) -> list[Citation]:
         """The references of a `text` that was checked, numbered."""
@@ -136,19 +154,21 @@ class Ledger:
 
     def checked(self, text: str, footnotes: Mapping[str, str] = MappingProxyType({})) -> Checked:
         """`footnotes` is what those of a note stand for, each a reference by its id; an answer has none. What a mark
-        says of a source that holds is set beside it, in round brackets."""
-        cited, failed = dict[str, None](), list[tuple[str, str]]()
-        left, end = list[str](), 0
-        for start, stop in marks(text):
-            named = [footnotes.get(one, one) for one in parts(text[start + 1 : stop - 1])]
-            if any(map(FORMED.search, named)):  # beside a reference the number of a chunk that was given is one too
-                named = [ref if (ref := f"chunk:{one}") in self.given else one for one in named]
-            said = self.aside(named)
-            faults = {ref: why for ref in named if ref not in said and (why := self.fault(ref))}
-            kept = [ref for ref in named if ref not in faults and ref not in said]
-            failed.extend(faults.items())
-            cited.update(dict.fromkeys(kept))
-            held = f"[{', '.join(kept)}]{f' ({", ".join(said)})' if said else ''}"
-            left += [text[end:start], held] if kept else [text[end:start].rstrip(" \t")]
-            end = stop
-        return Checked("".join([*left, text[end:]]), [*cited], failed)
+        says of a source that holds is set beside it, in round brackets, and goes with one that fails."""
+        failed = list[tuple[str, str]]()
+        while True:  # until it stays as it is, since a bracket around a mark may read as one without it
+            cited, left, end = dict[str, None](), list[str](), 0
+            for start, stop in marks(text):
+                named = [footnotes.get(one, one) for one in parts(text[start + 1 : stop - 1])]
+                held = list[str]()
+                for refs, said in self.turns(named):
+                    faults = {ref: why for ref in refs if (why := self.fault(ref))}
+                    failed.extend(faults.items())
+                    if kept := [ref for ref in refs if ref not in faults]:
+                        cited.update(dict.fromkeys(kept))
+                        held.append(f"[{', '.join(kept)}]{f' ({", ".join(said)})' if said else ''}")
+                left += [text[end:start], ", ".join(held)] if held else [text[end:start].rstrip(" \t")]
+                end = stop
+            if (now := "".join([*left, text[end:]])) == text:
+                return Checked(text, [*cited], failed)
+            text = now

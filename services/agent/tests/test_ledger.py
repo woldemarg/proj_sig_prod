@@ -119,7 +119,9 @@ def test_of_a_bracket_with_several_references_those_that_hold_stay() -> None:
     found = LEDGER.checked("A statement [chunk:3, 4]. Another [1, 2]. A third [chunk:998,\nchunk:4,].")
     assert found.text == "A statement [chunk:3, chunk:4]. Another. A third [chunk:4]."  # a number beside a reference
     assert found.failed == [(n, "no reference") for n in "12"] + [("chunk:998", "not read")]
-    assert LEDGER.checked("So [entity:7, 5, 999].").failed == [("chunk:5", "not read"), ("999", "no reference")]
+    assert LEDGER.checked("So [chunk:3, 5, 999].").failed == [("chunk:5", "not read"), ("999", "no reference")]
+    for other in ("[entity:7, 4]", "[4, chunk:3]", "[chunk:3, 999, entity:7, 4]"):  # only after a chunk
+        assert ("4", "no reference") in LEDGER.checked(f"So {other}.").failed
 
 
 @pytest.mark.parametrize(
@@ -127,9 +129,13 @@ def test_of_a_bracket_with_several_references_those_that_hold_stay() -> None:
     [
         ("[chunk:3, a letter, 2026-05-01]", "[chunk:3] (a letter, 2026-05-01)"),
         ("[chunk:3, chunk:4, Of the yard, 12, letter]", "[chunk:3, chunk:4] (Of the yard, 12, letter)"),  # its title's
-        ("[chunk:3 2026-05-01, chunk:4 letter]", "[chunk:3, chunk:4] (2026-05-01, letter)"),
+        ("[chunk:3 2026-05-01, chunk:4 letter]", "[chunk:3] (2026-05-01), [chunk:4] (letter)"),
         ("[chunk:3, 2026]", "[chunk:3] (2026)"),
-        ("[chunk:3, letter; chunk:4, letter]", "[chunk:3, chunk:4] (letter)"),
+        ("[chunk:3, letter, 2025; chunk:4, letter, 2026]", "[chunk:3] (letter, 2025), [chunk:4] (letter, 2026)"),
+        ('["As it says", chunk:3; chunk:4, letter]', '[chunk:3] ("As it says"), [chunk:4] (letter)'),
+        ("[chunk:3\n2026-05-01]", "[chunk:3] (2026-05-01)"),
+        ("[chunk:3-4 letter]", "[chunk:3, chunk:4] (letter)"),
+        ("[chunk:3, letter (a copy [sic])]", "[chunk:3] (letter a copy sic)"),
         ("[community:2, map, 90 chunks]", "[community:2] (map, 90 chunks)"),
     ],
 )
@@ -140,10 +146,11 @@ def test_what_a_mark_says_of_its_source_stands_beside_it(mark: str, left: str) -
 
 def test_a_source_that_fails_goes_with_what_its_mark_says_of_it() -> None:
     found = LEDGER.checked(
-        "So [chunk:5, letter, 2026-05-01], or [chunk:5, chunk:3, letter]. No [chunk:3, chunk 4, x, 4]."
+        "So [chunk:5, letter, 2026-05-01], or [chunk:5, 2026-05-01; chunk:3, letter]. No [chunk:3, chunk 4, x]."
     )
-    assert found.text == "So, or [chunk:3] (letter). No [chunk:3, chunk:4] (x)."
+    assert found.text == "So, or [chunk:3] (letter). No [chunk:3] (x)."
     assert found.failed == [("chunk:5", "not read")] * 2 + [("chunk 4", "no reference")]
+    assert LEDGER.checked("So [chunk:, 2026].").failed == [("chunk:", "no reference"), ("2026", "no reference")]
 
 
 def test_a_bare_reference_that_fails_may_be_left_as_text() -> None:
@@ -159,6 +166,10 @@ def test_what_a_mark_leaves_is_no_mark_that_nobody_checked() -> None:
     )
     assert found.text == "A. B [a word [chunk:3], and]. C [[chunk:3]]. D [open."
     assert LEDGER.checked(found.text).failed == []
+    for text in ("[document: [chunk:3, 2026-05-01]]", "[chunk:3, [12]]", "[chunk:4 [chunk: [chunk:3, 5 x]]]"):
+        found = LEDGER.checked(f"So {text}.")
+        again = LEDGER.checked(found.text)
+        assert found.failed and (again.text, again.cited, again.failed) == (found.text, found.cited, [])
 
 
 @pytest.mark.parametrize(
@@ -178,19 +189,20 @@ def test_a_statement_beside_a_mark_or_around_it_is_kept(text: str) -> None:
 
 
 def test_a_text_that_says_nothing_beside_its_marks_is_told_apart() -> None:
-    assert [LEDGER.checked(one).bare for one in ("[chunk:3], [chunk:5].\n", "[chunk:3] A", "A.")] == [
-        True,
-        False,
-        False,
-    ]
+    texts = ("[chunk:3], [chunk:5].\n", "[chunk:3, letter; chunk:4, 2026-05-01]", "[chunk:3] A", "(A) [chunk:3]", "A.")
+    assert [LEDGER.checked(one).bare for one in texts] == [True, True, False, False, False]
 
 
 def test_a_text_is_checked_in_time_that_grows_with_its_length() -> None:
     began = time.perf_counter()
     lines, kinds = "[^1]: chunk:9\n" * 40_000, f"[{'chunk: ' * 40_000}]"
     words = f"[chunk:3{''.join(f', w{n}' for n in range(40_000))}]"
+    deep = f"{'[document: ' * 40_000}[chunk:3, 2026-05-01]{']' * 40_000}"
+    many = "[chunk:3, letter] and chunk:4. " * 20_000
     for text in (" " * 200_000, "[" * 200_000, "[1 " * 60_000 + "]" * 60_000, "[a[b]" * 40_000, lines, kinds, words):
         LEDGER.checked(text)
+    for text in (deep, many):
+        assert not LEDGER.checked(bracketed(text)).bare
     assert time.perf_counter() - began < 10
 
 

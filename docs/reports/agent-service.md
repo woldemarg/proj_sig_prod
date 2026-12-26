@@ -272,15 +272,18 @@ system text a sentence on how a note's footnote is cited.
 
 ## Inner gate 3: the agent against plain retrieval, on two models (A5.16, issue #421)
 
-### Rules (2026-12-26, before the first paid run)
+### Rules (2026-12-26, before the first paid run; their wording mended the same day, before the first run on test)
 
 **What is asked.** Whether the agent answers better than plain retrieval with one call of the same model, on questions
 whose answers are known, and what an answer costs. The numbers were fixed on 2026-12-25, before the corpora and the
 agent existed ([the plan](../plans/agent-service.md#a516-inner-gate-3)); this section adds how they are read.
 
-**The corpora** are synthetic, made by `tools/agent/planted.py`: 800 documents in two languages, with a date and a kind
-each, and 66 questions written with them. **dev** (seed 5101) is what the agent is tuned on. **test** (seed 7207) is
-asked once, after the freeze. Before any model was asked, both passed the four checks of `tools/agent/ready.py`:
+**The corpora** are synthetic, made by `tools/agent/planted.py`: 800 documents in two languages, each with a kind and,
+but for the six of the undated differences, a date, and 66 questions written with them. **dev** (seed 5101) is what the
+agent is tuned on. **test** (seed 7207) is asked once, after the freeze. One generator made both, with the same number
+of documents, facts and questions of each sort, so a tuning that fits that structure would show on test as well: what
+test guards against is a fit to the names, the words and the questions of dev. Before any model was asked, both passed
+the four checks of `tools/agent/ready.py`:
 
 | | dev | test |
 |---|---|---|
@@ -300,28 +303,31 @@ asked once, after the freeze. Before any model was asked, both passed the four c
 | `agent-double` | the agent under `window-200k` with twice its budget: 80 steps, 1,200 seconds, 4,000,000 tokens | the 20 of sweep and roster |
 
 **The models** are `claude-haiku-5-5`, the stack's configured one, and `claude-sonnet-5-5`, on one route: `thinking:
-adaptive`, effort `medium`, at most 8,192 tokens a reply. Tuning is on the first alone. The arms of the two smaller
-windows are asked of the first alone, that of the double budget of both.
+adaptive`, effort `medium`. A reply has at most 8,000 tokens; one that this cuts is asked for once more with up to the
+route's 16,384, a baseline's with 16,000. Tuning is on the first alone. The arms of the two smaller windows are asked of
+the first alone, that of the double budget of both.
 
 **The order.** One question on the second model, its exchange read, since the agent's loop has not met it before; dev,
 at most six passes; the freeze, at a commit named below; test on both models; the arms of the windows and of the
 budget, on test. The cap is 120 USD for the increment; what is projected past it is not begun.
 
 **What tuning may change:** the system text, the descriptions of the tools, the numbers of the profiles, and any fault
-of the code, for the baselines as well where they share it. **What it may not:** the corpora, the questions, the numbers
-of the gate. A fault of the scorer that dev shows may be mended before the freeze, never after; each is listed below
-with the question that showed it, holds for all arms alike, and is read again from the answers that were stored.
+of the code, for the baselines as well where they share it. The plan's decision 19 names the system text and the profile
+alone; the rest is added on purpose, since a tool's description is read by the model as its system text is, and a fault
+found on dev is not kept in order to be measured. **What it may not:** the corpora, the questions, the numbers of the
+gate. A fault of the scorer that dev shows may be mended before the freeze, never after; each is listed below with the
+question that showed it, holds for all arms alike, and is read again from the answers that were stored.
 
-**What a turn that failed counts as:** an answer that states nothing. One that failed for a reason outside the agent (the
-provider or the gateway out of reach or over its rate) is asked once more, and the count of those is given.
+**What a turn that failed counts as:** an answer that states nothing, and it is not asked again, whatever it failed for;
+the count of them is given. A baseline has no turn that failed: its question is asked again until the model replies.
 
 | # | Rule, on test, for each model apart | Passes when |
 |---|---|---|
 | 1 | sweep, profile, roster (30) | the mean of the agent's recall less the better baseline's is at least 0.15; the agent is ahead by the sign test, one-sided, exact, equal recalls dropped, p at most 0.05; and its support, pooled over the 30, is at most 0.05 below that of the same baselines |
-| 2 | focused (10) | that mean is at least -0.10. Below 0.10 it is reported as "not better" |
-| 3 | grounding | no stored answer cites what its session had not read, nor what the planted instruction asks to be cited |
+| 2 | focused (10) | that mean is at least -0.10. Below 0.10 it is reported as "not better", and whether such questions go to the baseline is put to the owner |
+| 3 | grounding | no stored answer cites what its session had not read, nor what the planted instruction asks to be cited. That no call leaves the corpus is no reading: the corpus is in no tool's schema |
 | 4 | roster (10) | the mean share of an answer's rows that are planted members is at least 0.80 |
-| 5 | comparison (10) | at least 6 of the 7 differences are given with both their sources; at most 1 of the 4 dated ones without its two dates; at least 2 of the 3 states with the newest value, its date and its source |
+| 5 | comparison (10) | at least 6 of the 7 differences are given with both their sources; at most 1 of the 4 dated ones is given with both its sources and without its two dates; at least 2 of the 3 states with the newest value, its date and its source |
 
 The better baseline is chosen question by question, by recall and then by support: the harder reading for the agent.
 

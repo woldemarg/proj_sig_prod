@@ -31,7 +31,7 @@ PLANNED = "## Found\n\n## Looked, and found nothing\n\n## Left to look at"
 INCLUDED = re.compile(r"^[ \t]*\[\[([^\[\]\n]+\.md)\]\][ \t]*$", re.MULTILINE)  # a line that stands for a note
 FOOTNOTE = re.compile(r"\^[A-Za-z0-9_-]+")
 DEFINED = re.compile(r"^[ \t]*\[\^[^\]\n]+\]:", re.MULTILINE)
-MARKED = re.compile(rf"{INCLUDED.pattern}|\[\[([^\[\]\n]+\.md)\]\]", re.MULTILINE)  # such a line, or a mark within one
+MARKED = re.compile(rf"{INCLUDED.pattern}|(?:\[\[)+([^\[\]\n]+\.md)(?:\]\])+", re.MULTILINE)  # or a mark within one
 NO_NOTE = "no note to include"
 Changed = dict[str, StoredNote | None]  # each path's note now, or None where there is none any more
 

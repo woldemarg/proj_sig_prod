@@ -442,6 +442,12 @@ def test_a_note_that_a_sentence_names_is_named_and_not_included(line: str) -> No
     assert mark not in found.text.removeprefix(mark)
 
 
+@pytest.mark.parametrize("mark", ["[[[findings/x.md]]]", "[[[[findings/x.md]]]]", "[[[[[findings/x.md]]]]]"])
+def test_a_note_s_name_within_a_line_takes_its_brackets_with_it(mark: str) -> None:
+    found, copies = made({}).checked(f"In {mark}, as [chunk:1] says.", LEDGER)
+    assert re.fullmatch(r"In \[?findings/x.md\]?, as \[chunk:1\] says\.", found.text) and not copies
+
+
 def test_a_path_that_is_no_note_s_stays_as_it_was_written() -> None:
     found, copies = made({}).checked("See [[plan.md]], and [[findings/none.md]].", LEDGER)
     assert found.text == "See plan.md, and [[findings/none.md]]." and not (copies or found.failed)
