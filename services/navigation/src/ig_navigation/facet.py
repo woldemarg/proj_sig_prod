@@ -123,7 +123,7 @@ SHOWN: dict[By, str] = {
         " WHERE corpus_id = %(corpus)s AND entity_id = i.key",
     ),
     "label": "SELECT i.key AS label, i.nodes AS entities, i.chunks",
-    "chunk": f"""SELECT 'chunk:' || i.key AS ref, left(c.text, 200) AS snippet, i.weight, (
+    "chunk": f"""SELECT 'chunk:' || i.key AS ref, c.text, i.weight, (
             SELECT {BRIEF} FROM {DOCUMENTS} d WHERE document_id = c.document_id) AS document
         FROM ingestion_api.chunks_v1 c WHERE c.corpus_id = %(corpus)s AND c.chunk_id = i.key""",
 }

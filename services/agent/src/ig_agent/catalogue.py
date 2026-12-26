@@ -135,7 +135,7 @@ class Facet(Strict):
         Literal["document", "concept", "community", "entity", "label", "chunk"],
         Field(
             description="What to count over; `label` is the type of an entity, and `chunk` lists the scope itself, each"
-            " by its first 200 characters: what the scope asks for may stand after them."
+            " by the 200 characters nearest what the scope asks for."
         ),
     ]
     scope: Annotated[Scoped | None, WHERE] = None
@@ -257,9 +257,9 @@ TOOLS = {
     "search": Tool(
         Search,
         "Find the passages (chunks) that answer a question or hold its words, best first, in the corpus or in a scope."
-        " A result is a listing: a chunk, its document and its first 200 characters. What it was found for may stand"
-        " after those: read the leading ones whole. When `mode_used` is `lexical` and you asked for another mode, the"
-        " ranking is by words alone.",
+        " A result is a listing: a chunk, its document and the 200 characters nearest your words. More may stand beside"
+        " them: read the leading ones whole. When `mode_used` is `lexical` and you asked for another mode, the ranking"
+        " is by words alone.",
         search,
     ),
     "read": Tool(

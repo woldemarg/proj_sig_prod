@@ -531,10 +531,10 @@ An `agent` profile is offered to a corpus only when the gate holds for it. A res
 is; the profile then stays unbound and the map is unchanged.
 
 [Measured] On 2026-12-26 the gate held on both models, on a synthetic corpus that was asked once
-([report](../reports/agent-service.md#results-on-test-2026-12-26)). Two things it showed are open. Rule 2 passes, and a
-focused question gains one answer of ten for up to twice the price: whether such questions go to the baseline is the
-owner's. Rule 5 sees dates and not words: all four dated differences were given with both dates, and every answer called
-them a disagreement, none a revision.
+([report](../reports/agent-service.md#results-on-test-2026-12-26)). Two things it showed. Rule 2 passes, and a
+focused question gains one answer of ten for up to twice the price; the owner leaves such questions with the agent
+(2026-12-26). Rule 5 sees dates and not words: all four dated differences were given with both dates, and every answer
+called them a disagreement, none a revision.
 
 ---
 

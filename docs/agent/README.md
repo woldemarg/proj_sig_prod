@@ -10,7 +10,8 @@ share.
 ([plan](../plans/scope-and-tool-calling.md); the gates of [A3](../reports/scope-operations.md) and
 [A4](../reports/scope-and-tool-calling.md)), and the agent as a service with its chat on the map's page
 ([plan](../plans/agent-service.md), [gates](../reports/agent-service.md)). The gate held on both models that were asked;
-which of them the route takes is the owner's (AG-9). What is left is in the [Roadmap, A6](06-roadmap.md#a6-later). The
+the route takes the configured one (AG-9). In work is the [follow-up to A5](../plans/agent-followup.md): the newest
+value first, and previews cut around the match. What is left is in the [Roadmap, A6](06-roadmap.md#a6-later). The
 set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph the agent reads and everything that is built,
 the agent in [13](../ssd/services/13-agent-ssd.md), and follows its conventions.
 
@@ -24,6 +25,7 @@ the agent in [13](../ssd/services/13-agent-ssd.md), and follows its conventions.
 | 2026-12-25 | A3 and A4 built: what is built is specified in `docs/ssd`, their gates' measurements stand beside the questions they answer ([Roadmap §3](06-roadmap.md#3-the-increments)) |
 | 2026-12-25 | the agent accepted ([ADR 0012](../ssd/adr/0012-question-answering-agent.md)): the set brought to [the plan of A5](../plans/agent-service.md) and to the gateway and navigation as built. The model's own lines are shown and stored, the answer is streamed once the loop works, and a follow-up sees the earlier turns. The loop's library and the trace have a document of their own, [Loop](07-loop-library.md) |
 | 2026-12-26 | A5 built: what is built is specified in [13](../ssd/services/13-agent-ssd.md), and the measurements of its three gates stand beside the questions they answer: AG-9, RQ-6, RQ-7, FQ-1, TQ-11 ([Roadmap §3](06-roadmap.md#3-the-increments)) |
+| 2026-12-26 | the owner's decisions on A5's measurements: the route's model is `claude-haiku-5-5` (AG-9), and focused questions stay with the agent; the follow-up to A5 begun ([plan](../plans/agent-followup.md)) |
 
 ---
 
@@ -121,7 +123,7 @@ The register, with recommendations and alternatives, is [Overview §10](00-agent
 
 | Accepted and built | Accepted, built when asked for | Open until decided or needed |
 |---|---|---|
-| AG-1 the agent in scope (O-6); AG-2, AG-3 the agent's tools and where their operations live; AG-4 how a node is described; AG-5 entity statistics in the passport; AG-6 the agent's working memory; AG-7 tool calling in the gateway; AG-8 one loop; AG-11 no SQL tool; AG-12 small windows; AG-13 long lists; AG-14 a document's date and kind; AG-15 the loop's library | AG-16 the tools for outside agents: the catalogue is apart from the loop for it | AG-9 the route's chat model; AG-10 notes that outlive a session |
+| AG-1 the agent in scope (O-6); AG-2, AG-3 the agent's tools and where their operations live; AG-4 how a node is described; AG-5 entity statistics in the passport; AG-6 the agent's working memory; AG-7 tool calling in the gateway; AG-8 one loop; AG-9 the route's chat model; AG-11 no SQL tool; AG-12 small windows; AG-13 long lists; AG-14 a document's date and kind; AG-15 the loop's library | AG-16 the tools for outside agents: the catalogue is apart from the loop for it | AG-10 notes that outlive a session |
 
 ---
 

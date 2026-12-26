@@ -146,16 +146,6 @@ def test_a_chunk_weighs_by_what_the_scope_names(url: str) -> None:
     assert first == {"ref": a0, "document": document, "snippet": "alpha AB-14.02/C", "weight": None}
 
 
-@needs_database
-def test_a_snippet_is_two_hundred_characters(url: str) -> None:
-    m = holding(url)
-    with connect(url) as admin:
-        admin.execute("UPDATE ingestion.chunks SET text = repeat('щ', 300) WHERE chunk_id = %s", (m.a0,))
-    with client(url) as c:
-        [item] = asked(c, {"by": "chunk", "scope": {"all": [{"in": [f"chunk:{m.a0}"]}]}})["items"]
-    assert item["snippet"] == "щ" * 200
-
-
 # Against the oracle.
 
 

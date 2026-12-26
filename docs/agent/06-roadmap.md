@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | A1 and A2 built, 2026-12-24; A3 and A4 built, 2026-12-25, with one rule of A4's gate failed as written; A5 built, its gate held on both models, 2026-12-26; A6 Proposed |
+| **Status** | A1 and A2 built, 2026-12-24; A3 and A4 built, 2026-12-25, with one rule of A4's gate failed as written; A5 built, its gate held on both models, 2026-12-26; the follow-up to A5 in work; A6 Proposed |
 | **Scope** | The increments that build the node descriptions, the tools and the agent; their gates, order and dependencies; what each changes in `docs/ssd` |
 | **Depends on** | the decisions of [Overview §10](00-agent-overview.md#10-decision-register) |
 
@@ -36,6 +36,7 @@ built system, but for increment A6 and the backlog (section 7), which are [Propo
 | A4 | Tool calling in the gateway | `llm-gateway` | the stub; then a provider | — | **built**; gate closed 2026-12-25 by the owner, one rule of seven having failed as written |
 | A5.0 | Stored degrees of an entity | `graph`, `navigation` | no | A3 | **built** 2026-12-25 |
 | A5 | Agent service | `agent`, the page | the `agent` route | A2, A3, A4, A5.0 | **built**; gate of 2026-12-26: it holds on both models |
+| A5 follow-up | Newest value first, previews around the match | `navigation`, `agent` | the `agent` route | A5 | in work ([plan](../plans/agent-followup.md)) |
 | A6 | Later | | | A5 | — |
 
 ```mermaid
@@ -90,7 +91,7 @@ What waits are the decisions of section 4.
 
 | | |
 |---|---|
-| **State** | Built (the same plan, PL-160 to PL-163), on the `anthropic` backend and on OpenAI-compatible servers. No route `agent` is shipped: its model is AG-9's |
+| **State** | Built (the same plan, PL-160 to PL-163), on the `anthropic` backend and on OpenAI-compatible servers. No route `agent` was shipped with it: its model was AG-9's |
 | **Specified in** | [08](../ssd/services/08-llm-gateway-ssd.md) §3.1, §6, §7 and §10. The reasons stay in [Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools) |
 | **Gate** | Of 2026-12-25, on the stack's configured model, 201 requests ([report](../reports/scope-and-tool-calling.md)). Every replayed turn was accepted, unchanged, thinking on, and every later request read its history from the cache. **One rule failed as written**: 30 exchanges of 32 ended in a text. The two others asked with `tool_choice: none` in the middle of a loop without telling the model. A rule added for it, written before its requests, held: told, it answered 20 times of 20. The owner closed the gate on 2026-12-25, on the condition that A5 says it with every such request and asks once more for an empty answer ([Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)) |
 | **Told us** | [Measured] A round of a growing history costs what it adds: 96 % of all prompt tokens came from the cache. The model writes the scope's grammar, 48 arguments of 48, and picks the chunks asked for in 45. The provider takes a scope in one strict tool and refuses it in two of four, so A5's catalogue is to send those tools with `strict: false` |
@@ -115,8 +116,16 @@ What waits are the decisions of section 4.
 | **Built** | the service as a deployable and a container of its own, its schema and role; the tool catalogue as a module apart from the loop (AG-16); the loop as a graph of the LangGraph library ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)), budgets, the ledger and the citation check; a note included in an answer, its body stored with the answer; the profile's fit to the route's window, the bound on a step, the hand-off and the budget's end through the notes; the `notes` tool and the workspace; the API and its stream, whole turns first and then text as it is written; the page's chat, a tab beside a node's details: one canvas of the model's lines, the tools it called and the answer, with its citations and the workspace; the planted corpora and their questions. No trace: the owner left RQ-9 open for this increment |
 | **Gate** | the acceptance criteria of [Runtime §10](04-agent-runtime-ssd.md#10-testing-and-acceptance) and [Memory §11](03-working-memory-ssd.md#11-testing-and-acceptance); criterion 6 of [Toolset §10](01-toolset-ssd.md#10-testing-and-acceptance); the gate of [Flows §7.4](05-reference-flows.md#74-the-gate), whose margins, floor and counts (FQ-1) were numbers in the increment's plan before the first run with a provider. All three were read on 2026-12-25 and 26, and hold ([report](../reports/agent-service.md)) |
 | **Told us** | [Measured] On the thirty questions of sweeps, profiles and rosters over a synthetic corpus, each asked once, the agent states 0.233 more of what was planted than the better of two baselines on `claude-haiku-5-5` and 0.257 more on `claude-sonnet-5-5`. It cites nothing whose text it was not given, though that may be the 200 characters of a listing, and costs 0.009 and 0.065 US dollars an answer. It is won on sweeps and profiles. On lists of one kind the first model is a little ahead and the second a little behind, and on focused questions one answer of ten is gained. Most of what is missed was never shown to the model, or shown by a snippet that leaves out the words that matter (TQ-11) ([report](../reports/agent-service.md#results-on-test-2026-12-26)). A model writes its sources in more forms than the design foresaw, so the check takes them for what they are (PL-178) |
-| **Decided** | AG-1, AG-6, AG-8, AG-12, AG-13, AG-15 and AG-16 on 2026-12-25; AG-9 waits for the owner, with its measurements |
+| **Decided** | AG-1, AG-6, AG-8, AG-12, AG-13, AG-15 and AG-16 on 2026-12-25; AG-9 on 2026-12-26: `claude-haiku-5-5`, and focused questions stay with the agent |
 | **Gates inside** | three, each passed before the next part is begun, so that a broken loop is found in its first week and not at the end. (1) The loop against the stub with two tools (`search`, `read`), which is the focused flow: the unit and failure rows of Runtime §10, its criterion 6: on each starting profile a scripted model that asks for the most never sends a request past the window; and its criterion 7: a turn opens no connection but to the database, navigation and the gateway. (2) `notes`, the ledger, the citation check and the other tools: the criteria of Memory §11 and criterion 6 of Toolset §10. (3) The page, the planted corpus with its questions and margins, then the runs with a provider: the gate of Flows §7.4 |
+
+### A5 follow-up. Newest value first, previews around the match
+
+| | |
+|---|---|
+| **State** | In work since 2026-12-26 ([plan](../plans/agent-followup.md)) |
+| **Why** | Two weaknesses that A5's gate showed. Of two values with different dates the agent reports a disagreement and never opens with the newest. A passage whose match stands after its first 200 characters is passed by: 67 of the 182 items missed on the configured model (TQ-11) |
+| **Gate** | five rules, whole numbers, read on a new corpus whose names change by case, with thresholds of their own for Ukrainian |
 
 ### A6. Later
 
@@ -138,12 +147,11 @@ Each is opened by evidence from A5, not by this plan:
 
 ## 4. Decisions before work
 
-Every decision but AG-9 and AG-10 is accepted and built; of AG-16 the catalogue apart from the loop is, and its server
+Every decision but AG-10 is accepted and built; of AG-16 the catalogue apart from the loop is, and its server
 waits for an outside agent. What waits:
 
 | Before | Decision | Whose |
 |---|---|---|
-| binding an `agent` profile to a corpus | AG-9: the gate of [Flows §7.4](05-reference-flows.md#74-the-gate) holds on both models, and the configured one is recommended | the owner, on the measurements |
 | a turn's trace | RQ-9 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions): the back end of traces, MLflow as the candidate, and whether a corpus's text may be held in its traces | the owner |
 | loading a corpus that will be asked for lists and comparisons | its entity types, chosen from the kinds its questions list ([03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-134); what its loader writes as a document's `date` and `kind`, and what it turns a source of rows into ([Overview §9](00-agent-overview.md#9-constraints-and-assumptions), AS-4 and AS-5) | the owner |
 

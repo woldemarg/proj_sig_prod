@@ -1159,7 +1159,8 @@ components:
           description: For a bridge, the entities it came through.
           items:
             $ref: '#/components/schemas/NodeRef'
-        snippet: { type: string, description: The first 200 characters of the chunk's text. }
+        snippet:
+          $ref: '#/components/schemas/Snippet'
         document:
           $ref: '#/components/schemas/DocumentBrief'
         in_scope: { type: boolean, description: With a scope only; false for a bridge that lies outside it. }
@@ -1580,6 +1581,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/NodeRef'
+    Snippet:
+      type: string
+      description: >-
+        The preview of a passage: the part of the chunk's text, at most 200 characters, that holds most of what it was
+        asked by, cut between words, with `…` at an end that was cut; a word that is longer is cut inside. It is asked by
+        the words of `query`, the items of the scope's `text` clauses, the names of the entities that its `mentions`
+        clauses name, and for a bridge those of `via`; what stands under `not` asks nothing. Where the text holds none of
+        them, its first 200 characters.
     DocumentBrief:
       type: object
       required: [ref, title, date, kind]
@@ -1811,7 +1820,8 @@ components:
           $ref: '#/components/schemas/ChunkRef'
         document:
           $ref: '#/components/schemas/DocumentBrief'
-        snippet: { type: string, description: The first 200 characters of the chunk's text. }
+        snippet:
+          $ref: '#/components/schemas/Snippet'
         weight:
           type: [number, 'null']
           description: >

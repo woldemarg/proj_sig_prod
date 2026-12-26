@@ -1,4 +1,4 @@
-# The agent as a service: the probe and the gates of increment A5 (epic #404)
+# The agent as a service: the probe and the gates of increment A5 (epic #404) and of its follow-up (epic #441)
 
 The plan is [`docs/plans/agent-service.md`](../plans/agent-service.md). The rules of each measurement are written here
 with their date before its first run. The report gives counts and codes only: no name, title or text of a corpus.
@@ -584,3 +584,102 @@ short documents, facts of one sentence, names that are ambiguous only where that
 exist and to have been given with its text, of which a listing shows 200 characters, not to say what the answer claims;
 the support measured is that of planted statements. Two questions alone test two things of one name. Each question was
 asked once on each model, and on dev one question moved by its whole recall between two passes.
+
+## The follow-up: previews around the match (issue #442)
+
+A listing of passages, by `search` or by `facet` over `chunk`, showed the first 200 characters of each. The gate above
+lost 67 of its 648 planted items on the configured model to passages that were listed so and never read. A preview is
+now the part of the passage that holds most of what it was found by. It changes no result and no order.
+
+### Rules (2026-12-26, before the first reading)
+
+No model is called. Each rule is read by itself, and one that fails is reported as it is.
+
+1. **The stored listings.** Of the turns of the gate on `claude-haiku-5-5`, on test, those items of sweep, profile and
+   roster are taken that no answer states and of whose passages none was read and one at least was listed: 67. Every
+   listing that held such a passage is cut again, with the words of its own call and the same passages beside it. An item
+   is shown when a preview of a passage where it stands states it, by the scorer's own reading of a sentence. **At least
+   60 of the 67 are shown.** The same is read on `claude-sonnet-5-5`, and by the language of the passage, and decides
+   nothing.
+2. **Real text.** On a copy of the lifelong demonstration's corpus 500 links of a passage to an entity that it mentions
+   are drawn by a fixed seed for each of two languages, English and Ukrainian, among passages longer than 200 characters.
+   Each passage is cut by the name of the entity alone, as a listing under `mentions` cuts it. The truth is the
+   extractor's: the places in the text that made the link. **The preview holds one of them whole for at least 95 % of
+   the links of each language, and for Ukrainian no more than 3 points below English.** Beside it stand the share that
+   the first 200 characters hold, and how many links were met by lemma, by a shared beginning and by neither.
+
+While the change was planned a sketch of it was read on the same 67 items and showed 65, and the letters that two forms
+share were chosen on 43 case forms written for that. So the first rule guards the build against the sketch, and is no
+independent evidence; the second and the gate of the follow-up are.
+
+### Rule 1, the stored listings (2026-12-26)
+
+| | `claude-haiku-5-5` | `claude-sonnet-5-5` |
+|---|---|---|
+| items listed, not read and not stated | 67 | 27 |
+| **shown by a preview** | **67** | 17 |
+| of them on questions in English | 51 of 51 | 6 of 11 |
+| of them on questions in Ukrainian | 16 of 16 | 11 of 16 |
+| of them in passages in English | 42 of 42 | 8 of 13 |
+| of them in passages in Ukrainian | 25 of 25 | 9 of 14 |
+
+**The rule holds: 67 of 67.** Shown is not yet stated: whether a model reads such a passage is for the follow-up's gate
+to say. The ten that stay hidden on the second model are members of rosters. Each stands in a passage that names the
+roster's subject in two places, with another member at each: the preview shows one place, the first of equals, and so
+the other member. Only reading the passage gives both. The table of the gate above counts 28 items for the second
+model, one more than this reading does; the cause of that one was not looked for.
+
+To cut the 1,249 passages of the 61 listings took 0.6 seconds in all, the dictionary's first look at each word among
+them.
+
+### Whole questions (2026-12-26)
+
+The review of the change asked what a question's own words do: in the passages that a name found, `when` or `with` is the
+rare word, and the rarest word chose the place. Neither rule above would show it, so it was read apart, and it decided
+how words are weighed. The first baseline of the gate had asked every question as a search, word for word. Its stored
+listings are cut again by the question alone, on both corpora; the choice was made on dev. Counted are the passages that
+hold the name which the question asks about, and the planted facts that stand in a listed passage.
+
+| Shown in the preview | dev: name, en | uk | fact, en | uk | test: name, en | uk | fact, en | uk |
+|---|---|---|---|---|---|---|---|---|
+| the first 200 characters | 81 of 213 | 28 of 68 | 70 of 204 | 17 of 57 | 98 of 216 | 44 of 83 | 77 of 223 | 31 of 72 |
+| every word by its rarity | 187 | 65 | 107 | 42 | 180 | 81 | 113 | 50 |
+| **as built** | **205** | **67** | **126** | **47** | **201** | **82** | **144** | **55** |
+
+As built, a word of up to four letters counts only in a passage that holds no longer one, and rarity counts by its square
+root. A place no longer begins at such a word far before the name, which had left the name at the cut end of 54 of 269
+previews on test, and now does of 3 of 258. The first rule was read again on the code as built, with the same result:
+67 of 67, and 17 of 27. To leave the short words out altogether read as well here and worse there, 61 of 67, since a
+search for `too dark to see` has little else.
+
+### Rule 2, real text
+
+**It does not hold as written**: the preview shows the place that made the link for 92.2 % of the English links and for
+93.6 % of the Ukrainian ones, and 95 % were asked for. Ukrainian does not stand below English.
+
+Read on 2026-12-26 on a copy of the demonstration's corpus, without a model; only counts left it. Of 5,815 links that a
+fixed seed drew among its passages longer than 200 characters the first 500 of each language were taken, the language
+being told by the letters and, for English, by its commonest words; the others stand in other languages.
+
+| of 500 links | English | Ukrainian |
+|---|---|---|
+| the place that made the link stands in the preview | 461 | 468 |
+| the same in the first 200 characters | 187 | 150 |
+| the name was met by its words or their lemmas | 500 | 500 |
+| it was met by a shared beginning, or not at all | 0 | 0 |
+
+**Why, read after the rule had failed.** The extractor marks one place of a name in a passage, also where the name stands
+in it several times: of the 500 links one place is marked for all in English and for 472 in Ukrainian. The preview shows
+the first of the places that hold as much of the name, and that is often another than the marked one. Counted by the name
+itself, wherever in the passage it stands:
+
+| of 500 links | English | Ukrainian |
+|---|---|---|
+| the whole name stands in the preview | 499 | 497 |
+| the same in the first 200 characters | 215 | 179 |
+
+This second reading was made to explain the first and was no rule. It says that a reader of a listing sees the name.
+
+**What it leaves open.** An entity's key is made of the same lemmas that the preview compares, so every link that this
+corpus holds is one that lemmas join, and the shared beginning is not tried here at all. What there is for it is the 43
+case forms it was chosen on, the tests and the corpora of the follow-up's gate, which write three names so.
