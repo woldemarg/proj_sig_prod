@@ -195,7 +195,7 @@ def test_a_statement_beside_a_mark_or_around_it_is_kept(text: str) -> None:
 
 
 def test_a_text_that_says_nothing_beside_its_marks_is_told_apart() -> None:
-    texts = ("[chunk:3], [chunk:5].\n", "[chunk:3, letter; chunk:4, 2026-05-01]", "[chunk:3] A", "(A) [chunk:3]", "A.")
+    texts = ("[chunk:3], [chunk:5].\n", "[chunk:3, letter; chunk:4, 2026-05-01]", "[chunk:3] A (B)", "(A) [chunk:3]", "A.")
     assert [LEDGER.checked(one).bare for one in texts] == [True, True, False, False, False]
 
 
