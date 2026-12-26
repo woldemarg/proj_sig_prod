@@ -1,0 +1,24 @@
+{
+  "corpora": {"dev": 5101, "test": 7207},
+  "documents": 800,
+  "entity_types": ["organization", "person", "location", "device", "vessel", "festival", "award", "publication"],
+  "sizes": {
+    "sweep_names": 24, "sweep_documents": 26, "sweep_trades": 6,
+    "profile_links": 12, "profile_others": 6, "profile_passing": 26,
+    "roster_papers": 5, "roster_long": 34, "chain_parts": 8
+  },
+  "questions": {"sweep": 10, "profile": 10, "roster": 10, "focused": 10, "comparison": 10, "chain": 6, "follow-up": 6, "overview": 4},
+  "checks": {"domains": 4, "linked": 0.8, "revisions": 3},
+  "gate": {
+    "margin": 0.15, "p": 0.05, "support": 0.05, "focused": -0.10, "better": 0.10, "precision": 0.80,
+    "comparison": {"differences": 7, "reported": 6, "contradictions": 1, "states": 3, "newest": 2}
+  },
+  "spend": {"cap": 120, "passes": 6},
+  "prices": {
+    "date": "2026-12-25",
+    "usd_per_million": {
+      "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cached": 0.01, "past": 100000, "past_factor": 5},
+      "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cached": 0.10}
+    }
+  }
+}
