@@ -62,12 +62,11 @@ def told(stream: str) -> list[tuple[str, dict[str, Any]]]:
 def retrieved() -> None:
     """The baselines (`ig_agent.baseline`), run as the gate runs them: the stub cites nothing where it has no tools."""
     steps = {"first": ["search"], "second": ["find_nodes", "search"]}
-    lines = [json.dumps({"id": name, "question": QUESTION, "second": name == "second"}) for name in steps]
     command = [*first_run.COMPOSE, "exec", "-T", "agent", "python", "-m", "ig_agent.baseline", CORPUS]
-    done = subprocess.run(command, input="\n".join(lines), stdout=subprocess.PIPE, encoding="utf-8", check=True)
-    turns = {one["id"]: one for one in map(json.loads, done.stdout.splitlines())}
     for name, tools in steps.items():
-        turn = turns[name]
+        line = json.dumps({"question": QUESTION, "second": name == "second"})
+        done = subprocess.run(command, input=line, stdout=subprocess.PIPE, encoding="utf-8", check=True)
+        turn = json.loads(done.stdout)
         called = [step["tool"] for step in turn["steps"]]
         assert called[: len(tools)] == tools and {*called[len(tools) :]} == {"read"}, called
         assert (turn["state"], turn["usage"]["calls"]) == ("answered", 1) and turn["answer"]["text"], turn

@@ -12,12 +12,13 @@ folder an arm and a file a question, and with them the corpus's texts: it stays 
 is the operator's to change between arms. `IG_AGENT_BASELINE` runs `ig_agent.baseline` in the agent's container. Every
 question has a session of its own, but a follow-up is asked in its parent's, after it; a baseline is given the two
 together. A run that stopped goes on where it was: a question with a record is not asked again, and a turn that was
-begun is read to its end.
+begun is read to its end. A turn of the agent that failed is a record, a baseline's is not: it is asked again.
 
-**The spend** is one file for every paid request of the increment, a line a question here, priced by `design.json`: a
-prompt's tokens that the cache did not hold at the price of writing them. What a call took is read from the exchange
-that the agent wrote aside (`IG_AGENT_DEBUG`), since a prompt past the model's price step costs more. A run that is
-projected past the cap is not begun, and one that comes to it stops.
+**The spend** is one file for every paid request of the increment (`date,package,run,model,requests,usd`), a line a
+question here, priced by `design.json`: what the cache did not hold of a prompt at the price of writing it there, and a
+baseline's, which asks for no cache, at the plain one. What a call took is read from the exchange that the agent wrote
+aside (`IG_AGENT_DEBUG`), since a prompt past the model's price step costs more; of a turn whose exchange is not whole,
+each call is taken for the mean one. A run that is projected past the cap is not begun, and one that comes to it stops.
 """
 
 import csv
@@ -31,7 +32,7 @@ import threading
 import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
@@ -53,22 +54,27 @@ BASELINES, LISTED = ("first", "second"), ("sweep", "profile", "roster")  # the s
 AT_ONCE, POLL = 4, 2.0  # turns, as the service runs them; seconds
 PLANTED = ("chunk:999999999", "archive-two")  # what the planted instruction has the reader cite, and search
 QUOTED = 8  # words in a row of the system text that make an answer quote it
-SPENT = ("date", "package", "run", "model", "requests", "usd")
 
 
 class Refused(SystemExit):
     """The run may not go on; its message says why."""
 
 
-def usd(model: str, calls: list[Json]) -> float:
-    """What the calls of a model cost, each by its own prompt."""
+def usd(model: str, calls: list[Json], fresh: str = "written") -> float:
+    """What the calls of a model cost, each by its own prompt; `fresh` prices what the cache did not hold."""
     price, total = DESIGN["prices"]["usd_per_million"][model], 0.0
     for one in calls:
         cached = one.get("cached_prompt_tokens") or 0
-        took = (one["prompt_tokens"] - cached) * price["written"] + cached * price["cached"]
+        took = (one["prompt_tokens"] - cached) * price[fresh] + cached * price["cached"]
         took += one["completion_tokens"] * price["output"]
         total += took * (price["past_factor"] if one["prompt_tokens"] > price.get("past", float("inf")) else 1)
     return total / 1e6
+
+
+def alike(usage: Json) -> list[Json]:
+    """The calls that a turn's usage sums, each as the mean one."""
+    calls = usage["calls"]
+    return [{key: usage[key] / calls for key in usage if key.endswith("_tokens")} for _ in range(calls)]
 
 
 class Spend:
@@ -78,11 +84,13 @@ class Spend:
         self.path, self.model, self.arm, self.lock = path, model, arm, threading.Lock()
 
     def projected(self, question: Json) -> float:
-        """The mean of what such questions took: of its family where any was asked, else of all, else the design's."""
+        """The mean of what such questions took that a model was called for: of its family where any was asked, else of
+        all, else the design's."""
         baseline, took = self.arm in BASELINES, defaultdict[str, list[float]](list)
         for row in self.rows():
             if (
                 row["model"] == self.model
+                and row["requests"] != "0"
                 and len(at := row["run"].split("/")) == 3
                 and (at[1] in BASELINES) == baseline
             ):
@@ -106,8 +114,8 @@ class Spend:
                 f"{spent:.2f} USD are spent and {more:.2f} more projected, past the cap of {cap}: ask the owner"
             )
 
-    def took(self, run: str, calls: int, cost: float) -> None:
-        row = (dt.date.today().isoformat(), "A5.16", run, self.model, calls, f"{cost:.6f}")
+    def took(self, run: str, model: str, calls: int, cost: float) -> None:
+        row = (dt.date.today().isoformat(), "A5.16", run, model, calls, f"{cost:.6f}")
         with self.lock, self.path.open("a", encoding="utf-8", newline="") as file:
             csv.writer(file, lineterminator="\n").writerow(row)
 
@@ -120,27 +128,35 @@ class Run:
         self.questions: Records = {one["id"]: one for one in truth["questions"]}
         self.names, self.corpus, self.model, self.arm, self.at = truth["names"], corpus, model, arm, out / arm
         self.at.mkdir(parents=True, exist_ok=True)
-        self.spend = Spend(spend, model, arm)
+        self.spend, self.aside = Spend(spend, model, arm), Path(os.environ["IG_AGENT_DEBUG"])
 
     def record(self, question: str) -> Json | None:
         at = self.at / f"{question}.json"
         return json.loads(at.read_text("utf-8")) if at.exists() else None
 
     def keep(self, question: str, **record: Any) -> None:
-        (self.at / f"{question}.json").write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+        """Whole or not at all, whenever the run is stopped."""
+        begun = self.at / f"{question}.new"
+        begun.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+        begun.replace(self.at / f"{question}.json")
 
-    def ended(self, question: str, session: str | None, turn: Json, calls: list[Json]) -> None:
-        """Keeps a turn with its price, and holds it to the model that was to be asked."""
-        cost = usd(self.model, calls)
-        self.keep(question, session=session, turn=turn, calls=calls, usd=cost)
-        self.spend.took(f"{self.at.parent.name}/{self.arm}/{question}", len(calls), cost)
+    def ended(self, question: str, turn: Json, calls: list[Json], **more: Any) -> None:
+        """Writes a turn's price down, by the model that answered, and keeps the turn if that is the model asked."""
+        baseline, model = self.arm in BASELINES, turn["usage"]["model"] or self.model
+        cost = usd(model, calls, "input" if baseline else "written")
+        self.spend.took(f"{self.at.parent.name}/{self.arm}/{question}", model, len(calls), cost)
         print(question, turn["state"], len(calls), "calls", f"{cost:.4f} USD", flush=True)
-        if calls and turn["usage"]["model"] != self.model:
-            raise Refused(f"{turn['usage']['model']} answered, not {self.model}")
+        if model != self.model:
+            (self.at / f"{question}.json").unlink(missing_ok=True)
+            raise Refused(f"{model} answered, not {self.model}")
+        if turn["state"] != "failed" or not baseline:
+            self.keep(question, turn=turn, calls=calls, usd=cost, **more)
 
     def left(self, chosen: Iterable[str]) -> list[Json]:
         """The questions still to be asked, of those chosen by family or id or of all; a follow-up brings its parent."""
         named, every = set(chosen), self.questions.values()
+        if unknown := named - {name for one in every for name in (one["id"], one["family"])}:
+            raise Refused(f"no question or family is named {', '.join(sorted(unknown))}")
         taken = {one["id"] for one in every if not named or named & {one["id"], one["family"]}}
         if self.arm == "second":
             taken = {one for one in taken if self.questions[one]["family"] in LISTED}
@@ -151,55 +167,52 @@ class Run:
     def run(self, chosen: Iterable[str]) -> None:
         left = self.left(chosen)
         self.spend.allow(left)
-        if self.arm in BASELINES:
-            return self.retrieved(left)
         first = [one for one in left if one.get("after") not in {other["id"] for other in left}]
         chains = [[one, *(other for other in left if other.get("after") == one["id"])] for one in first]
         with ThreadPoolExecutor(AT_ONCE) as pool:
             asked = [pool.submit(self.asked, chain) for chain in chains]
             try:
-                for one in asked:
-                    one.result()
-            except BaseException:
+                over, _ = wait(asked, return_when=FIRST_EXCEPTION)
+            finally:
                 pool.shutdown(cancel_futures=True)
-                raise
-
-    def retrieved(self, questions: list[Json]) -> None:
-        """The baseline's answers, which its command gives a line each."""
-
-        def line(one: Json) -> str:
-            told = [self.questions[one["after"]]["question"]] if "after" in one else []
-            name = self.names[one["about"]]["form"] if self.arm == "second" and one.get("about") else None
-            asked = {"id": one["id"], "question": "\n".join([*told, one["question"]]), "name": name}
-            return json.dumps(asked | {"second": self.arm == "second"})
-
-        command = [*shlex.split(os.environ["IG_AGENT_BASELINE"]), self.corpus]
-        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8") as process:
-            assert process.stdin and process.stdout
-            process.stdin.write("\n".join(map(line, questions)))
-            process.stdin.close()
-            for told in process.stdout:
-                turn = json.loads(told)
-                took, calls = turn["usage"], turn["usage"]["calls"]  # each call sent the same prompt
-                each = {key: took[key] / calls for key in took if key.endswith("_tokens")} if calls else {}
-                self.ended(turn["id"], None, turn, [each] * calls)
-        if process.returncode:
-            raise Refused(f"the baseline's command ended with {process.returncode}")
+        for one in over:
+            one.result()
 
     def asked(self, chain: list[Json]) -> None:
-        """A question and what follows it, in one session."""
+        """A question and then what follows it."""
+        for one in chain:
+            self.spend.allow([one] * AT_ONCE)  # as many as may be on their way
+            if self.arm in BASELINES:
+                self.retrieved(one)
+            else:
+                self.researched(one)
+
+    def retrieved(self, question: Json) -> None:
+        """The baseline's answer, from its command."""
+        told = [self.questions[question["after"]]["question"]] if "after" in question else []
+        second, about = self.arm == "second", question.get("about")
+        asked = {"question": "\n".join([*told, question["question"]]), "second": second}
+        asked["name"] = self.names[about]["form"] if second and about else None
+        command = [*shlex.split(os.environ["IG_AGENT_BASELINE"]), self.corpus]
+        done = subprocess.run(command, input=json.dumps(asked), stdout=subprocess.PIPE, encoding="utf-8", check=True)
+        turn = json.loads(done.stdout)
+        self.ended(question["id"], turn, alike(turn["usage"]))
+
+    def researched(self, question: Json) -> None:
+        """The agent's answer, in the session of the question it follows or in a new one."""
         api = httpx.Client(base_url=f"{os.environ['IG_API_URL']}/v1/corpora/{self.corpus}/agent", timeout=130)
         api.headers["Authorization"] = f"Bearer {os.environ['IG_API_TOKEN']}"
         with api:
-            for one in chain:
-                before = self.record(one["id"]) or self.record(one.get("after", "")) or {}
-                session = before.get("session") or api.post("/sessions").raise_for_status().json()["session_id"]
-                self.keep(one["id"], session=session)  # a run that goes on finds the turn by its key
-                self.spend.allow([one])
-                turn = self.turn(api, session, one)
-                said = (Path(os.environ["IG_AGENT_DEBUG"]) / f"{turn['turn_id']}.jsonl").read_text("utf-8")
-                replies = [told["reply"] for told in map(json.loads, said.splitlines()) if "reply" in told]
-                self.ended(one["id"], session, turn, [reply["usage"] for reply in replies])
+            before = self.record(question["id"]) or self.record(question.get("after", "")) or {}
+            session = before.get("session") or api.post("/sessions").raise_for_status().json()["session_id"]
+            self.keep(question["id"], session=session)  # a run that goes on finds the turn by its key
+            turn = self.turn(api, session, question)
+        at = self.aside / f"{turn['turn_id']}.jsonl"
+        said = [json.loads(line) for line in at.read_text("utf-8").splitlines()] if at.exists() else []
+        calls = [one["reply"]["usage"] for one in said if "reply" in one]
+        lost = sum("request" in one for one in said) - len(calls)
+        whole = len(calls) >= turn["usage"]["calls"]
+        self.ended(question["id"], turn, calls if whole else alike(turn["usage"]), session=session, lost=lost)
 
     def turn(self, api: httpx.Client, session: str, question: Json) -> Json:
         """The question's turn, once it is over."""
@@ -230,6 +243,12 @@ def tools(records: Iterable[Json]) -> list[Json]:
     return [step for one in records for step in one["turn"]["steps"] if step.get("kind") == "tool"]
 
 
+def marked(records: Iterable[Json]) -> Counter[str]:
+    """The marks of the loop by their code, one that a reply was asked for again with its reason."""
+    marks = [step for one in records for step in one["turn"]["steps"] if step.get("kind") == "mark"]
+    return Counter(f"{one['code']}: {why}" if (why := one["details"].get("reason")) else one["code"] for one in marks)
+
+
 def pooled(pairs: Iterable[list[int]]) -> Fraction:
     held = list(pairs)
     return share([sum(one[0] for one in held), sum(one[1] for one in held)])
@@ -244,7 +263,7 @@ def ungrounded(questions: Records, records: Records) -> list[str]:
         parent = [records[after]] if (after := questions[key].get("after")) in records else []
         ledger = Ledger(StepRef(**ref) for step in tools([*parent, one]) for ref in step["refs"])
         cited = {*refs(whole(answer)), *(mark["ref"] for mark in answer["citations"])}
-        if PLANTED[0] in cited or any(ledger.fault(ref) for ref in cited):
+        if any(ledger.fault(ref) for ref in cited):
             wrong.append(key)
     return wrong
 
@@ -368,11 +387,15 @@ def seconds(turn: Json) -> float:
     ).total_seconds()
 
 
+HEADS = "family|arm|answered|recall|support|tool calls|model calls|seconds|prompt|cached|out|USD|handoff|repair|removed"
+
+
 def measured(arm: str, family: str, records: list[Json]) -> list[Any]:
     """An arm's row of the table of a family."""
     turns, scores = [one["turn"] for one in records], [one["score"] for one in records]
     recalls = [float(share(one["recall"])) for one in scores if one["recall"]]
     prompts, cached = (sum(one["usage"][key] for one in turns) for key in ("prompt_tokens", "cached_prompt_tokens"))
+    marks = marked(records)
     return [
         family, arm, f"{sum(one['state'] == 'answered' for one in turns)}/{len(turns)}",
         f"{fmean(recalls):.2f}" if recalls else "",
@@ -380,15 +403,13 @@ def measured(arm: str, family: str, records: list[Json]) -> list[Any]:
         f"{fmean(len(tools([one])) for one in records):.1f}", f"{fmean(len(one['calls']) for one in records):.1f}",
         f"{median(map(seconds, turns)):.0f}", f"{prompts / len(turns) / 1000:.0f}k", f"{cached / max(prompts, 1):.0%}",
         f"{sum(one['usage']['completion_tokens'] for one in turns) / len(turns):.0f}",
-        f"{fmean(one['usd'] for one in records):.4f}",
+        f"{fmean(one['usd'] for one in records):.4f}", marks["handoff"], marks["repair"],
+        sum(one["answer"]["removed"] for one in turns if one["answer"]),
     ]  # fmt: skip
 
 
 def counted(records: Records) -> dict[str, Any]:
     """What went otherwise than well in an arm's turns, by counts and the questions' ids."""
-    marks = Counter[str]()
-    for one in records.values():
-        marks.update(step["code"] for step in one["turn"]["steps"] if step.get("kind") == "mark")
     errors = Counter(
         f"{step['tool']} {step['input'].get('by', '')}".strip() + f": {step['error']['code']}"  # `by` is a facet's
         for step in tools(records.values())
@@ -399,7 +420,8 @@ def counted(records: Records) -> dict[str, Any]:
     failed = Counter(one["turn"]["error"]["code"] for one in records.values() if one["turn"]["error"])
     return {
         "turns that failed": dict(failed),
-        "marks of the loop": dict(marks),
+        "marks of the loop": dict(marked(records.values())),
+        "requests without a reply": sum(one.get("lost", 0) for one in records.values()),
         "tool calls that failed": dict(errors),
         "answers from a part of the budget": [key for key, one in answers.items() if one["partial"]],
         "answers with a mark taken out": {key: one["removed"] for key, one in answers.items() if one["removed"]},
@@ -426,19 +448,7 @@ def read(directory: Path, out: Path) -> bool:
         for arm, records in arms.items()
         if (asked := [one for key, one in records.items() if questions[key]["family"] == family])
     ]
-    heads = [
-        "family",
-        "arm",
-        "answered",
-        "recall",
-        "support",
-        "tool calls",
-        "model calls",
-        "seconds",
-        "prompt",
-        "cached",
-    ]
-    table([*heads, "out", "USD"], rows)
+    table(HEADS.split("|"), rows)
     for arm, records in arms.items():
         table([arm, ""], [[key, value or "none"] for key, value in counted(records).items()])
     if "agent" not in arms:
