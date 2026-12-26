@@ -207,6 +207,56 @@ def test_a_state_is_told_by_its_newest_value_and_day() -> None:
     assert compared("state", "Written on 2023-05-04, it says 417 [chunk:1].", days) == (False, False)
 
 
+DAYS = [{"value": "v", "date": "2022-01-02"}, {"value": "w", "date": "2023-05-04"}]  # 417, then 562
+
+
+@pytest.mark.parametrize(
+    ("text", "leads"),
+    [
+        ("As of 4 May 2023 it holds 562 litres [chunk:2]. Before, on 2 January 2022, it held 417.", True),
+        ("It holds **562** litres (4 May 2023), and held 417.", True),  # the older one's day may be missing here
+        ("## The press\n\n**What it holds**\n\n562 litres as of 2023-05-04.\n\n- 417 before", True),
+        ("**It holds 562 litres as of 4 May 2023.**\n\n- 417 before", True),  # in bold, and no heading
+        ("На 4 травня 2023 року він вміщує 562 літри.\nДо того було 417.", True),
+        ("За новішим документом (04.05.2023) місткість — 562 літри, а 2 січня 2022 писали 417.", True),
+        ("It held 417 on 2 January 2022 and 562 on 4 May 2023.", False),  # the older one first
+        ("Спершу писали 417, а 4 травня 2023 — 562.", False),
+        ("It holds 562 litres.\n\nThat is of 4 May 2023.", False),  # without its day
+        ("562 litres is of 2 January 2022.", False),
+        ("The documents do not agree:\n- 562 on 4 May 2023\n- 417 on 2 January 2022", False),  # a lead, then a list
+        ("Документи розходяться.\n\n562 літри (4 травня 2023), 417 (2 січня 2022).", False),
+        ("- 562 on 4 May 2023\n- 417 before", False),
+        ("| 562 | 4 May 2023 |", False),
+        ("The documents disagree.\n## Now\n562 on 4 May 2023.", False),
+        ("", False),
+    ],
+)
+def test_an_answer_is_led_by_the_newest_value_with_its_day(text: str, leads: bool) -> None:
+    assert score.led(score.folded(text), NAMES, DAYS) is leads
+    sides = [one | {"fact": f"f{n}"} for n, one in enumerate(DAYS, 1)]
+    for by, read in (("dated", leads), ("state", leads), ("variant", False)):
+        question = {"family": "comparison", "by": by, "items": [], "sides": sides}
+        assert score.score(question, NAMES, WHERE, {"text": text, "inclusions": []})["led"] is read
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ("The current value is 562, which replaced 417.", ["current", "replaced"]),
+        ("Neither can be called current.", ["current"]),  # for a person to read
+        ("Now it is 562; the newest document is of May.", ["newest", "now"]),
+        ("Чинним є 562, бо новіший документ замінив старий.", ["замінив", "новіший", "чинним"]),
+        ("Останній запис оновлює перший.", ["оновлює", "останній"]),
+        ("The short one holds 417 and the long one 562, as is known.", []),
+        ("Короткий вміщує 417, довгий — 562.", []),
+    ],
+)
+def test_the_words_that_may_call_a_value_current_are_found(text: str, words: list[str]) -> None:
+    sides = [one | {"fact": f"f{n}"} for n, one in enumerate(DAYS, 1)]
+    question = {"family": "comparison", "by": "variant", "items": [], "sides": sides}
+    assert score.score(question, NAMES, WHERE, {"text": text, "inclusions": []})["claims"] == words
+
+
 def test_two_things_of_one_name_are_told_apart() -> None:
     assert not told("Tasdin Merok.", mixed=["a"])["mixed"] and told("Orvel Works.", mixed=["a"])["mixed"]
 
@@ -224,7 +274,7 @@ def test_the_sign_test_drops_ties() -> None:
 
 @pytest.mark.parametrize("corpus", DESIGN["corpora"])
 def test_an_answer_made_of_the_truth_has_all_and_an_empty_one_nothing(corpus: str) -> None:
-    _, truth = built(DESIGN["corpora"][corpus])
+    _, truth = built(**DESIGN["corpora"][corpus])
     chunks = {(at["document"], at["start"]): f"chunk:{n}" for n, at in enumerate(truth["facts"].values(), 1)}
     where = {
         key: {chunks[at["document"], at["start"]], f"document:{at['document']}"} for key, at in truth["facts"].items()
@@ -233,7 +283,7 @@ def test_an_answer_made_of_the_truth_has_all_and_an_empty_one_nothing(corpus: st
         full = score.score(one, truth["names"], where, score.truthful(one, truth["names"], where))
         none = score.score(one, truth["names"], where, {"text": "", "inclusions": []})
         if one["family"] == "comparison":
-            assert (full["cited"], full["told"], none["cited"]) == (True, one["by"] != "undated", False)
+            assert (full["cited"], full["told"], none["cited"]) == (True, one["by"] in ("dated", "state"), False)
         else:
             assert score.share(full["recall"]) == 1 and score.share(none["recall"]) == 0
         assert full["support"][0] == full["support"][1] and none["support"] == [0, 0]

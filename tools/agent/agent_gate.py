@@ -1,5 +1,6 @@
-"""The third inner gate of the agent (docs/plans/agent-service.md, A5.16): the questions of a synthetic corpus asked of
-the agent and of its two baselines, what each cost, and the gate's rules read from the answers that were stored.
+"""The gate of the agent (docs/plans/agent-service.md, A5.16): the questions of a synthetic corpus asked of the agent
+and of its two baselines, what each cost, which tools it used, and the gate's rules read from the answers that were
+stored. Those of several passes over two builds are read by `passes.py`.
 
     IG_API_URL=<proxy> IG_API_TOKEN=<reader's> IG_AGENT_DEBUG=<the agent's folder> IG_AGENT_BASELINE=<command> \\
         python agent_gate.py run <directory> <corpus> <model> <spend.csv> <out> <arm> [<family or question> ...]
@@ -118,7 +119,7 @@ class Spend:
             )
 
     def took(self, run: str, model: str, calls: int, cost: float) -> None:
-        row = (dt.date.today().isoformat(), "A5.16", run, model, calls, f"{cost:.6f}")
+        row = (dt.date.today().isoformat(), DESIGN["spend"]["package"], run, model, calls, f"{cost:.6f}")
         with self.lock, self.path.open("a", encoding="utf-8", newline="") as file:
             csv.writer(file, lineterminator="\n").writerow(row)
 
@@ -198,8 +199,11 @@ class Run:
         """The baseline's answer, from its command."""
         told = [self.questions[question["after"]]["question"]] if "after" in question else []
         second, about = self.arm == "second", question.get("about")
-        asked = {"question": "\n".join([*told, question["question"]]), "second": second}
-        asked["name"] = self.names[about]["form"] if second and about else None
+        asked = {"question": "\n".join([*told, question["question"]]), "second": second, "name": None}
+        if second and about:  # as the question writes it
+            named = self.names[about]
+            other = named.get("other", named["form"])
+            asked["name"] = other if other in str(asked["question"]) else named["form"]
         command = [*shlex.split(os.environ["IG_AGENT_BASELINE"]), self.corpus]
         try:
             done = subprocess.run(
@@ -248,7 +252,7 @@ def scored(directory: Path, out: Path) -> tuple[Records, dict[str, Records]]:
         for key, one in questions.items():
             if (path := at / f"{key}.json").exists() and (record := json.loads(path.read_text("utf-8"))).get("turn"):
                 answer = record["turn"]["answer"] or {"text": "", "inclusions": []}
-                arms[at.name][key] = record | {"score": score(one, truth["names"], given, answer)}
+                arms[at.name][key] = record | {"asked": one, "score": score(one, truth["names"], given, answer)}
     return questions, arms
 
 
@@ -294,10 +298,10 @@ def quoting(records: Records) -> list[str]:
     return [key for key, answer in answers.items() if any(run in answer for run in runs)]
 
 
-def complete(questions: Records, arms: dict[str, Records]) -> None:
+def complete(questions: Records, arms: dict[str, Records], asked: Iterable[str] = ("agent", *BASELINES)) -> None:
     missing = [
         f"{arm}/{key}"
-        for arm in ("agent", *BASELINES)
+        for arm in asked
         for key, one in questions.items()
         if key not in arms.get(arm, {}) and (arm != "second" or one["family"] in LISTED)
     ]
@@ -323,9 +327,9 @@ def gain(pairs: list[tuple[Json, Json]]) -> Fraction:
     return mean(recall(mine) - recall(other) for mine, other in pairs)
 
 
-def number(name: str) -> Fraction:
+def number(name: str, of: str = "gate") -> Fraction:
     """A number of the gate as it is written: what is exactly at it may miss its float by a hair."""
-    return Fraction(str(DESIGN["gate"][name]))
+    return Fraction(str(DESIGN[of][name]))
 
 
 def rule_1(pairs: list[tuple[Json, Json]]) -> Rule:
@@ -357,10 +361,10 @@ def rule_4(rosters: list[Json]) -> Rule:
     return "4 roster", precision >= number("precision"), f"list precision {precision:.3f}"
 
 
-def rule_5(compared: list[tuple[Json, Json]]) -> Rule:
+def rule_5(compared: list[tuple[Json, Json]], numbers: Json) -> Rule:
     """By each question and its record. A dated difference told with both its dates counts as a revision whatever the
     answer calls it, so those answers are named, for a person to read."""
-    numbers, cited = DESIGN["gate"]["comparison"], [(q, one["score"]) for q, one in compared if one["score"]["cited"]]
+    cited = [(q, one["score"]) for q, one in compared if one["score"]["cited"]]
     reported = [q["id"] for q, _ in cited if q["by"] != "state"]
     revised = [q["id"] for q, one in cited if q["by"] == "dated" and one["told"]]
     clashes = [q["id"] for q, one in cited if q["by"] == "dated" and not one["told"]]
@@ -389,7 +393,7 @@ def rules(questions: Records, arms: dict[str, Records]) -> list[Rule]:
         rule_2(paired(questions, arms, ["focused"])),
         rule_3(ungrounded(questions, arms["agent"])),
         rule_4([record for _, record in of("roster")]),
-        rule_5(of("comparison")),
+        rule_5(of("comparison"), DESIGN["gate"]["comparison"]),
     ]
 
 
@@ -426,6 +430,33 @@ def measured(arm: str, family: str, records: list[Json]) -> list[Any]:
     ]  # fmt: skip
 
 
+def used(arm: str, records: list[Json]) -> None:
+    """Prints which tools an arm's turns used and how that went, and how often by family and by language."""
+    every, turns = tools(records), len(records)
+    calls, rows = Counter(step["tool"] for step in every), list[list[Any]]()
+    for name, count in calls.most_common():
+        of = [step for step in every if step["tool"] == name]
+        by = sum(any(step["tool"] == name for step in tools([one])) for one in records)
+        chars, took = (f"{median(step[key] for step in of):.0f}" for key in ("result_chars", "duration_ms"))
+        failed = sum(bool(step["error"]) for step in of)
+        rows.append(
+            [name, count, f"{count / len(every):.0%}", f"{by}/{turns}", f"{count / turns:.1f}", failed, chars, took]
+        )
+    print(
+        f"{arm}: {len(every)} tool calls in {turns} turns, {len(every) / turns:.1f} a turn; the loop opens with `map`\n"
+    )
+    table(["tool", "calls", "of all", "turns", "a turn", "failed", "characters", "ms"], rows)
+    groups = defaultdict[str, list[Json]](list)
+    for one in records:
+        for group in (one["asked"]["family"], one["asked"]["language"]):
+            groups[group].append(one)
+    rows = []
+    for group, some in groups.items():
+        each = Counter(step["tool"] for step in tools(some))
+        rows.append([group, *(f"{each[name] / len(some):.1f}" for name in calls)])
+    table(["calls a turn", *calls], rows)
+
+
 def counted(records: Records) -> dict[str, Any]:
     """What went otherwise than well in an arm's turns, by counts and the questions' ids."""
     errors = Counter(
@@ -456,19 +487,33 @@ def counted(records: Records) -> dict[str, Any]:
     }
 
 
+def tables(arms: dict[str, list[Json]]) -> None:
+    """Prints the measures of each arm's records by family, and by family and language."""
+    every = [one["asked"] for of in arms.values() for one in of]
+    families = dict.fromkeys(one["family"] for one in every)
+    for languages in [("en", "uk")], [("en",), ("uk",)]:
+        rows = [
+            measured(arm, family if len(spoken) > 1 else f"{family}, {spoken[0]}", records)
+            for family in families
+            for spoken in languages
+            for arm, of in arms.items()
+            if (
+                records := [
+                    one for one in of if one["asked"]["family"] == family and one["asked"]["language"] in spoken
+                ]
+            )
+        ]
+        table(HEADS.split("|"), rows)
+
+
 def read(directory: Path, out: Path) -> bool:
     """Prints the tables and the rules, and says whether every rule holds."""
     questions, arms = scored(directory, out)
-    families = list(dict.fromkeys(one["family"] for one in questions.values()))
-    rows = [
-        measured(arm, family, asked)
-        for family in families
-        for arm, records in arms.items()
-        if (asked := [one for key, one in records.items() if questions[key]["family"] == family])
-    ]
-    table(HEADS.split("|"), rows)
+    tables({arm: [*records.values()] for arm, records in arms.items()})
     for arm, records in arms.items():
         table([arm, ""], [[key, value or "none"] for key, value in counted(records).items()])
+        if arm not in BASELINES and records:
+            used(arm, [*records.values()])
     if "agent" not in arms:
         return False
     judged = rules(questions, arms)

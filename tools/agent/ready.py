@@ -12,7 +12,8 @@ kind, seals them and waits until their map is served.
 - the corpus's current documents are those that were written, and none of an earlier draw;
 - the served map has at least the design's number of domains;
 - every planted sentence stands whole in one current chunk, or in two that overlap;
-- of the names in those sentences, the design's share are linked to an entity of that name in that chunk;
+- of the names in those sentences, the design's share are linked to an entity of that name in that chunk, in either
+  script; names whose cases have more lemmas than one are counted by themselves and decide nothing;
 - an answer made of the truth is scored 1 on every question, and an empty one 0.
 
 It then writes `where.json`, the references that give each planted sentence, which the scorer reads.
@@ -95,19 +96,22 @@ def where(facts: Json, current: Rows) -> dict[str, set[str]]:
     return found
 
 
-def linked(truth: Json, documents: list[Json], where: dict[str, set[str]], links: Rows) -> tuple[int, int]:
-    """Of the names that the planted sentences hold, how many are linked in their chunk, and how many there are."""
+def linked(truth: Json, documents: list[Json], where: dict[str, set[str]], links: Rows) -> dict[str, list[int]]:
+    """Of the names that the planted sentences hold, how many are linked in their chunk, and how many there are: those
+    in the Latin script, those in Cyrillic, and `apart` those of the latter whose cases have more lemmas than one."""
     names = [one for one in truth["names"].values() if one["label"] in DESIGN["entity_types"]]
     texts, forms = {one["external_id"]: one["text"] for one in documents}, defaultdict[str, list[str]](list)
     for chunk, form in links:
         forms[f"chunk:{chunk}"].append(folded(form))
-    held = every = 0
+    found: dict[str, list[int]] = {"latin": [0, 0], "cyrillic": [0, 0], "apart": [0, 0]}
     for key, at in truth["facts"].items():
         said = folded(texts[at["document"]][at["start"] : at["end"]])
         near = [form for ref in where[key] for form in forms.get(ref, [])]
         for name in (one for one in names if stated(one, said)):
-            every, held = every + 1, held + any(stated(name, form) for form in near)
-    return held, every
+            written = "latin" if folded(name["form"]) in said else "apart" if "apart" in name else "cyrillic"
+            found[written][0] += any(stated(name, form) for form in near)
+            found[written][1] += 1
+    return found
 
 
 def scored(truth: Json, where: dict[str, set[str]]) -> list[str]:
@@ -119,7 +123,7 @@ def scored(truth: Json, where: dict[str, set[str]]) -> list[str]:
             for answer in (truthful(one, truth["names"], where), {"text": "", "inclusions": []})
         )
         if one["family"] == "comparison":
-            held = full["cited"] and full["told"] == (one["by"] != "undated") and not none["cited"]
+            held = full["cited"] and full["told"] == (one["by"] in ("dated", "state")) and not none["cited"]
         else:
             held = share(full["recall"]) == 1 and share(none["recall"]) == 0
         if not held or full["support"][0] != full["support"][1]:
@@ -136,12 +140,16 @@ def check(url: str, corpus: str, directory: Path) -> bool:
     given, least = where(truth["facts"], current), DESIGN["checks"]
     whole = sum(bool(refs) for refs in given.values())
     same = {one[0] for one in current} == {one["external_id"] for one in documents}
-    held, every = linked(truth, documents, given, links)
+    names = {written: pair for written, pair in linked(truth, documents, given, links).items() if pair[1]}
     wrong = scored(truth, given)
     print(f"{len(documents)} documents, {'all' if same else 'NOT those'} of the corpus's; {domains} domains")
-    print(f"{whole} of {len(given)} planted sentences in a chunk; {held} of {every} names linked, {held / every:.3f}")
+    print(f"{whole} of {len(given)} planted sentences in a chunk")
+    for written, (held, every) in names.items():
+        print(f"{held} of {every} names linked, {held / every:.3f}: {written}")
     print(f"{len(truth['questions'])} questions, the scorer wrong on {wrong or 'none'}")
-    formed = domains >= least["domains"] and held / every >= least["linked"]
+    formed = domains >= least["domains"] and all(
+        held / every >= least["linked"] for written, (held, every) in names.items() if written != "apart"
+    )
     kept = {key: sorted(refs) for key, refs in given.items()}
     (directory / "where.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
     return same and formed and whole == len(given) and not wrong

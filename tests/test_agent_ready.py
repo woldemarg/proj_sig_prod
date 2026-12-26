@@ -35,12 +35,28 @@ def test_a_sentence_is_given_by_the_chunks_that_hold_it_whole() -> None:
 def test_a_name_is_linked_by_an_entity_of_that_name_in_that_chunk() -> None:
     truth, documents = {"names": NAMES, "facts": FACTS}, [{"external_id": "one", "text": TEXT}]
     given = {"f1": {"chunk:1", "document:d"}, "f2": {"chunk:2", "document:d"}}
-    assert ready.linked(truth, documents, given, [(1, "Orvel Works"), (2, "Orvel")]) == (2, 2)
-    assert ready.linked(truth, documents, given, [(1, "ORVEL"), (2, "Korvel Works"), (3, "Orvel")]) == (1, 2)
+    none = {"cyrillic": [0, 0], "apart": [0, 0]}
+    assert ready.linked(truth, documents, given, [(1, "Orvel Works"), (2, "Orvel")]) == {"latin": [2, 2]} | none
+    links = [(1, "ORVEL"), (2, "Korvel Works"), (3, "Orvel")]
+    assert ready.linked(truth, documents, given, links) == {"latin": [1, 2]} | none
+
+
+def test_a_name_in_cyrillic_is_counted_by_itself_and_by_whether_its_cases_have_one_lemma() -> None:
+    twice = NAMES["a"] | {"other": "Орвел", "forms": [["orvel"], ["орвел"]]}
+    apart = {"label": "device", "form": "Bistan press", "other": "Бістан", "forms": [["бістан"]], "apart": True}
+    text = "Orvel Works. Для Орвела. За Бістаном."
+    facts = {"f1": {"document": "one", "start": 0, "end": len(text)}}
+    truth, given = {"names": {"a": twice, "b": apart}, "facts": facts}, {"f1": {"chunk:1"}}
+    found = ready.linked(truth, [{"external_id": "one", "text": text}], given, [(1, "Орвела")])
+    assert found == {"latin": [1, 1], "cyrillic": [0, 0], "apart": [0, 1]}  # what stands in both is counted once
+    text = text[13:]
+    facts["f1"]["end"] = len(text)
+    found = ready.linked(truth, [{"external_id": "one", "text": text}], given, [(1, "Орвела"), (1, "Бістаном")])
+    assert found == {"latin": [0, 0], "cyrillic": [1, 1], "apart": [1, 1]}
 
 
 def test_the_scorer_is_wrong_on_a_question_whose_sentence_no_chunk_holds() -> None:
-    _, truth = built(DESIGN["corpora"]["dev"])
+    _, truth = built(**DESIGN["corpora"]["dev"])
     given = {key: {f"chunk:{n}", "document:0"} for n, key in enumerate(truth["facts"])}
     assert ready.scored(truth, given) == []
     subject = next(one for one in truth["questions"] if one.get("by") == "subject")
@@ -49,7 +65,7 @@ def test_the_scorer_is_wrong_on_a_question_whose_sentence_no_chunk_holds() -> No
 
 
 def test_a_scorer_that_is_wrong_is_found_on_the_questions_it_is_wrong_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, truth = built(DESIGN["corpora"]["dev"])
+    _, truth = built(**DESIGN["corpora"]["dev"])
     given = {key: {f"chunk:{n}", "document:0"} for n, key in enumerate(truth["facts"])}
     compared = {one["id"] for one in truth["questions"] if one["family"] == "comparison"}
     every = {one["id"] for one in truth["questions"]}
@@ -143,5 +159,10 @@ def test_the_check_reads_the_database_and_keeps_what_gives_each_sentence(
     truth["facts"]["f2"] = {"document": "one", "start": 36, "end": 42}  # a sentence that states no name
     (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
     assert ready.check("url", "c", tmp_path)
-    answers[ready.CURRENT] = [("one", "d", 1, 0, 30)]
+    kept, answers[ready.CURRENT] = answers[ready.CURRENT], [("one", "d", 1, 0, 30)]
     assert not ready.check("url", "c", tmp_path)
+    answers[ready.CURRENT] = kept
+    for count in ("cyrillic", "apart"):  # the latter decides nothing
+        told = {"latin": [4, 4], count: [3, 4]}
+        monkeypatch.setattr(ready, "linked", lambda *_, told=told: told)
+        assert ready.check("url", "c", tmp_path) == (count == "apart")

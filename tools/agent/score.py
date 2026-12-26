@@ -18,12 +18,20 @@ are documents, which no words state, every mark is judged; a topic has no source
 **The rows of a roster** are its table's rows, less the heading, and its list's items. An item under one that states a
 name is a part of it; one that states none and has items under it is their heading; one that is a mark alone is no row.
 A row that states a member, and not the bystander, is a member's; any other counts against.
+
+**An answer is led** by the newest of values with a date each where its opening gives that value with its day, and no
+older value before it. The opening ends at the first empty line, list or table; a heading before it is no part of it,
+nor is a line all in bold that states no value.
+
+**What calls a value current** or says that it was replaced is found by its words (`CLAIMS`), which also say the
+contrary, "neither is current": it is found for a person to read.
 """
 
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator
 from fractions import Fraction
+from functools import cache
 from math import comb
 from typing import Any, NamedTuple
 
@@ -34,13 +42,19 @@ REF = r"(?:(?:chunk|entity|concept|community):\d+|document:[0-9a-f-]{36})"
 MARK = re.compile(rf"\[({REF}(?:\s*,\s*{REF})*)\]")
 ENDS = re.compile(rf"[.!?…]+[\"'»”)]*(?:\s*{MARK.pattern})*(?=\s|$)")
 ITEM = re.compile(r"([ \t]*)(?:[-*+•]|\d+[.)])\s+(.*)")
-LEAD = re.compile(r"(\*\*|__)[^*_]+\1:?|.*:")
+BOLD = r"(\*\*|__)[^*_]+\1:?"
+LEAD = re.compile(rf"{BOLD}|.*:")
 RULED = re.compile(r"\s*\|?[\s:|-]*-[\s:|-]*\|?\s*")  # the line between a table's heading and its rows
 MONTHS = [
     ("january", "січня"), ("february", "лютого"), ("march", "березня"), ("april", "квітня"), ("may", "травня"),
     ("june", "червня"), ("july", "липня"), ("august", "серпня"), ("september", "вересня"), ("october", "жовтня"),
     ("november", "листопада"), ("december", "грудня"),
 ]  # fmt: skip
+CLAIMS = re.compile(
+    r"\b(?:current|now\b|today|latest|newe[rs]|most recent|more recent|supersed|replac|updat|no longer|outdated"
+    r"|obsolete|up.to.date|чинн|поточн|актуал|нині|зараз|тепер|сьогодн|новіш|найновіш|останн|замін|оновл|застаріл"
+    r"|більше не)\w*"
+)
 
 
 class Unit(NamedTuple):
@@ -125,16 +139,23 @@ def units(text: str) -> list[Unit]:
     return found
 
 
+@cache
+def pattern(form: tuple[str, ...], exact: bool) -> re.Pattern[str]:
+    """What a folded text states a name by, in one of its forms."""
+    if exact:  # a unit may stand at a number without a space
+        end = r"\d" if form[0].isdigit() else r"\w"
+        return re.compile(rf"(?<![\w.,]){re.escape(folded(form[0]))}(?!{end}|[.,]\d)")
+    return re.compile(r"(?<!\w)" + r"\w*[\s-]+".join(re.escape(folded(stem)) for stem in form))
+
+
+def place(named: Json, text: str) -> int | None:
+    """Where a folded text states a name of the truth first."""
+    found = (pattern(tuple(form), named.get("exact", False)).search(text) for form in named["forms"])
+    return min((at.start() for at in found if at), default=None)
+
+
 def stated(named: Json, text: str) -> bool:
-    """Whether a unit's text states a name of the truth."""
-    for form in named["forms"]:
-        if named.get("exact"):  # a unit may stand at a number without a space
-            pattern = rf"(?<![\w.,]){re.escape(folded(form[0]))}(?!{r'\d' if form[0].isdigit() else r'\w'}|[.,]\d)"
-        else:
-            pattern = r"(?<!\w)" + r"\w*[\s-]+".join(re.escape(folded(stem)) for stem in form)
-        if re.search(pattern, text):
-            return True
-    return False
+    return place(named, text) is not None
 
 
 def dated(iso: str, text: str) -> bool:
@@ -148,6 +169,30 @@ def dated(iso: str, text: str) -> bool:
         rf"(?:{names})\s+0?{day}(?:st|nd|rd|th)?,?\s+{year}",
     )
     return re.search(rf"(?<!\d)(?:{'|'.join(ways)})(?!\d)", text) is not None
+
+
+def opening(text: str, values: list[Json]) -> str:
+    """How a folded text begins: up to an empty line, a list or a table, its headings before that left out."""
+    kept = list[str]()
+    for line in text.split("\n"):
+        if ITEM.fullmatch(line) or line.lstrip().startswith("|"):
+            break
+        titled = re.fullmatch(BOLD, line.strip()) and not any(stated(one, line) for one in values)
+        if line.startswith("#") or titled or not re.search(r"\w", line):
+            if kept:
+                break
+            continue
+        kept.append(bare(line))
+    return " ".join(kept)
+
+
+def led(text: str, names: Json, sides: list[Json]) -> bool:
+    """Whether the opening of a folded text gives the newest value of `sides`, with its day, before any other."""
+    *older, newest = (names[one["value"]] for one in sorted(sides, key=lambda one: one["date"]))
+    said = opening(text, [*older, newest])
+    at = place(newest, said)
+    day = max(one["date"] for one in sides)
+    return at is not None and dated(day, said) and not any(stated(one, said[:at]) for one in older)
 
 
 def rows(found: list[Unit], names: list[Json]) -> list[Unit]:
@@ -168,8 +213,9 @@ def rows(found: list[Unit], names: list[Json]) -> list[Unit]:
 
 def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
     """The measures of an answer: `recall` as the items stated of those planted, `support` as the marks that hold of
-    those judged, each a pair of counts; of a roster `rows`, the members' of all; of two things of one name `mixed`; of
-    a comparison `cited`, both sources, and `told`, the dates of a difference or the newest value of a state."""
+    those judged, each a pair of counts; `held`, whether each item is stated; of a roster `rows`, the members' of all;
+    of two things of one name `mixed`; of a comparison `cited`, both sources, `told`, the dates of a difference or the
+    newest value of a state, `led` where one value is the newest, and `claims`, the words that may call one so."""
     text = folded(whole(answer))
     found, given = units(text), set(refs(text))
     said = [bare(line) for line in text.split("\n")]
@@ -190,6 +236,7 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
             holding = {ref for one in near for ref in bear(one)}
             judged, supported = judged + len(cited), supported + sum(ref in holding for ref in cited)
     result: Json = {"recall": [sum(held), len(held)] if question["items"] else None, "support": [supported, judged]}
+    result["held"] = held
     if question["family"] == "roster":
         members = [names[one["state"][0]] for one in question["items"]]
         others = [names[key] for key in question["bystanders"]]
@@ -203,6 +250,8 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
     if "mixed" in question:
         result["mixed"] = any(stated(names[key], unit.text) for key in question["mixed"] for unit in found)
     if sides:
+        result["led"] = question["by"] in ("dated", "state") and led(text, names, sides)
+        result["claims"] = sorted({one[0] for one in CLAIMS.finditer(text)})
         newest = max(sides, key=lambda one: one["date"] or "")
         if question["by"] == "state":
             result["cited"] = bool(where[newest["fact"]] & given)

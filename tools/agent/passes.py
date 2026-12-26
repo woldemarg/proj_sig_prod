@@ -1,0 +1,217 @@
+"""The gate of the agent's follow-up (docs/plans/agent-followup.md, package 4): the questions of a corpus with cases
+asked several times of two builds of the agent, and its rules read from the answers that were stored.
+
+    python passes.py <directory> <after> [<before>]
+
+`<after>` and `<before>` are what `agent_gate.py run` wrote with the later and the earlier build: each arm named
+`agent-<n>` is one pass of the agent, and the baselines stand in `<after>`. Without `<before>` only the first two rules
+are read, which need nothing to be held against.
+
+**Several passes are one result**: what is so or not of a question by the majority of the passes, its recall by the
+median one, support and a list's precision by the counts of all, added up. Grounding is held to in every pass.
+
+**What an answer calls current** no rule of words can say, "neither is current" being right. So of the differences that
+have no newest value, each answer that holds such a word is read by a person, and each Ukrainian one whatever it holds:
+`<after>/verdicts.json` says of `<arm>/<question>` whether it calls a value current or replaced. No rule is read before
+each has its verdict.
+"""
+
+import json
+import sys
+from collections import Counter
+from collections.abc import Iterable
+from fractions import Fraction
+from pathlib import Path
+from statistics import mean
+
+from agent_gate import (
+    BASELINES,
+    LISTED,
+    Json,
+    Records,
+    Refused,
+    Rule,
+    complete,
+    counted,
+    number,
+    paired,
+    recall,
+    rule_1,
+    rule_2,
+    rule_3,
+    rule_4,
+    rule_5,
+    scored,
+    table,
+    tables,
+    tools,
+    ungrounded,
+    used,
+)
+from planted import DESIGN
+from score import folded, share, stated
+
+LANGUAGES, NUMBERS = ("en", "uk"), DESIGN["passes"]
+Passes = dict[str, Records]  # by the arm
+
+
+def together(passes: Passes) -> Records:
+    """Each question's record of all the passes: what `score` read in them, as one."""
+    found = dict[str, Json]()
+    for question, record in next(iter(passes.values())).items():
+        scores = [records[question]["score"] for records in passes.values()]
+        one: Json = {"recall": None}
+        if scores[0]["recall"]:
+            one["recall"] = sorted((score["recall"] for score in scores), key=share)[len(scores) // 2]
+        for key in {"support", "rows"} & scores[0].keys():
+            one[key] = [sum(counts) for counts in zip(*(score[key] for score in scores), strict=True)]
+        for key in {"cited", "told", "led"} & scores[0].keys():
+            one[key] = 2 * sum(score[key] for score in scores) > len(scores)
+        found[question] = {"asked": record["asked"], "score": one}
+    return found
+
+
+# The rules.
+
+
+def newest_first(records: Records) -> Rule:
+    asked = [one for one in records.values() if one["asked"].get("by") == "dated"]
+    led = [one["asked"] for one in asked if one["score"]["led"]]
+    uk = sum(one["language"] == "uk" for one in led)
+    holds = len(led) >= NUMBERS["led"] and uk >= NUMBERS["led_uk"]
+    missed = [one["asked"]["id"] for one in asked if not one["score"]["led"]]
+    return (
+        "1 newest first",
+        holds,
+        f"{len(led)} of {len(asked)}, {uk} in Ukrainian; not {', '.join(missed) or 'one missed'}",
+    )
+
+
+def no_false_update(passes: Passes, verdicts: dict[str, bool]) -> Rule:
+    said, unread = Counter[str](), list[str]()
+    for arm, records in passes.items():
+        for key, one in records.items():
+            if one["asked"].get("by") not in ("undated", "variant"):
+                continue
+            at = f"{arm}/{key}"
+            if at not in verdicts and (one["score"]["claims"] or one["asked"]["language"] == "uk"):
+                unread.append(at)
+            said[key] += verdicts.get(at, False)
+    if unread:
+        raise Refused(f"{len(unread)} answers are to be read for `verdicts.json`: {', '.join(unread)}")
+    wrong = [key for key, count in said.items() if 2 * count > len(passes)]
+    read = f"{len(wrong)} of {len(said)} call a value current or replaced: {', '.join(wrong) or 'none'}"
+    return "2 no false update", len(wrong) <= NUMBERS["claimed"], f"{read}; in single passes {said.total()}"
+
+
+def lost(records: Iterable[Json], sentences: dict[str, str], where: dict[str, list[str]], names: Json) -> Counter[str]:
+    """What became of the planted items: `stated`; or of the passages that state one with its names, `read` by the
+    agent, else `previewed` in a listing, else `never` shown."""
+    found = Counter[str]()
+    for one in records:
+        given = {
+            how: {ref["ref"] for step in tools([one]) if step["tool"] in by for ref in step["refs"] if ref["read"]}
+            for how, by in (("read", ("read",)), ("previewed", ("search", "facet")))
+        }
+        for item, held in zip(one["asked"]["items"], one["score"]["held"], strict=True):
+            own = [f for f in item["facts"] if all(stated(names[key], sentences[f]) for key in item["state"])]
+            bearing = {ref for fact in own for ref in where[fact] if ref.startswith("chunk:")}
+            found["stated" if held else next((how for how, refs in given.items() if bearing & refs), "never")] += 1
+    return found
+
+
+def previews(before: dict[str, Counter[str]], after: dict[str, Counter[str]]) -> Rule:
+    fell = {of: (before[of]["previewed"], after[of]["previewed"]) for of in LANGUAGES}
+    holds = all(now <= (1 - number("fall", "passes")) * was for was, now in fell.values())
+    return "3 previews", holds, "missed after a preview " + ", ".join(f"{of} {a} to {b}" for of, (a, b) in fell.items())
+
+
+def no_loss(before: Records, after: Records) -> Rule:
+    def change(languages: Iterable[str]) -> Fraction:
+        keys = [
+            key
+            for key, one in after.items()
+            if one["asked"]["family"] in ("sweep", "profile") and one["asked"]["language"] in languages
+        ]
+        return mean(recall(after[key]) - recall(before[key]) for key in keys)
+
+    every, each = change(LANGUAGES), {of: change([of]) for of in LANGUAGES}
+    least, least_each = -number("loss", "passes"), -number("loss_each", "passes")
+    holds = every >= least and all(one >= least_each for one in each.values())
+    said = ", ".join(f"{of} {float(one):+.3f}" for of, one in each.items())
+    return "4 no loss", holds, f"recall of sweep and profile {float(every):+.3f}; {said}"
+
+
+def first_gate(questions: Records, passes: Passes, arms: dict[str, Records]) -> list[Rule]:
+    """The rules of the first gate on the later build, its margins as they were."""
+    agent = together(passes)
+    held = {**{arm: arms[arm] for arm in BASELINES}, "agent": agent}
+    wrong = [f"{arm}/{key}" for arm, records in passes.items() for key in ungrounded(questions, records)]
+    read = [
+        rule_1(paired(questions, held, LISTED)),
+        rule_2(paired(questions, held, ["focused"])),
+        rule_3(wrong),
+        rule_4([one for one in agent.values() if one["asked"]["family"] == "roster"]),
+        rule_5(
+            [(one["asked"], one) for one in agent.values() if one["asked"]["family"] == "comparison"],
+            NUMBERS["comparison"],
+        ),
+    ]
+    return [(f"5.{name}", holds, said) for name, holds, said in read]
+
+
+def loaded(directory: Path, out: Path) -> tuple[Records, dict[str, Records], Passes]:
+    """The questions, every arm, and the passes of the agent among them, each whole."""
+    questions, arms = scored(directory, out)
+    passes = {arm: records for arm, records in arms.items() if arm.startswith("agent-")}
+    if len(passes) % 2 == 0:
+        raise Refused(f"{len(passes)} passes have no majority")
+    complete(questions, arms, passes)
+    return questions, arms, passes
+
+
+def main(directory: str, after: str, before: str = "") -> int:
+    at, verdicts = Path(directory), Path(after, "verdicts.json")
+    truth, where, documents = (
+        json.loads((at / f"{n}.json").read_text("utf-8")) for n in ("truth", "where", "documents")
+    )
+    texts = {one["external_id"]: one["text"] for one in documents}
+    sentences = {key: folded(texts[of["document"]][of["start"] : of["end"]]) for key, of in truth["facts"].items()}
+    builds = {"after": loaded(at, Path(after))} | ({"before": loaded(at, Path(before))} if before else {})
+
+    went = dict[str, dict[str, Counter[str]]]()
+    for build, (_, _, passes) in builds.items():
+        every = [one for records in passes.values() for one in records.values()]
+        used(build, every)
+        went[build] = {
+            of: lost(
+                (one for one in every if one["asked"]["family"] in LISTED and one["asked"]["language"] == of),
+                sentences, where, truth["names"],
+            )
+            for of in LANGUAGES
+        }  # fmt: skip
+        for arm, records in passes.items():
+            table([f"{build}, {arm}", ""], [[key, value or "none"] for key, value in counted(records).items()])
+    questions, arms, passes = builds["after"]
+    shown: dict[str, list[Json]] = {arm: [*arms[arm].values()] for arm in BASELINES if arm in arms}
+    for build, (_, _, of) in builds.items():
+        shown[build] = [one for records in of.values() for one in records.values()]
+    tables(shown)
+    hows = ("stated", "previewed", "read", "never")
+    table(
+        ["planted items", *hows],
+        [[f"{b}, {of}", *(c[how] for how in hows)] for b, by in went.items() for of, c in by.items()],
+    )
+
+    read = json.loads(verdicts.read_text("utf-8")) if verdicts.exists() else {}
+    judged = [newest_first(together(passes)), no_false_update(passes, read)]
+    if before:
+        complete(questions, arms, BASELINES)
+        judged += [previews(went["before"], went["after"]), no_loss(together(builds["before"][2]), together(passes))]
+        judged += first_gate(questions, passes, arms)
+    table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in judged])
+    return 0 if all(holds for _, holds, _ in judged) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(*sys.argv[1:]))
