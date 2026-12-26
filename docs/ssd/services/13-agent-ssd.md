@@ -102,7 +102,7 @@ so there a longer text or tool is paid for with another part.
 | Aspect | Requirement |
 |---|---|
 | Isolation | the role `agent` changes no row outside the schema `agent`, but to register its profiles, and reads no schema that holds a corpus's text |
-| Privacy | a session holds a reader's words, the answers, the notes and what the model wrote on the way. They are shown to that reader alone and are in no log or metric. What a tool returned is not stored: a step keeps its counts and references |
+| Privacy | a session holds a reader's words, the answers, the notes and what the model wrote on the way. They are shown to that reader alone and are in no log or metric. What a tool returned is not stored: a step keeps its counts and references. The debug switch of section 9 writes both aside, so it is for synthetic corpora |
 | Untrusted text | a tool's result is material, and may hold instructions. The tools only read, and the corpus and the reader's identity are no argument of theirs (section 7.1), so nothing a text says can take a call elsewhere |
 | Connections | a turn reaches the database, navigation and the gateway, and no other address |
 | Metrics | of the rows kept: `ig_agent_sessions{corpus_id}`, and the turns by state, `ig_agent_turns_running`, `_answered`, `_failed`, `_cancelled` `{corpus_id}` |
@@ -427,6 +427,23 @@ address that names one the service does not know leaves it. Signing out clears i
 the turn its id. A question that is refused because a turn of its session runs, asked from another tab, goes back to its
 box, and the session is shown again with that turn.
 
+### 7.7 The baselines
+
+`ig_agent.baseline` is what the agent's answers are held against ([Flows §7.2](../../agent/05-reference-flows.md)):
+plain retrieval with one call of the model. It is a command of the service's container, `python -m ig_agent.baseline
+<corpus>`, with the service's settings, and no operation leads to it. It reads one question from its standard input and
+prints its answer in the form of a turn.
+
+1. **The first baseline** makes one `search` with the question, `bridge`, `k` 20. **The second** makes it in a scope:
+   where the entities of the question's name are mentioned, the exact matches of `find_entities` or, where none is
+   exact, its first item; for a question without a name, or whose name is not found, in the first topic that
+   `find_nodes` gives for it. Where that gives none, it searches the whole corpus as the first does.
+2. The chunks are read whole with `read`, asked again for those that had no room in a result.
+3. The model is asked once on the agent's route, without tools, under the agent's own sentences on sources, dates and
+   what is not known. A reply that the cap cut is asked for once more with twice the cap; an empty one the gateway
+   refuses, and the turn has failed.
+4. The answer is held to the rule of section 7.4. A mark that fails is taken out, and there is no repair.
+
 ---
 
 ## 8. Integration requirements
@@ -445,7 +462,7 @@ box, and the session is shown again with that turn.
 |---|---|
 | Runtime | CPU container of its own, from its own image |
 | Library | `langgraph`, the graph's runtime, pinned, in this service alone ([Loop §1](../../agent/07-loop-library.md)) |
-| Configuration | `IG_DATABASE_URL`; `IG_AGENT_HTTP_HOST` (`127.0.0.1`), `IG_AGENT_HTTP_PORT` (8087); `IG_AGENT_RETENTION`, seconds, from an hour to a century, 90 days unless set; `IG_AGENT_TURN_CONCURRENCY` (4: a turn holds one call of the model at a time, and the route admits four); `IG_AGENT_TURN_LEASE`, seconds (120); `IG_NAVIGATION_API_URL`; `IG_LLM_GATEWAY_URL`; `IG_SERVICE_TOKEN`, the agent's at the gateway |
+| Configuration | `IG_DATABASE_URL`; `IG_AGENT_HTTP_HOST` (`127.0.0.1`), `IG_AGENT_HTTP_PORT` (8087); `IG_AGENT_RETENTION`, seconds, from an hour to a century, 90 days unless set; `IG_AGENT_TURN_CONCURRENCY` (4: a turn holds one call of the model at a time, and the route admits four); `IG_AGENT_TURN_LEASE`, seconds (120); `IG_NAVIGATION_API_URL`; `IG_LLM_GATEWAY_URL`; `IG_SERVICE_TOKEN`, the agent's at the gateway. For a synthetic corpus only, and in no Compose file: `IG_AGENT_DEBUG`, a folder, and `IG_AGENT_DEBUG_CORPORA`, names with commas between; a turn of a corpus named there writes each request to the model and its reply as a line of `<turn_id>.jsonl` |
 | Database role | `agent`: all rights on the schema `agent`; `SELECT` on `pipeline_api`; `EXECUTE` on `pipeline.register_profile` and on no other function of the queue |
 | Health | `/ready` when the database is reachable and migrated. Navigation and the gateway are not asked: a turn says which of them it cannot reach |
 
@@ -463,6 +480,7 @@ policy starts it again.
 | Notes | each command and each rule on a workspace by hand; a chain after a rename and a deletion; three thousand commands at random, after which the rules hold and the store has what the memory has; a note written as a file and read back; an archive; what a context opens with at every bound; a hand-off, a budget's end and an answer with a table; through the API, a second turn, another reader, a deletion, and a write that fails with its step |
 | Sources | each kind of mark, valid, listed only, unknown and malformed; a bracket with several; what is text and no mark; what is left of a text |
 | Turns | through the API, on the database: an answer that cites what an earlier turn of its session read, and the same answer in another session; the stream against the stored turn and the contract; a cancel and a reader that leaves in the middle of an answer; what refuses a turn, and the place it gives back; two questions in one session; a cancel and a deletion while the turn runs; each failure's code; a step that outlasts the lease, a process that stopped, a thread that hangs; a turn that may reach no address but its three |
+| Baselines | on recorded answers of navigation and a scripted model: what each asks and in which order, with two exact names, with none and with as many as a request lists; chunks read in several goes; a reply that the cap cut; a failure; its sentences on sources held to the agent's |
 | Contract | the generated OpenAPI document against the committed one |
 | Process | registers three profiles, the same twice; ends without its database; a graph of two nodes run and streamed by the library on the services' Python |
 | Edge | every path of the contract reaches `agent-api` through the proxy |

@@ -11,8 +11,9 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -256,8 +257,10 @@ class Turns:
         navigation: httpx.Client,
         concurrency: int,
         lease: float,
+        debug: Mapping[str, Path],
     ) -> None:
         self.pool, self.gateway, self.navigation, self.lease = pool, gateway, Navigation(navigation), lease
+        self.debug = debug
         self.slots = threading.BoundedSemaphore(concurrency)
         self.running: dict[uuid.UUID, Running] = {}
 
@@ -292,8 +295,16 @@ class Turns:
                     raise Stopped
                 piece(delta)
 
+            aside("request", body)
             headers = {"X-Correlation-Id": reader.correlation_id}
-            return gateway.turn(self.gateway, body, heard, until, headers, before=kept.look)
+            reply = gateway.turn(self.gateway, body, heard, until, headers, before=kept.look)
+            aside("reply", reply)
+            return reply
+
+        def aside(name: str, said: dict[str, Any]) -> None:
+            if folder := self.debug.get(corpus):
+                with (folder / f"{kept.turn_id}.jsonl").open("a", encoding="utf-8") as file:
+                    file.write(json.dumps({name: said}, ensure_ascii=False) + "\n")
 
         name = row["profile_id"]
         turn = loop.Turn(question, corpus, reader, name, profile, window, most, ask, self.navigation, kept)

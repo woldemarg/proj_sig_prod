@@ -14,12 +14,18 @@
     "margin": 0.15, "p": 0.05, "support": 0.05, "focused": -0.10, "better": 0.10, "precision": 0.80,
     "comparison": {"differences": 7, "reported": 6, "contradictions": 1, "states": 3, "newest": 2}
   },
-  "spend": {"cap": 120, "passes": 6},
+  "spend": {
+    "cap": 120, "passes": 6,
+    "first": {
+      "claude-haiku-5-5": {"agent": 0.02, "baseline": 0.003},
+      "claude-sonnet-5-5": {"agent": 0.40, "baseline": 0.05}
+    }
+  },
   "prices": {
     "date": "2026-12-25",
     "usd_per_million": {
-      "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cached": 0.01, "past": 100000, "past_factor": 5},
-      "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cached": 0.10}
+      "claude-haiku-5-5": {"input": 0.10, "written": 0.125, "output": 0.50, "cached": 0.01, "past": 100000, "past_factor": 5},
+      "claude-sonnet-5-5": {"input": 2.00, "written": 2.50, "output": 10.00, "cached": 0.10}
     }
   }
 }

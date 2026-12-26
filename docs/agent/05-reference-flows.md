@@ -480,12 +480,19 @@ to the parent's subject by a pronoun and never to an item by its place in the pa
 
 The baseline answers each with one `search` (`bridge`, the 20 leading chunks) and one call of the same model with the
 same instruction about sources: plain retrieval, no loop. For sweep, profile and roster questions a second baseline
-starts from `find_entities` with the name the question's record gives: the entities it takes are the exact matches, the
-first 200 of them, or, where none is exact, the first item; then one `search` with the question, `bridge`, the 20
-leading chunks, in the scope of the chunks that mention any of them. A question of those families that names no entity
-takes `find_nodes` with the question, among topics, and the same `search` in the scope of the first. Either way the 20
-chunks are read whole, in the order of their rank, and no call rests on a choice. A follow-up is put to a baseline as
-its parent's question and its own. The better baseline is, question by question, the one with the higher recall.
+starts from `find_entities` with the name the question's record gives: the entities it takes are the exact matches
+among the 100 that one request lists, or, where none is exact, the first item; then one `search` with the question,
+`bridge`, the 20 leading chunks, in the scope of the chunks that mention any of them. A question of those families that
+names no entity takes `find_nodes` with the question, among topics, and the same `search` in the scope of the first, or
+in the whole corpus where no topic is found. Either way the 20 chunks are read whole, a document's together, in the
+order of their best rank, and no call rests on a choice. A follow-up is put to a baseline as its parent's question and
+its own. The better baseline is, question by question, the one with the higher recall, and of equal recall the one with
+the higher support.
+
+Both are a command of the agent's container ([13 §7.7](../ssd/services/13-agent-ssd.md#77-the-baselines)).
+`tools/agent/agent_gate.py` asks the questions of them and of the agent, keeps a record a question, prices every call,
+and reads the measures and the gate below from those records alone. A turn of the agent that failed is its record and
+states nothing; a baseline's is asked again, so the agent gains nothing by a provider's bad moment.
 
 ### 7.3 Measures
 

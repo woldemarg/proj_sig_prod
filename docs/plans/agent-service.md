@@ -744,21 +744,21 @@ Built on A5.8 (the catalogue whole, the ledger's check) and A5.14.
   with the same instruction about sources and the same check, their 20 chunks counted as read:
   - **the first**, for every question: one `search` with the question, `bridge`, `k` 20;
   - **the second**, for sweep, profile and roster questions: `find_entities` with the name the question's record
-    gives, without a label; the entities taken are the items whose `match` is `exact`, the first 200 of them, which
-    is what one `mentions` clause holds, or, where none is exact, the first item, all in the order the operation
+    gives, without a label; the entities taken are the items whose `match` is `exact`, of the 100
+    that one request lists, or, where none is exact, the first item, all in the order the operation
     gives (by match, then `mention_degree`, then id); then one `search`
     with the question, `bridge`, `reach` `scope`, `k` 20, in the scope of the chunks that mention any of them. A
     question of those families that names no entity (a sweep by type or by subject, a broad sweep) takes
     `find_nodes` with the question, among topics, and the same `search` in the scope of its first item;
-  - either way the 20 chunks are read whole by one `read` with their references, in the order of their rank, and
-    a follow-up is put as its parent's question and its own. No call rests on a choice, so a baseline differs
+  - either way the 20 chunks are read whole by `read` with their references, as many times as they take, a
+    document's together in the order of their best rank, and a follow-up is put as its parent's question and its own. No call rests on a choice, so a baseline differs
     between runs only by its model call. "The better baseline" of rule 1 is, question by question, the one with
-    the higher recall.
-- `tools/agent/gate.py`: the runs through the proxy, each question in a session of its own and a follow-up second
+    the higher recall, and of equal recall the one with the higher support.
+- `tools/agent/agent_gate.py`: the runs through the proxy, each question in a session of its own and a follow-up second
   in its parent's, the baselines by the command, the scores, the spend ledger,
   the count of cancelled calls, the tables.
 - Tests: each baseline on the stub stack; the second baseline's entities on a recorded answer with two exact items,
-  on one with none and on one with more than 200; a follow-up asked second in its parent's session; the ledger
+  on one with none and on one with as many as a request lists; a follow-up asked second in its parent's session; the ledger
   refuses a run past the cap; the tables rebuilt from recorded turns.
 
 ### A5.16 Inner gate 3

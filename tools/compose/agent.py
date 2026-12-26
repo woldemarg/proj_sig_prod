@@ -13,12 +13,14 @@ host once the first run's walk has loaded its corpus, whose agent's model is the
 - The same key gives the same turn and its events again.
 - A second question's turn is cancelled while it runs, and has no answer.
 - The session lists both; deleted, it is not found.
+- Each of the two baselines that the agent is held against answers the same question in the agent's container.
 
 `IG_AGENT_CORPUS` names another corpus, whose map is served. A failed check exits non-zero.
 """
 
 import json
 import os
+import subprocess
 import sys
 import time
 import uuid
@@ -55,6 +57,20 @@ def told(stream: str) -> list[tuple[str, dict[str, Any]]]:
     """The events of a stream, each its name and its data."""
     blocks = [block.split("\n") for block in stream.split("\n\n") if block.startswith("event: ")]
     return [(name.removeprefix("event: "), json.loads(data.removeprefix("data: "))) for name, data in blocks]
+
+
+def retrieved() -> None:
+    """The baselines (`ig_agent.baseline`), run as the gate runs them: the stub cites nothing where it has no tools."""
+    steps = {"first": ["search"], "second": ["find_nodes", "search"]}
+    command = [*first_run.COMPOSE, "exec", "-T", "agent", "python", "-m", "ig_agent.baseline", CORPUS]
+    for name, tools in steps.items():
+        line = json.dumps({"question": QUESTION, "second": name == "second"})
+        done = subprocess.run(command, input=line, stdout=subprocess.PIPE, encoding="utf-8", check=True)
+        turn = json.loads(done.stdout)
+        called = [step["tool"] for step in turn["steps"]]
+        assert called[: len(tools)] == tools and {*called[len(tools) :]} == {"read"}, called
+        assert (turn["state"], turn["usage"]["calls"]) == ("answered", 1) and turn["answer"]["text"], turn
+    print("answered by both baselines")
 
 
 def main() -> int:
@@ -111,6 +127,7 @@ def main() -> int:
     call("reader", "GET", session, 404)
     call("reader", "GET", turn, 404)
     print("the session is deleted, and its turns with it")
+    retrieved()
     return 0
 
 
