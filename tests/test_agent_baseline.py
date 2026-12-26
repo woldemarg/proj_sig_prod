@@ -67,6 +67,7 @@ def test_the_first_searches_the_corpus_and_reads_what_it_found_whole() -> None:
     assert sent[0] == ("search", {"query": "Who keeps A?", "mode": "bridge", "k": 20})
     refs = [f"chunk:{n}" for n in range(1, 21)]
     assert [body["refs"] for _, body in sent[1:]] == [refs, refs[8:], refs[16:]]  # on from what had no room
+    assert {body["around"] for _, body in sent[1:]} == {0}  # nothing but what it found
     [body] = model.sent
     assert (body["model"], body["max_tokens"], body.get("tools")) == ("agent", 8000, None)
     [system, user] = body["messages"]
@@ -82,6 +83,11 @@ def test_the_first_searches_the_corpus_and_reads_what_it_found_whole() -> None:
     assert [step["tool"] for step in given["steps"]] == ["search", "read", "read", "read"]
     assert given["usage"]["calls"] == 1 and given["usage"]["prompt_tokens"] > 100 and given["usage"]["model"] == "m-1"
     assert given["started_at"] <= given["finished_at"]
+
+
+def test_a_reader_s_question_is_one_search_though_it_says_or() -> None:
+    _, sent = turned(Model(says("B.")), hits=1, question="Who keeps A, OR B?")
+    assert [body["query"] for path, body in sent if path == "search"] == ["Who keeps A, or B?"]
 
 
 def test_a_mark_of_what_was_not_read_is_taken_out_and_not_asked_for_again() -> None:
@@ -180,14 +186,9 @@ def test_the_command_answers_the_question_it_is_given(monkeypatch: pytest.Monkey
     sent = list[tuple[str, str]]()
 
     def streamed(client: Any, body: dict[str, Any], piece: Any, deadline: float) -> dict[str, Any]:
-        """As 08 §6 has it of a request without tools: the text in pieces, and no message in the closing chunk."""
         sent.append((str(client.base_url), client.headers["X-Caller"]))
         assert 0 < deadline - time.monotonic() <= 60
-        told = Model(says("Nothing."))(body)
-        del told["choices"][0]["message"]
-        for text in ("Noth", "ing."):
-            piece({"content": text})
-        return told
+        return Model(says("Nothing."))(body, deadline, piece)
 
     monkeypatch.setattr("ig_common.gateway.turn", streamed)
     baseline.main("c")

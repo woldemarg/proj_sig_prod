@@ -34,7 +34,8 @@ through navigation's operations the way an analyst works through the map, and ci
 - Calling a model by itself: it calls the gateway's route `agent`.
 
 **What is built.** The service, its sessions and its profiles (A5.1), its tools over the graph (A5.3, A5.8), the turn
-that answers a question with them (A5.4), the check of what an answer cites (A5.6), the notes of a session (A5.7), and the chat of the map's page (A5.12, A5.13).
+that answers a question with them (A5.4), the check of what an answer cites (A5.6), the notes of a session (A5.7), and
+the chat of the map's page (A5.12, A5.13).
 
 ---
 
@@ -90,11 +91,14 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Version 1 is the
 text that the third gate was read under, and the rule holds from there. Every profile offers `notes`: what a turn leaves
-a context with is in them. The two for the larger windows offer all nine tools, which take 20,775 characters with
-version 1 of the text, or 9,443 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
-`search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others:
-12,736 characters, 5,789 tokens. All three fit; the least room is 2 tokens, under rule 2 in `window-32k`, so there a
-longer text or tool is paid for with another part.
+a context with is in them. The two for the larger windows offer all nine tools, which take 21,353 characters with
+version 2 of the text, or 9,706 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
+`search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,130 characters,
+5,968 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-32k`, 104 tokens, and
+past that is paid for with another part. A corpus stays on the profile that it is bound to. One of version 1 fits too,
+and its text is the same to the letter; the tools and the loop around it are those of this release, so its turns differ
+from those of the release before. Version 2 is written for models of modest size too, and `window-200k` alone opens a turn with
+the passages nearest to its question (section 7.5): the two others have no room for them.
 
 ---
 
@@ -182,7 +186,7 @@ same tools for another agent would copy nothing of it.
 
 | Tool | Navigation's operation | The result opens with | and lists |
 |---|---|---|---|
-| `search` | `POST /search` ([07 §7.3](07-navigation-ssd.md#73-search)) | `mode_used` | `results`: `ref`, `rank`, `score`, `role`, `via`, `in_scope`, the document, the snippet |
+| `search` | `POST /search` ([07 §7.3](07-navigation-ssd.md#73-search)), once for each thing that the query names | `mode_used`, `not_looked_for` | `results`: `ref`, `rank`, `score`, `for`, `role`, `via`, `in_scope`, the document, the snippet |
 | `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `chars`, `truncated`, `left` | `extracts`: the document, `complete`, `next`, the text of each chunk under its reference |
 | `find_entities` | `POST /entities:search` | `total` | `entities`: `ref`, `name`, `label`, `match`, `chunks` (in a scope), the two degrees, `anchor_status`; `status` and `became` of one that is not active |
 | `find_nodes` | `POST /nodes:search` | `mode_used`; `total` where it is `lexical`, since by meaning every node is ranked | `nodes`: `ref`, `title`, five leading `terms`, `size`, `score`, `community`, `domain`, `concepts` |
@@ -196,28 +200,69 @@ a node is called is its title or, without one, its three leading terms.
 
 - **The arguments.** The corpus, the reader and the bound of the result are arguments of every call and stand in no
   definition: nothing the model writes chooses them. What it writes is held to the whole schema, whatever its provider
-  enforced. A call that breaks it is not sent, and is told the first three wrong fields and what each takes. A clause of
-  a scope is read as the form whose one key it holds, so its error is that form's alone; and one written by itself,
-  `{"in": [...]}`, is taken as the scope that holds it, `{"all": [{"in": [...]}]}`. A tool that takes a scope is
+  enforced. A call that breaks it is not sent, and is told the first three wrong fields and what each takes, in words
+  and not as a pattern. A clause of a scope is read as the form whose one key it holds, so its error is that form's
+  alone. A tool that takes a scope is
   sent `strict: false` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)); the four that take none are strict,
   and what a provider does not enforce in their schemas, as a bound on a number, is held here.
+- **A call whose meaning is plain is taken, whatever its shape**, since the smaller a model is the less it keeps to a
+  schema that no provider enforces, and the more often it repeats a call that was refused. Where the schema refuses a
+  call, the places its errors name are set right and the call is read again, four times at the most: one thing where a
+  list is asked for; a value under its own key once more, `{"text": {"text": [...]}}`; a list within a list; JSON
+  written as a text; an item of a result, `{"ref": "chunk:12", "rank": 1}`, where its reference is asked for. A clause
+  that asks for nothing which the call does not ask for beside it, an empty one or a facet's `labels` in its scope
+  again, is left out. A clause by itself, `{"in": [...]}`, is the scope that holds it, `{"all": [{"in": [...]}]}`. What
+  could mean two things is refused, as a `not` within a `not`.
 - **The grammar of a scope** is the shared library's (`ig_common.scope`), with what each clause means beside its form in
   the schema. It is most of a definition's length, so of the tools of one request the first that takes a scope holds it
-  and the others refer to that one.
-- **The bound.** A result, a failure among them, is one line of JSON of at most the characters it is called with, which
-  are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many items fit and what makes
-  room; a page of `facet` is asked for again as long as what fits, three times at most, so that its cursor goes on from
-  the last item shown, and where not one fits it gives none. `map` comes in the fullest of three forms that fits, and a
-  description loses the names of its entities first, then its passages and entities, then all but its text, and only
-  then a part of that. Of the references read as others, each with all it became, a result shows the first ones, at most
-  twenty and at most a quarter of its bound, and their number; a document's title is cut at 200 characters. A reading is
-  not cut: navigation is asked for nine tenths of the bound, the rest being for the JSON around the text, and where that
-  takes more, as around many short extracts, for less, three times at most and the last time for less than half in
-  proportion, since the JSON around one text does not shrink with it (`too_large` where even that does not fit). So
-  `left` and `next` say where to read on, and where the room and not the model's own `max_chars` ended the reading,
-  `cut` says that fewer calls leave more. In one case the rest of a text is not reached so: navigation cuts a first
-  chunk that is longer than the whole budget and goes on after it ([07 §7.8](07-navigation-ssd.md#78-reading)). There
-  `cut` says that the chunk is to be read alone with more room.
+  and the others refer to that one, with one scope written out as an example: a model that writes its calls by the
+  schema alone finds no form there, and nested a clause in itself to the end of its reply.
+- **What to do next stands at the end of a result**, in a line of its own after the JSON. A model of modest size goes by
+  what it read last: the same words are passed over before the items of a result, in the description of a tool or in the
+  system text ([report](../../reports/agent-service.md)). The line is written by what the result holds:
+
+  | The result | Its last line |
+  |---|---|
+  | lists passages (`search`, `facet` by `chunk`) | to `read` those that may answer, and that each comes with what stands around it |
+  | lists entities (`find_entities`, `facet` by `entity`) | the scope that reads every passage that names any of them |
+  | is a reading of a scope | whether the same call gives more, or that all of it stands above |
+  | is a reading that holds a dated document | how an answer begins where a thing has values of different dates |
+
+  What a result found comes first: a line that would take more than a tenth of its room is left out, but for the third,
+  without which a model does not know that the same call goes on.
+- **A description of a tool shows a whole call** where a model would otherwise fill in what it need not: `facet` opens
+  with the whole corpus and with one call that has no scope.
+- **A query may name several things**, `first name OR second name`, `OR` between them in capitals, and each is looked
+  for by itself: one search for all of them ranks what is a little near to each and finds what is near to none. The best
+  of each come first, each with the thing it was found `for`; they share the number asked for, two each at the least,
+  twelve things at the most, and `not_looked_for` names the rest. That is the model's way to say so: a reader's own
+  question is one thing, whatever it says.
+- **What is read by `refs` comes with what stands around it**, three chunks before and after unless the call says
+  otherwise, so a short document comes whole: what a text says of a thing often stands in a passage that does not name
+  it. Where the room ends before the first passage asked for, that passage is read without what stands around it. A
+  `scope` is read as it is.
+- **A scope is read on by the same call.** `read` with a `scope` and no `refs` leaves out the chunks whose text the
+  context holds, and where some are left its end says how many and that the same call gives those that follow. Where
+  more than four times as many are left as it gave, it says to narrow the scope or to search in it, and where none is,
+  that all stand above. A chunk that was cut for its room is not yet read. One that is retired since no scope takes:
+  navigation names it, and the reading is asked for without it. ponytail: they are left out by the clauses that a scope
+  has room for, 200 chunks each; where a context holds more, the end says to narrow the scope, since the same call would
+  give the same again.
+- **The bound.** A result, a failure among them, is one line of JSON, and that line after it, of at most the characters
+  it is called with, which are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many
+  items fit and what makes room; a page of `facet` is asked for again as long as what fits, three times at most, so that
+  its cursor goes on from the last item shown, and where not one fits it gives none. `map` comes in the fullest of three
+  forms that fits, and a description loses the names of its entities first, then its passages and entities, then all but
+  its text, and only then a part of that. Of the references read as others, each with all it became, a result shows the
+  first ones, at most twenty and at most a quarter of its bound, and their number; a document's title is cut at 200
+  characters. A reading is not cut: navigation is asked for nine tenths of the bound, the rest being for the JSON around
+  the text, and where that takes more, as around many short extracts, for less, three times at most and the last time
+  for less than half in proportion, since the JSON around one text does not shrink with it (`too_large` where even that
+  does not fit). So `left` and `next` say where to read on, and where the room and not the model's own `max_chars` ended
+  the reading, `cut` says that fewer references or calls leave more for each. In one case the rest of a text is not reached so: navigation cuts
+  a first chunk that is longer than the whole budget and goes on after it ([07 §7.8](07-navigation-ssd.md#78-reading)).
+  There `cut` says that the chunk is to be read alone with more room. A chunk that was asked for and had no room is among
+  the references that the result gave, unread.
 - **A description that is not there is written on request**, and the tool waits for it: it reads the node again every
   two seconds, for as long as `limits.describe_seconds` and the turn's time allow, or until the turn is cancelled. Then
   the node answers by its passport with `state: generating`, and so does one whose text cannot be written: with `why`
@@ -225,7 +270,9 @@ a node is called is its title or, without one, its three leading terms.
 - **Beside the text for the model** a result has its sizes by name, the epoch and the run it was computed from, and the
   references it gave, each once, with whether its text was given too (a chunk that `search` lists is `read`, for its
   snippet, and so is a node whose description or lead was given; [Runtime §5](../../agent/04-agent-runtime-ssd.md)):
-  what a turn's step shows, and what a citation is checked against (section 7.4).
+  what a turn's step shows, and what a citation is checked against (section 7.4). It has the texts of a reading too, and
+  the room from which the same call would give more: what the loop knows of a context it takes from there, never from
+  the text that the model was shown, which may quote anything.
 - **A failure is a result**: the common error object ([10
   §7](../infrastructure/10-contracts-and-data-models.md#7-error-model)), and for one that may pass what to do meanwhile.
   Its message is cut at 1,000 characters, and at half the bound.
@@ -242,12 +289,13 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 
 | Node | Does | Goes on to |
 |---|---|---|
-| `opened` | begins a history, the first of a turn or the one after a hand-off, from the question, the top of the map and the notes (section 7.5) | `model` |
-| `model` | one request with `tool_choice: auto` | `check` with an answer; `notes` where the reply was to write them; `tools` with calls; `again` with neither |
+| `opened` | begins a history, the first of a turn or the one after a hand-off, from the question, the top of the map, the notes and, in a turn's first, the passages nearest to the question (section 7.5) | `model` |
+| `model` | one request with `tool_choice: auto` | `rewrite` with an answer, or `check` where the context read no passage; `notes` where the reply was to write them; `tools` with calls; `again` with neither |
 | `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model` |
 | `tools` | runs the reply's calls and appends their results | `model` |
 | `notes` | runs the calls of `notes` in the reply that was to write them; any other is `not_run` | `opened` after a hand-off, `answer` at a budget's end |
-| `answer` | the request with `tool_choice: none` from a context of its own, repeated once where its reply is no answer | `check` |
+| `rewrite` | writes the answer in a context of its own, a request without tools, from the passages that were read, the notes and the draft that the model ended with (section 7.5). It asks once, and the draft is the answer where nothing better comes | `check` |
+| `answer` | the same at a budget's end, where there is no draft and as many of the passages go as fit; it asks once more after a reply that is no answer, and a second one fails the turn: as it does in `again`, or with the gateway's `content_rejected`, which without tools stands for an empty text and for a refusal | `check` |
 | `check` | checks the answer's sources (section 7.4) and stores it | `repair`, once, where a mark fails; else the end |
 | `repair` | asks for the answer again with `tool_choice: none`, telling which marks failed, repeated once as `answer` is; with no answer the first one stays | `check` |
 
@@ -261,8 +309,9 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 - **The loop's own lines** (`ig_agent.prompt`) stand at the end of the last result of a step, never in a message of
   their own after it, and are a message where a reply was left out and there is no result ([08
   §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)): what is left of the budgets once the notice share of any is
-  spent, that calls were not run, that the graph moved on, that a second reading ended with no note written but the plan, and
-  the request to write the notes.
+  spent, that a reply was cut, that calls were not run, that the graph moved on, that a second reading ended with no
+  note written but the plan, where else to look while the model has looked for nothing itself, and the request to write
+  the notes.
 - **The budgets** are read before each request with `auto`. Of the steps two are kept, for the reply that writes the
   notes and for the answer, so a turn makes `budget.steps` calls and three more at the most: a repeat of the answer's
   request, the repair, and its repeat. A call begun before the turn's time ended is waited for, and of a step's calls
@@ -274,6 +323,20 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   characters that a result may need, the calls that find no room are not run: each has a result that says so, and the
   model is told to ask for fewer. A call of a tool that the profile does not offer, or whose arguments are no JSON
   object, or one nested deeper than 32 levels or with a number that is not finite, is a result with an error too.
+- **`read` keeps to references that the turn was given.** One that no result of the session holds and the question does
+  not name is left out before the call, and the result says which; where nothing else was asked for, the call is an
+  error that says how to come by references. A document
+  whose id is copied with one or two digits wrong is read as the one that was given: no other is so near. A `scope`
+  without a clause beside them is left out, since it would add the whole corpus. A model of modest size writes numbers
+  of its own, which in a corpus stand for any passage at all. Beside a `scope` one whose text stands in the context is
+  left out too: the scope is what is left to read.
+- **A call that a context holds the whole answer of is not run again in it.** The same tool with the same arguments,
+  letter for letter, is an error (`repeated`) that says so and names the first six passages that its result listed and
+  the context has not read. A reading that goes on by the same call is no whole answer, and neither is a result that was
+  cut for its room, once a call has more of it. [Measured] An
+  open model of 26 billion parameters spent a third of its calls so, two larger models next to none
+  ([report](../../reports/agent-service.md)). A call that was refused may be made again, and so may `describe`, which
+  may have a text by then, and `notes`; a fresh context holds no answers and asks anew.
 - **A reply is read as it is written** (`ig_common.gateway.turn`): each piece goes to the turn's stream at once, and the
   closing chunk holds the whole message, which is what the loop works on and keeps. One that breaks off once some of it
   was shown is taken back by a `mark` (`again`, `reason` `broken`) and asked for once more, which counts as no other
@@ -337,14 +400,16 @@ the session's steps, those of its earlier turns first: every reference a tool ga
   an answer a whole reference that stands outside a mark, bare or in round brackets, is given its own: a reader opens it
   and it is held to the rule. A dash with a space beside it is the sentence's there (`chunk:12 – 14 units`), and what
   stands in a link or another address is left alone. A note's bare reference is a source of it where it holds, and text
-  where it does not, since a note may name what is still to be read. Three readings are beyond the rule: words that stand
-  before each of several sources with commas alone between them are read as if they stood after, but for the first of
-  them; a number that a mark says of a chunk, where a chunk of that number was given too, is that chunk; and a chunk's
-  bare number that has words of its own (`[chunk:12 (a letter); 55 (a report)]`) is not taken for a source, and stays
-  words that no one checks.
+  where it does not, since a note may name what is still to be read. Three readings are beyond the rule: words that
+  stand before each of several sources with commas alone between them are read as if they stood after, but for the first
+  of them; a number that a mark says of a chunk, where a chunk of that number was given too, is that chunk; and a
+  chunk's bare number that has words of its own (`[chunk:12 (a letter); 55 (a report)]`) is not taken for a source, and
+  stays words that no one checks.
 - **What is left is read again** until it stays as it is: a bracket around a mark may read as one once the mark in it is
   written out, and no stored text holds a mark that was not checked. One pass takes a time that grows with the length
   alone. Marks nested in marks take a pass for each depth; no reply of the gates held such.
+- **A reference in another spelling is read as navigation gives it**: with a space after its colon, in capitals, or a
+  document's id as a chunk's, `chunk:<uuid>`.
 - **It holds** part by part. A part holds when it is a reference in navigation's forms and in the
   ledger: a chunk with its text, a document with the text of a chunk of it, a node by any tool that gave it.
 - **It fails** as `not read`, `given by no tool` or `no reference`. The model is told each part that failed once, by its
@@ -372,9 +437,13 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   changed goes to the database with the call's row.
 - **The tool `notes`** has eight commands: `view`, `create`, `str_replace`, `insert`, `delete`, `rename`, `search`,
   `deprecate`. A model is sent one flat object of all their arguments, the form a provider takes, with what each command
-  takes in the description; what it writes is held to the form of its command.
+  takes in the description; what it writes is held to the form of its command, and mended as any call is (section 7.1).
+  A note's text is `content` to the model and `body` in the contract, and what the index says of a note is made from it.
+  An `insert` into a note that is not there begins it, one of a text that the note holds as whole lines is refused
+  (`conflict`), and a `create` of the plan that has a title at the most shows the plan.
 - **A note** is `plan.md`, which the loop makes with the session's first question, or lies in a folder that is its type:
-  `findings`, `entities`, `nodes`. A rename keeps it there.
+  `findings`, `entities`, `nodes`. A rename keeps it there. Its name is letters and digits of any alphabet with hyphens
+  between them. Capitals, spaces and other signs are written so, and `.md` is added, in every command's path.
 - **Every write is held to all the rules** ([Memory §6](../../agent/03-working-memory-ssd.md)) as the note then stands:
   the marks of its body, its sources and its `resource` by the ledger's rule (section 7.4), and the references of its
   `scope`; a source cited or a scope counted in for a finding; what a note is about for the others; a body of 1 to 8,000
@@ -389,9 +458,25 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   notes by folder. Of the earlier turns the last one answered, its question cut at a quarter of the bound and its answer
   at half, and a line for each other, the newest first. After a hand-off come the last calls, ten at the most and as
   many as 1,000 characters hold, a line each: what was asked, and what it came to or why it was refused.
-- **An answer at a budget's end** is written from the same but the map, the last calls among them, and the notes
-  themselves within `context.notes_chars`: whole, those the turn wrote, the last one first, and after them those it
-  opened; what does not fit is named.
+- **A turn begins with the passages nearest to its question**, whole, as many of the first 20 of a search as
+  `context.nearest_chars` hold; 0 leaves them out. The loop makes the search and the reading itself and keeps both as
+  steps, so an answer may cite them. A follow-up is searched with the question before it, since by its own words it
+  names nothing. After them stands where to look on: by a name, by a type, in other words. It takes nothing from the
+  model, which has the same tools and budget: [measured] left to begin by itself, an open model of 26 billion parameters
+  told less than the same model did of those passages alone ([report](../../reports/agent-service.md)).
+- **The answer is written in a context of its own.** Where the turn read passages, the model's answer is a draft
+  (`again`, `reason` `draft`): the question, the notes, every passage of its context as plain text, by document and in
+  the document's order, and the draft are sent once more, and that reply is the answer. [Measured] At the end of a long
+  context the model of 26 billion parameters left out what stood far above, whatever it was told there; the draft keeps
+  what it had right, the order of dated values first. The draft stays where the passages do not fit beside it, where the
+  gateway fails or is silent for longer than its client waits, where the reply is no answer, or where it cites nothing that holds or less than half of what the draft
+  and its included notes cite: the same model sometimes wrote a call out as text there, or what it would look for next.
+  A line of a passage that begins as a title or a reference does there is quoted (`> `), so that no text of a corpus
+  stands as another document's.
+- **An answer at a budget's end** is written so too, without a draft, and from as many of the passages as fit. The
+  notes stand before them, within `context.notes_chars`: whole, those the turn wrote, the last one first, and after them
+  those it opened; what does not fit is named. A turn that has neither passages nor a note but its plan answers after
+  what else it found, where the window has room for that, the answer and its repair.
 - **A table is included** by a line of the answer that holds a note's path in double square brackets. It stands for the
   note and those that continue it. The answer keeps one copy of each (`inclusions`), under the first mark that reaches
   it, a footnote's mark written as the reference it stands for, and `citations` numbers the marks of the copies where

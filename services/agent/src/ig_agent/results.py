@@ -2,7 +2,7 @@
 counts first and references ready to use, and beside it what the caller keeps of it."""
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field
 from itertools import accumulate
 from typing import Any, Protocol
@@ -18,13 +18,21 @@ BARE = ("via", "parent", "community", "domain", "became", "links", "passages")  
 @dataclass(frozen=True)
 class Result:
     """What a call came to: `content`, the JSON a model reads; its sizes by name; the references it gave, each with
-    whether its text was given too; what it was computed from; and the code and message of a failure."""
+    whether its text was given too; what it was computed from; the code and message of a failure; the texts that it
+    gave, an extract for each document; and the room from which the same call would give more, which is 0 where it goes
+    on from what the context holds, and None where it gives the same."""
 
     content: str
     counts: dict[str, int] = field(default_factory=dict)
     refs: list[dict[str, Any]] = field(default_factory=list)
     basis: dict[str, Any] | None = None
     error: dict[str, str] | None = None
+    extracts: list[dict[str, Any]] = field(default_factory=list)
+    more_from: int | None = None
+
+    def chunks(self) -> list[str]:
+        """The passages that it named, in their order."""
+        return [one["ref"] for one in self.refs if one["ref"].startswith("chunk:")]
 
 
 class Ask(Protocol):
@@ -43,6 +51,7 @@ class Call:
     bound: int  # characters of its result
     wait: float = 0  # seconds that a description may take to be written
     look: Callable[[], object] = lambda: None  # called before each reading of that wait: what it raises ends the call
+    had: Collection[str] = ()  # the chunks whose text the model has before it
 
 
 def listed(ref: str, document: dict[str, Any] | None = None, read: bool = False, title: str | None = None) -> Any:
@@ -93,6 +102,17 @@ def spelt(result: Any) -> str:
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
+def ending(then: str) -> str:
+    """What to do next, as a result ends: a model of modest size goes by what it read last, and passes over the same
+    words before the items (13 §7.1)."""
+    return then and f"\n\n{then}"
+
+
+def advised(then: str, bound: int) -> str:
+    """Advice for a result's end, where it takes a tenth of its room at the most: what was found comes first."""
+    return then if len(then) * 10 <= bound else ""
+
+
 def sized(answer: dict[str, Any], bound: int) -> tuple[dict[str, Any], dict[str, int], list[dict[str, Any]]]:
     """What every answer over a scope opens with: its size and the first references read as others, which take a quarter
     of the bound at the most, since a node may have split into any number; the size as counts; and those others."""
@@ -124,17 +144,25 @@ def fitted(
 
 
 def listing(
-    call: Call, answer: dict[str, Any], name: str, items: list[dict[str, Any]], advice: str = NARROWER, **more: Any
+    call: Call,
+    answer: dict[str, Any],
+    name: str,
+    items: list[dict[str, Any]],
+    advice: str = NARROWER,
+    then: str = "",
+    **more: Any,
 ) -> Result:
     """The result that is a list: `items`, made of navigation's `answer`, after what it says of all of them, and
-    `more`; where they do not all fit, `advice` says what makes room."""
+    `more`; where they do not all fit, `advice` says what makes room. `then` is what may be done with them."""
     opens, counts, others = sized(answer, call.bound)
+    then = advised(then, call.bound)
     of_all = held({key: answer.get(key) for key in ("mode_used", "total", "truncated", "next_cursor")})
-    content, shown = fitted(opens | of_all | more, name, items, call.bound, advice)
+    content, shown = fitted(opens | of_all | more, name, items, call.bound - len(ending(then)), advice)
     documents = {one["document"]["ref"] for one in items[:shown] if "document" in one}
     counts |= {name: shown} | ({"total": answer["total"]} if "total" in answer else {})
     counts |= {"documents": len(documents)} if documents else {}
-    return Result(content, counts, once([*given(items[:shown]), *others]), answer["basis"])
+    refs, more_from = once([*given(items[:shown]), *others]), call.bound + 1 if shown < len(items) else None
+    return Result(content + ending(then), counts, refs, answer["basis"], more_from=more_from)
 
 
 def failed(code: str, message: str, bound: int, retryable: bool = False) -> Result:

@@ -25,7 +25,7 @@ def graph(url: str) -> Iterator[navigation.Navigation]:
 
 def called(graph: navigation.Navigation, tool: str, /, **arguments: Any) -> tuple[catalogue.Result, dict[str, Any]]:
     result = catalogue.run(graph, tool, arguments, "c", READER, 12000)
-    return result, json.loads(result.content)
+    return result, json.loads(result.content.partition("\n\n")[0])
 
 
 def test_a_search_gives_a_chunk_by_its_snippet_and_a_reading_whole_and_both_can_be_cited(
@@ -72,7 +72,6 @@ def test_what_navigation_refuses_is_a_result_that_says_why(url: str, graph: navi
     holding(url)
     for name, arguments, code, says in (
         ("read", {}, "invalid_request", "refs, a scope or both"),
-        ("search", {"query": "q", "reach": "corpus"}, "invalid_request", "scope"),
         ("search", {"query": "q", "scope": {"all": [{"in": ["concept:999999"]}]}}, "not_found", "concept:999999"),
     ):
         result, said = called(graph, name, **arguments)

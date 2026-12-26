@@ -28,7 +28,7 @@ GIVEN = [
 LEDGER = Ledger([*READ, *GIVEN])
 BASIS = Basis(epoch=3, run_id=uuid.UUID(int=1))
 ABOUT = {"mentions": ["entity:7"]}
-FINDING = {"path": "findings/x.md", "title": "X", "description": "What x is.", "body": "It is so [chunk:1]."}
+FINDING = {"path": "findings/x.md", "title": "X", "content": "It is so [chunk:1]."}
 
 
 def did(space: Workspace, command: str, bound: int = 20_000, log: Any = (), **given: Any) -> dict[str, Any]:
@@ -53,15 +53,15 @@ def included(space: Workspace, text: str) -> list[str]:
 
 
 def table(name: str, rows: str, **more: Any) -> dict[str, Any]:
-    return {"path": f"findings/{name}.md", "title": name.upper(), "body": rows} | more
+    return {"path": f"findings/{name}.md", "title": name.upper(), "content": rows} | more
 
 
 def test_a_note_is_written_with_its_sources_and_told_in_a_line() -> None:
     space = made()
-    told = did(space, "create", **FINDING | {"body": "So [chunk:2, chunk:1]. Also[^b].", "sources": [
+    told = did(space, "create", **FINDING | {"content": "So [chunk:2, chunk:1]. Also[^b].", "sources": [
         {"id": "b", "resource": "entity:7"}
     ]})  # fmt: skip
-    assert told == {"path": "findings/x.md", "done": "created", "index": "- [X](findings/x.md): What x is."}
+    assert told == {"path": "findings/x.md", "done": "created", "index": "- [X](findings/x.md): So. Also."}
     note = space.notes["findings/x.md"]
     assert (note.type, note.status, note.basis, note.generated.by) == ("finding", "draft", BASIS, "agent:a@1")
     assert note.body == "So [chunk:2, chunk:1]. Also[^b]."  # as it was written
@@ -73,23 +73,52 @@ def test_a_note_is_written_with_its_sources_and_told_in_a_line() -> None:
     assert workspace.cited(note) == "So [chunk:2, chunk:1]. Also[entity:7]."
 
 
+@pytest.mark.parametrize(
+    ("content", "said"),
+    [
+        ("It is so [chunk:1]. Also.\nMore.", "It is so. Also."),
+        ("\n\n- **A** is B [chunk:1, chunk:2]\n- C", "A** is B"),
+        ("---\n1. The first [chunk:1].", "1. The first."),
+        ("# A heading\n\nIt is so [chunk:1].", "X"),  # the note's title
+        ("| a | b |\n|---|---|\n| c | [chunk:1] |", "X"),
+        ("Of " + "w" * 300 + " [chunk:1]", "Of " + "w" * 196 + "…"),
+    ],
+)
+def test_the_index_says_of_a_note_what_it_opens_with(content: str, said: str) -> None:
+    space = made({"content": content})
+    assert space.notes["findings/x.md"].description == said and f"- [X](findings/x.md): {said}" in space.index()
+    did(space, "str_replace", path="findings/x.md", old=content.strip("\n")[:3], new="Now this.\n\n| ")
+    assert space.notes["findings/x.md"].description == "Now this."  # as it is now
+
+
+def test_arguments_whose_meaning_is_plain_are_taken_as_they_are_meant() -> None:
+    space = made()
+    source = {"id": "s", "resource": "chunk:1"}
+    for given in ({"sources": source}, {"sources": json.dumps([source])}, {"sources": [json.dumps(source)]},
+                  {"sources": {"sources": [source]}}, {"tags": "wide", "sources": [source]}):  # fmt: skip
+        assert did(space, "create", **FINDING | {"content": "So[^s]."} | given)["done"] == "created"
+        assert [one.resource for one in space.notes["findings/x.md"].sources] == ["chunk:1"]
+        did(space, "delete", path="findings/x.md")
+    did(space, "create", **FINDING | {"tags": json.dumps(["a\0b"])})  # which no database holds
+    assert space.notes["findings/x.md"].tags == ["a\ufffdb"]
+
+
 def test_a_source_under_the_name_of_a_reference_is_that_reference_alone() -> None:
     space, listed = made(), [{"id": "chunk:1", "resource": B}, {"id": "chunk:2", "resource": B}]
-    assert did(space, "create", **FINDING | {"body": "So [chunk:1].", "sources": listed})["done"] == "created"
+    assert did(space, "create", **FINDING | {"content": "So [chunk:1].", "sources": listed})["done"] == "created"
     [source] = space.notes["findings/x.md"].sources  # as a model lists the document that each chunk is in
     assert (source.id, source.resource) == ("chunk:1", "chunk:1")
 
 
 def test_a_write_that_a_bound_holds_is_told_within_it_whatever_its_words() -> None:
-    told = did(made(), "create", 1000, **FINDING | {"title": '"' * 200, "description": '"' * 200})
+    told = did(made(), "create", 1000, **FINDING | {"title": '"' * 200, "content": '"' * 200 + "x [chunk:1]"})
     assert told["done"] == "created" and told["index"].endswith("…")
 
 
 WHY = {
-    "path": ("findings/X.md", "findings/a b.md", "findings/-a.md", "others/x.md", "x.md", "plan.md", "index.md"),
+    "path": ("findings/.md", "findings/a/b.md", "others/x.md", "x.md", "plans.md", "index.md"),
     "title": ("", "x" * 201, "two\nlines"),
-    "description": ("x" * 201, "two\nlines"),
-    "body": ("",),
+    "content": ("",),
     "tags": (["two\nlines"], ["t"] * 21),
     "sources": (
         [{"id": "a b", "resource": "chunk:1"}],
@@ -112,16 +141,21 @@ def test_a_field_that_has_not_its_form_is_refused_by_its_name(field: str, value:
 @pytest.mark.parametrize(
     ("given", "code", "says"),
     [
-        ({"body": "\n"}, "invalid_arguments", "has a body"),
-        ({"body": "It is so."}, "unsourced", "a finding cites a source"),
-        ({"body": "It is so [chunk:5]."}, "unread", "not read: chunk:5"),  # listed only
-        ({"body": f"It is so [{B}]."}, "unread", f"not read: {B}"),
-        ({"body": "It is so [chunk:1], and [chunk:99]."}, "unread", "not read: chunk:99"),
-        ({"body": "It is so[^a] [chunk:1]."}, "unread", "no reference: ^a"),
-        ({"body": "It is so[^a](in part) [chunk:1]."}, "unread", "no reference: ^a"),
-        ({"body": "It is so[^a, ^b] [chunk:1]."}, "unread", "no reference: ^a, ^b"),
-        ({"body": "It is so [1]."}, "unread", "no reference: 1"),
-        ({"body": "So[^a].\n\n[^a]: chunk:1", "sources": [{"id": "a", "resource": "chunk:1"}]},
+        ({"path": "x.md"}, "invalid_arguments", "path: should be `findings/<name>.md`, `entities/"),
+        ({"resource": "The name"}, "invalid_arguments", "resource: should be a reference as a result gave it: chunk:"),
+        ({"sources": [{"id": "a b", "resource": "chunk:1"}]}, "invalid_arguments", "id: should be a short id without"),
+        ({"scope": {"all": [{"text": ["two words"]}]}}, "invalid_arguments", "text[0]: should be one word, without"),
+        ({"scope": {"all": [{"dated": {"from": "2024"}}]}}, "invalid_arguments", "from: should be a day, 2024-03-05"),
+        ({"content": "\n"}, "invalid_arguments", "has a text"),
+        ({"content": "It is so."}, "unsourced", "a finding cites a source"),
+        ({"content": "It is so [chunk:5]."}, "unread", "not read: chunk:5"),  # listed only
+        ({"content": f"It is so [{B}]."}, "unread", f"not read: {B}"),
+        ({"content": "It is so [chunk:1], and [chunk:99]."}, "unread", "not read: chunk:99"),
+        ({"content": "It is so[^a] [chunk:1]."}, "unread", "no reference: ^a"),
+        ({"content": "It is so[^a](in part) [chunk:1]."}, "unread", "no reference: ^a"),
+        ({"content": "It is so[^a, ^b] [chunk:1]."}, "unread", "no reference: ^a, ^b"),
+        ({"content": "It is so [1]."}, "unread", "no reference: 1"),
+        ({"content": "So[^a].\n\n[^a]: chunk:1", "sources": [{"id": "a", "resource": "chunk:1"}]},
          "invalid_arguments", "is defined in `sources`"),
         ({"sources": [{"id": "a", "resource": "chunk:5"}]}, "unread", "not read: chunk:5"),  # no footnote names it
         ({"sources": [{"id": "a", "resource": f"chunk:{n}"} for n in (1, 2)]}, "invalid_arguments", "an id of its own"),
@@ -135,8 +169,9 @@ def test_a_field_that_has_not_its_form_is_refused_by_its_name(field: str, value:
         ({"path": "entities/e.md"}, "invalid_arguments", "begins with entity:"),
         ({"path": "entities/e.md", "resource": "community:2"}, "invalid_arguments", "begins with entity:"),
         ({"path": "nodes/n.md", "resource": "entity:7"}, "invalid_arguments", "begins with concept: or community:"),
-        ({"body": "x" * (NOTE - 9) + "[chunk:1]" + "y"}, "too_long", "`continues`: findings/x.md"),
+        ({"content": "x" * (NOTE - 9) + "[chunk:1]" + "y"}, "too_long", "`continues`: findings/x.md"),
         ({"path": "findings/a.md"}, "conflict", "is there already"),
+        ({"content": None}, "invalid_arguments", "create.content: Input should be a valid string"),
         ({"continues": "findings/none.md"}, "not_found", "no note findings/none.md"),
         ({"continues": "plan.md"}, "invalid_arguments", "of its own folder"),
         ({"path": "entities/e.md", "resource": "entity:7", "continues": "findings/a.md"},
@@ -154,13 +189,13 @@ def test_a_note_that_breaks_a_rule_is_refused_with_the_rule(given: dict[str, Any
 @pytest.mark.parametrize(
     "given",
     [
-        {"body": "None of it holds the name.", "scope": {"all": [ABOUT, {"in": ["community:2"]}]}},  # counted
-        {"path": "entities/e.md", "resource": "entity:7", "body": "12 chunks."},  # what the tools say of it
-        {"path": "nodes/n.md", "resource": "community:2", "body": "Its terms are three."},
-        {"body": "x" * (NOTE - 9) + "[chunk:1]"},
-        {"body": f"Of a document [{A}], a year [2019] and a [page](https://a.b/c)."},
-        {"body": "- chunk:1 (a letter): so.\n- to be read: chunk:5, chunk:99"},
-        {"body": "So [chunk:1, letter, 2026-05-01], or [chunk:2 2026-05-02]."},
+        {"content": "None of it holds the name.", "scope": {"all": [ABOUT, {"in": ["community:2"]}]}},  # counted
+        {"path": "entities/e.md", "resource": "entity:7", "content": "12 chunks."},  # what the tools say of it
+        {"path": "nodes/n.md", "resource": "community:2", "content": "Its terms are three."},
+        {"content": "x" * (NOTE - 9) + "[chunk:1]"},
+        {"content": f"Of a document [{A}], a year [2019] and a [page](https://a.b/c)."},
+        {"content": "- chunk:1 (a letter): so.\n- to be read: chunk:5, chunk:99"},
+        {"content": "So [chunk:1, letter, 2026-05-01], or [chunk:2 2026-05-02]."},
         {"path": "findings/a-2.md", "tags": ["one", "two words"], "resource": None, "continues": ""},
     ],
 )
@@ -175,7 +210,7 @@ def test_a_workspace_holds_so_many_notes() -> None:
 
 
 def test_text_that_stands_once_is_replaced_as_it_was_written() -> None:
-    space = made({"body": "It is so [chunk:1, chunk:2]. It is."})
+    space = made({"content": "It is so [chunk:1, chunk:2]. It is."})
     change = lambda old, new, **more: did(space, "str_replace", path="findings/x.md", old=old, new=new, **more)  # noqa: E731
     for old, times in (("It is", 2), ("it is", 0), ("[chunk:2]", 0)):
         assert f"stands {times} times" in change(old, "")["error"]["message"]
@@ -197,14 +232,15 @@ def test_text_that_stands_once_is_replaced_as_it_was_written() -> None:
 
 
 def test_text_is_inserted_at_the_start_after_a_line_and_at_the_end() -> None:
-    space = made({"body": "| a |\n| b [chunk:1] |\n"})  # rows that end in a line's end leave no gap in a table
-    for line, text in ((0, "first"), (2, "third\n"), (-1, "| c [chunk:2] |\n"), (5, "| d |")):
-        assert did(space, "insert", path="findings/x.md", line=line, text=text)["done"] == "changed"
+    space = made({"content": "| a |\n| b [chunk:1] |\n"})  # rows that end in a line's end leave no gap in a table
+    for line, text in ((0, "first"), (2, "third\n"), (-1, "| c [chunk:2] |\n"), (None, "| d |")):
+        where = {} if line is None else {"line": line}  # left out, at the end
+        assert did(space, "insert", path="findings/x.md", content=text, **where)["done"] == "changed"
     assert space.notes["findings/x.md"].body.split("\n") == [
         "first", "| a |", "third", "| b [chunk:1] |", "| c [chunk:2] |", "| d |",
     ]  # fmt: skip
-    assert "has 6 lines" in did(space, "insert", path="findings/x.md", line=7, text="x")["error"]["message"]
-    long = did(space, "insert", path="findings/x.md", line=-1, text="x" * NOTE)["error"]["message"]
+    assert "has 6 lines" in did(space, "insert", path="findings/x.md", line=7, content="x")["error"]["message"]
+    long = did(space, "insert", path="findings/x.md", line=-1, content="x" * NOTE)["error"]["message"]
     assert "`continues`: findings/x.md" in long and len(space.notes["findings/x.md"].body) < 100
 
 
@@ -215,7 +251,7 @@ def test_an_edit_says_when_it_was_and_on_what_the_note_is_now() -> None:
     assert say(new, command="create", **FINDING | {"path": "findings/a.md"}) is None
     made_at = space.notes["findings/x.md"].updated_at
     for basis, after in ((BASIS, BASIS), (None, BASIS), (new, new)):  # nothing read yet: as it was
-        assert say(basis, command="insert", path="findings/x.md", line=0, text="t") is None
+        assert say(basis, command="insert", path="findings/x.md", line=0, content=f"{after}, {basis}") is None
         assert space.notes["findings/x.md"].basis == after and space.basis() == new
     assert made_at < space.notes["findings/x.md"].updated_at
 
@@ -227,7 +263,7 @@ def test_a_chain_keeps_its_order_when_a_note_of_it_is_renamed_or_deleted() -> No
     order = lambda: [one.body[0] for one in space.checked("[[findings/a.md]]", LEDGER)[1]]  # noqa: E731
     assert order() == ["a", "b", "c"]
     space.taken()
-    assert did(space, "rename", path="findings/b.md", new_path="findings/d.md")["path"] == "findings/d.md"
+    assert did(space, "rename", path="findings/b.md", to="findings/d.md")["path"] == "findings/d.md"
     assert order() == ["a", "b", "c"] and space.notes["findings/c.md"].continues == "findings/d.md"
     assert {path: note and note.continues for path, note in space.taken().items()} == {
         "findings/b.md": None, "findings/c.md": "findings/d.md", "findings/d.md": "findings/a.md",
@@ -246,61 +282,70 @@ def test_a_note_is_renamed_within_its_folder_and_to_a_free_path() -> None:
     for path, says in (
         ("findings/a.md", "is there already"),
         ("nodes/x.md", "stays in its folder"),
-        ("x.md", "new_path"),
+        ("x.md", "rename.to: "),
     ):
-        assert says in did(space, "rename", path="findings/x.md", new_path=path)["error"]["message"]
-    assert did(space, "rename", path="findings/none.md", new_path="findings/b.md")["error"]["code"] == "not_found"
+        assert says in did(space, "rename", path="findings/x.md", to=path)["error"]["message"]
+    assert did(space, "rename", path="findings/none.md", to="findings/b.md")["error"]["code"] == "not_found"
 
 
 def test_the_plan_stays_and_its_body_changes() -> None:
     space = made(question="What is\nx? " + "y" * 300)
     plan = space.notes["plan.md"]
     assert plan.description.startswith("What is x? y") and len(plan.description) == 200 and plan.type == "plan"
-    for command, more in (("delete", {}), ("rename", {"new_path": "findings/p.md"}), ("deprecate", {"reason": "r"})):
+    for command, more in (("delete", {}), ("rename", {"to": "findings/p.md"}), ("deprecate", {"reason": "r"})):
         assert "plan.md stays" in did(space, command, path="plan.md", **more)["error"]["message"]
-    did(space, "insert", path="plan.md", line=1, text="- x is so [chunk:1]")
+    did(space, "insert", path="plan.md", line=1, content="- x is so [chunk:1]")
     did(space, "str_replace", path="plan.md", old="## Left to look at", new="## Left")
     body = space.notes["plan.md"].body
-    assert "has a body" in did(space, "str_replace", path="plan.md", old=body, new="")["error"]["message"]
+    assert "has a text" in did(space, "str_replace", path="plan.md", old=body, new="")["error"]["message"]
     assert "- x is so" in space.notes["plan.md"].body
+    for more in ({}, {"content": None, "tags": None}):  # without a text, it is the one there is
+        shown = did(space, "create", path="plan.md", title="My plan", **more)
+        assert shown["path"] == "plan.md" and shown["content"] == space.notes["plan.md"].body and "error" not in shown
+    for more in ({"description": "What it is"}, {"body": "- all of it"}):  # which says more than that
+        refused = did(space, "create", path="plan.md", title="My plan", **more)
+        assert refused["error"]["code"] == "invalid_arguments" and "content" in refused["error"]["message"]
+    written = did(space, "create", path="plan.md", title="My plan", content="- all of it [chunk:1]")  # as any note
+    assert written["done"] == "created" and space.notes["plan.md"].body == "- all of it [chunk:1]"
+    assert (space.notes["plan.md"].title, space.notes["plan.md"].type) == ("Plan", "plan")
     space.planned("Another question?")  # a session has one, made with its first question
     assert space.notes["plan.md"].description == plan.description
 
 
 def test_a_note_that_was_contradicted_is_kept_and_says_so() -> None:
-    space = made({"body": "x" * (NOTE - 9) + "[chunk:1]"}, table("a", "A [chunk:1]."))
+    space = made({"content": "x" * (NOTE - 9) + "[chunk:1]"}, table("a", "A [chunk:1]."))
     itself = {"path": "findings/x.md", "reason": "r", "replaced_by": "findings/x.md"}
     assert "by another" in did(space, "deprecate", **itself)["error"]["message"]
     did(space, "deprecate", path="findings/x.md", reason="It is not so", replaced_by="findings/a.md")
     note = space.notes["findings/x.md"]
     assert note.status == "deprecated" and note.body.endswith("\n\nDeprecated: It is not so Replaced by findings/a.md.")
-    assert "- [X](findings/x.md): What x is. (deprecated)" in space.index()
-    for command, more in (("insert", {"line": 0, "text": "x"}), ("deprecate", {"reason": "r"})):
+    assert f"- [X](findings/x.md): {'x' * 199}… (deprecated)" in space.index()
+    for command, more in (("insert", {"line": 0, "content": "x"}), ("deprecate", {"reason": "r"})):
         assert "is deprecated" in did(space, command, path="findings/x.md", **more)["error"]["message"]
     gone = {"path": "findings/a.md", "reason": "r", "replaced_by": "findings/none.md"}
     assert did(space, "deprecate", **gone)["error"]["code"] == "not_found"
-    assert did(space, "rename", path="findings/x.md", new_path="findings/old.md")["done"] == "renamed"
+    assert did(space, "rename", path="findings/x.md", to="findings/old.md")["done"] == "renamed"
 
 
 def test_a_note_is_viewed_by_as_many_lines_as_fit() -> None:
     rows = [f"| {n} {'r' * 60} [chunk:1] |" for n in range(80)]
-    space = made({"body": "\n".join(rows), "scope": {"all": [ABOUT]}, "sources": [
+    space = made({"content": "\n".join(rows), "scope": {"all": [ABOUT]}, "sources": [
         {"id": "a", "resource": "chunk:2"}
     ]})  # fmt: skip
     first = did(space, "view", 3000, path="findings/x.md")
     assert first["scope"] == {"all": [ABOUT | {"link": "mention"}]}
     assert "footnotes" not in first  # the body has no mark of one
-    read, line = first["body"].split("\n"), first["next"]
+    read, line = first["content"].split("\n"), first["next"]
     while line:
         more = did(space, "view", 3000, path="findings/x.md", line=line)
-        read, line = read + more["body"].split("\n"), more.get("next")
+        read, line = read + more["content"].split("\n"), more.get("next")
     assert read == rows and "next" not in did(space, "view", path="findings/x.md")
     assert "has 80 lines" in did(space, "view", path="findings/x.md", line=80)["error"]["message"]
     did(space, "create", **FINDING | table("long", "[chunk:1] [^a] " + "\n".join(['"' * 3000, "end"]), sources=[
         {"id": "a", "resource": "chunk:2"}
     ]))  # fmt: skip
     long = did(space, "view", 1000, path="findings/long.md")
-    assert long["body"].endswith('""…') and long["next"] == 1 and long["footnotes"] == {"^a": "chunk:2"}
+    assert long["content"].endswith('""…') and long["next"] == 1 and long["footnotes"] == {"^a": "chunk:2"}
     assert len(json.dumps(long, ensure_ascii=False, separators=(",", ":"))) > 990  # as much of the line as fits
     assert [*space.opened] == ["findings/x.md", "findings/long.md"]
     assert did(space, "view", path="findings/none.md")["error"]["code"] == "not_found"
@@ -309,7 +354,7 @@ def test_a_note_is_viewed_by_as_many_lines_as_fit() -> None:
 def test_a_view_keeps_to_its_bound_whatever_the_note_holds() -> None:
     marked = "\n".join(f"| {n}[^s{n}] |" for n in range(80))
     space = made(
-        {"body": marked, "sources": [{"id": f"s{n}", "resource": "chunk:1"} for n in range(80)]},
+        {"content": marked, "sources": [{"id": f"s{n}", "resource": "chunk:1"} for n in range(80)]},
         table("odd", "\x01" * 3000 + " [chunk:1]"),
         table("wide", "[chunk:1]" + "".join(f"[^{'s' * 45}{n}]" for n in range(20)), sources=[
             {"id": f"{'s' * 45}{n}", "resource": "chunk:1"} for n in range(20)
@@ -318,22 +363,27 @@ def test_a_view_keeps_to_its_bound_whatever_the_note_holds() -> None:
     )  # fmt: skip
     first = did(space, "view", 1000, path="findings/x.md")
     assert [*first["footnotes"]] == [f"^s{n}" for n in range(first["next"])]  # of the lines that are shown
-    assert did(space, "view", 1000, path="findings/odd.md")["body"].endswith("\x01…")
+    assert did(space, "view", 1000, path="findings/odd.md")["content"].endswith("\x01…")
     for name in ("wide", "scope"):
         assert did(space, "view", 1000, path=f"findings/{name}.md")["error"]["code"] == "too_large"
-        assert did(space, "view", 5000, path=f"findings/{name}.md")["body"]
+        assert did(space, "view", 5000, path=f"findings/{name}.md")["content"]
 
 
 def test_the_index_and_the_log_are_viewed_as_notes_are() -> None:
     space = made({}, {"path": "entities/e.md", "resource": "entity:7", "title": "E"})
-    assert did(space, "view")["body"] == space.index() == "\n".join(
-        ["- [Plan](plan.md): What is x?", "## findings", "- [X](findings/x.md): What x is.",
-         "## entities", "- [E](entities/e.md): What x is."]
+    assert did(space, "view")["content"] == space.index() == "\n".join(
+        ["- [Plan](plan.md): What is x?", "## findings", "- [X](findings/x.md): It is so.",
+         "## entities", "- [E](entities/e.md): It is so."]
     )  # fmt: skip
     wrote = ToolStep(
-        seq=1, call=1, tool="notes", input={"command": "create", "body": "b" * 99}, outcome="ok", counts={"chars": 99}
+        seq=1,
+        call=1,
+        tool="notes",
+        input={"command": "create", "content": "b" * 99},
+        outcome="ok",
+        counts={"chars": 99},
     )
-    log = did(space, "view", log=[wrote], path="log.md")["body"]
+    log = did(space, "view", log=[wrote], path="log.md")["content"]
     assert log.endswith('notes {"command":"create"}: 99 chars') and log.startswith("- 20")
     failed = {"input": {"command": "create"}, "error": {"code": "unread", "message": "not read: chunk:5"}}
     refused = ToolStep.model_validate(wrote.model_dump() | failed | {"outcome": "error"})
@@ -343,16 +393,57 @@ def test_the_index_and_the_log_are_viewed_as_notes_are() -> None:
 
 
 def test_notes_are_found_by_words_that_all_stand_in_one() -> None:
-    space = made({"body": "One line.\nThe Other line [chunk:1]."}, table("a", "Another [chunk:1].", tags=["wide"]))
+    space = made({"content": "One line.\nThe Other line [chunk:1]."}, table("a", "Another [chunk:1].", tags=["wide"]))
     found = lambda query: [(one["path"], one["line"]) for one in did(space, "search", query=query)["notes"]]  # noqa: E731
     assert found("LINE other") == [("findings/x.md", "One line.")]
-    assert found("wide another") == [("findings/a.md", "wide")]
+    assert found("wide another") == [("findings/a.md", "Another.")]
     assert found("line another") == [] and len(found(" ")) == 3
     assert "command" in did(space, "find", query="x")["error"]["message"]
 
 
+def test_a_row_added_to_a_note_that_is_not_there_begins_it() -> None:
+    space, row, more = made(), {"content": "| a [chunk:1] |"}, {"content": "| b [chunk:1] |"}
+    began = did(space, "insert", path="findings/of-rows.md", **row)
+    assert (began["done"], began["index"]) == ("created", "- [of rows](findings/of-rows.md): of rows")
+    assert did(space, "insert", path="findings/of-rows.md", title="Another", **more)["done"] == "changed"
+    note = space.notes["findings/of-rows.md"]
+    assert (note.title, note.body) == ("of rows", "| a [chunk:1] |\n| b [chunk:1] |")  # its title stays
+    again = did(space, "insert", path="findings/of-rows.md", **row)["error"]
+    assert again["code"] == "conflict" and "in the note already" in again["message"]
+    did(space, "insert", path="findings/of-rows.md", content="| a")  # a part of a line is not the line
+    assert space.notes["findings/of-rows.md"].body.endswith("\n| a")
+    cites = {"content": "So[^s].", "sources": [{"id": "s", "resource": "chunk:1"}]}
+    assert did(space, "insert", path="findings/b.md", title="Of B", line=4, **cites)["done"] == "created"
+    assert (space.notes["findings/b.md"].title, len(space.notes["findings/b.md"].sources)) == ("Of B", 1)
+    assert did(space, "insert", path="entities/e.md", resource="entity:7", **row)["done"] == "created"
+    refusal = did(space, "insert", path="others/b.md", **row)["error"]
+    assert "path: should be `findings/<name>.md`" in refusal["message"]
+    assert did(space, "str_replace", path="findings/c.md", old="a", new="b")["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    ("written", "path"),
+    [
+        ("findings/Two_words here.md", "findings/two-words-here.md"),
+        ("findings/назва_Її.md", "findings/назва-її.md"),
+        ("findings/чи\u0306", "findings/чй.md"),  # one letter, written as two signs
+        ("Entities/-e-.md", "entities/e.md"),
+    ],
+)
+def test_a_note_s_name_is_kept_in_one_form_and_met_by_any(written: str, path: str) -> None:
+    space = made()
+    about = {"resource": "entity:7"} if path[0] == "e" else {}
+    assert did(space, "create", **FINDING | about | {"path": written})["path"] == path
+    assert did(space, "view", path=written)["path"] == path
+    assert did(space, "insert", path=written, content="More.")["done"] == "changed"
+    assert did(space, "create", **FINDING | {"path": "findings/on.md", "continues": path}).get("error", {}).get(
+        "code"
+    ) == (None if path[0] == "f" else "invalid_arguments")
+    assert did(space, "delete", path=written)["path"] == path
+
+
 def test_the_index_holds_the_newest_notes_that_fit_and_counts_the_older() -> None:
-    space = made(*({"path": f"findings/n-{n}.md", "description": "d" * (200 - 3 * n)} for n in range(40)),
+    space = made(*({"path": f"findings/n-{n}.md", "content": "d" * (200 - 3 * n) + " [chunk:1]"} for n in range(40)),
                  *({"path": f"nodes/n-{n}.md", "resource": "community:2"} for n in range(3)))  # fmt: skip
     text = space.index(2000)
     assert (
@@ -376,7 +467,7 @@ def test_the_notes_at_hand_are_those_written_and_then_those_opened_the_last_firs
     did(space, "create", **FINDING)
     did(space, "delete", path="findings/x.md")  # and it is at hand no more
     for path in ("a", "c", "a"):
-        did(space, "insert", path=f"findings/{path}.md", line=-1, text="more")
+        did(space, "insert", path=f"findings/{path}.md", line=-1, content=f"more, {len(space.wrote)}")
     names = lambda most: re.findall(r'"path":"findings/(\w)', space.at_hand(most))  # noqa: E731
     assert names(9000) == ["a", "c", "b"]
     text = space.at_hand(3000)
@@ -426,7 +517,7 @@ def test_a_mark_of_a_note_that_cannot_be_included_fails() -> None:
 
 
 def test_a_source_that_a_note_names_bare_is_one_of_its_sources() -> None:
-    space = made({"body": "- chunk:1 (a letter): so.\n- to be read: chunk:5"})
+    space = made({"content": "- chunk:1 (a letter): so.\n- to be read: chunk:5"})
     [_, note] = space.notes.values()
     assert note.body.startswith("- chunk:1 (") and [one.resource for one in note.sources] == ["chunk:1"]
     [copy] = space.checked("[[findings/x.md]]", LEDGER)[1]
@@ -506,7 +597,7 @@ def test_the_notes_that_an_answer_used_become_stable() -> None:
     space = Workspace(kept.notes.values(), "agent:a@1")
     for path in ("a", "b"):
         did(space, "view", path=f"findings/{path}.md")
-    did(space, "insert", path="plan.md", line=0, text="As [chunk:1].")
+    did(space, "insert", path="plan.md", line=0, content="As [chunk:1].")
     space.taken()
     copies = space.checked("[[findings/c.md]]", LEDGER)[1]
     assert space.used({"chunk:1"}, copies) == ["findings/c.md", "findings/a.md"]
@@ -532,7 +623,7 @@ def test_a_note_as_a_file_reads_back_as_it_was() -> None:
     odd = "A: \"b\" # c \u2028 \x85 'd' {e} \U0001f600"
     space = made(table("a", "A [chunk:1]."), {
         "title": odd, "tags": ["yes", "1", "[x]"], "resource": "entity:7", "continues": "findings/a.md",
-        "body": "One[^s].\n\n---\n\nTwo [chunk:2].", "scope": ABOUT,
+        "content": "One[^s].\n\n---\n\nTwo [chunk:2].", "scope": ABOUT,
         "sources": [{"id": "s", "resource": "chunk:1"}],
     })  # fmt: skip
     note = space.notes["findings/x.md"]
@@ -543,7 +634,7 @@ def test_a_note_as_a_file_reads_back_as_it_was() -> None:
 
 
 def test_an_archive_holds_a_file_for_each_note_an_index_and_a_log() -> None:  # criterion 3
-    space = made({"body": "One[^s, ^t letter, chunk:3], two [chunk:1, chunk:2].", "sources": [
+    space = made({"content": "One[^s, ^t letter, chunk:3], two [chunk:1, chunk:2].", "sources": [
         {"id": "s", "resource": "chunk:1"}, {"id": "t", "resource": "chunk:2"}
     ]}, table("a", "A [chunk:1]."))  # fmt: skip
     step = ToolStep(seq=1, call=1, tool="search", input={"query": "q"}, outcome="ok", counts={"results": 2})
@@ -568,8 +659,8 @@ def test_after_any_commands_the_rules_hold_and_what_was_taken_is_what_there_is()
     done = set()
     for _ in range(3000):
         given = {
-            "path": luck.choice(paths), "new_path": luck.choice(paths), "title": "T", "description": "D",
-            "body": luck.choice(bodies), "text": luck.choice(bodies), "old": luck.choice(bodies),
+            "path": luck.choice(paths), "to": luck.choice(paths), "title": "T",
+            "content": luck.choice(bodies), "old": luck.choice(bodies),
             "line": luck.randint(-1, 3),
             "new": luck.choice(bodies), "resource": luck.choice(["entity:7", "community:2", "entity:8", None]),
             "sources": luck.choice([[], [{"id": "s", "resource": luck.choice(["chunk:1", "chunk:5"])}]]),
@@ -595,7 +686,10 @@ def test_after_any_commands_the_rules_hold_and_what_was_taken_is_what_there_is()
 
 def test_the_tool_says_what_each_command_takes() -> None:
     does, schema = workspace.tool()
-    assert "`rename`: path, new_path;" in does and "`view`: path?, line?;" in does
+    assert (
+        "`rename`: path, to;" in does and "`view`: path?, line?;" in does and "`create`: path, title, content," in does
+    )
+    assert not any("default" in one for one in schema["properties"].values())  # each is one command's
     names = schema["properties"].pop("command")["enum"]
     assert len(names) == 8 and all(f"`{name}`: " in does for name in names)
     assert schema["properties"]["sources"]["items"]["required"] == ["id", "resource"]

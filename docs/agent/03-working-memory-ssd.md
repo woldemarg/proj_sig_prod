@@ -46,7 +46,7 @@ agent. Nothing depends on an outside library: writing the format is a function t
 |---|---|
 | WM-1 | A session has one workspace. It lasts as long as the session, across its questions. |
 | WM-2 | The workspace's index, one line per note, is in the model's context at the start of every turn and of every fresh context within one; a change is shown as the line it changed. |
-| WM-3 | A note has a type, a title, a one-line description, sources, and a body in Markdown. |
+| WM-3 | A note has a type, a title, sources, and a body in Markdown, whose first line says in the index what it holds. |
 | WM-4 | A source of a note meets the rule of an answer's citation: it is in the session's ledger, and the text of a chunk, or of a chunk of a document, was returned, of which a listing's snippet is a part. A note cannot cite text the agent was not given, or a node or an entity no tool returned. |
 | WM-5 | The model reads, creates, edits, renames, deletes and searches notes with one tool. |
 | WM-6 | Every step of the loop is logged in the workspace's log without the model's doing. |
@@ -80,8 +80,8 @@ nodes/<slug>.md                what was learned about one domain, community or t
   sub-questions it raised, what it covered and what is left. For a sweep over forty domains it is the list of domains
   with a mark on each: found; looked and found nothing; not visited. The answer reports the three apart
   ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)).
-- The three folders are the three kinds of thing an answer is made of. A path is lower-case words and hyphens, one
-  folder deep.
+- The three folders are the three kinds of thing an answer is made of. A path is words of small letters and digits, of any
+  alphabet, with hyphens between them, one folder deep.
 
 Types:
 
@@ -102,7 +102,7 @@ Stored as fields; shown to the model, and exported, as a file:
 ---
 type: finding
 title: Two names occur together in one part of the corpus
-description: entity:5512 and entity:871 share 14 chunks, 12 of them in community:7
+description: Both names appear in the same passages of three documents. The latest of them
 tags: [co-occurrence]
 sources:
   - {id: c1203, resource: "chunk:1203", title: "<title of its document>"}
@@ -123,7 +123,7 @@ describes the link as ended.[^c4410]
 | Field | Meaning | Origin |
 |---|---|---|
 | `type` | one of section 4 | the format's one required key |
-| `title`, `description` | the name and the index line; the description is one sentence that lets a reader decide whether to open the note | the format |
+| `title`, `description` | the name and the index line. The service makes the description, so that it is never behind the body: the body's first line of words, less its marks, at most 200 characters; the title, where the body opens with a heading or a table; the question, for the plan | the format |
 | `resource` | what the note is about, as a `node_ref`; a `node_ref` has the form of a URI | the format |
 | `tags` | free words | the format |
 | `sources` | what the note's statements rest on: `id` (the footnote's name), `resource` (a `node_ref`), `title`. One whose `id` is itself a reference is left out as given: a reference in the body stands for itself | the format |
@@ -187,22 +187,27 @@ Rules:
 ## 6. The `notes` tool
 
 One tool with a `command`, sent with `strict: false`, since `create` takes a scope
-([Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)); its arguments are checked here:
+([Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)); its arguments are checked here. A note's text
+is `content` in every argument and every result, and `body` in the store and the contract:
 
 | Command | Input | Does |
 |---|---|---|
 | `view` | `path?`, `line?` | without a path: the index. With one: the note's path, title, status, `resource`, `scope` and `continues`, its body after so many lines, as many as fit, with the line to go on from, and what the footnotes of those lines stand for. `log.md`: the last 200 calls. |
-| `create` | `path`, `title`, `description`, `body`, `resource?`, `tags?`, `sources?`, `scope?`, `continues?` | writes a new note, whose `type` is that of its folder; refused when the path exists |
+| `create` | `path`, `title`, `content`, `resource?`, `tags?`, `sources?`, `scope?`, `continues?` | writes a new note, whose `type` is that of its folder; refused when the path exists, but for `plan.md`, which is there from the start: its text is replaced, and without `content` it is shown |
 | `str_replace` | `path`, `old`, `new`, `sources?` | replaces text of the body; `old` must occur exactly once |
-| `insert` | `path`, `line`, `text`, `sources?` | inserts text into the body at a line; `line` 0 is the start and `-1` the end, so a row is added without reading the note first |
+| `insert` | `path`, `content`, `line?`, `sources?`, `title?`, `resource?` | inserts text into the body after a line: at the end where none is named, at the start for 0, so a row is added without reading the note first. A note that is not there is begun with the text, under `title` or a title made from the path, and with `resource`. A text that the note holds already, as whole lines, is refused |
 | `delete` | `path` | removes a note; `plan.md` cannot be removed |
-| `rename` | `path`, `new_path` | gives a note another name in its folder; `plan.md` keeps its own |
+| `rename` | `path`, `to` | gives a note another name in its folder; `plan.md` keeps its own |
 | `search` | `query` | notes whose title, description, tags and body hold all the words, each with the first line that holds one |
 | `deprecate` | `path`, `reason`, `replaced_by?` | sets the note's `status` to `deprecated` and adds the reason, and the path of the note that replaces it, to the body; `plan.md` cannot be deprecated. The note takes no edit after that, and may be renamed or deleted |
 
 - The first six are the commands of Claude's memory tool [Reference], so a model that knows that tool needs no new
   habit. `search` is added for a workspace too large to scan by its index, and `deprecate` because a contradicted note
   is kept (section 5).
+- **`create` asks for the text and no summary of it.** [Measured] With a `description` and a `body` side by side, an open
+  model of 26 billion parameters wrote the first and left the second out in most of its calls, and sent the same call
+  again after the refusal; with `content` alone it writes the note ([report](../reports/agent-service.md)). What the index
+  says is therefore made from the text (section 5).
 - **The front matter is not edited as text.** `create` takes its fields as arguments, and `str_replace` and `insert`
   may add `sources`; the service renders the YAML. A model cannot leave a note with front matter that does not parse.
 - `status` has two writers: the loop sets `stable`, and `deprecate` sets `deprecated`. No other command changes it.
@@ -219,8 +224,8 @@ Validation, on every write:
 
 | Rule | Value |
 |---|---|
-| a path's form | `plan.md`, or `findings/`, `entities/`, `nodes/` and a slug of lower-case letters, digits and hyphens, `.md`; `index.md` and `log.md` are reserved |
-| sizes | a title, a tag and a description at most 200 characters, a line each; a body from 1 to 8,000; a scope at most 2,000, since every view of the note shows it; at most 20 tags, and 200 sources in one call; a workspace at most 200 notes (starting values). A write that would pass a body's bound is refused, and the refusal says to go on in a note created with `continues` |
+| a path's form | `plan.md`, or `findings/`, `entities/`, `nodes/` and a slug of small letters and digits of any alphabet with hyphens between them, `.md`; `index.md` and `log.md` are reserved. A path is brought to that form and not refused for its capitals, spaces or signs, or for a missing `.md` |
+| sizes | a title and a tag at most 200 characters, a line each; a body from 1 to 8,000; a scope at most 2,000, since every view of the note shows it; at most 20 tags, and 200 sources in one call; a workspace at most 200 notes (starting values). A write that would pass a body's bound is refused, and the refusal says to go on in a note created with `continues` |
 | `continues` | names a note of the same folder that no other note continues |
 | type rules | the table of section 4 |
 | sources | each `resource`, and each reference cited in the body, meets the citation rule in the session's ledger (section 5); each footnote in the body names a source of the note. A refusal names the reference and the rule |

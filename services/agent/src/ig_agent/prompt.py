@@ -100,6 +100,45 @@ language of the question.""",
         ),
     )
 }
+SYSTEM[2] = (  # the newest value first, and a listing is a lead: three paragraphs of version 1 in other words
+    *SYSTEM[1][:3],
+    (
+        EVERY,
+        """\
+Before each set of tool calls, the first and every later one, write one short sentence that says what you look for and
+why. Ask for several things at once when they do not depend on each other.
+
+Look before you read: a listing shows of a passage only the part nearest your words, so state nothing from it but read
+the passage. Narrow with a scope, and widen it when it holds too little.""",
+    ),
+    (
+        ("facet",),
+        """\
+Read enough: read whole what may speak of your subject, twenty passages or more at a call; `left` says how many remain.
+Where a thing has a name, `facet` by `chunk` lists the passages that name it. Where they are a few dozen, read every
+one; where they are ten or fewer, read them by `refs`, which gives what stands around each too, since a passage is a
+piece of its document and the next may go on about the thing without its name. For a subject without a name read the
+leading results of each search, then search again in the words you found and in each language of the texts, until
+nothing new comes. Where an answer goes over several things that a text lists, search for each of them.""",
+    ),
+    (
+        EVERY,
+        """\
+Where several sources speak of one thing, read each and set down what it states, with its document's date and kind.
+Before you call a difference a contradiction, read both passages again: another variant or another unit may explain it,
+and then each value stands for its own.""",
+    ),
+    *SYSTEM[1][6:-1],
+    (
+        EVERY,
+        """\
+Where one thing has values of different dates, the first sentence of the answer gives the newest with its date and then
+the earlier one with its date, as what was written before: "They differ: a letter of 2024-03-05 gives 40 [chunk:1203],
+where a report of 2023-01-09 gave 35 [chunk:88]." Say that a value was replaced only where a text says so. Values
+without a date stand side by side, none of them current; say how many documents have none.""",
+    ),
+    SYSTEM[1][-1],
+)
 
 
 def system(version: int, tools: list[str]) -> str:
@@ -108,6 +147,11 @@ def system(version: int, tools: list[str]) -> str:
 
 
 QUESTION = "The question:\n\n{question}"
+BEYOND = (
+    "More passages may speak of the same. Next call: about something that has a name, `find_entities` with it; for all"
+    " of a kind, `facet` by `entity` with its type in `labels`; for every passage that tells of something, `search`"
+    " with other words for it: `first words OR second words`."
+)
 WRITE = (
     "Write into your notes now all that the answer needs, with its sources. Only calls of `notes` are run in your next"
     " reply: after it this conversation is left, and"
@@ -115,11 +159,28 @@ WRITE = (
 HANDOFF = f"{WRITE} you go on in a new one that opens with the question and your notes."
 BUDGET = f"{WRITE} you answer from your notes, without tools."
 ANSWER = "No tool can be called any more. Answer the question now, and say what is missing in the answer."
+WHOLE = (
+    "No tool can be called any more. Write the answer now{keeping}. Go through the passages one by one. Each thing that"
+    " they give on the question belongs in the answer, by its name and with the reference of its passage. Where they do"
+    " not tell of it all that is asked, keep it and say so."
+)
 REPAIR = (
     "These marks of your answer do not hold. {faults}. No tool can be called any more. Write the whole answer again: in"
     " the place of each cite what you have read, as a tool gave it, [chunk:1203], or leave out what rests on it."
 )
+CUT = (
+    "Your last reply was cut: it was longer than a reply may be, and nothing of it was run. Make a shorter call, with"
+    " only the arguments that you need, or answer."
+)
 EMPTY = "Your last reply was empty. Go on: call a tool, or answer the question."
+MADE_UP = (
+    "No result gave you {refs}. Read what a result listed, as `search` does, or all that names an entity by a `scope`"
+    ' alone: {{"all": [{{"mentions": ["entity:5512"]}}]}}.'
+)
+REPEATED = "Not run: you have this result already, above, and the same call gives the same."
+UNREAD = "You have not read {refs}, which it listed: `read` them, or answer the question now."
+OTHERWISE = "Ask in other words, or answer the question now."
+LEFT_OUT = "Left out, since no result gave them, or their text stands above: {refs}."
 CROWDED = "The last calls were not run: the results of one reply share a bound. Ask for fewer at once."
 MOVED = "The collection has been brought up to date since: numbers you read before may differ."
 KEEP = (

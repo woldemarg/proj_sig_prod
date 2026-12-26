@@ -372,6 +372,9 @@ that name projection uses: long enough, of six words at most, not a number. [Mea
 corpus 1,165 of 89,963 mentioned entities (1.3 %) have none, most of them longer than six words. ponytail: that half
 takes the name's letters, not its lemmas.
 
+The agent's tool says beside the entities how they are read, by a `scope` with a `mentions` clause, since a model of
+modest size otherwise asks `read` for passages by numbers of its own ([13 §7.2](../ssd/services/13-agent-ssd.md#72-the-loop)).
+
 Within a match, entities come by `mention_degree` descending, then by id. `name` is the canonical form; `label` the
 entity's type. With a `scope`, `chunks` counts the scope's chunks linked to the entity by a `mention`, and entities
 with none are left out; without one it is the entity's `mention_degree`, which counts the same link.
@@ -484,8 +487,10 @@ was asked for in it, and not all of them crumbs. Only the answer's first extract
 whole of `max_chars` does not reach it: it holds as many chunks as fit, or its first one cut, when that alone is longer
 than `max_chars`. `complete` says that the extract reached the end of its list with no chunk
 cut; `left` counts the documents without an extract and the chunks not reached. `max_chars` has a maximum in
-configuration. The text is the corpus's, untrusted, and is returned as data ([Runtime
-§4](04-agent-runtime-ssd.md#4-non-functional-requirements)).
+configuration. Within one document `from` goes on; a scope of many the agent reads on by the same call, which leaves out
+what the context holds ([13 §7.1](../ssd/services/13-agent-ssd.md#71-the-tools)). The agent's tool asks for three neighbours of a chunk where the model says
+nothing of them ([13 §7.1](../ssd/services/13-agent-ssd.md#71-the-tools)). The text is the corpus's, untrusted,
+and is returned as data ([Runtime §4](04-agent-runtime-ssd.md#4-non-functional-requirements)).
 
 ### 5.7 `neighbors`
 
@@ -669,7 +674,8 @@ server are one code path with two callers.
 
 ## 8. What a tool result looks like to the model
 
-1. **Short and flat.** A result is JSON of at most the profile's `result_chars` ([Runtime
+1. **Short and flat.** A result is JSON, and after it, where one may be named, what to do next, of at most the profile's
+   `result_chars` ([Runtime
    §3.1](04-agent-runtime-ssd.md#31-agent-profile)); the catalogue cuts a listing at an item and says how many of how
    many fit; a page of `facet` is asked for again as long as what fits, so that its cursor goes on from the last item
    shown. `read` is the one exception: its text is bounded by its own `max_chars`, and its result by the profile's
