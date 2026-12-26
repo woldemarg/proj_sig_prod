@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed; built package by package ([plan](../../plans/agent-service.md)). This document states what is built and grows with each package; the design of the whole is [`docs/agent`](../../agent/README.md) |
+| **Status** | Proposed; built in increment A5 ([plan](../../plans/agent-service.md), [gates](../../reports/agent-service.md)). This document states what is built; the reasons of the design are in [`docs/agent`](../../agent/README.md) |
 | **Service id** | `agent` |
 | **Deployables** | `agent-api` (online) |
 | **Schema** | `agent`; `agent_api`, empty: no service reads the agent's data |

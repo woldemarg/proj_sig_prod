@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-25 with [the plan of increment A5](../plans/agent-service.md), which builds the agent; the node descriptions it draws on (AG-4, AG-5) and the operations and the gateway's tool calling under its tools (AG-2, AG-3, AG-7, AG-11, AG-14) are built |
+| **Status** | Accepted by the owner and built in increments A1 to A5, the agent by [the plan of A5](../plans/agent-service.md); what is built is specified in [`docs/ssd`](../ssd/README.md), the agent in [13](../ssd/services/13-agent-ssd.md) |
 | **Scope** | What a reader of the graph has today, the outside approaches considered, the agent in one page, principles, the decision register |
 | **Next** | [01 Toolset](01-toolset-ssd.md) |
 
-Evidence tags as in the [README](README.md#how-to-read-a-statement-in-these-documents). An untagged statement is
-[Proposed].
+Evidence tags as in the [README](README.md#how-to-read-a-statement-in-these-documents). An untagged statement about the
+agent is of the built system; what waits is named as waiting in the register (section 10) and in the open questions.
 
 ---
 

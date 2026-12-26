@@ -140,11 +140,16 @@ default of new corpora, as the owner decided on 2026-12-24 (PL-145). A2.9 no lon
 sources of a node leave out where they leave out none (PL-146).
 
 A5 Agent service follows A3–A4 (owner, 2026-12-25): it adds no stage. It answers O-6 with an agent
-([ADR 0012](adr/0012-question-answering-agent.md)) and passes three gates of its own: the loop on the stub, then its
-memory and all its tools on a copy of the lifelong demonstration's corpus, then paid runs against plain retrieval on a
-synthetic corpus. Its plan: [`docs/plans/agent-service.md`](../plans/agent-service.md). It is in work.
+([ADR 0012](adr/0012-question-answering-agent.md)). Its plan:
+[`docs/plans/agent-service.md`](../plans/agent-service.md). A5.1 to A5.4 built the ninth service, its catalogue of tools
+and its loop, and A5.2 the gateway's return of what a model says it thinks; A5.5, the first gate, ran a turn on the stub.
+A5.6 checks what an answer cites, A5.7 keeps the notes of a session, A5.8 gives the other seven tools and a topic its
+name in a graph answer; A5.9, the second gate, carried the flows out on a copy of the lifelong demonstration's corpus.
+A5.10 and A5.11 stream a turn as it is written, A5.12 and A5.13 are the chat on the map's page. A5.14 makes the synthetic
+corpora with their questions and the scorer, A5.15 the two baselines, and A5.16 is the third gate: paid runs against
+plain retrieval on two models. Migrations 0043 to 0047.
 
-**Status on 2026-12-25.**
+**Status on 2026-12-26.**
 
 | Stage | Milestone | Status |
 |---|---|---|
@@ -191,6 +196,8 @@ of its own before the agent's tools need them; built, it ends the refusals on th
 provider accepts every replayed turn and reads the history from its cache, but 2 of 32 exchanges, asked for an answer
 without being told that no tool can be called, ended without one. A rule added for that held, and the owner closed the
 gate the same day: the agent's loop says it with every such request ([report](../reports/scope-and-tool-calling.md)).
+A5 Agent service adds no stage ([plan](../plans/agent-service.md)); its three gates were read on 2026-12-25 and 26.
+@@GATE@@ ([report](../reports/agent-service.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the

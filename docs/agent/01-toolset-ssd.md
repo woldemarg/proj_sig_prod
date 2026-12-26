@@ -2,15 +2,15 @@
 
 | | |
 |---|---|
-| **Status** | AG-2, AG-3, AG-11 and AG-14 accepted on 2026-12-25: the scope and the operations of `navigation` are built ([07](../ssd/services/07-navigation-ssd.md) §6.1 and §7.3 to §7.9, [gate](../reports/scope-operations.md)). The tools as the model sees them and AG-16 are accepted and are A5's: `search`, `read` and `notes` are built ([13 §7](../ssd/services/13-agent-ssd.md#7-behaviour)), the other seven not yet |
+| **Status** | Built: the scope and the operations of `navigation` ([07](../ssd/services/07-navigation-ssd.md) §6.1 and §7.3 to §7.9, [gate](../reports/scope-operations.md)), and the nine tools as the model sees them ([13 §7](../ssd/services/13-agent-ssd.md#7-behaviour), [gates](../reports/agent-service.md)). The server for outside agents (AG-16, section 6.1) is accepted and not built |
 | **Owners** | `navigation` (the operations behind the graph tools); `agent` (the tool definitions the model sees, and `notes`) |
 | **Amends** | [07 Navigation](../ssd/services/07-navigation-ssd.md): five new operations, and `POST /search` extended; what the map and a node's details needed is built (A1, A2); [02 Ingestion](../ssd/services/02-ingestion-ssd.md): one lexical function in its contract, and two keys of a document's metadata given a meaning |
 | **Decisions** | AG-2, AG-3, AG-11, AG-14, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |
 
-Evidence tags as in [Overview](00-agent-overview.md). The scope (section 4) and the operations of `navigation` behind
-the tools are built: their untagged statements are of the built system, and where this document and
-[07](../ssd/services/07-navigation-ssd.md) differ, 07 holds. A default or a field of section 5 that 07 does not give is
-the tool's. That, and any other untagged statement, is [Proposed].
+Evidence tags as in [Overview](00-agent-overview.md). An untagged statement is of the built system, but for section 6.1,
+which is [Proposed]. Where this document differs from [07](../ssd/services/07-navigation-ssd.md) on an operation or from
+[13](../ssd/services/13-agent-ssd.md) on a tool, they hold. A default or a field of section 5 that 07 does not give is
+the tool's.
 
 ---
 
@@ -776,4 +776,4 @@ languages, with synthetic dates and kinds written on the copy.
 | TQ-8 | `find_nodes` mixed with a match of words, or inside a scope of chunks. | Not offered. Words against passports and titles would miss most nodes (section 5.9); `facet` with a `text` clause counts them exactly. A scope is a set of chunks and the tool ranks nodes by what is stored for them: `parent` keeps it to one community, and "which topics do these chunks belong to" is `facet`, `by: concept`. Reopened if the planted questions show a subject that neither way finds. |
 | TQ-10 | A clause read at the level of a section. | Not offered. [Existing] A section has a heading path (`sections_v1`), and under the `recursive_char` chunking a document is one section, so today a section is the document. With a parser that gives sections ([02 §3](../ssd/services/02-ingestion-ssd.md#3-functional-requirements), ING-4) it is the closer distance for a long document that gathers unrelated texts, and an extract can name the heading it stands under. Added with the first corpus chunked by sections. |
 | TQ-12 | The tools served to outside agents (AG-16). | Foreseen, not built (section 6.1). Open until it is: which corpora are served out, since their text then reaches a model that the gateway does not govern ([ADR 0008](../ssd/adr/0008-llm-gateway.md) covers this system's own calls), so a corpus is served only when it is given that, as a profile is bound; how an outside client proves who it is; whether `describe` may start a model call on an outsider's request; a bound on calls per client. |
-| TQ-11 | A snippet cut around the match. | Not offered. [Existing] A snippet is a chunk's first 200 characters, so in a scope of names or words it often shows neither. `read` with a small `max_chars` gives the passages meanwhile. Reopened if the roster flow spends its steps reading whole chunks to see one line of each. |
+| TQ-11 | A snippet cut around the match. | Not offered. [Existing] A snippet is a chunk's first 200 characters, so in a scope of names or words it often shows neither. `read` with a small `max_chars` gives the passages meanwhile. Reopened by A5's gate, for a reason other than the one foreseen: the flows do not spend their steps on it, they pass such chunks by. Of the 182 planted items that the lists of the synthetic corpus missed, 67 had been in a listing whose 200 characters did not show them ([report](../reports/agent-service.md#results-on-test-2026-12-26)). It is the first thing to build next: a snippet around the words of the query or the name of the scope, of the same length. |

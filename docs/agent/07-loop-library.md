@@ -2,13 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | AG-15 accepted on 2026-12-25; the trace is not built in the first version (the owner, the same day: RQ-9 stays open) |
+| **Status** | AG-15 accepted on 2026-12-25 and built in increment A5 ([13 §7.2](../ssd/services/13-agent-ssd.md#72-the-loop)); the trace of section 2 is not built (the owner, the same day: RQ-9 stays open) |
 | **Owner** | `agent` |
 | **Decisions** | AG-15 in [Overview §10](00-agent-overview.md#10-decision-register); RQ-8 and RQ-9 in [Runtime §12](04-agent-runtime-ssd.md#12-open-questions) |
-| **Built** | with the agent service: [Roadmap §3](06-roadmap.md#3-the-increments), increment A5, by [its plan](../plans/agent-service.md) |
 
-Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is [Proposed]. This was §11.1 and §11.2
-of the [Runtime](04-agent-runtime-ssd.md), whose sections it names.
+Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement of section 1 is of the built system, one
+of section 2 is [Proposed]. This was §11.1 and §11.2 of the [Runtime](04-agent-runtime-ssd.md), whose sections it names.
 
 ---
 
@@ -101,8 +100,8 @@ no database: a probe, not kept in the repository. Each line is one check that he
 - no connection out of the process was tried.
 
 Not run: the saver for PostgreSQL against a database; the graph under the API's concurrency; anything with a
-provider or a real corpus. The first test of increment A5 is a two-node graph on the services' Python, before anything
-rests on the library; the owner is asked if it fails.
+provider or a real corpus. Since then increment A5 has run the graph on the services' Python, under the API's
+concurrency and with a provider ([gates](../reports/agent-service.md)); the saver is not used.
 
 **What it costs.** [Reference, S6] As resolved on 2026-12-24 the library adds 27 packages to the 21 a service of
 this repository has today, all under permissive licences (MIT, Apache 2.0, BSD; one adds MPL 2.0). Among them are

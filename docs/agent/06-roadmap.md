@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | A1 and A2 built, 2026-12-24; A3 and A4 built, 2026-12-25, with one rule of A4's gate failed as written; A5 accepted on 2026-12-25 and being built by [its plan](../plans/agent-service.md); A6 Proposed |
+| **Status** | A1 and A2 built, 2026-12-24; A3 and A4 built, 2026-12-25, with one rule of A4's gate failed as written; A5 built, 2026-12-26, @@SHORT@@; A6 Proposed |
 | **Scope** | The increments that build the node descriptions, the tools and the agent; their gates, order and dependencies; what each changes in `docs/ssd` |
 | **Depends on** | the decisions of [Overview §10](00-agent-overview.md#10-decision-register) |
 
@@ -34,7 +34,7 @@ Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement 
 | A3 | Scope and read tools | `navigation`, `ingestion`'s lexical function | no | — (A1's `entity_counts` are on the map) | **built**; gate of 2026-12-25: eight rules of nine, the ninth, the timeout, mended by A5.0 |
 | A4 | Tool calling in the gateway | `llm-gateway` | the stub; then a provider | — | **built**; gate closed 2026-12-25 by the owner, one rule of seven having failed as written |
 | A5.0 | Stored degrees of an entity | `graph`, `navigation` | no | A3 | **built** 2026-12-25 |
-| A5 | Agent service | `agent` (new), the page | the `agent` route | A2, A3, A4, A5.0 | large |
+| A5 | Agent service | `agent`, the page | the `agent` route | A2, A3, A4, A5.0 | **built**; gate of 2026-12-26: @@SHORT@@ |
 | A6 | Later | | | A5 | — |
 
 ```mermaid
@@ -110,11 +110,11 @@ it (section 5). What it waits for are the decisions of section 4.
 
 | | |
 |---|---|
-| **State** | Accepted by the owner on 2026-12-25 and being built, by [its plan](../plans/agent-service.md), whose numbers and departures are written into this set |
-| **Specification** | [Runtime](04-agent-runtime-ssd.md), [Memory](03-working-memory-ssd.md), [Toolset §5](01-toolset-ssd.md#5-the-tools) |
-| **Builds** | the service as a deployable and a container of its own, its schema and role; the tool catalogue as a module apart from the loop (AG-16); the loop as a graph of the LangGraph library ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)), budgets, the ledger and the citation check; a note included in an answer, its body stored with the answer; the profile's fit to the route's window, the bound on a step, the hand-off and the budget's end through the notes; the `notes` tool and the workspace; the API and its stream, whole turns first and then text as it is written; the page's chat, a tab beside a node's details: one canvas of the model's lines, the tools it called and the answer, with its citations and the workspace; the planted corpora and their questions. No trace: the owner left RQ-9 open for this increment |
-| **Gate** | the acceptance criteria of [Runtime §10](04-agent-runtime-ssd.md#10-testing-and-acceptance) and [Memory §11](03-working-memory-ssd.md#11-testing-and-acceptance); criterion 6 of [Toolset §10](01-toolset-ssd.md#10-testing-and-acceptance); the gate of [Flows §7.4](05-reference-flows.md#74-the-gate), whose margins, floor and counts (FQ-1) are numbers in the increment's plan before the first run with a provider |
-| **Tells us** | AG-9: steps, tokens and quality per model; whether one loop carries a sweep (AG-8); the tools and the system text in tokens, and the steps between hand-offs at each window size (RQ-6); steps and tokens per row of a list, and whether one budget serves short and long questions (RQ-7) |
+| **State** | Built ([its plan](../plans/agent-service.md), PL-165 to @@PL@@), accepted by the owner on 2026-12-25 |
+| **Specified in** | [13](../ssd/services/13-agent-ssd.md), with [08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts) for the streamed turn; the reasons in [Runtime](04-agent-runtime-ssd.md), [Memory](03-working-memory-ssd.md), [Toolset §5](01-toolset-ssd.md#5-the-tools) |
+| **Built** | the service as a deployable and a container of its own, its schema and role; the tool catalogue as a module apart from the loop (AG-16); the loop as a graph of the LangGraph library ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)), budgets, the ledger and the citation check; a note included in an answer, its body stored with the answer; the profile's fit to the route's window, the bound on a step, the hand-off and the budget's end through the notes; the `notes` tool and the workspace; the API and its stream, whole turns first and then text as it is written; the page's chat, a tab beside a node's details: one canvas of the model's lines, the tools it called and the answer, with its citations and the workspace; the planted corpora and their questions. No trace: the owner left RQ-9 open for this increment |
+| **Gate** | the acceptance criteria of [Runtime §10](04-agent-runtime-ssd.md#10-testing-and-acceptance) and [Memory §11](03-working-memory-ssd.md#11-testing-and-acceptance); criterion 6 of [Toolset §10](01-toolset-ssd.md#10-testing-and-acceptance); the gate of [Flows §7.4](05-reference-flows.md#74-the-gate), whose margins, floor and counts (FQ-1) were numbers in the increment's plan before the first run with a provider. @@GATE@@ ([report](../reports/agent-service.md)) |
+| **Told us** | @@TOLD@@ |
 | **Decided** | AG-1, AG-6, AG-8, AG-12, AG-13, AG-15 and AG-16 on 2026-12-25; AG-9 is decided by its result |
 | **Gates inside** | three, each passed before the next part is begun, so that a broken loop is found in its first week and not at the end. (1) The loop against the stub with two tools (`search`, `read`), which is the focused flow: the unit and failure rows of Runtime §10, its criterion 6: on each starting profile a scripted model that asks for the most never sends a request past the window; and its criterion 7: a turn opens no connection but to the database, navigation and the gateway. (2) `notes`, the ledger, the citation check and the other tools: the criteria of Memory §11 and criterion 6 of Toolset §10. (3) The page, the planted corpus with its questions and margins, then the runs with a provider: the gate of Flows §7.4 |
 
@@ -138,14 +138,13 @@ Each is opened by evidence from A5, not by this plan:
 
 ## 4. Decisions before work
 
-AG-2 to AG-5, AG-7, AG-11 and AG-14 are accepted and built, AG-2 and AG-3 as the operations under the agent's tools: the
-tools themselves are A5's. AG-1, AG-6, AG-8, AG-12, AG-13, AG-15 and AG-16 were accepted on 2026-12-25 with
-[the plan of A5](../plans/agent-service.md). What waits:
+Every decision but AG-9 and AG-10 is accepted and built; of AG-16 the catalogue apart from the loop is, and its server
+waits for an outside agent. What waits:
 
 | Before | Decision | Whose |
 |---|---|---|
 | binding an `agent` profile to a corpus | AG-9, and the gate of [Flows §7.4](05-reference-flows.md#74-the-gate) | the owner, on the measurements |
-| a turn's trace (no part of A5) | RQ-9 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions): the back end of traces, MLflow as the candidate, and whether a corpus's text may be held in its traces | the owner |
+| a turn's trace | RQ-9 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions): the back end of traces, MLflow as the candidate, and whether a corpus's text may be held in its traces | the owner |
 | loading a corpus that will be asked for lists and comparisons | its entity types, chosen from the kinds its questions list ([03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-134); what its loader writes as a document's `date` and `kind`, and what it turns a source of rows into ([Overview §9](00-agent-overview.md#9-constraints-and-assumptions), AS-4 and AS-5) | the owner |
 
 ---
@@ -153,12 +152,8 @@ tools themselves are A5's. AG-1, AG-6, AG-8, AG-12, AG-13, AG-15 and AG-16 were 
 ## 5. What each increment changes in `docs/ssd`
 
 A name enters [document 10](../ssd/infrastructure/10-contracts-and-data-models.md) and the contract files in the pull
-request that builds it. This folder stays the record of the design; `docs/ssd` states what is built. A1 to A4 and
-A5.0 have made their changes; section 3 names the sections.
-
-| Increment | Documents | Contract files |
-|---|---|---|
-| A5 | a new service specification from [Runtime](04-agent-runtime-ssd.md) and [Memory](03-working-memory-ssd.md); 10 §1 (the service id), §3 (the profile kind), §8 (consumers of the profile contracts); 11 (the deployable, its role, the proxy's route; its §6 too, if RQ-9 allows a corpus's text in traces); [01](../ssd/01-target-architecture.md) (the service list; O-6 closed); the [traceability matrix](../ssd/traceability-matrix.md); a decision record for AG-1 in [`adr`](../ssd/adr/README.md); [12](../ssd/12-implementation-roadmap.md) | `agent.openapi.yaml` (new); the routes files, a route for the caller `agent` with its model's window (AG-9) |
+request that builds it. This folder stays the record of the design; `docs/ssd` states what is built. A1 to A5 have
+made their changes; section 3 names the sections.
 
 Every schema change is a new migration; none edits an earlier one.
 

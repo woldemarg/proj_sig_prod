@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-25 with [the plan that builds it](../plans/agent-service.md); the library of section 9 stays open (AG-10) |
+| **Status** | Accepted on 2026-12-25 and built in increment A5 ([13 §7.5](../ssd/services/13-agent-ssd.md)); the library of section 9 stays open (AG-10) |
 | **Owner** | `agent` |
 | **Decisions** | AG-6, AG-10 in [Overview §10](00-agent-overview.md#10-decision-register) |
-| **Built** | with the agent service: [Roadmap §3](06-roadmap.md#3-the-increments), increment A5 |
 
-Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is [Proposed].
+Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is of the built system, but for section
+9; where it and [13](../ssd/services/13-agent-ssd.md) differ, 13 holds.
 
 ---
 

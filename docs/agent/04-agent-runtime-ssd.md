@@ -2,17 +2,17 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-25 with [the plan that builds it](../plans/agent-service.md); the gateway's part, section 6.3 (AG-7), is built ([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts), [gate](../reports/scope-and-tool-calling.md)) |
-| **Service** | `agent` (new) |
+| **Status** | Accepted on 2026-12-25 and built: the gateway's part, section 6.3 (AG-7), in increment A4 ([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts), [gate](../reports/scope-and-tool-calling.md)), the service in A5 ([13](../ssd/services/13-agent-ssd.md), [gates](../reports/agent-service.md)) |
+| **Service** | `agent` |
 | **Deployable** | `agent-api` |
 | **Schema** | `agent` |
 | **Amends** | [08 LLM Gateway](../ssd/services/08-llm-gateway-ssd.md): tool calling in the chat contract; [10 Contracts](../ssd/infrastructure/10-contracts-and-data-models.md): a service id, a profile kind; [11 Deployment](../ssd/infrastructure/11-deployment-operations-ssd.md): a container, a path segment of the proxy. Per increment: [Roadmap §5](06-roadmap.md#5-what-each-increment-changes-in-docsssd) |
 | **Decisions** | AG-1, AG-7, AG-8, AG-9, AG-12, AG-15, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |
-| **Built** | the gateway's part of section 6.3, increment A4; the service is A5's ([Roadmap §3](06-roadmap.md#3-the-increments)) |
 
-Evidence tags as in the [Overview](00-agent-overview.md). Of section 6.3 the gateway's part is built, and its untagged
-statements are of the built system; what it says of the loop, the caller and the tool catalogue is [Proposed], as any
-other untagged statement is. The loop's library and a turn's trace are in [Loop](07-loop-library.md).
+Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is of the built system; where it differs
+from [13](../ssd/services/13-agent-ssd.md) or, on the gateway's part of section 6.3, from
+[08](../ssd/services/08-llm-gateway-ssd.md), they hold. The loop's library and a turn's trace are in
+[Loop](07-loop-library.md).
 
 ---
 
@@ -129,7 +129,7 @@ takes three under any budget. The starting values are sized for a question of a 
 of rows, each read from the text, or a sweep of every domain, takes more
 ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)): a corpus that is asked
 such questions binds a profile with a higher budget, its steps, seconds and tokens together, or its reader goes on
-by follow-ups, each of which starts from the plan. Whether one budget serves both kinds of question is RQ-7.
+by follow-ups, each of which starts from the plan. What was measured of it is under RQ-7.
 
 ### 3.2 A profile fits its window
 
@@ -196,7 +196,8 @@ first answered the questions of the second inner gate; the two others were not r
   says of the tools that are not there, and for want of room a few rules beside it: that two things a question ties
   together may stand apart in one document, that a list is taken to its end, that one name may be several things. A step
   returns 6,000 characters (three or four passages), and a fresh context holds one full step and no more. With steps of
-  ordinary size about every fourth step of a turn writes notes for a hand-off; that is an estimate, not a measurement.
+  ordinary size about every fourth step of a turn was expected to write notes for a hand-off; measured, 12 turns made
+  two (RQ-6).
 - The other values (`budget`, `limits.parallel`, `limits.describe_seconds`) do not depend on the window. A turn that
   spends steps on hand-offs may need a higher `budget.steps`; that is set on the flows (RQ-6).
 
@@ -831,8 +832,8 @@ Whether the answers are good is judged on the reference flows against a baseline
 | A hosted agent loop | [Reference] The chat provider offers to run the loop and the tools' sandbox on its side. Not taken: the gateway is the only path to a model ([ADR 0008](../ssd/adr/0008-llm-gateway.md)), the tools read this deployment's database, and the turn's state belongs in PostgreSQL. The graph library's hosted platform is not taken for the same reasons. |
 | Simplest first version | One profile a window, no stored history of the model's messages, no workers, no library of notes. Of the graph library: the graph, its state and its stream; no saver, no pause, no fan-out. |
 | Risk | The model reads too much and notes too little, and a long turn ends on its token budget. Seen in steps per answer and notes per turn; answered by the prompt, then by lower `limits`. |
-| Risk | A list question spends its budget on reading a chunk to learn one line of it. Seen in steps and tokens per row of a list (RQ-7); answered by a snippet cut around the match (TQ-11 of the [Toolset](01-toolset-ssd.md#12-open-questions)), then by workers (AG-8). |
-| Risk | On a small window a turn is spent on hand-offs. Seen in hand-offs per answer and steps between them; answered by a profile with fewer tools, which shortens the prefix, then by a larger window. The rules of section 3.2 make a turn fit; they do not make it efficient. |
+| Risk | A list question spends its budget on reading a chunk to learn one line of it. Not seen at A5's gate, where no turn met its end; seen was the reverse, a chunk passed by for the line that its snippet did not show. Answered by a snippet cut around the match (TQ-11 of the [Toolset](01-toolset-ssd.md#12-open-questions)), then by workers (AG-8). |
+| Risk | On a small window a turn is spent on hand-offs. [Measured] Two hand-offs in 12 turns at 32,000 tokens and three at 64,000: what the smallest window loses, it loses by its fewer tools ([report](../reports/agent-service.md#results-on-test-2026-12-26)). Answered by a profile with fewer tools, which shortens the prefix, then by a larger window. The rules of section 3.2 make a turn fit; they do not make it efficient. |
 | Risk | A model that has a small window may also drive nine tools badly: wrong tools, arguments that fail their schema, notes not written. That is AG-9's measurement and not the window's; the first live turns, at A5's second inner gate, show it. |
 | Risk | Entities split by spelling make a profile incomplete without a sign of it. The system text asks for the check; OQ-2 of the [Overview](00-agent-overview.md#11-open-questions) is the real answer. |
 | Risk | A capable model costs per question what a summary costs per hundred nodes. AG-9. |
@@ -846,10 +847,10 @@ Whether the answers are good is judged on the reference flows against a baseline
 | AG-9 | The model of the `agent` route, its effort and thinking. | Open; the owner's, on measurement. The route's fields exist ([08 §3.1](../ssd/services/08-llm-gateway-ssd.md#31-route-configuration)). The owner named two for increment A5's gate on 2026-12-25: the stack's configured chat model, `claude-haiku-5-5`, and `claude-sonnet-5-5`; `claude-opus-5-5` was the third candidate. An estimate, not a measurement: a turn of 40 steps whose context grows to 60,000 tokens, read from the provider's cache at each step, with 20,000 output tokens, costs a few cents on the first at list prices read on 2026-11-03, about half a US dollar on the second and of the order of one on the third. Needed: the reference flows run on each, with the checks of [Flows §7](05-reference-flows.md#7-how-the-flows-are-judged). |
 | RQ-1 | A cost limit per user or per corpus. | Open. The budget bounds a turn; nothing bounds a day. Needed with the first deployment that has more than a few users. |
 | RQ-2 | A cheaper model for simple steps. | Not planned. One model per turn keeps one cache and one history; a second model is considered only if AG-9 shows the capable model is needed for few steps. |
-| RQ-3 | Streaming the final text. | Decided by the owner on 2026-12-25: what the model writes is streamed, the final text with it, once the loop works on whole turns (sections 6.1, 6.3). Built in increment A5, after its second inner gate: the gateway's part in A5.10, the turn's in A5.11. |
+| RQ-3 | Streaming the final text. | Closed: built. What the model writes is streamed, the final text with it (sections 6.1, 6.3; decided by the owner on 2026-12-25). |
 | RQ-4 | The tools for outside clients. | The direction is AG-16; what is open is TQ-12 of the [Toolset](01-toolset-ssd.md#12-open-questions). |
 | RQ-5 | A check that a cited chunk supports its statement. | Open. A second model call per answer; decided by the support rate the reference flows measure. |
-| RQ-6 | Profiles for small windows. | The values of section 3.2 for 64,000 and 32,000 tokens are computed from its rules and were not run. Not measured: what the four tools of the smallest window miss; `chars_per_token` for the route's model; the steps a flow takes between hand-offs; whether notes written within a reply of 3,000 tokens carry enough for the answer. Needed, in increment A5: the reference flows run on a route capped at each size. [Reference] The candidates of AG-9 have windows of a million tokens, as read on 2026-11-03, so a window of this size means another model; an OpenAI-compatible server that serves it is reached by the second adapter of section 6.3. |
-| RQ-7 | One budget for short and long questions. | Open. The starting budget holds a question of a few dozen steps. Computed from the profile's bounds and not run: a list of 200 rows is about 40 steps and over two million tokens, and 600 seconds give those steps 15 seconds each ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)), a sweep of forty domains about 160 steps. Not measured: steps, hand-offs, tokens and seconds per row of a list. Needed, in increment A5: the roster and sweep questions of the planted corpus under the starting budget and under one higher in its steps, its seconds and its tokens. If one bound proves wrong for one of the two kinds, a turn's request names its depth and the profile holds a budget for each. |
+| RQ-6 | Profiles for small windows. | Measured on 2026-12-26 with the route capped at each size, twelve questions each on `claude-haiku-5-5` ([report](../reports/agent-service.md#results-on-test-2026-12-26)). At 64,000 tokens the recall is that of the largest window, for three fifths of the cost, with three hand-offs in the twelve turns. At 32,000 it is 0.49 where the largest window has 0.74: lists that a search finds and focused questions hold, sweeps and profiles do not, since a step returns three or four passages and nothing counts the rest. So that profile is for short questions. Still open: a model that has such a window, not one capped at it; none was run. |
+| RQ-7 | One budget for short and long questions. | One serves both, at the size measured. On the synthetic corpora of 800 documents no turn met the end of its budget, and twice the budget changed no result beyond chance ([report](../reports/agent-service.md#results-on-test-2026-12-26)). Not measured: a list of hundreds of rows. Computed from the profile's bounds, 200 rows are about 40 steps and over two million tokens, and 600 seconds give those steps 15 seconds each ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)). A corpus that is asked such questions binds a profile with a higher budget. |
 | RQ-8 | A stored state of a running turn. | Open; not in the first version ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)). [Reference, S6] The library's saver for PostgreSQL writes a graph's state after every step into four tables of its own, which its own setup creates and migrates; by its documentation it writes the whole value of every key at each step, and it has no expiry: deleting is the caller's. To decide before it is used: (1) What is saved. The history is corpus text. Kept out of the saver it cannot be resumed (run, [Loop §1](07-loop-library.md#1-the-loops-runtime-library)), so a turn that is resumed either stores its history, encrypted and deleted when the turn ends, or starts again from its notes as a hand-off does, which needs no saver. (2) Who creates the tables: a schema change here is a migration in the one global order, so the saver's tables come as a migration of the `agent` schema and its own setup is not run. (3) How long: a turn's saved state is deleted when the turn ends, and with its session at the latest. Opened by a turn that must wait for its reader, or by turns long enough that losing one matters. |
 | RQ-9 | The back end of traces. | Open; the owner's, who on 2026-12-25 decided that increment A5 builds none: a failed run of its gate is read from a debug switch's files, for synthetic corpora only (section 4). MLflow is the candidate ([Loop §2](07-loop-library.md#2-a-turns-trace-and-mlflow)). To decide: whether the deployment runs an MLflow server behind the telemetry collector, which is a deployable with a store of its own; and whether any corpus's text may be held in its traces. A yes amends the data-protection rule of [11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security), which has no exception today, and names its bound: which corpora, and who sets it. Until then the filter has no switch. |

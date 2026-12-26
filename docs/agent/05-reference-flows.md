@@ -2,11 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-25 with [the plan of increment A5](../plans/agent-service.md), which fixes the gate's numbers |
+| **Status** | Accepted on 2026-12-25; the flows were carried out and the gate of section 7.4 read in increment A5 ([report](../reports/agent-service.md)) |
 | **Scope** | Eight kinds of question walked through the tools; what the walk shows about the design; how the agent is judged |
 | **Depends on** | [Toolset](01-toolset-ssd.md), [Descriptions](02-node-descriptions-ssd.md), [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
 
-Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is [Proposed].
+Evidence tags as in the [Overview](00-agent-overview.md). A flow says how the tools serve a kind of question, not what a
+model does: it is asked the question and chooses its own calls. An untagged statement about a tool is of the built system.
 
 ---
 
