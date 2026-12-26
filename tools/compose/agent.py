@@ -85,7 +85,9 @@ def main() -> int:
     assert stored["answer"]["grounded"] and stored["answer"]["removed"] == 0, stored["answer"]
     assert given[cited["ref"]]["read"] and cited["ref"] == f"chunk:{cited['chunk_id']}" and cited["title"], cited
     model = stored["usage"]["calls"]
-    drafts = [data["text"] for name, data in every if name == "delta" and (data["call"], data["kind"]) == (model, "say")]
+    drafts = [
+        data["text"] for name, data in every if name == "delta" and (data["call"], data["kind"]) == (model, "say")
+    ]
     assert "".join(drafts) == stored["answer"]["text"] and len(drafts) > 1, drafts
     print(f"answered in {took:.1f} s: {model} model calls, {len(rows)} rows, {len(calls)} of them tool calls")
     print("calls: " + ", ".join(f"{row['tool']} {(row['error'] or {'code': 'ok'})['code']}" for row in calls))
