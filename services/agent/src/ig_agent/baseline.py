@@ -77,20 +77,20 @@ class Asked:
         told: Json = json.loads(result.content)
         return told
 
-    def where(self, question: Question) -> Json:
-        """The clause that the second baseline searches under."""
+    def where(self, question: Question) -> Json | None:
+        """The clause that the second baseline searches under, where a name or a topic leads to one."""
         listed = self.called("find_entities", name=question.name, limit=ENTITIES)["entities"] if question.name else []
         exact = [one["ref"] for one in listed if one["match"] == "exact"]
         if taken := exact or [one["ref"] for one in listed[:1]]:
             return {"mentions": taken}
-        [topic] = self.called("find_nodes", query=question.question, limit=1)["nodes"]
-        return {"in": [topic["ref"]]}
+        nearest = [one["ref"] for one in self.called("find_nodes", query=question.question, limit=1)["nodes"]]
+        return {"in": nearest} if nearest else None
 
     def passages(self, question: Question) -> list[str]:
         """The leading chunks as the tool `read` gives them, in as many readings as they take."""
         given: Json = {"query": question.question, "mode": "bridge", "k": CHUNKS}
-        if question.second:
-            given |= {"scope": {"all": [self.where(question)]}, "reach": "scope"}
+        if question.second and (clause := self.where(question)):
+            given |= {"scope": {"all": [clause]}, "reach": "scope"}
         left, texts = [one["ref"] for one in self.called("search", **given)["results"]], []
         while left:
             extracts = self.called("read", refs=left)["extracts"]
