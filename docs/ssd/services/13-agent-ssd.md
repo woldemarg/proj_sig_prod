@@ -90,7 +90,7 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Every profile
 offers `notes`: what a turn leaves a context with is in them. The two for the larger windows offer all nine tools, which
-take 20,762 characters with version 1 of the text, or 9,437 tokens as the profiles estimate. With them `window-32k`
+take 20,775 characters with version 1 of the text, or 9,443 tokens as the profiles estimate. With them `window-32k`
 would fail rule 2, so it offers `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on
 the others: 12,736 characters, 5,789 tokens. All three fit; the least room is 2 tokens, under rule 2 in `window-32k`,
 so there a longer text or tool is paid for with another part.
