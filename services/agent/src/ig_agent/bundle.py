@@ -8,7 +8,7 @@ import zipfile
 from collections.abc import Iterable
 from typing import Any
 
-from ig_agent.ledger import marks, parts
+from ig_agent.ledger import FORMED, marks, parts
 from ig_agent.transcript import StoredNote, ToolStep
 from ig_agent.workspace import INDEX, LOG, Workspace, entry
 
@@ -25,12 +25,15 @@ def front(fields: dict[str, Any]) -> str:
 
 
 def apart(body: str) -> str:
-    """The body with a mark for each footnote, as Markdown reads them, where one bracket holds several."""
+    """The body with a mark for each footnote, as Markdown reads them, where one bracket holds several or says more."""
     said, end = list[str](), 0
     for start, stop in marks(body):
         named = parts(body[start + 1 : stop - 1])
         if any(one.startswith("^") for one in named):
-            said += [body[end:start], *(f"[{one}]" for one in named)]
+            said += [
+                body[end:start],
+                *(f"[{one}]" if one[0] == "^" or FORMED.search(one) else f" ({one})" for one in named),
+            ]
             end = stop
     return "".join([*said, body[end:]])
 

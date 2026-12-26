@@ -624,14 +624,14 @@ question already uses.
 1. The model's final text cites inline, by reference in navigation's forms: `[chunk:1203]`, `[document:<uuid>]`,
    `[community:7]`. A bracket holds one reference, or several separated by commas or semicolons, each a citation of its
    own. What it says of a source after its reference, `[chunk:1203, a letter, 2026-05-01]`, is set after that source's
-   own mark, in round brackets, so that no date passes to another; a number right after a chunk is the chunk of that
-   number where the session was given it. A reference that is not well formed or stands within words (`[see chunk:12]`),
-   or numbers alone (`[3]`, `[1, 2]`), is a mark that fails, and so is a footnote mark (`[^c1203]`) in an answer. Each
-   part is checked by itself. Any other bracket is text and is left alone: a Markdown link, a year, a word. So a chunk's
-   number that stands alone is seen as a mark, but for one between 1000 and 2999, which cannot be told from a year. A
-   run of at most ten neighbouring chunks, `[chunk:12-15]`, stands for each of them. A whole reference that an answer
-   leaves outside a mark, but for one in a link or another address, is given its brackets and held to the same rule; in
-   a note only one that meets the rule is, since a note may name what is still to be read.
+   own mark, in round brackets, so that a date stays with the source it follows; a number right after a chunk is the
+   chunk of that number where the session was given it. A reference that is not well formed or stands within words
+   (`[see chunk:12]`), or numbers alone (`[3]`, `[1, 2]`), is a mark that fails, and so is a footnote mark (`[^c1203]`)
+   in an answer. Each part is checked by itself. Any other bracket is text and is left alone: a Markdown link, a year, a
+   word. So a chunk's number that stands alone is seen as a mark, but for one between 1000 and 2999, which cannot be
+   told from a year. A run of at most ten neighbouring chunks, `[chunk:12-15]`, stands for each of them. A whole
+   reference that an answer leaves outside a mark, but for one in a link or another address, is given its brackets and
+   held to the same rule; in a note only one that meets the rule is, since a note may name what is still to be read.
 2. The service checks every citation. The same table is the rule for a source of a note
    ([Memory §5](03-working-memory-ssd.md#5-a-note)):
 
