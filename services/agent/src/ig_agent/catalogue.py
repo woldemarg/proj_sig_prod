@@ -106,10 +106,15 @@ class Read(Strict):
         Field(alias="from", description="With one document in `refs`, the chunk to begin at: an extract's `next`."),
     ] = None
     around: Annotated[
-        int, Field(ge=0, le=3, description="So many chunks before and after each one, joined to it: a table's heading.")
+        int,
+        Field(
+            ge=0,
+            le=3,
+            description="With so many chunks before and after each: the next may go on without the name.",
+        ),
     ] = 0
     max_chars: Annotated[
-        int | None, Field(ge=1, description="At most so many characters of text, shared by the documents.")
+        int | None, Field(ge=1, description="At most so many characters of text; left out, all there is room for.")
     ] = None
 
 
@@ -128,7 +133,10 @@ class FindEntities(Strict):
 class Facet(Strict):
     by: Annotated[
         Literal["document", "concept", "community", "entity", "label", "chunk"],
-        Field(description="What to count over; `label` is the type of an entity, and `chunk` lists the scope itself."),
+        Field(
+            description="What to count over; `label` is the type of an entity, and `chunk` lists the scope itself, each"
+            " by its first 200 characters: what the scope asks for may stand after them."
+        ),
     ]
     scope: Annotated[Scoped | None, WHERE] = None
     level: Annotated[
@@ -248,9 +256,9 @@ class Tool:
 TOOLS = {
     "search": Tool(
         Search,
-        "Find the passages (chunks) that answer a question or hold its words, best first, in the whole corpus or in a"
-        " scope. A result is a listing: a chunk's reference, its document and its first 200 characters. Read a chunk"
-        " before you say more of it than those state. When `mode_used` is `lexical` and you asked for another mode, the"
+        "Find the passages (chunks) that answer a question or hold its words, best first, in the corpus or in a scope."
+        " A result is a listing: a chunk, its document and its first 200 characters. What it was found for may stand"
+        " after those: read the leading ones whole. When `mode_used` is `lexical` and you asked for another mode, the"
         " ranking is by words alone.",
         search,
     ),
@@ -265,7 +273,7 @@ TOOLS = {
     "find_entities": Tool(
         FindEntities,
         "Find the entities (people, organizations, places and whatever types the collection has) that carry a name."
-        " `match` is `exact`, `words` (a longer name holds them all) or `prefix`. They are candidates: one thing may"
+        " Each comes with its `match`: `exact`, `words` (a longer name holds them all) or `prefix`. One thing may"
         " stand under several forms, and two things under one. Take the ones you mean together in one `mentions` clause"
         " of a scope. A `name_degree` far above the `mention_degree` says that `link: any` reaches more chunks.",
         find_entities,

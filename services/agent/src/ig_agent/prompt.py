@@ -55,6 +55,16 @@ Look before you read: a search lists passages, and a passage says nothing until 
 and widen it when it holds too little.""",
         ),
         (
+            ("facet",),
+            """\
+Read enough. A listing shows how a passage begins, not what it says of your subject: read whole what may speak of it,
+twenty passages or more at a call; `left` says how many remain. Where a thing has a name, `facet` by `chunk` lists the
+passages that name it. Where they are a few dozen, read every one; where they are ten or fewer, read them with `around`
+1, since a passage is a piece of its document and the next may go on about the thing without its name. For a subject
+without a name read the leading results of each search, then search again in the words you found and in each language of
+the texts, until nothing new comes.""",
+        ),
+        (
             EVERY,
             """\
 Where several sources speak of one thing, read each and set down what it states, with its document's date and kind.
@@ -106,9 +116,8 @@ HANDOFF = f"{WRITE} you go on in a new one that opens with the question and your
 BUDGET = f"{WRITE} you answer from your notes, without tools."
 ANSWER = "No tool can be called any more. Answer the question now, and say what is missing in the answer."
 REPAIR = (
-    "These marks of your answer do not hold. {faults}. No tool can be called any more. Write the whole answer again,"
-    " a table's mark alone on its line: in the place of each other cite what you have read, as a tool gave it,"
-    " [chunk:1203], or leave out what rests on it."
+    "These marks of your answer do not hold. {faults}. No tool can be called any more. Write the whole answer again: in"
+    " the place of each cite what you have read, as a tool gave it, [chunk:1203], or leave out what rests on it."
 )
 EMPTY = "Your last reply was empty. Go on: call a tool, or answer the question."
 CROWDED = "The last calls were not run: the results of one reply share a bound. Ask for fewer at once."

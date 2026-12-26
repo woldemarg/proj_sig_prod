@@ -5,6 +5,7 @@ import io
 import json
 import random
 import re
+import time
 import uuid
 import zipfile
 from typing import Any
@@ -118,7 +119,7 @@ def test_a_field_that_has_not_its_form_is_refused_by_its_name(field: str, value:
         ({"body": "It is so [chunk:1], and [chunk:99]."}, "unread", "not read: chunk:99"),
         ({"body": "It is so[^a] [chunk:1]."}, "unread", "no reference: ^a"),
         ({"body": "It is so[^a](in part) [chunk:1]."}, "unread", "no reference: ^a"),
-        ({"body": "It is so[^a, b] [chunk:1]."}, "unread", "no reference: ^a, b"),
+        ({"body": "It is so[^a, ^b] [chunk:1]."}, "unread", "no reference: ^a, ^b"),
         ({"body": "It is so [1]."}, "unread", "no reference: 1"),
         ({"body": "So[^a].\n\n[^a]: chunk:1", "sources": [{"id": "a", "resource": "chunk:1"}]},
          "invalid_arguments", "is defined in `sources`"),
@@ -158,6 +159,8 @@ def test_a_note_that_breaks_a_rule_is_refused_with_the_rule(given: dict[str, Any
         {"path": "nodes/n.md", "resource": "community:2", "body": "Its terms are three."},
         {"body": "x" * (NOTE - 9) + "[chunk:1]"},
         {"body": f"Of a document [{A}], a year [2019] and a [page](https://a.b/c)."},
+        {"body": "- chunk:1 (a letter): so.\n- to be read: chunk:5, chunk:99"},
+        {"body": "So [chunk:1, letter, 2026-05-01], or [chunk:2 2026-05-02]."},
         {"path": "findings/a-2.md", "tags": ["one", "two words"], "resource": None, "continues": ""},
     ],
 )
@@ -422,23 +425,72 @@ def test_a_mark_of_a_note_that_cannot_be_included_fails() -> None:
     assert not found.bare and space.checked("[[findings/none.md]]\n[chunk:1]", LEDGER)[0].bare
 
 
-@pytest.mark.parametrize("line", ["So: {}", "- {}", "**{}**", "{}.", "{} [chunk:1]", "  {} {}", "| {} |"])
-def test_a_mark_of_a_note_that_shares_its_line_fails(line: str) -> None:
+def test_a_source_that_a_note_names_bare_is_one_of_its_sources() -> None:
+    space = made({"body": "- chunk:1 (a letter): so.\n- to be read: chunk:5"})
+    [_, note] = space.notes.values()
+    assert note.body.startswith("- chunk:1 (") and [one.resource for one in note.sources] == ["chunk:1"]
+    [copy] = space.checked("[[findings/x.md]]", LEDGER)[1]
+    assert copy.body == "- [chunk:1] (a letter): so.\n- to be read: chunk:5"
+
+
+@pytest.mark.parametrize(
+    ("line", "left"),
+    [
+        ("- {}", "{}"),
+        ("  2. {}", "{}"),
+        ("**{}**", "{}"),
+        ("__{}__:", "{}"),
+        ("{}.", "{}"),
+        ("{} [chunk:1]", "{}\n[chunk:1]"),
+        ("* [entity:7] {}, [chunk:1, chunk:2].", "{}\n[entity:7] [chunk:1, chunk:2]"),
+        ("{} {}", "{}\n"),
+        ("### {}", "{}"),
+    ],
+)
+def test_a_note_s_mark_with_no_word_beside_it_includes_the_note(line: str, left: str) -> None:
+    mark, space = "[[findings/x.md]]", made({})
+    found, copies = space.checked(f"A.\n{line.replace('{}', mark)}\nB.", LEDGER)
+    assert found.text == f"A.\n{left.replace('{}', mark)}\nB." and not found.failed
+    assert [one.path for one in copies] == ["findings/x.md"]
+
+
+def test_a_line_without_a_note_s_mark_stays_as_it_is() -> None:
+    text = "# A\n\n---\n - \n[chunk:1]\n```\n* **[entity:7]**.\n"
+    found, copies = made({}).checked(text, LEDGER)
+    assert found.text == text and not (copies or found.failed)
+
+
+def test_a_line_that_names_a_note_that_cannot_be_included_is_left_as_a_name() -> None:
+    found, copies = made({}).checked("- [[plan.md]]\n- [[findings/none.md]]\n- [[findings/x.md]] [[plan.md]]", LEDGER)
+    assert found.text == "- plan.md\n- [[findings/none.md]]\n- findings/x.md plan.md" and not (copies or found.failed)
+
+
+@pytest.mark.parametrize("line", ["So: {}", "My notes are in {}.", "{} [chunk:1] (a letter)", "- x {}", "| {} |"])
+def test_a_note_that_a_sentence_names_is_named_and_not_included(line: str) -> None:
     mark, space = "[[findings/x.md]]", made({})
     found, copies = space.checked(f"A [chunk:1].\n{line.replace('{}', mark)}", LEDGER)
-    assert not copies and mark not in found.text
-    assert found.failed == [("findings/x.md", "not alone on its line")] * line.count("{}")
+    assert found.text == f"A [chunk:1].\n{line.replace('{}', 'findings/x.md')}" and not (copies or found.failed)
     found, copies = space.checked(f"{mark}\n{line.replace('{}', mark)}", LEDGER)  # beside one that stands alone
     assert [one.path for one in copies] == ["findings/x.md"] and found.text.startswith(f"{mark}\n")
-    assert len(found.failed) == line.count("{}")
+    assert mark not in found.text.removeprefix(mark)
 
 
-def test_a_mark_that_shares_its_line_and_cannot_be_included_says_so() -> None:
+@pytest.mark.parametrize("mark", ["[[[findings/x.md]]]", "[[[[findings/x.md]]]]", "[[[[[findings/x.md]]]]]"])
+def test_a_note_s_name_within_a_line_takes_its_brackets_with_it(mark: str) -> None:
+    found, copies = made({}).checked(f"In {mark}, as [chunk:1] says.", LEDGER)
+    assert re.fullmatch(r"In \[?findings/x.md\]?, as \[chunk:1\] says\.", found.text) and not copies
+
+
+def test_the_notes_that_a_text_names_are_found_in_time_that_grows_with_its_length() -> None:
+    began = time.perf_counter()
+    made({}).checked("[" * 100_000, LEDGER)
+    made({}).checked(f"[[findings/x.md]]{' ' * 100_000}a", LEDGER)
+    assert time.perf_counter() - began < 2
+
+
+def test_a_path_that_is_no_note_s_stays_as_it_was_written() -> None:
     found, copies = made({}).checked("See [[plan.md]], and [[findings/none.md]].", LEDGER)
-    assert found.failed == [("plan.md", "no note to include")] and not copies
-    assert found.text == "See , and [[findings/none.md]]."  # no note of the session: text
-    found, copies = made({}).checked("[[a.md]] [[findings/x.md]]", LEDGER)  # that text, alone where the other was
-    assert found.text.strip() == "[[a.md]]" == workspace.whole(found.text, copies).strip()
+    assert found.text == "See plan.md, and [[findings/none.md]]." and not (copies or found.failed)
 
 
 def test_a_mark_of_a_note_is_read_on_the_line_that_a_failed_source_leaves() -> None:
@@ -491,7 +543,7 @@ def test_a_note_as_a_file_reads_back_as_it_was() -> None:
 
 
 def test_an_archive_holds_a_file_for_each_note_an_index_and_a_log() -> None:  # criterion 3
-    space = made({"body": "One[^s, ^t, chunk:3], two [chunk:1, chunk:2].", "sources": [
+    space = made({"body": "One[^s, ^t letter, chunk:3], two [chunk:1, chunk:2].", "sources": [
         {"id": "s", "resource": "chunk:1"}, {"id": "t", "resource": "chunk:2"}
     ]}, table("a", "A [chunk:1]."))  # fmt: skip
     step = ToolStep(seq=1, call=1, tool="search", input={"query": "q"}, outcome="ok", counts={"results": 2})
@@ -503,7 +555,7 @@ def test_an_archive_holds_a_file_for_each_note_an_index_and_a_log() -> None:  # 
     for path in space.notes:
         front, body, ends = parsed(texts[path])
         assert front["type"] and {*re.findall(r"\[\^([^\]]+)\]", body)} <= {*ends}
-    assert "One[^s][^t][chunk:3], two [chunk:1, chunk:2]." in texts["findings/x.md"]  # a footnote to a mark
+    assert "One[^s][^t] (letter)[chunk:3], two [chunk:1, chunk:2]." in texts["findings/x.md"]  # a footnote to a mark
 
 
 # Whatever is asked of it.
