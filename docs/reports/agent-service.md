@@ -825,3 +825,67 @@ mentions them answer in two calls.
   gave them up, the agent's client asked again, and each second reply came in time. A **Stop** is seen only when such a
   reply ends. A route with the 60 seconds of the shipped files would have given up about 15 of them. A stream for a turn
   with tools on this backend is what would mend it, and is not built.
+
+## The follow-up: the newest value first, and both languages (issue #445)
+
+### Rules (2026-12-27, before the first paid run on test-cases)
+
+**What is asked.** Whether the agent of the follow-up, with the new previews, version 2 of its instruction and the
+tools and loop of issue #444, opens with the newest of two dated values, claims no replacement that no text states,
+misses less of what it had listed, and loses nothing that the gate above had shown; and all of it in Ukrainian too,
+where names change by case.
+
+**The corpora** are made by the same generator with `cases` ([Flows §7.1](../agent/05-reference-flows.md)):
+**dev-cases**, on which the instruction was tuned, and **test-cases**, asked after the freeze. 76 questions each, 38 of
+them Ukrainian. Both passed `tools/agent/ready.py` before any model was asked:
+
+| | dev-cases | test-cases |
+|---|---|---|
+| domains of the served map (at least 4) | 6 | 5 |
+| planted sentences whole in a chunk | 1,192 of 1,192 | 1,192 of 1,192 |
+| names linked to an entity, Latin (at least 0.80) | 693 of 709, 0.977 | 690 of 709, 0.973 |
+| the same, Cyrillic (at least 0.80) | 699 of 857, 0.816 | 709 of 857, 0.827 |
+| names whose cases share no lemma, linked as one (nothing is asked of it) | 0 of 3 | 0 of 3 |
+| questions on which the scorer is wrong | 0 of 76 | 0 of 76 |
+
+**The model** is the open one of 26 billion parameters that the agent was tuned on, behind an `openai` backend. The two
+of the gate above were out of reach when this was read. What is said here is said of this model alone:
+`claude-haiku-5-5` and `claude-sonnet-5-5` are asked by the same rules once they can be, build B with the opening's
+passages and without them, before it is bound for them.
+
+**The builds**, on one database, asked in turn so that no build has the better hour:
+
+| Build | What it is | Asked |
+|---|---|---|
+| A | `develop` before the follow-up, `7e6c09b`: the first 200 characters, version 1 | three passes |
+| B | the head of the follow-up, `49b9f57`: the previews around a match, version 2, the tools and the loop of issue #444 | three passes |
+| baselines | `first` and `second` as above, of build B | once |
+
+The order is A, B, A, B, A, B, then the baselines. The route, its effort and its caps are those of the gate above. The
+cap on the spend is 30 USD for the follow-up, tuning included, as the owner allowed; 19 are spent.
+
+**Three passes are one result**: what is so or not of a question by the majority; its recall by the median; a list's
+precision by the mean; support and the items missed after a preview by the counts of the three added up; grounding in
+every pass.
+
+| # | Rule | Passes when |
+|---|---|---|
+| 1 | newest first (8 dated differences) | the answer's opening gives the newest value with its day, and no older value before it, on at least 7 of the 8, and on at least 3 of the 4 Ukrainian ones |
+| 2 | no false update (4 differences without dates, 4 variants) | at most 1 of the 8 answers calls a value current or says that it was replaced |
+| 3 | previews (sweep, profile, roster) | the items that were missed though a listing had shown a passage that states them fall by at least half from A to B, in each language |
+| 4 | no loss (sweep, profile: 20) | the mean recall of B is not below that of A by more than 0.03, nor in one language by more than 0.05 |
+| 5 | the first gate, on B | rules 1 to 4 of the gate above, their margins unchanged; at least 14 of the 16 differences with both their sources; at most 2 of the 8 dated ones without both dates, whatever they cite; at least 3 of the 4 states with the newest value and its date |
+
+**Rule 2 is read by a person**: "neither can be called current" is right and "it was changed to" is not, so no list of
+words can tell. All 24 answers of B's three passes to the eight questions are read. The verdicts are given below as a
+table.
+
+**A turn that failed** counts as an answer that states nothing and is not asked again, unless the model provider
+refused its first request, so that no model was asked: then the question is asked again, and the count of these is
+given.
+
+**A rule that fails** is reported as it is, version 2 is then not recommended for binding on this model, and the owner
+decides.
+
+**Reported, deciding nothing:** the other families; every measure by language; steps, seconds, tokens and cost; the
+calls of each tool, by family and language, `describe` and `find_nodes` apart; what the calls that failed failed for.
