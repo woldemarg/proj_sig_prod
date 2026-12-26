@@ -955,7 +955,9 @@ components:
           $ref: '#/components/schemas/NodeStatus'
         label:
           type: [string, 'null']
-          description: An entity's canonical form, a chunk's document title; null for a concept and a community.
+          description: >
+            An entity's canonical form, a chunk's document title, a concept's or a community's summary title or, without
+            one, the three leading terms of its passport; null for one with neither.
         size:
           type: [integer, 'null']
           description: >
@@ -1002,7 +1004,9 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Position'
             - type: 'null'
-        label: { type: [string, 'null'] }
+        label:
+          type: [string, 'null']
+          description: As a node's of a graph answer.
         size: { type: [integer, 'null'] }
         counts:
           type: object

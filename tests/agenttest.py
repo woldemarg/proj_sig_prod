@@ -105,11 +105,44 @@ def extract(text: str, chunk: int = 1) -> dict[str, Any]:
     return body | {"basis": BASIS}
 
 
-def graph(answer: Callable[[str, dict[str, Any]], dict[str, Any]]) -> httpx.Client:
-    """Navigation's client over `answer`, which has a request's last path segment and its body."""
+def node(number: int, **more: Any) -> dict[str, Any]:
+    """A domain of the map, described and with entities of two types."""
+    counts = {"organization": {"entities": 40 - number, "density": 0.51234, "top": ["Name One", "Name Two"]}}
+    counts |= {"place": {"entities": 5, "density": 0.1, "top": []}}
+    about = {"node_ref": f"community:{number}", "level": 2, "x": 0.1, "y": 0.2, "r": 0.3, "size": 1000 - number}
+    about |= {"title": f"Topic {number}", "lead": f"What topic {number} is about.", "top_terms": ["one", "two", "six"]}
+    about |= {"summary_state": "fresh", "entity_counts": counts, "entity_counts_partial": False}
+    return about | {"documents": ["Notes A", "Notes B"]} | more
+
+
+def top(*nodes: dict[str, Any], edges: list[dict[str, Any]] | None = None, **basis: Any) -> dict[str, Any]:
+    """Navigation's answers that a turn's card is made of, by the last segments of their paths."""
+    dated = {"documents": 12, "from": "2023-01", "to": "2024-06-30"}
+    facts = {
+        "documents": 14,
+        "chunks": 210,
+        "dated": dated,
+        "kinds": [{"kind": "note", "documents": 9}],
+        "other_kinds": 0,
+    }
+    answer = {"nodes": [*nodes], "edges": edges or [], "truncated": False, "basis": BASIS | basis}
+    types = {"extractor_profile": "e@1", "labels": ["organization", "place"]}
+    for name, one in (("Map", answer), ("DocumentFacts", facts), ("EntityTypes", types)):
+        valid("navigation", name, one)
+    return {"map": answer, "documents": facts, "entity-types": types}
+
+
+def graph(answer: Callable[[str, dict[str, Any]], dict[str, Any]], card: dict[str, Any] | None = None) -> httpx.Client:
+    """Navigation's client over `answer`, which has a request's last path segment and its body, and over the answers
+    that the card is made of."""
+    of_card = card or top(node(1), node(2))
 
     def handle(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=answer(request.url.path.rpartition("/")[2], json.loads(request.content)))
+        path = request.url.path.rpartition("/")[2]
+        if request.method == "GET" and path in of_card:
+            given = of_card[path]
+            return given if isinstance(given, httpx.Response) else httpx.Response(200, json=given)
+        return httpx.Response(200, json=answer(path, json.loads(request.content or "{}")))
 
     return httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle))
 
@@ -138,6 +171,13 @@ class Kept:
         self.answer: Answer | None = None
         self.held, self.before = dict[str, StoredNote](), earlier or []
         self.writes, self.stop = 0, stop
+
+    @property
+    def rows(self) -> list[loop.Step]:
+        """The rows after the first, which is the card's."""
+        [card, *rows] = self.steps
+        assert isinstance(card, ToolStep) and (card.tool, card.call, card.input) == ("map", 0, {})
+        return rows
 
     def look(self) -> None:
         if self.writes == self.stop:
@@ -179,10 +219,11 @@ def turned(
     question: str = "What is said of A?",
     window: int = 200_000,
     most: int = MOST,
+    card: dict[str, Any] | None = None,
 ) -> tuple[list[Any], Kept]:
     """A turn to its end: what its stream gave, and what was kept."""
     store = kept or Kept()
-    client = navigation.Navigation(graph(answer))
+    client = navigation.Navigation(graph(answer, card))
     turn = loop.Turn(question, "c", READER, "agent@1", given or profile(), window, most, model, client, store)
     return [*loop.run(turn)], store
 

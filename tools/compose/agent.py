@@ -5,8 +5,8 @@ host once the first run's walk has loaded its corpus, whose agent's model is the
     uv run --no-project --with httpx python tools/compose/agent.py
 
 - The administrator binds the corpus to the service's profile for the largest window, beside its other profiles.
-- A reader opens a session, asks, and reads the turn's stream to its end: the turn is answered, its first call finds
-  passages, and every call that began has ended.
+- A reader opens a session, asks, and reads the turn's stream to its end: the turn is answered, it opens with the top of
+  the map, the model's first call finds passages, and every call that began has ended.
 - Its answer cites a passage that a search gave it, and nothing was taken out of it.
 - The turn read again holds the rows, the answer and the usage of the stream.
 - The same key gives the same turn and its events again.
@@ -73,8 +73,9 @@ def main() -> int:
     begun = [data["seq"] for name, data in events if data.get("outcome") == "started"]
     calls = [row for row in stored["steps"] if row["kind"] == "tool"]
     assert sorted(rows, key=lambda row: row["seq"]) == stored["steps"], "the stream's rows are not the stored ones"
-    assert sorted(begun) == [row["seq"] for row in calls] and calls[0]["outcome"] == "ok", calls
-    assert calls[0]["tool"] == "search" and calls[0]["counts"]["results"] > 0 and calls[0]["refs"], calls[0]
+    assert sorted(begun) == [row["seq"] for row in calls], calls
+    for row, tool, counted in zip(calls, ("map", "search"), ("nodes", "results"), strict=False):
+        assert (row["tool"], row["outcome"]) == (tool, "ok") and row["counts"][counted] > 0 and row["refs"], row
     assert (stored["state"], stored["answer"]) == ("answered", events[-2][1]) and stored["answer"]["text"], stored
     assert (stored["usage"], stored["basis"]) == (events[-1][1]["usage"], events[-1][1]["basis"]), stored
     given = {ref["ref"]: ref for row in calls for ref in row["refs"]}

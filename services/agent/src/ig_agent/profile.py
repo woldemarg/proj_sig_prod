@@ -5,7 +5,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, PositiveInt
 
-from ig_agent.catalogue import LEAST, TOOLS
+from ig_agent.catalogue import TOOLS
+from ig_agent.results import LEAST
 
 # Characters at most: a question, a note's body, the last calls in a context, the request to repair an answer.
 QUESTION, NOTE, LOG_TAIL, REPAIR = 2000, 8000, 1000, 1200
@@ -42,7 +43,7 @@ class Limits(BaseModel):
 class Context(BaseModel):
     handoff_tokens: PositiveInt
     chars_per_token: Annotated[float, Field(gt=0)]
-    card_chars: PositiveInt
+    card_chars: Annotated[int, Field(ge=2 * LEAST)]
     index_chars: PositiveInt
     notes_chars: PositiveInt
     recall_chars: PositiveInt

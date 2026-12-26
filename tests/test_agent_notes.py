@@ -23,8 +23,8 @@ from agenttest import (
     says,
     turned,
 )  # fmt: skip
-from ig_agent import loop, prompt
-from ig_agent.opening import Earlier, closing, opening
+from ig_agent import catalogue, loop, prompt
+from ig_agent.opening import TITLED, Earlier, closing, opening
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION
 from ig_agent.transcript import Answer, Basis, Inclusion, StoredNote, ToolStep
 from ig_agent.workspace import MOST, Workspace
@@ -48,7 +48,7 @@ def first(model: Model, sent: int = 0) -> str:
 
 
 def outcomes(kept: Kept) -> list[tuple[str, str]]:
-    return [(step.tool, step.outcome) for step in kept.steps if isinstance(step, ToolStep)]
+    return [(step.tool, step.outcome) for step in kept.rows if isinstance(step, ToolStep)]
 
 
 def test_a_turn_opens_with_the_plan_the_index_and_what_was_asked_before() -> None:
@@ -67,7 +67,8 @@ def test_a_turn_opens_with_the_plan_the_index_and_what_was_asked_before() -> Non
     model = Model(says("An answer."))
     turned(model, kept=earlier(*kept.held.values(), before=before), question="And the third of those?")
     said = first(model)
-    assert said.startswith("The question:\n\nAnd the third of those?\n\n# Your notes, index.md")
+    assert said.startswith("The question:\n\nAnd the third of those?\n\n# The top of the map\n\n{")
+    assert said.index("# The top of the map") < said.index("# Your notes, index.md")
     assert "Asked: And the second?\n\nAnswered: The second is B [chunk:1]." in said
     assert "[[findings/t.md]] (Of rows)" in said and "| a |" not in said  # as its mark, with the note's title
     assert said.endswith("Asked too:\n- Why did it fail? (failed)\n- Which are there? (answered)")
@@ -87,7 +88,7 @@ def test_a_hand_off_goes_on_from_the_notes() -> None:
     long = lambda path, body: found() if path == "search" else extract("word " * 3000)  # noqa: E731
     reads = calls(("read", {"refs": ["chunk:1"]}))
     model = Model(reads, reads, calls(WRITE, ("search", {"query": "q"})), says(TABLE))
-    _, kept = turned(model, profile(context={"handoff_tokens": 16_000}), long)
+    _, kept = turned(model, profile(context={"handoff_tokens": 20_000}), long)
     assert outcomes(kept) == [("read", "ok"), ("read", "ok"), ("notes", "ok"), ("search", "error")]
     said = first(model, 3)
     assert "- [T](findings/t.md): The table." in said
@@ -182,8 +183,9 @@ def test_the_model_is_told_when_the_graph_moved_on_since_its_notes() -> None:
     for held, told in ((earlier(old), True), (earlier(new, old), False)):
         model = Model(LOOK, says("An answer."))
         _, kept = turned(model, kept=held)
-        assert (prompt.MOVED in model.sent[1]["messages"][-1]["content"]) == told
-        assert marks(kept) == ([(1, "basis", {"before": 2, "epoch": 3})] if told else [])
+        assert first(model).endswith(prompt.MOVED) == told  # the card tells of it
+        assert prompt.MOVED not in model.sent[1]["messages"][-1]["content"]
+        assert marks(kept) == ([(0, "basis", {"before": 2, "epoch": 3})] if told else [])
 
 
 # What the window's rules count (§3.2).
@@ -195,10 +197,11 @@ def test_no_part_of_an_opening_passes_what_the_rules_count_for_it(name: str) -> 
     space, before = Workspace(held.notes(), "agent:a@1"), held.earlier()
     space.wrote = dict.fromkeys(space.notes)
     log = [ToolStep(seq=n, call=1, tool="search", input={"query": "q" * 900}, outcome="ok") for n in range(10)]
-    assert opening("q", space, [], log, context).count("search {") == 4  # each a whole line
+    assert opening("q", "", space, [], log, context).count("search {") == 4  # each a whole line
     asked, near = QUESTION + NOTE + context.index_chars + context.recall_chars, 1500  # `near`: a line that did not fit
-    said = opening("q" * QUESTION, space, before, log, context)
-    assert asked < len(said) + near and len(said) <= asked + LOG_TAIL + loop.WORDS
+    said = opening("q" * QUESTION, "c" * (context.card_chars - TITLED), space, before, log, context)
+    assert asked + context.card_chars < len(said) + near
+    assert len(said) <= asked + context.card_chars + LOG_TAIL + loop.WORDS
     said = closing("q" * QUESTION, space, before, log, context)
     assert context.notes_chars - NOTE < len(said) - asked - LOG_TAIL + near
     assert len(said) <= asked + LOG_TAIL + context.notes_chars + loop.WORDS
@@ -215,18 +218,23 @@ def test_no_part_of_an_opening_passes_what_the_rules_count_for_it(name: str) -> 
 def test_earlier_turns_that_do_not_fit_are_left_out_the_oldest_first() -> None:
     context = profile("window-32k").context
     before = [Earlier(f"Question {n} {'x' * 100}", "cancelled", None) for n in range(40)]
-    said = opening("q", Workspace([note("plan.md", "P")], ""), before, [], context).split(
+    said = opening("q", "", Workspace([note("plan.md", "P")], ""), before, [], context).split(
         "# Earlier in this conversation\n\n"
     )[1]
     assert len(said) <= context.recall_chars and "Question 0 " in said and "Question 39 " not in said
     assert said.count("(cancelled)") == said.count("Question ") > 10
 
 
-def test_the_tools_that_are_sent_are_the_profile_s() -> None:
+@pytest.mark.parametrize("name", WINDOWS)
+def test_the_tools_and_the_text_that_are_sent_are_the_profile_s(name: str) -> None:
+    given = profile(name)
     model = Model(says("An answer."))
-    turned(model)
+    turned(model, given, window=WINDOWS[name])
     sent = [one["function"] for one in model.sent[0]["tools"]]
-    assert [(one["name"], one["strict"]) for one in sent] == [(name, False) for name in ("search", "read", "notes")]
+    strict = {"map", "describe", "find_nodes", "neighbors"}  # those without a scope (§6.3)
+    assert [(one["name"], one["strict"]) for one in sent] == [(tool, tool in strict) for tool in given.tools]
     assert json.dumps(sent).count('"$defs"') == 1  # the grammar of a scope stands in the first
     head = model.sent[0]["messages"][0]["content"] + json.dumps(model.sent[0]["tools"], ensure_ascii=False)
-    assert loop.fixed(profile()) == len(head) + loop.WORDS  # what the rules count before a context's parts
+    assert loop.fixed(given) == len(head) + loop.WORDS  # what the rules count before a context's parts
+    every = {*catalogue.TOOLS} - {"search", "read"}  # words as well as names
+    assert {tool for tool in every if f"`{tool}`" in model.sent[0]["messages"][0]["content"]} <= {*given.tools}

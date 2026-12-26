@@ -47,12 +47,22 @@ FROM (SELECT 1) AS one LEFT JOIN navigation.served s ON s.corpus_id = %(corpus)s
     AND EXISTS (SELECT FROM analytics_api.communities_v1 c WHERE c.run_id = s.run_id)
 """
 
+
+def topic(ref: str) -> str:
+    """What the concept or community of the reference `ref`, an expression, is called: its summary's title, else the
+    three leading terms of its passport; null without either."""
+    of = f"WHERE corpus_id = %(corpus)s AND node_ref = {ref}"
+    return f"""coalesce((SELECT title FROM description_api.summaries_v1 {of}), nullif(array_to_string(ARRAY(
+        SELECT jsonb_path_query(top_terms, '$[0 to 2].term') #>> '{{}}' FROM description_api.passports_v1 {of}
+    ), ', '), ''))"""
+
+
 # Nodes of a corpus by type and id: what a graph answer and a node's details show of each, with a merged or split
 # node's successors and the community above a node in the served run `run` (07 §6.1; PL-80). A chunk is a node once
 # sealed. A community is one only while a run is served: it is read from that run, where it is active, else from its
 # newest kept run (`last_run`), else from its identity row, which has no run; its successors are those of the lineage
 # event that ended it, its `size` its `memberships`.
-NODES = """
+NODES = f"""
 SELECT 'chunk' AS type, c.chunk_id AS id, CASE WHEN c.retired_batch_seq IS NULL THEN 'active' ELSE 'retired' END
        AS status, d.title AS label, NULL::bigint AS size, NULL::text[] AS redirect, NULL::text AS parent,
        jsonb_build_object(
@@ -65,7 +75,7 @@ SELECT 'chunk' AS type, c.chunk_id AS id, CASE WHEN c.retired_batch_seq IS NULL 
 FROM ingestion_api.chunks_v1 c JOIN ingestion_api.documents_v1 d USING (document_id)
 WHERE c.corpus_id = %(corpus)s AND c.chunk_id = ANY(%(chunks)s::bigint[]) AND c.batch_seq IS NOT NULL
 UNION ALL
-SELECT 'concept', k.concept_id, k.status, NULL, k.member_count,
+SELECT 'concept', k.concept_id, k.status, {topic("'concept:' || k.concept_id")}, k.member_count,
        CASE WHEN k.status IN ('merged', 'split') THEN ARRAY(
            SELECT 'concept:' || r.to_concept_id FROM graph_api.concept_redirects_v1 r
            WHERE r.corpus_id = %(corpus)s AND r.from_concept_id = k.concept_id ORDER BY r.to_concept_id) END,
@@ -83,7 +93,8 @@ FROM entity_api.entities_v1 e LEFT JOIN graph_api.entity_nodes_v1 n USING (entit
 WHERE e.corpus_id = %(corpus)s AND e.entity_id = ANY(%(entities)s::bigint[])
 UNION ALL
 (SELECT DISTINCT ON (c.community_id) 'community', c.community_id,
-        CASE WHEN c.run_id = %(run)s THEN 'active' ELSE c.status END, NULL, c.memberships,
+        CASE WHEN c.run_id = %(run)s THEN 'active' ELSE c.status END, {topic("'community:' || c.community_id")},
+        c.memberships,
         CASE WHEN c.run_id = %(run)s IS NOT TRUE AND c.status IN ('merged', 'split') THEN ARRAY(
             SELECT 'community:' || t FROM analytics_api.lineage_v1 l CROSS JOIN unnest(l.to_ids) AS t
             WHERE l.corpus_id = %(corpus)s AND l.event IN ('merge', 'split') AND l.from_ids @> ARRAY[c.community_id]
