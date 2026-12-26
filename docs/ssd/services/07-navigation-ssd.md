@@ -151,7 +151,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | Method and path | Parameters | Response (main fields) |
 |---|---|---|
 | `GET /map` | `level` (default: the top level, without `parent` only); `parent` (a `node_ref`; children of that node, whose level follows from it); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, lead, top_terms, summary_state, entity_counts, entity_counts_partial, documents}`, `edges[]` `{source, target, weight}` (`BRIDGES`), `basis`, `truncated` |
-| `GET /nodes/{node_ref}` | — | `{node_ref, type, status, redirect, parent, size, passport, summary, counts, position, basis}` |
+| `GET /nodes/{node_ref}` | — | `{node_ref, type, status, redirect, parent, label, size, passport, summary, counts, position, basis}` |
 | `GET /nodes/{node_ref}/children` | `limit`, `cursor` | `items[]` (community → child communities or concepts; concept → chunks by weight; entity → chunks), `next_cursor`, `basis` |
 | `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /subgraph` | `seeds` (up to 20 `node_ref`), `hops` (1 or 2), `relations`, `max_nodes`, `max_edges` | `nodes[]`, `edges[]`, `truncated`, `basis` |
@@ -166,7 +166,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /status/documents` | — | `{documents, chunks, dated {documents, from, to}, kinds[] {kind, documents}, other_kinds}` |
 | `POST /chunks:facet` | `{scope, by, level?, labels?, link?, order?, limit?, cursor?}` | `items[]` by the dimension, `total`, `truncated`, `next_cursor`, `scope_size {chunks, documents, undated?}`, `resolved`, `basis` |
 | `POST /entities:search` | `{name, labels?, scope?, limit?}` | `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis`; with a scope also `scope_size`, `resolved` |
-| `POST /chunks:read` | `{refs?, scope?, from?, around?, max_chars?}` | `extracts[]` `{document: {ref, title, date, kind}, chunks, text, complete, next}`, `chars`, `truncated`, `left` `{documents, chunks}`, `basis`; with a scope also `scope_size`, `resolved` |
+| `POST /chunks:read` | `{refs?, scope?, from?, around?, max_chars?}` | `extracts[]` `{document: {ref, title, date, kind}, chunks, starts, text, complete, next}`, `chars`, `truncated`, `left` `{documents, chunks}`, `basis`; with a scope also `scope_size`, `resolved` |
 | `POST /nodes:search` | `{query, level?, parent?, limit?}` | `items[]` `{ref, level, title, top_terms, size, score, community, domain, concepts}`, `mode_used`, `total`, `truncated`, `basis`; with a `parent` also `resolved` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
@@ -271,7 +271,10 @@ holds too many.
 Bounds. `limit`, `max_nodes` and `max_edges` have server-side maxima set in configuration. An expansion that meets a
 node with more neighbours than the bound returns the heaviest ones and `truncated: true` (order in section 7.4).
 [Proposed] `/neighbors` answers the node's neighbours without the node itself, at most `limit` of them; `/subgraph`
-answers the seeds and what they reach (PL-44).
+answers the seeds and what they reach (PL-44). Each node comes with its `label`, so a reader of a graph answer asks for
+no node to name it: an entity's canonical form, a chunk's document title and, for a concept or a community, its
+summary's title or, without one, the three leading terms of its passport (PL-171); null for one with neither. A list of
+children and a node's details hold the same.
 
 Node details. [Proposed] A node's `counts` are a chunk's concepts, mention links and name links; a concept's members
 and the batches that created and last changed it; an entity's mention and name degrees, their statuses and its
@@ -669,7 +672,8 @@ word index on the forms when a registry is too large for that.
   Such an extract is not `complete`, and `next` is the chunk after it.
 - **The text.** Two chunks of one section that overlap are joined by their offsets, the common part once; two that
   follow each other without an overlap get a line break, for the white space the splitter drops; anything between them
-  that was not chosen is marked by a line `[…]`. The code is the shared library's (`ig_common.documents.extract`), which
+  that was not chosen is marked by a line `[…]`. `starts` says where in the text each chunk's part begins, a line
+  between two parts being the later one's, so that a reader can tell which chunk says what (PL-173). The code is the shared library's (`ig_common.documents.extract`), which
   a description's sources are joined with ([06 §7.5](06-description-reconciliation-ssd.md#75-generation-step-shared)).
 
 ponytail: a scope of a whole corpus lists every chunk of it to read the first few documents; a cut of the list by

@@ -36,7 +36,6 @@ from pydantic import BaseModel, Field, PositiveFloat, model_validator
 from ig_llm_gateway import answers, chat, openai_chat, vertex
 from ig_llm_gateway.answers import Answer, Piece
 from ig_llm_gateway.wire import (
-    AssistantMessage,
     Caller,
     ChatChoice,
     ChatChunk,
@@ -49,7 +48,6 @@ from ig_llm_gateway.wire import (
     EmbeddingsRequest,
     EmbeddingsResponse,
     EmbeddingsUsage,
-    Finish,
     InputType,
     RouteInfo,
     RouteKey,
@@ -518,26 +516,17 @@ class Gateway:
             route=body.model,
             provider=attempt.backend,
             choices=[
-                ChatChoice(
-                    index=0,
-                    message=AssistantMessage(
-                        role="assistant",
-                        content=answer.text,
-                        tool_calls=answer.calls or None,
-                        replay=answer.replay,
-                        reasoning=answer.reasoning or None,
-                    ),
-                    finish_reason=answer.finish,
-                )
+                ChatChoice(index=0, message=answer.message(), finish_reason=answer.finish),
             ],
             usage=ChatUsage(**answer.usage),
         )
 
     async def stream(self, body: ChatRequest, record: Record) -> AsyncGenerator[str]:
         """The completion as server-sent events (08 §6): chunks of the OpenAI shape, the first once the provider's first
-        text is there, so a failure before it is raised as a plain error and the route's next backend may answer; the
-        usage in the last chunk, then `[DONE]`. A failure after the first chunk is an `error` event, which ends the
-        stream. `record` is written when the generator ends, also when its caller left."""
+        text is there, or with tools its reasoning, so a failure before it is raised as a plain error and, without
+        tools, the route's next backend may answer; the usage in the last chunk, with tools beside the whole turn, then
+        `[DONE]`. A failure after the first chunk is an `error` event, which ends the stream. `record` is written when
+        the generator ends, also when its caller left."""
         current: AsyncGenerator[Piece] | None = None  # the backend's stream being read
         sent = False
         try:
@@ -557,8 +546,7 @@ class Gateway:
                 self.counts["ig_gateway_first_tokens_total", first] += 1
                 record.provider, record.model, created = attempt.backend, piece.model, int(time.time())
 
-                def chunk(delta: ChunkDelta, finish: Finish | None = None, usage: ChatUsage | None = None) -> str:
-                    choice = ChunkChoice(index=0, delta=delta, finish_reason=finish)
+                def chunk(choice: ChunkChoice, usage: ChatUsage | None = None) -> str:
                     shaped = ChatChunk(
                         id=piece.id,
                         object="chat.completion.chunk",
@@ -574,10 +562,13 @@ class Gateway:
                 role: Literal["assistant"] | None = "assistant"  # in the first chunk only
                 sent = True
                 while not isinstance(piece, Answer):
-                    yield chunk(ChunkDelta(role=role, content=piece.text))
+                    delta = ChunkDelta(role=role, content=piece.text or None, reasoning=piece.reasoning or None)
+                    yield chunk(ChunkChoice(index=0, delta=delta))
                     role, piece = None, await anext(pieces)
-                yield chunk(ChunkDelta(role=role), piece.finish, ChatUsage(**piece.usage))
-                record.outcome, record.used = "ok", piece.usage["total_tokens"]
+                record.outcome, record.used = "ok", piece.usage["total_tokens"]  # a caller may leave once it has it
+                turn = piece.message() if body.tools else None
+                closing = ChunkChoice(index=0, delta=ChunkDelta(role=role), finish_reason=piece.finish, message=turn)
+                yield chunk(closing, ChatUsage(**piece.usage))
                 yield http.event("[DONE]")
         except ApiError as error:
             record.outcome = error.code

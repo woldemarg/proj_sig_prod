@@ -5,9 +5,10 @@ host once the first run's walk has loaded its corpus, whose agent's model is the
     uv run --no-project --with httpx python tools/compose/agent.py
 
 - The administrator binds the corpus to the service's profile for the largest window, beside its other profiles.
-- A reader opens a session, asks, and reads the turn's stream to its end: the turn is answered, its first call finds
-  passages, and every call that began has ended.
+- A reader opens a session, asks, and reads the turn's stream to its end: the turn is answered, it opens with the top of
+  the map, the model's first call finds passages, and every call that began has ended.
 - Its answer cites a passage that a search gave it, and nothing was taken out of it.
+- Its answer comes in pieces before it is given whole.
 - The turn read again holds the rows, the answer and the usage of the stream.
 - The same key gives the same turn and its events again.
 - A second question's turn is cancelled while it runs, and has no answer.
@@ -63,8 +64,9 @@ def main() -> int:
     asked: dict[str, Any] = {"json": {"question": QUESTION}, "headers": {"Idempotency-Key": str(uuid.uuid4())}}
     asked["headers"]["Accept"] = "text/event-stream"
     started = time.monotonic()
-    events = told(call("reader", "POST", f"{session}/turns", **asked))
+    every = told(call("reader", "POST", f"{session}/turns", **asked))
     took = time.monotonic() - started
+    events = [(name, data) for name, data in every if name != "delta"]
     names = [name for name, _ in events]
     assert names[0] == "turn" and names[-2:] == ["answer", "done"] and set(names[1:-2]) <= set(ROWS), names
     turn = f"{session}/turns/{events[0][1]['turn_id']}"
@@ -73,8 +75,9 @@ def main() -> int:
     begun = [data["seq"] for name, data in events if data.get("outcome") == "started"]
     calls = [row for row in stored["steps"] if row["kind"] == "tool"]
     assert sorted(rows, key=lambda row: row["seq"]) == stored["steps"], "the stream's rows are not the stored ones"
-    assert sorted(begun) == [row["seq"] for row in calls] and calls[0]["outcome"] == "ok", calls
-    assert calls[0]["tool"] == "search" and calls[0]["counts"]["results"] > 0 and calls[0]["refs"], calls[0]
+    assert sorted(begun) == [row["seq"] for row in calls], calls
+    for row, tool, counted in zip(calls, ("map", "search"), ("nodes", "results"), strict=False):
+        assert (row["tool"], row["outcome"]) == (tool, "ok") and row["counts"][counted] > 0 and row["refs"], row
     assert (stored["state"], stored["answer"]) == ("answered", events[-2][1]) and stored["answer"]["text"], stored
     assert (stored["usage"], stored["basis"]) == (events[-1][1]["usage"], events[-1][1]["basis"]), stored
     given = {ref["ref"]: ref for row in calls for ref in row["refs"]}
@@ -82,6 +85,10 @@ def main() -> int:
     assert stored["answer"]["grounded"] and stored["answer"]["removed"] == 0, stored["answer"]
     assert given[cited["ref"]]["read"] and cited["ref"] == f"chunk:{cited['chunk_id']}" and cited["title"], cited
     model = stored["usage"]["calls"]
+    drafts = [
+        data["text"] for name, data in every if name == "delta" and (data["call"], data["kind"]) == (model, "say")
+    ]
+    assert "".join(drafts) == stored["answer"]["text"] and len(drafts) > 1, drafts
     print(f"answered in {took:.1f} s: {model} model calls, {len(rows)} rows, {len(calls)} of them tool calls")
     print("calls: " + ", ".join(f"{row['tool']} {(row['error'] or {'code': 'ok'})['code']}" for row in calls))
 

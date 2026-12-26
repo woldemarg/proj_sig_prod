@@ -126,7 +126,7 @@ describes the link as ended.[^c4410]
 | `title`, `description` | the name and the index line; the description is one sentence that lets a reader decide whether to open the note | the format |
 | `resource` | what the note is about, as a `node_ref`; a `node_ref` has the form of a URI | the format |
 | `tags` | free words | the format |
-| `sources` | what the note's statements rest on: `id` (the footnote's name), `resource` (a `node_ref`), `title` | the format |
+| `sources` | what the note's statements rest on: `id` (the footnote's name), `resource` (a `node_ref`), `title`. One whose `id` is itself a reference is left out as given: a reference in the body stands for itself | the format |
 | `generated` | who wrote it and when: `agent:` and the agent profile | the format |
 | `verified` | who confirmed it: `human:` and a user id. Nothing sets it in the first version: a person's word on a note begins to matter with the library (section 9) | the format |
 | `status` | `draft` as written; `stable` once the turn's answer used it; `deprecated` when a later step contradicts it | the format |
@@ -267,7 +267,7 @@ flowchart LR
   §7.4](04-agent-runtime-ssd.md#74-context)). At a budget's end the loop opens the notes itself: the answer is written
   from a context that holds, whole, the notes the turn wrote or changed, the most recently changed first, and after them
   those it opened.
-- **The answer cites what was read**, through a note or directly: a question answered in a few steps needs no note. The
+- **The answer cites what was read**, through a note or directly: a question that one reading answers needs no note. The
   notes an answer used become `stable`: those it included, and those its turn wrote or opened that rest on a source it
   cites. A table note is included in the answer by its path and not written again ([Runtime
   §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)).

@@ -5,14 +5,15 @@ Each backend has a client of its own, with the SDK's retries off: one attempt pe
 built on another HTTP library than the gateway's own client, so the two share nothing. `temperature` is never
 sent, since the model refuses a value other than its default; the route's effort and thinking mode are. Of a request
 without tools only text reaches the caller: thinking blocks are dropped, whole or streamed. One with tools is answered
-whole with the model's calls, what the provider shows of its thinking as `reasoning` and, as `replay`, its turn as the
-provider sent it, thinking included, which goes back as it came. The SDK logs every request's body at debug level, so
-its logger is held at info: no body is logged (08 §4).
+with the model's calls, what the provider shows of its thinking as `reasoning` and, as `replay`, its turn as the
+provider sent it, thinking included, which goes back as it came; streamed, its text and reasoning come in pieces
+first. The SDK logs every request's body at debug level, so its logger is held at info: no body is logged (08 §4).
 """
 
+import contextlib
 import json
 import logging
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -21,7 +22,6 @@ from anthropic.types import (
     CacheControlEphemeralParam,
     Message,
     MessageParam,
-    RawMessageDeltaEvent,
     ThinkingConfigParam,
     ToolParam,
     ToolResultBlockParam,
@@ -196,52 +196,43 @@ class Call:
         return sent
 
 
-async def complete(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> Answer:
-    """One attempt at `call` on `backend`; with tools it is read as a stream, so that a long turn does not wait on a
-    silent connection. The SDK does not check an answer's shape: a body that is no JSON, or JSON without a message's
-    fields, fails here as `upstream_error`."""
+@contextlib.contextmanager
+def sending(backend: str) -> Iterator[None]:
+    """A request to `backend`, its failure as the gateway's. The SDK does not check an answer's shape: a body that is no
+    JSON, or JSON without a message's fields, fails here as `upstream_error`."""
     try:
-        if call.tools:
-            async with sdk.messages.stream(**call.arguments()) as events:
-                return answered(await events.get_final_message(), backend, tools=True)
-        return answered(await sdk.messages.create(**call.arguments()), backend, tools=False)
+        yield
     except anthropic.APIError as error:
         raise failure(error, backend) from None
     except ValueError, LookupError, AttributeError, TypeError, AssertionError:  # what the SDK trips on
         raise shapeless(backend) from None
 
 
+async def complete(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> Answer:
+    """One attempt at `call` on `backend`; with tools it is the end of its stream, so that a long turn does not wait
+    on a silent connection."""
+    if call.tools:
+        *_, answer = [piece async for piece in streamed(sdk, backend, call)]
+        assert isinstance(answer, Answer)  # the last piece is
+        return answer
+    with sending(backend):
+        return answered(await sdk.messages.create(**call.arguments()), backend, tools=False)
+
+
 async def streamed(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> AsyncGenerator[Piece]:
-    """One streamed attempt at `call` on `backend`: each text delta as it comes, then the closing `Answer` with the
-    finish and the usage, its text empty. It fails as `complete` does, also after text came: an error event, a broken,
+    """One streamed attempt at `call` on `backend`: each piece of its text as it comes, and with tools of its reasoning,
+    then the closing `Answer`, whole. It fails as `complete` does, also after text came: an error event, a broken,
     shapeless or unfinished stream, a refusal. Closing it closes the provider's stream."""
-    begun: Message | None = None
-    end: RawMessageDeltaEvent | None = None
-    text = False
-    try:
-        async with await sdk.messages.create(**call.arguments(), stream=True) as events:
+    with sending(backend):
+        async with sdk.messages.stream(**call.arguments()) as events:
             async for event in events:
-                if event.type == "message_start":
-                    begun = event.message
-                elif event.type == "message_delta":
-                    end = event  # its usage is cumulative
-                elif event.type == "content_block_delta" and event.delta.type == "text_delta" and event.delta.text:
-                    if begun is None:
-                        raise shapeless(backend)
-                    text = True
-                    yield Piece(begun.id, begun.model, event.delta.text)
-    except anthropic.APIError as error:
-        raise failure(error, backend) from None
-    except ValueError, AttributeError, TypeError:
-        raise shapeless(backend) from None
-    if begun is None or end is None:
-        raise ApiError("upstream_error", f"the stream of backend {backend} ended before its message did")
-    start, final = begun.usage, end.usage  # the end's input counts, where given, are the final ones
-
-    def last(name: str) -> Any:
-        return getattr(start, name) if getattr(final, name) is None else getattr(final, name)
-
-    usage = counted(
-        last("input_tokens"), last("cache_read_input_tokens"), last("cache_creation_input_tokens"), final.output_tokens
-    )
-    yield Answer(begun.id, begun.model, "", finished(stopped(end.delta.stop_reason), text, backend), usage)
+                if event.type == "text" and event.text:
+                    said = events.current_message_snapshot
+                    yield Piece(said.id, said.model, event.text)
+                elif call.tools and event.type == "thinking" and event.thinking:
+                    said = events.current_message_snapshot
+                    yield Piece(said.id, said.model, "", reasoning=event.thinking)
+            message = await events.get_final_message()
+        if message.stop_reason is None:
+            raise ApiError("upstream_error", f"the stream of backend {backend} ended before its message did")
+        yield answered(message, backend, bool(call.tools))

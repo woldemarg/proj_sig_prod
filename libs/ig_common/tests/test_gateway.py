@@ -59,6 +59,7 @@ FAILED = 'event: error\ndata: {"error": {"code": "rate_limited", "message": "cut
         (httpx.Response(200, text=chunk(None, "length", USAGE) + "data: [DONE]\n\n"), ("", "length", USAGE)),
         (httpx.Response(200, text=chunk("Hel") + FAILED), ("rate_limited", True)),  # the event's own error
         (httpx.Response(200, text=chunk("Hel") + chunk("lo.")), ("upstream_error", True)),  # no last chunk
+        (httpx.Response(200, text=chunk("Hel") + chunk(None, "stop")), ("upstream_error", True)),  # one without usage
         (
             httpx.Response(422, json={"error": {"code": "content_rejected", "message": "no", "retryable": False}}),
             ("content_rejected", False),
@@ -109,6 +110,81 @@ def test_a_retryable_failure_before_any_text_is_sent_again_and_one_after_it_is_n
     assert (raised.value.code, answers) == ("rate_limited", [busy])  # text had come: one attempt
 
 
+def test_a_request_is_sent_again_after_pauses_that_double_and_is_announced_each_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    busy = httpx.Response(429, json={"error": {"code": "rate_limited", "message": "busy", "retryable": True}})
+    answers, pauses, begun = [busy, busy, busy, httpx.Response(200, json={"ok": True})], list[float](), list[int]()
+    monkeypatch.setattr(gateway.time, "sleep", pauses.append)
+    client = gateway.client("http://gateway", "t", "agent", httpx.MockTransport(lambda _: answers.pop(0)))
+    said = gateway.request(
+        client, "POST", "/x", {}, deadline=time.monotonic() + 60, before=lambda: begun.append(len(answers))
+    )
+    assert (said, pauses, begun) == ({"ok": True}, [0.5, 1.0, 2.0], [4, 3, 2, 1])
+
+
+def test_a_streamed_turn_gives_what_it_shows_and_then_its_closing_chunk_and_is_not_asked_again_once_it_showed() -> None:
+    message = {"role": "assistant", "content": "Hello.", "replay": {"role": "assistant"}}
+    last = json.loads(chunk(None, "stop", USAGE).removeprefix("data: "))
+    last["choices"][0] |= {"message": message, "delta": {"role": "assistant"}}  # as a server that streams no turn sends
+    thought = chunk().replace('"delta": {}', '"delta": {"role": "assistant", "reasoning": "So."}')
+    busy = httpx.Response(429, json={"error": {"code": "rate_limited", "message": "busy", "retryable": True}})
+    good = httpx.Response(200, text=thought + chunk("Hello.") + f"data: {json.dumps(last)}\n\ndata: [DONE]\n\n")
+    answers, shown, begun = [busy, good], list[dict[str, Any]](), list[int]()
+    client = gateway.client("http://gateway", "t", "agent", httpx.MockTransport(lambda _: answers.pop(0)))
+    until = time.monotonic() + 5
+    assert gateway.turn(client, BODY, shown.append, until, before=lambda: begun.append(len(answers))) == last
+    assert shown == [{"role": "assistant", "reasoning": "So."}, {"content": "Hello."}] and begun == [2, 1]
+    answers[:] = [httpx.Response(200, text=thought + FAILED), busy]
+    with pytest.raises(JobFailed) as raised:
+        gateway.turn(client, BODY, shown.append, time.monotonic() + 5)
+    assert (raised.value.code, answers) == ("rate_limited", [busy])
+
+
+@pytest.mark.parametrize("fault", [InterruptedError, KeyError, httpx.ReadTimeout("of another call")])
+def test_what_is_raised_where_a_piece_is_taken_or_an_attempt_begins_ends_the_call_as_itself(fault: Any) -> None:
+    def raises(*_: Any) -> None:
+        raise fault
+
+    good = httpx.Response(200, text=chunk("Hello."))
+    answers = [good, good]
+    client = gateway.client("http://gateway", "t", "agent", httpx.MockTransport(lambda _: answers.pop()))
+    until, kind = time.monotonic() + 5, fault if isinstance(fault, type) else type(fault)
+    with pytest.raises(kind):
+        gateway.turn(client, BODY, raises, until)
+    assert len(answers) == 1
+    for call in (
+        lambda: gateway.turn(client, BODY, print, until, before=raises),
+        lambda: gateway.request(client, "GET", "/x", deadline=until, before=raises),
+    ):
+        with pytest.raises(kind):
+            call()
+    assert len(answers) == 1  # neither was sent
+
+
+def test_a_failure_to_begin_an_attempt_is_not_tried_again() -> None:
+    begun: list[int] = []
+
+    def refused() -> None:
+        begun.append(1)
+        raise JobFailed("rate_limited", "of the caller's own", retryable=True)
+
+    client = gateway.client("http://gateway", "t", "agent", httpx.MockTransport(lambda _: httpx.Response(200)))
+    with pytest.raises(JobFailed):
+        gateway.turn(client, BODY, print, time.monotonic() + 1, before=refused)
+    assert begun == [1]
+
+
+def test_nothing_after_its_closing_chunk_takes_a_whole_turn_away() -> None:
+    def broken() -> Iterator[bytes]:
+        yield (chunk("Hello.") + chunk(None, "stop", USAGE)).encode()
+        raise httpx.ReadError("the connection broke")
+
+    answer = httpx.Response(200, content=broken())
+    client = gateway.client("http://gateway", "t", "agent", httpx.MockTransport(lambda _: answer))
+    assert gateway.turn(client, BODY, [].append, time.monotonic() + 5)["usage"] == USAGE
+
+
 def test_a_bounded_call_and_a_stream_end_by_their_deadline() -> None:
     timeouts: list[float] = []
 
@@ -119,7 +195,7 @@ def test_a_bounded_call_and_a_stream_end_by_their_deadline() -> None:
     def slow() -> Iterator[bytes]:
         yield chunk("Hel").encode()
         time.sleep(0.3)
-        yield chunk("lo.").encode()
+        yield (chunk("lo.") + chunk(None, "stop", USAGE)).encode()
 
     client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(respond))
     assert gateway.request(client, "POST", "/x", {}, deadline=time.monotonic() + 2, bounded=True) == {"ok": True}
@@ -142,6 +218,13 @@ def test_a_bounded_call_and_a_stream_end_by_their_deadline() -> None:
             call()
         assert (raised.value.code, raised.value.retryable) == ("upstream_timeout", True)
     assert len(timeouts) == 2  # neither call past its deadline was sent
+    late = gateway.client(
+        "http://gateway", "t", "a", httpx.MockTransport(lambda _: httpx.Response(200, content=slow()))
+    )
+    assert gateway.turn(late, BODY, [].append, time.monotonic() + 0.2)["usage"] == USAGE  # not bounded: waited for
+    with pytest.raises(JobFailed):
+        gateway.turn(client, BODY, [].append, passed)  # and sent once at the least, with the client's own timeout
+    assert timeouts[2:] == [90]
 
 
 def test_a_silent_gateway_is_upstream_timeout_and_one_that_cannot_be_reached_dependency_unavailable() -> None:

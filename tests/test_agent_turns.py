@@ -17,12 +17,29 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
-from agenttest import BASIS, DOCUMENT, EMPTY, LOOK, SHIPPED, Model, calls, extract, found, graph, says, small, valid
+from agenttest import (
+    BASIS,
+    DOCUMENT,
+    EMPTY,
+    LOOK,
+    SHIPPED,
+    Model,
+    calls,
+    extract,
+    found,
+    graph,
+    pieces,
+    says,
+    small,
+    valid,
+)
 from fastapi.testclient import TestClient
 from ig_agent import __main__ as agent
 from ig_agent import loop, turns
+from ig_agent.results import LEAST
 from ig_agent.transcript import Usage
 from ingestiontest import READER
+from loopback import serving
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import bind
 
@@ -36,7 +53,7 @@ Chat = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 def gateway(chat: Chat, routes: Any = ROUTES) -> httpx.Client:
-    """The gateway's client over `chat`; an `ApiError`-like dict with a status refuses."""
+    """The gateway's client over `chat`, whose answer it streams; an `ApiError`-like dict with a status refuses."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/routes":
@@ -44,10 +61,26 @@ def gateway(chat: Chat, routes: Any = ROUTES) -> httpx.Client:
                 routes()
                 return httpx.Response(200, json=ROUTES)
             return routes if isinstance(routes, httpx.Response) else httpx.Response(200, json=routes)
-        answer = chat(json.loads(request.content))
-        return httpx.Response(answer.pop("status", 200), json=answer)
+        body = json.loads(request.content)
+        assert body.pop("stream") and request.headers.get("X-Correlation-Id")
+        answer = chat(body)
+        if isinstance(answer, httpx.Response) or "status" in answer:
+            return answer if isinstance(answer, httpx.Response) else httpx.Response(answer.pop("status"), json=answer)
+        return httpx.Response(200, content=b"".join(streamed(answer)))
 
     return httpx.Client(base_url="http://g", transport=httpx.MockTransport(handle))
+
+
+def streamed(answer: dict[str, Any]) -> list[bytes]:
+    """The events in which the gateway gives a whole answer (08 §6)."""
+    [choice] = answer["choices"]
+    head = {key: value for key, value in answer.items() if key != "usage"} | {"object": "chat.completion.chunk"}
+    chunks = [head | {"choices": [{"index": 0, "delta": delta}]} for delta in pieces(choice.get("message") or {})]
+    chunks.append(head | {"choices": [choice | {"delta": {}}], "usage": answer["usage"]})
+    if "message" in choice:
+        for chunk in chunks:
+            valid("llm-gateway", "ChatChunk", chunk)
+    return [f"data: {json.dumps(chunk)}\n\n".encode() for chunk in chunks] + [b"data: [DONE]\n\n"]
 
 
 @contextlib.contextmanager
@@ -119,25 +152,32 @@ def test_a_turn_streams_the_rows_that_are_stored_and_a_repeated_key_gives_them_a
     model = Model(look, says("Alpha is said [chunk:1]."))
     with served(url, model) as client:
         first = asked(client, session, **STREAM, **{"Idempotency-Key": "k"})
-        told = events(first)
-        names = [name for name, _ in told]
-        assert names == ["turn", "think", "say", "step", "step", "step", "step", "answer", "done"]
+        every = events(first)
         schemas = {"turn": "Turn", "think": "WordsStep", "say": "WordsStep", "step": "ToolStep"}
-        for name, data in told:
-            valid("agent", (schemas | {"answer": "Answer", "done": "TurnEnd"})[name], data)
+        for name, data in every:
+            valid("agent", (schemas | {"delta": "TurnDelta", "answer": "Answer", "done": "TurnEnd"})[name], data)
+        told = [(name, data) for name, data in every if name != "delta"]
+        names = [name for name, _ in told]
+        assert names == ["turn", "step", "step", "think", "say", "step", "step", "step", "step", "answer", "done"]
         opened, end = told[0][1], told[-1][1]
         assert (opened["state"], opened["steps"], opened["answer"]) == ("running", [], None)
         assert opened["budget"] == {"steps": 40, "seconds": 600, "tokens": 2_000_000}
 
         stored = ended(client, session, opened["turn_id"])
         rows_ = [data for name, data in told if name in schemas and name != "turn" and data.get("outcome") != "started"]
-        assert sorted(rows_, key=lambda row: row["seq"]) == stored["steps"] and len(stored["steps"]) == 4
+        assert sorted(rows_, key=lambda row: row["seq"]) == stored["steps"] and len(stored["steps"]) == 5
         assert stored["answer"] == dict(told)["answer"] and stored["state"] == end["state"] == "answered"
         assert (end["usage"], end["basis"], end["finished_at"]) == (stored["usage"], BASIS, stored["finished_at"])
         assert (stored["question"], stored["error"]) == ("What is said of A?", None)
+        drafts = [(data["call"], data["kind"], data["text"]) for name, data in every if name == "delta"]
+        assert drafts[:2] == [(1, "think", "Hm."), (1, "say", "I look.")]
+        assert {draft[:2] for draft in drafts[2:]} == {(2, "say")}
+        assert "".join(draft[2] for draft in drafts[2:]) == stored["answer"]["text"]
+        order = [name for name, _ in every]
+        assert order[3:7] == ["delta", "delta", "think", "say"] and order[-3:] == ["delta", "answer", "done"]
 
         again = events(asked(client, session, **STREAM, **{"Idempotency-Key": "k"}))
-        assert [name for name, _ in again] == ["turn", "think", "say", "step", "step", "answer", "done"]
+        assert [name for name, _ in again] == ["turn", "step", "think", "say", "step", "step", "answer", "done"]
         assert again[0][1] == stored | {"steps": []} and [data for _, data in again[1:-1]] == [
             *stored["steps"], stored["answer"]
         ]  # fmt: skip
@@ -169,7 +209,7 @@ def test_an_answer_cites_what_its_session_was_given_and_nothing_else(url: str, s
 
         other = client.post(SESSIONS, json={}, headers={"Idempotency-Key": "s"}).json()["session_id"]
         turn = ended(client, other, begun(client, other))
-        assert [step["code"] for step in turn["steps"]] == ["repair"] and turn["usage"]["calls"] == 2
+        assert [step.get("code") for step in turn["steps"]] == [None, "repair"] and turn["usage"]["calls"] == 2
         answer = turn["answer"]
         assert (answer["text"], answer["citations"]) == ("So it is.", [])
         assert (answer["grounded"], answer["removed"]) == (False, 2)
@@ -214,7 +254,8 @@ def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: st
         files = zipfile.ZipFile(io.BytesIO(packed.content))
         assert sorted(files.namelist()) == ["findings/t.md", "index.md", "log.md", "plan.md"]
         assert files.read("findings/t.md").decode().endswith("| a[^s] |\n| b |\n\n[^s]: chunk:1\n")
-        assert [line.split(" ")[3] for line in files.read("log.md").decode().splitlines()] == ["notes", "notes", "read"]
+        logged = [line.split(" ")[3] for line in files.read("log.md").decode().splitlines()]
+        assert logged == ["notes", "map", "notes", "read", "map"]  # the newest first
 
         refused(client.get(path, headers=OTHER), 404, "not_found")
         refused(client.get(path.replace(session, str(uuid.uuid4()))), 404, "not_found")
@@ -236,7 +277,8 @@ def test_a_session_knows_its_own_notes_turns_and_calls_alone(url: str, session: 
         assert [(row[0], bool(row[2])) for row in before] == [("Three?", False), ("Two?", True), ("One?", False)]
         packed = client.get(f"{SESSIONS}/{other}/workspace", headers={"Accept": "application/zip"})
     files = zipfile.ZipFile(io.BytesIO(packed.content))
-    assert sorted(files.namelist()) == ["index.md", "log.md", "plan.md"] and not files.read("log.md").strip()
+    assert sorted(files.namelist()) == ["index.md", "log.md", "plan.md"]
+    assert files.read("log.md").decode().count("\n") == 1  # its card alone
 
 
 def test_a_note_is_kept_with_the_step_that_wrote_it_or_not_at_all(url: str, session: str) -> None:
@@ -250,7 +292,7 @@ def test_a_note_is_kept_with_the_step_that_wrote_it_or_not_at_all(url: str, sess
         turn = ended(client, session, begun(client, session))
         with connect(url) as conn:
             conn.execute("GRANT UPDATE ON agent.notes TO agent")
-    assert turn["state"] == "failed" and [step.get("tool") for step in turn["steps"]] == [None, "read"]
+    assert turn["state"] == "failed" and [step.get("tool") for step in turn["steps"]] == ["map", None, "read"]
     assert rows(url, "SELECT count(*) FROM agent.notes") == [(2,)]
 
 
@@ -297,6 +339,8 @@ def test_what_refuses_a_turn_leaves_nothing_and_holds_no_slot(url: str, session:
         assert refused(asked(client, session), 409, "conflict")["details"] == {"kind": "agent"}
         rebound(url, **fine | {"tools": ["search", "map"], "prompt": {"version": 9}})
         assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["prompt.version", "tools"]
+        rebound(url, **fine | {"context": fine["context"] | {"card_chars": 2 * LEAST - 1}})  # less than any form of it
+        assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["context.card_chars"]
         rebound(url, **fine | {"tools": ["search", "read"]})  # nothing would carry a turn into a fresh context
         assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["tools"]
         rebound(url, **fine)
@@ -306,6 +350,75 @@ def test_what_refuses_a_turn_leaves_nothing_and_holds_no_slot(url: str, session:
             conn.execute("GRANT UPDATE ON agent.idempotency_keys TO agent")
         ended(client, session, begun(client, session))
     assert rows(url, "SELECT state FROM agent.turns") == [("answered",)]
+
+
+class Slow(httpx.SyncByteStream):
+    """The gateway's stream of an answer, which waits before its last piece until it is let go, or is closed."""
+
+    def __init__(self, *script: Any) -> None:
+        self.model, self.go, self.closed, self.given = Model(*script), threading.Event(), threading.Event(), 0
+
+    def __call__(self, body: dict[str, Any]) -> httpx.Response | dict[str, Any]:
+        answer = self.model(body)
+        self.chunks = streamed(answer)
+        return answer if answer["choices"][0]["message"].get("tool_calls") else httpx.Response(200, stream=self)
+
+    def __iter__(self) -> Iterator[bytes]:
+        for chunk in self.chunks:
+            self.given += 1
+            assert self.given < len(self.chunks) - 2 or self.go.wait(20)
+            yield chunk
+
+    def close(self) -> None:
+        self.closed.set()
+
+
+def test_a_cancel_closes_the_gateway_s_stream_at_its_next_piece_and_keeps_nothing_of_the_reply(
+    url: str, session: str
+) -> None:
+    slow, told = Slow(LOOK, says("Alpha is said [chunk:1].", think="So.")), list[tuple[str, dict[str, Any]]]()
+    with served(url, slow) as client:
+        reader = threading.Thread(target=lambda: told.extend(events(asked(client, session, **STREAM))))
+        reader.start()
+        turn = running(client, 2)
+        assert client.post(f"{SESSIONS}/{session}/turns/{turn}:cancel").json()["state"] == "cancelled"
+        reader.join(20)
+        assert not reader.is_alive() and not slow.closed.is_set()  # nothing has come of it since
+        slow.go.set()
+        assert slow.closed.wait(20) and slow.given == len(slow.chunks) - 2  # the end of the reply was not read
+        stored = ended(client, session, turn)
+    assert [name for name, _ in told[-2:]] == ["delta", "done"] and told[-1][1]["state"] == "cancelled"
+    assert (stored["state"], stored["answer"], stored["usage"]["calls"]) == ("cancelled", None, 1)
+    assert [step["kind"] for step in stored["steps"]] == ["tool", "tool"]
+
+
+def running(client: TestClient, calls: int) -> str:
+    """The one turn that runs, once some of the reply to its call of that number was shown."""
+    for _ in range(400):
+        for turn, one in [*client.app.state.turns.running.items()]:  # type: ignore[attr-defined]
+            if any(event.startswith("event: delta") and f'"call":{calls},' in event for event in one.events):
+                return str(turn)
+        time.sleep(0.05)
+    raise AssertionError("nothing was shown")
+
+
+def test_a_reader_that_leaves_in_the_middle_of_an_answer_finds_the_turn_whole(url: str, session: str) -> None:
+    slow, keep = Slow(LOOK, says("Alpha is said [chunk:1].")), dt.timedelta(days=90)
+    app = agent.create(role_url(url, "agent"), keep, gateway(slow), graph(small), 4, 120.0)
+    path = f"{SESSIONS}/{session}/turns"
+    with serving(app) as address, httpx.Client(base_url=address, headers=READER, timeout=20) as client:
+        with client.stream("POST", path, json={"question": "What is said of A?"}, headers=STREAM) as got:
+            lines = got.iter_lines()
+            opened = json.loads(next(line for line in lines if line.startswith("data: ")).removeprefix("data: "))
+            while not next(lines).startswith("event: delta"):
+                pass
+        slow.go.set()
+        for _ in range(400):
+            if (stored := client.get(f"{path}/{opened['turn_id']}").json())["state"] != "running":
+                break
+            time.sleep(0.05)
+    assert (stored["state"], stored["answer"]["text"]) == ("answered", "Alpha is said [chunk:1].")
+    assert [step["tool"] for step in stored["steps"]] == ["map", "search"]
 
 
 class Held:
@@ -393,7 +506,8 @@ def test_a_cancelled_turn_stops_before_its_next_call_and_keeps_its_steps(url: st
     assert len(held.model.sent) == 1
     with served(url, held.model) as client:
         stored = ended(client, session, turn)
-        assert (stored["state"], stored["steps"], stored["answer"], stored["error"]) == ("cancelled", [], None, None)
+        assert (stored["state"], stored["answer"], stored["error"]) == ("cancelled", None, None)
+        assert [step["tool"] for step in stored["steps"]] == ["map"]  # what was there before the call
         assert client.post(f"{SESSIONS}/{session}/turns/{turn}:cancel").json()["state"] == "cancelled"  # as it is
         done = ended(client, session, begun(client, session))
         cancelled = client.post(f"{SESSIONS}/{session}/turns/{done['turn_id']}:cancel")
@@ -482,7 +596,7 @@ def test_a_deleted_session_lets_go_its_own_readers_alone(url: str, session: str)
         ([LOOK, EMPTY, EMPTY], "upstream_error", {"reason": "no_answer"}, True),
         ([LOOK, {"status": 422, "error": {"code": "content_rejected", "message": "m", "retryable": False}}],
          "content_rejected", None, False),
-        ([LOOK, {"choices": []}], "internal_error", None, True),
+        ([LOOK, {"choices": [{"finish_reason": "stop"}], "usage": {"prompt_tokens": 1}}], "internal_error", None, True),
     ],
 )  # fmt: skip
 def test_a_failed_turn_says_why_and_keeps_its_steps(
@@ -502,7 +616,8 @@ def test_a_failed_turn_says_why_and_keeps_its_steps(
     assert name == "error" and data["error"] == stored["error"]
     error = data["error"]
     assert (error["code"], error.get("details"), error["retryable"]) == (code, reason, retryable)
-    assert stored["state"] == "failed" and any(step["kind"] == "tool" for step in stored["steps"]) == (LOOK in script)
+    tools = [step["tool"] for step in stored["steps"] if step["kind"] == "tool"]
+    assert stored["state"] == "failed" and tools == ["map", *(["search"] if LOOK in script else [])]
 
 
 def test_a_turn_that_the_database_does_not_keep_fails_and_its_words_reach_no_log(
@@ -570,7 +685,7 @@ def test_a_turn_far_past_its_time_loses_its_lease(url: str, session: str, monkey
         stored = ended(client, session, told[0][1]["turn_id"])
         assert (stored["state"], stored["error"]["details"]) == ("failed", {"reason": "interrupted"})
         held.go.set()
-    assert rows(url, "SELECT count(*) FROM agent.steps") == [(0,)] and len(held.model.sent) == 1  # and writes no more
+    assert rows(url, "SELECT seq FROM agent.steps") == [(0,)] and len(held.model.sent) == 1  # and writes no more
 
 
 def test_a_turn_whose_process_stopped_is_ended_by_the_next_request_on_its_session(url: str, session: str) -> None:
