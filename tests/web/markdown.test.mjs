@@ -26,7 +26,7 @@ test("a heading is a level or two under the page's own", () => {
 
 test("bold, italic and code stand in a line, one in another, and a lone sign is text", () => {
   assert.deepEqual(drawn("a **b *c* d** `e **f**` *g*"), [["p", "a ", ["strong", "b ", ["em", "c"], " d"], " ", ["code", "e **f**"], " ", ["em", "g"]]]);
-  for (const text of ["2 * 3 * 4, a*b*c, ** c **, `d", "*a*b", "5 м*с, 3 К*с"]) assert.deepEqual(drawn(text), [["p", text]]);
+  for (const text of ["2 * 3 * 4, a*b*c, ** c **, `d", "*a*b", "a*b* c", "*м*с", "5 м*с, 3 К*с"]) assert.deepEqual(drawn(text), [["p", text]]);
   assert.deepEqual(drawn("***a*** **b *c***"), [["p", ["strong", ["em", "a"]], " ", ["strong", "b ", ["em", "c"]]]]);
 });
 
@@ -58,6 +58,7 @@ test("a table has its head and its rows, a bar in a cell escaped, a short row fi
   ]);
   assert.deepEqual(drawn("a | b\nc | d"), [["p", "a | b\nc | d"]]); // no rule under a head: no table
   const cells = (row) => drawn(`| a | b |\n|---|---|\n${row}`)[0][1][2][1].slice(1).map(([, ...said]) => said);
+  assert.deepEqual(drawn("| a | b | c |\n|---|---|---|\n| 1 |")[0][1][2][1], ["tr", ["td", "1"], ["td"], ["td"]]);
   assert.deepEqual(cells("| 1 | 2 | [chunk:7] |"), [["1"], ["2 | ", "<chunk:7>"]]); // more than its head has: none is lost
 });
 

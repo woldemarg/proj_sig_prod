@@ -245,6 +245,7 @@ test("a new conversation leaves the one shown, whose turn goes on, and the next 
   it.send("q"); // its turn runs on
   await new Promise((done) => setTimeout(done, 5));
   assert.equal(it.one.session(), "s1");
+  it.form.stop.focus();
   it.one.fresh();
   assert.deepEqual([it.lines(), it.one.session(), it.store.last, signal.aborted], [[], null, null, true]);
   assert.deepEqual([it.form.send.hidden, it.told.at(-1), document.activeElement], [false, null, it.form.question]);
