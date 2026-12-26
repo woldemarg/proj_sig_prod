@@ -134,6 +134,7 @@ def test_of_a_bracket_with_several_references_those_that_hold_stay() -> None:
         ("[chunk:3, chunk:4, Of the yard, 12, letter]", "[chunk:3, chunk:4] (Of the yard, 12, letter)"),  # its title's
         ("[chunk:3 2026-05-01, chunk:4 letter]", "[chunk:3] (2026-05-01), [chunk:4] (letter)"),
         ("[chunk:3, 2026]", "[chunk:3] (2026)"),
+        ("[chunk:3, part, 4]", "[chunk:3] (part, 4)"),
         ("[chunk:3, letter, 2025; chunk:4, letter, 2026]", "[chunk:3] (letter, 2025), [chunk:4] (letter, 2026)"),
         ('["As it says", chunk:3; chunk:4, letter]', '[chunk:3] ("As it says"), [chunk:4] (letter)'),
         ("[chunk:3\n2026-05-01]", "[chunk:3] (2026-05-01)"),
