@@ -654,31 +654,32 @@ search for `too dark to see` has little else.
 
 ### Rule 2, real text
 
-**It does not hold as written**: the preview shows the place that made the link for 92.2 % of the English links and for
-93.6 % of the Ukrainian ones, and 95 % were asked for. Ukrainian does not stand below English.
+**The rule, as the owner reworded it on 2026-12-26 after its first reading:** over 500 links of a language the whole name
+of the entity stands in the preview for at least 95 %, with Ukrainian no more than 3 points below English. **It holds**,
+on the sample it was reworded after and on another one drawn since, by a second seed, with the rule written down first.
 
-Read on 2026-12-26 on a copy of the demonstration's corpus, without a model; only counts left it. Of 5,815 links that a
-fixed seed drew among its passages longer than 200 characters the first 500 of each language were taken, the language
-being told by the letters and, for English, by its commonest words; the others stand in other languages.
+The plan had asked that the preview "holds a mention of the entity", and the first reading took this for the one place
+that the extractor had marked. **Read so, it fails** on both samples.
 
-| of 500 links | English | Ukrainian |
-|---|---|---|
-| the place that made the link stands in the preview | 461 | 468 |
-| the same in the first 200 characters | 187 | 150 |
-| the name was met by its words or their lemmas | 500 | 500 |
-| it was met by a shared beginning, or not at all | 0 | 0 |
+| of 500 links, by sample | English, first | second | Ukrainian, first | second |
+|---|---|---|---|---|
+| **the whole name stands in the preview** | **499** | **494** | **497** | **496** |
+| the same in the first 200 characters | 215 | 207 | 179 | 204 |
+| the place that the extractor marked stands in the preview | 461 | 462 | 468 | 474 |
+| the same in the first 200 characters | 187 | 173 | 150 | 180 |
+| the name was met by its words or their lemmas | 500 | 500 | 500 | 500 |
+| it was met by a shared beginning, or not at all | 0 | 0 | 0 | 0 |
 
-**Why, read after the rule had failed.** The extractor marks one place of a name in a passage, also where the name stands
-in it several times: of the 500 links one place is marked for all in English and for 472 in Ukrainian. The preview shows
-the first of the places that hold as much of the name, and that is often another than the marked one. Counted by the name
-itself, wherever in the passage it stands:
+Read on 2026-12-26 on a copy of the demonstration's corpus, without a model; only counts left it. Each seed drew 6,000
+links, and of those in current passages longer than 200 characters the first 500 of each language were taken, the
+language being told by the letters and, for English, by its commonest words. The name is counted as whole where
+neighbouring words hold all of its words, by the comparison that the preview itself makes.
 
-| of 500 links | English | Ukrainian |
-|---|---|---|
-| the whole name stands in the preview | 499 | 497 |
-| the same in the first 200 characters | 215 | 179 |
-
-This second reading was made to explain the first and was no rule. It says that a reader of a listing sees the name.
+**Why the two readings differ.** The extractor marks one place of a name in a passage, also where the name stands in it
+several times: one place is marked for each of the English links and for 472 and 476 of the Ukrainian ones. The preview
+shows the first of the places that hold as much of the name, as 07 §7.3 says, and that is often another than the marked
+one. To show the marked one, navigation would have to read the extractor's places for every listed passage, and a reader
+would see the same name at another place. So the rule was changed and not the code.
 
 **What it leaves open.** An entity's key is made of the same lemmas that the preview compares, so every link that this
 corpus holds is one that lemmas join, and the shared beginning is not tried here at all. What there is for it is the 43

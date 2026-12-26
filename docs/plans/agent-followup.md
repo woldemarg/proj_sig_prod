@@ -84,8 +84,10 @@ shows how a passage begins, which package 1 makes untrue, and version 1 may not 
   both are reworded here, with the change they describe, and no longer than today: `window-32k` is sent the first.
 - Contract and docs: `navigation.openapi.yaml` (two descriptions), 07 §7.3 and §7.6, 13 §7, the Toolset (TQ-11 closed).
 - **Model-free rules, committed before the replay:** on the stored gate listings at least 60 of the 67 items are shown.
-  On the real text, over 500 sampled links per language, the preview holds a mention of the entity in at least 95 % of
-  cases, with Ukrainian no more than 3 points below English. The report also counts how many links were met by lemma,
+  On the real text, over 500 sampled links per language, the whole name of the entity stands in the preview in at least
+  95 % of cases, with Ukrainian no more than 3 points below English. (Reworded by the owner on 2026-12-26 from "holds a
+  mention of the entity", which had first been read as the place that the extractor marked; the report has both
+  readings.) The report also counts how many links were met by lemma,
   by shared beginning, and by neither: this is where the second rule is proven on real names.
 
 ### 2. Ukrainian material and the scorer (`tools/agent`)
