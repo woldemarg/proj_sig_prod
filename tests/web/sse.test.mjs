@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { held, parser, read, summarised } from "../../web/sse.mjs";
+import { events, held, parser, read, summarised } from "../../web/sse.mjs";
 
 const event = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 const summary = (state, text) => ({
@@ -49,6 +49,20 @@ test("the parser gives the same events however the text is cut, in LF, CRLF or C
       assert.deepEqual(pieces.flatMap(parse), whole, JSON.stringify(pieces));
     }
   }
+});
+
+test("the events of a stream cut anywhere have their data read, and one that is no JSON ends the reading", async () => {
+  const seen = [];
+  const pieces = [META.slice(0, 9), META.slice(9) + DELTAS.slice(0, 30), DELTAS.slice(30) + "event: delta\ndata: {no\n\n"];
+  const reading = async () => {
+    for await (const one of events(pieces)) seen.push(one);
+  };
+  await assert.rejects(reading, SyntaxError);
+  assert.deepEqual(seen, [
+    { event: "meta", data: { state: "generating", passport: null } },
+    { event: "delta", data: { text: "The new" } },
+    { event: "delta", data: { text: " text." } },
+  ]);
 });
 
 test("a generation shows its text as it comes, then the stored summary in its place", async () => {

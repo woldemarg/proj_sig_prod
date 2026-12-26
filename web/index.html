@@ -119,8 +119,30 @@
       </section>
       <aside class="pane side">
         <div id="grip" class="grip" role="separator" aria-orientation="vertical" aria-label="Details width: drag, or the arrows" tabindex="0"></div>
-        <div class="pane-head"><h2>Details</h2></div>
-        <div id="panel" aria-live="polite"><p>Click a circle, or search.</p></div>
+        <div id="sides" class="pane-head" role="tablist" aria-label="Beside the map">
+          <button id="tab-panel" type="button" role="tab" aria-controls="panel">Details</button>
+          <button id="tab-chat" type="button" role="tab" aria-controls="chat" hidden>Chat</button>
+        </div>
+        <div id="panel" role="tabpanel" aria-labelledby="tab-panel" aria-live="polite"><p>Click a circle, or search.</p></div>
+        <div id="chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
+          <div class="bar">
+            <button class="button outline small" type="button" popovertarget="sessions">Conversations</button>
+            <button class="button outline small" type="button" popovertarget="notes">Notes</button>
+            <button id="fresh" class="button outline small" type="button">New chat</button>
+          </div>
+          <div id="sessions" class="drawer" popover tabindex="-1" role="dialog" aria-label="Conversations in this corpus"></div>
+          <div id="notes" class="drawer" popover role="dialog" aria-label="The agent's notes in this conversation"></div>
+          <p class="meta">The agent searches this corpus, reads its passages and answers with their sources. What it
+            does is written here as it works.</p>
+          <div id="turns" role="log" aria-label="The conversation" tabindex="0"></div>
+          <form id="ask">
+            <textarea class="input" name="question" rows="3" maxlength="2000" required aria-label="Question"
+              placeholder="Ask the corpus a question"></textarea>
+            <output name="note" class="meta"></output>
+            <button name="stop" class="button" type="button" hidden>Stop</button>
+            <button name="send" class="button primary">Send</button>
+          </form>
+        </div>
       </aside>
     </main>
   </div>

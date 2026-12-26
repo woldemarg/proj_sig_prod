@@ -228,6 +228,123 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 #panel > a { color: var(--accent); overflow-wrap: anywhere; }
 .document { line-height: 1.6; color: var(--text-secondary); }
 .document mark { background: var(--surface-selected); color: var(--text-primary); border-radius: 2px; }
+/* the pane's two sides, details and chat: a tab is a heading; the chat widens the pane until the grip has set a width */
+#sides { gap: 16px; }
+#sides button { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text-tertiary); }
+#sides button:hover { color: var(--text-primary); }
+#sides button[aria-selected="true"] { color: var(--text-primary); }
+#mapped > .side:has(#chat:not([hidden])) { --details-width: 560px; }
+#chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#chat > .meta { padding: 16px; }
+#chat:has(.turn) > .meta { display: none; }
+#chat > .bar {
+  flex: none; display: flex; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line); anchor-name: --bar;
+}
+#fresh { margin-left: auto; }
+/* a drawer hangs from the bar, over the canvas; where the browser anchors nothing, in the middle of the page */
+.drawer {
+  width: min(520px, calc(100vw - 32px)); max-height: 60vh; margin: auto; padding: 8px 16px 16px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: var(--control) transparent; color: var(--text-secondary); overflow-wrap: anywhere;
+  background: var(--surface-raised); border: 1px solid var(--line-strong); border-radius: var(--radius-m);
+}
+@supports (top: anchor(bottom)) {
+  .drawer {
+    position-anchor: --bar; inset: anchor(bottom) anchor(right) auto anchor(left); width: auto; margin: 4px 8px;
+  }
+}
+.drawer > * + * { margin-top: 8px; }
+#sessions ul { list-style: none; }
+#sessions li { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+#sessions button:first-child { flex: 1; min-width: 0; color: var(--text-primary); overflow-wrap: anywhere; }
+#sessions button[aria-current] { font-weight: 600; }
+#sessions button:hover { text-decoration: underline; }
+#sessions li .meta { flex: none; }
+#notes details { padding: 6px 0; border-top: 1px solid var(--line); }
+#notes details > * + * { margin-top: 8px; }
+#notes summary { cursor: pointer; }
+#notes summary b { margin-right: 8px; font-weight: 500; color: var(--text-primary); }
+#turns {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px; scrollbar-width: thin;
+  scrollbar-color: var(--control) transparent;
+}
+#turns:focus-visible { outline-offset: -1px; }
+#ask {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+#ask textarea { height: auto; padding: 8px; font: inherit; resize: vertical; }
+#ask output { flex: 1; min-width: 0; }
+/* the canvas (chat.mjs): a turn is its question, its rows and its answer; a row's dot and a result's elbow are drawn
+   here, so that neither depends on a typeface */
+.turn { display: flex; flex-direction: column; gap: 8px; padding: 16px 0; overflow-wrap: anywhere; }
+.turn + .turn { border-top: 1px solid var(--line); }
+.turn > div { display: flex; flex-direction: column; gap: 8px; }
+.turn > div:empty { display: none; }
+.asked {
+  padding: 8px 12px; white-space: pre-wrap; color: var(--text-primary); background: var(--surface-raised);
+  border-radius: var(--radius-m);
+}
+.row { position: relative; padding-left: 16px; }
+.row::before {
+  content: ""; position: absolute; left: 2px; top: 6px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.row > summary { list-style: none; cursor: pointer; }
+.row > summary::-webkit-details-marker { display: none; }
+.row > summary:hover { color: var(--text-primary); }
+.row.say { color: var(--text-primary); }
+.row.say::before { background: var(--text-primary); }
+.row.think > summary {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-wrap;
+  color: var(--text-tertiary);
+}
+.row.think[open] > summary, .row.think[aria-busy] > summary { display: block; }
+.row.tool b { font: 500 12px var(--font-mono); color: var(--text-primary); }
+.row.tool.ok::before { background: var(--text-green); }
+.row.tool.error::before, .row.failed::before { background: var(--text-red); }
+.row.tool.error .came, .row.failed { color: var(--text-red); }
+.row.tool.started::before, .row.busy::before { background: var(--text-purple); animation: working 1.2s ease-in-out infinite; }
+.row.busy { color: var(--text-purple); }
+.came { position: relative; display: block; padding-left: 14px; font-size: 12px; color: var(--text-tertiary); }
+.came::before {
+  content: ""; position: absolute; left: 2px; top: 0; width: 7px; height: 9px;
+  border-left: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong);
+}
+.row.tool pre {
+  margin: 4px 0; padding: 8px; max-height: 240px; overflow: auto; white-space: pre-wrap; border-radius: var(--radius-s);
+  background: var(--surface-input); font: 400 11px/16px var(--font-mono);
+}
+.refs, .sources ul { max-height: 240px; overflow-y: auto; list-style: none; font-size: 12px; scrollbar-width: thin; }
+.refs li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.refs button, .sources button { padding: 2px 0; color: var(--accent); }
+.refs button:hover, .sources button:hover { text-decoration: underline; }
+.row.did { display: flex; align-items: center; gap: 8px; padding-left: 0; font-size: 12px; color: var(--text-yellow); }
+.row.did::before, .row.did::after {
+  content: ""; position: static; flex: 1 0 16px; width: auto; height: 1px; border-radius: 0; background: var(--line-strong);
+}
+.answer { padding-top: 8px; line-height: 1.6; color: var(--text-primary); }
+.sources { font-size: 12px; }
+.sources summary { cursor: pointer; }
+.warned { font-size: 12px; color: var(--text-yellow); }
+/* the Markdown of an answer, of a note and of what the model writes on the way (markdown.mjs) */
+.md > * + *, .md li > * + *, .included > * + * { margin-top: 8px; }
+.md p { white-space: pre-wrap; }
+.md h3, .md h4, .md h5, .md h6 { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.md h3 { font-size: 15px; }
+.md ul, .md ol { padding-left: 20px; }
+.md li + li { margin-top: 4px; }
+.md strong { font-weight: 600; }
+.md code { font: 400 12px var(--font-mono); }
+.md pre {
+  padding: 8px; overflow-x: auto; background: var(--surface-input); border-radius: var(--radius-s); white-space: pre;
+}
+.md .wide { overflow-x: auto; }
+.md table { border-collapse: collapse; overflow-wrap: break-word; } /* a word breaks only where it is wider than its cell */
+.md th, .md td { padding: 4px 8px; text-align: left; vertical-align: top; border: 1px solid var(--line-strong); }
+.md th { font-weight: 500; background: var(--surface-input); }
+.included { padding-left: 12px; border-left: 2px solid var(--line-strong); }
+@keyframes working { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .row::before { animation: none !important; } }
 /* the start view: the corpora's table, a state as coloured text, a load's progress */
 #corpora { width: 100%; border-collapse: collapse; }
 #corpora th, #documents th {
@@ -322,5 +439,5 @@ progress::-webkit-progress-value { background: var(--text-purple); border-radius
 progress::-moz-progress-bar { background: var(--text-purple); border-radius: var(--radius-s); }
 .meta { font-size: 11px; line-height: 16px; color: var(--text-tertiary); overflow-wrap: anywhere; }
 .text { white-space: pre-wrap; }
-.text .mark { color: var(--text-purple); }
-.text .mark:hover { text-decoration: underline; }
+.mark { color: var(--text-purple); }
+button.mark:hover { text-decoration: underline; }

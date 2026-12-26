@@ -111,6 +111,13 @@ test("the application sets no string as markup and runs no string as code", () =
   assert.doesNotMatch(page, /<script(?![^>]*\bsrc=)|\son\w+=|\sstyle=|<style/, "inline script or style in the page");
 });
 
+test("every element the application asks the page for by a name is there", () => {
+  const page = readFileSync(new URL("index.html", WEB), "utf8");
+  const asked = [...readFileSync(new URL("app.mjs", WEB), "utf8").matchAll(/\$\("([\w-]+)"\)/g)].map((m) => m[1]);
+  assert.ok(asked.length > 20);
+  assert.deepEqual(asked.filter((id) => !page.includes(` id="${id}"`)), []);
+});
+
 test("every module of the page parses, the one no test imports included", () => {
   for (const name of readdirSync(WEB).filter((name) => name.endsWith(".mjs"))) {
     const { status, stderr } = spawnSync(process.execPath, ["--check", fileURLToPath(new URL(name, WEB))]);
@@ -226,7 +233,7 @@ test("a description's marks open its sources, its line says how much of the node
   assert.equal(page.children.map((c) => c.textContent ?? c).join(""), "What it is.\n\nOne [1]. Both [1]x1x[2], and [3].");
   const marks = page.children.filter((c) => c.tag === "button"); // `[3]` names no source, `x1x` is no mark
   assert.deepEqual(marks.map((m) => [m.textContent, m.title]), [["[1]", "First"], ["[1]", "First"], ["[2]", "Second"]]);
-  assert.equal(marks[2].ariaLabel, "Source [2]: Second");
+  assert.equal(marks[2].ariaLabel, "Source 2: Second");
   marks[2].onclick();
   assert.deepEqual(opened, ["concept:2"]);
   assert.equal(again.textContent, "Write it again from its parts' descriptions");
