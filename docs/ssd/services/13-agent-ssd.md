@@ -34,7 +34,7 @@ through navigation's operations the way an analyst works through the map, and ci
 - Calling a model by itself: it calls the gateway's route `agent`.
 
 **What is built.** The service, its sessions and its profiles (A5.1), its tools over the graph (A5.3, A5.8), the turn
-that answers a question with them (A5.4), the check of what an answer cites (A5.6), and the notes of a session (A5.7).
+that answers a question with them (A5.4), the check of what an answer cites (A5.6), the notes of a session (A5.7), and the chat of the map's page (A5.12, A5.13).
 
 ---
 
@@ -393,6 +393,36 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
 ponytail: `search` looks for words as they are written, through the notes in memory, 200 at the most; full text of the
 database when a workspace outgrows that.
 
+### 7.6 The page's chat
+
+The map's page ([07 §9](07-navigation-ssd.md#9-deployment-and-configuration)) has a second tab beside a node's details,
+Chat, on a corpus that binds an `agent` profile, or where its address asks for it: `#<corpus>/chat`,
+`#<corpus>/chat/<session>`. The chat's state is its own, so nothing that is opened on the map disturbs it, and while a
+turn runs the tab says so.
+
+- **One canvas** shows a turn: the question, then its rows in their order (section 6), then the answer. The stream and
+  the stored turn give one model, and one function draws it, so a chat that is read again looks as it did. A page that
+  is loaded in the middle of a turn, or whose stream broke, reads the turn every two seconds until it has ended.
+- **A tool's row** is its name, its input in one line, and the counts and the time it came back with; opened, the input
+  whole and the references it gave. A thought shows its first four lines until it is opened.
+- **A draft** stands under the rows while a reply is written, and leaves as the contract says: a repair or a repeat
+  takes it off, the reply's own row or the answer takes its place.
+- **The text of the model** is drawn as Markdown: headings, lists one in another, tables, bold, italic, code. Anything
+  else, a link and a tag among them, is shown as it is written, and every string is set as text ([11
+  §6](../infrastructure/11-deployment-operations-ssd.md)).
+- **A reference** is a button wherever it stands: it opens its node, entity or chunk in the details, and a document at
+  the chunk that the citation names. In an answer it is a number, titled by its source; the numbered sources are listed
+  under the text. A note that the answer includes stands in the place of its mark, its references numbered with the
+  answer's.
+- **Under an answer** the page says what it took (calls of the model, seconds, tokens and those from the cache) and the
+  epoch it read, whether a budget ended it, and how many of its marks were taken out.
+- **Two drawers** hang over the canvas. Conversations lists the reader's sessions, the latest hundred, each to open or
+  to delete, and says that everyone with the same token shares the list, since a role's token is one user (O-5). Notes
+  shows the session's notes, to read.
+
+The session a corpus's chat was last on is kept for the browser's session under the corpus's name; signing out clears it.
+Stop works once the service has given the turn its id.
+
 ---
 
 ## 8. Integration requirements
@@ -432,6 +462,7 @@ policy starts it again.
 | Contract | the generated OpenAPI document against the committed one |
 | Process | registers three profiles, the same twice; ends without its database; a graph of two nodes run and streamed by the library on the services' Python |
 | Edge | every path of the contract reaches `agent-api` through the proxy |
+| Page | `tests/web`: a turn from its stream and from its stored rows, equal; the draft of a reply and what ends it; each construct of the Markdown and what stays text; what a reference opens; an included note; a question that is refused, repeated, followed after its stream broke, stopped or left; the two drawers |
 | Tools | what the catalogue imports; each definition against the gateway's contract, with no name of a corpus or a reader in it; each request against navigation's; a bad call's message; each result's form, its cut at a bound and its references; a failure that passes and one that does not; a fifth request that waits; the card of a turn; a planted instruction; the tools against navigation's own app on a small corpus |
 
 The increment's acceptance criteria are [the Runtime's,
@@ -444,6 +475,7 @@ The increment's acceptance criteria are [the Runtime's,
 | Topic | Note |
 |---|---|
 | The modules | `api` (the sessions and the operations), `turns` (a turn's life and its rows), `loop` (what a turn does), `prompt` (what the loop says to the model), `profile` (the profile and the window's rules), `transcript` (the shapes that the loop makes, the store keeps and the stream carries), `catalogue` and `navigation` (the tools). `ledger` holds the rule of a citation, for an answer and a note; `workspace`, `opening` and `bundle` the notes (section 7.5). The loop knows its store by a protocol, so it runs without a database |
+| The page's modules | in `web`: `talk` (a question's way: asked, followed, stopped), `chat` (a turn and its rows), `answer` (what cites, the answer, a note), `markdown`, `shelf` (the drawers), `place` (the address and the session kept) |
 
 ---
 

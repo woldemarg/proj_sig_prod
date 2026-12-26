@@ -339,7 +339,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
   padding: 8px; overflow-x: auto; background: var(--surface-input); border-radius: var(--radius-s); white-space: pre;
 }
 .md .wide { overflow-x: auto; }
-.md table { border-collapse: collapse; }
+.md table { border-collapse: collapse; overflow-wrap: break-word; } /* a word breaks only where it is wider than its cell */
 .md th, .md td { padding: 4px 8px; text-align: left; vertical-align: top; border: 1px solid var(--line-strong); }
 .md th { font-weight: 500; background: var(--surface-input); }
 .included { padding-left: 12px; border-left: 2px solid var(--line-strong); }
