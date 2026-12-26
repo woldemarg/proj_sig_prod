@@ -12,9 +12,9 @@ reaches with real models. Stage 5 (scale) is built in part and Stage 10 (hardeni
 milestone, is in [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance), and what is left of Stage 5 in
 [12 §3](12-implementation-roadmap.md#where-stage-5-stands-on-2026-12-24).
 
-The design of the agent that answers questions over this graph, now being built, is a set of its own,
-[`docs/agent`](../agent/README.md); what of it is built (the node descriptions, the operations over a scope, tool
-calling in the gateway, the skeleton of its service) is specified here.
+The agent that answers questions over this graph is built too: [13](services/13-agent-ssd.md) specifies its service and
+the chat on the map's page. The reasons, the reference flows and the open questions of its design are a set of their
+own, [`docs/agent`](../agent/README.md).
 
 ---
 

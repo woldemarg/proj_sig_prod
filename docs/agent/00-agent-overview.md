@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-25 with [the plan of increment A5](../plans/agent-service.md), which builds the agent; the node descriptions it draws on (AG-4, AG-5) and the operations and the gateway's tool calling under its tools (AG-2, AG-3, AG-7, AG-11, AG-14) are built |
+| **Status** | Accepted by the owner and built in increments A1 to A5, the agent by [the plan of A5](../plans/agent-service.md); what is built is specified in [`docs/ssd`](../ssd/README.md), the agent in [13](../ssd/services/13-agent-ssd.md) |
 | **Scope** | What a reader of the graph has today, the outside approaches considered, the agent in one page, principles, the decision register |
 | **Next** | [01 Toolset](01-toolset-ssd.md) |
 
-Evidence tags as in the [README](README.md#how-to-read-a-statement-in-these-documents). An untagged statement is
-[Proposed].
+Evidence tags as in the [README](README.md#how-to-read-a-statement-in-these-documents). An untagged statement about the
+agent is of the built system; what waits is named as waiting in the register (section 10) and in the open questions.
 
 ---
 
@@ -339,7 +339,7 @@ Eight families of question. [Flows](05-reference-flows.md) walks one of each thr
 | AG-6 | Notes follow the Open Knowledge Format's layout and front matter, are stored as rows of the `agent` schema and exported as a bundle of files. | Accepted (owner, 2026-12-25) | files on a volume, which a second replica cannot share; free-form text in one column, which cannot be searched by kind or carry sources; a vector index of notes, not needed for tens of notes | [Memory](03-working-memory-ssd.md) |
 | AG-7 | The gateway's chat contract gains tool calling, with the assistant's turn returned for replay unchanged. | Accepted (owner, 2026-12-25) | a text protocol parsed by the agent, which fails on any stray line; the agent calling a provider directly, which breaks [ADR 0008](../ssd/adr/0008-llm-gateway.md) | [Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools) |
 | AG-8 | One loop per question. Workers per domain are added only if the sweep flow needs them. | Accepted (owner, 2026-12-25) | a lead with workers from the start, which multiplies cost and state before a need is shown | [Runtime §11](04-agent-runtime-ssd.md#11-implementation-considerations) |
-| AG-9 | The chat model of the `agent` route. | Open; the candidates named by the owner on 2026-12-25: the stack's configured chat model and `claude-sonnet-5-5` | to decide: runs of the reference flows on both, with steps, tokens and the checks of [Flows §7](05-reference-flows.md#7-how-the-flows-are-judged) | [Runtime §12](04-agent-runtime-ssd.md#12-open-questions) |
+| AG-9 | The chat model of the `agent` route. | Measured on 2026-12-26: `claude-haiku-5-5`, the stack's configured chat model, and `claude-sonnet-5-5` both hold the gate; the first for a seventh of the price, 0.009 against 0.065 US dollars an answer. Recommended: the configured one as the default. The owner binds | the second model, which finds more in sweeps and profiles and less in lists of one kind | [report](../reports/agent-service.md#results-on-test-2026-12-26), [Runtime §12](04-agent-runtime-ssd.md#12-open-questions) |
 | AG-10 | Notes that outlive their session, as a library of the corpus. | Open | to decide: who may promote a note, and how a note is marked when its nodes change | [Memory §9](03-working-memory-ssd.md#9-notes-beyond-a-session) |
 | AG-11 | No SQL tool. | Accepted (owner, 2026-12-25) | a read-only role with a timeout and a row limit: flexible, but the model must then hold the run, the growth run and the current-chunk rule itself, and a wrong join answers silently | [Toolset §11](01-toolset-ssd.md#11-alternatives-considered) |
 | AG-12 | A turn fits the window of its model by construction: one bound on the results of a step, a bounded opening, a hand-off through the notes, and the answer at a budget's end written from the notes. A profile is sized for a window and checked against the route's before a turn starts. | Accepted (owner, 2026-12-25) | a large-window model only, which lets the window choose the model; the provider's own clearing or summarising of old results, which ties the loop to one provider; cutting old results out of the history, which breaks the replayed turn (AR-9) | [Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window), [§7.4](04-agent-runtime-ssd.md#74-context) |

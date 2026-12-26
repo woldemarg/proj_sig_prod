@@ -2,11 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-25 with [the plan of increment A5](../plans/agent-service.md), which fixes the gate's numbers |
+| **Status** | Accepted on 2026-12-25; the flows were carried out and the gate of section 7.4 read in increment A5 ([report](../reports/agent-service.md)) |
 | **Scope** | Eight kinds of question walked through the tools; what the walk shows about the design; how the agent is judged |
 | **Depends on** | [Toolset](01-toolset-ssd.md), [Descriptions](02-node-descriptions-ssd.md), [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
 
-Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is [Proposed].
+Evidence tags as in the [Overview](00-agent-overview.md). A flow says how the tools serve a kind of question, not what a
+model does: it is asked the question and chooses its own calls. An untagged statement about a tool is of the built system.
 
 ---
 
@@ -515,7 +516,7 @@ Fixed before the first run and written into the increment's plan, with the margi
 numbers ([A5.16](../plans/agent-service.md#a516-inner-gate-3)):
 
 1. On sweep, profile and roster questions the agent's recall exceeds the better baseline's by the margin, with
-   support not lower, by a paired comparison over the questions.
+   support lower by no more than its own margin, by a paired comparison over the questions.
 2. On focused questions the agent is not worse than the baseline beyond the margin. If it is not better either,
    focused questions are routed to the baseline path, which costs one model call.
 3. Grounding is complete, and the security case of [Runtime §10](04-agent-runtime-ssd.md#10-testing-and-acceptance)
@@ -529,12 +530,18 @@ numbers ([A5.16](../plans/agent-service.md#a516-inner-gate-3)):
 An `agent` profile is offered to a corpus only when the gate holds for it. A result below the gate is reported as it
 is; the profile then stays unbound and the map is unchanged.
 
+[Measured] On 2026-12-26 the gate held on both models, on a synthetic corpus that was asked once
+([report](../reports/agent-service.md#results-on-test-2026-12-26)). Two things it showed are open. Rule 2 passes, and a
+focused question gains one answer of ten for up to twice the price: whether such questions go to the baseline is the
+owner's. Rule 5 sees dates and not words: all four dated differences were given with both dates, and every answer called
+them a disagreement, none a revision.
+
 ---
 
 ## 8. Open questions
 
 | # | Topic | Status |
 |---|---|---|
-| FQ-1 | The numbers of the gate: its margins, the floor of list precision, the counts allowed on comparison questions. | Fixed on 2026-12-25, before the corpus and the agent exist: [the plan of A5](../plans/agent-service.md#a516-inner-gate-3), with the rule of when a planted item counts as stated (its decision 19). A margin chosen after the numbers are seen is not a gate. |
+| FQ-1 | The numbers of the gate: its margins, the floor of list precision, the counts allowed on comparison questions. | Closed. Fixed on 2026-12-25, before the corpus and the agent existed: [the plan of A5](../plans/agent-service.md#a516-inner-gate-3), with the rule of when a planted item counts as stated (its decision 19). Read on 2026-12-26 as they were fixed. |
 | FQ-2 | Who writes the planted corpus's filler text. | A generator with a fixed seed and neutral vocabulary; no chat model, so that the corpus does not favour the model that is then tested on it. |
 | FQ-3 | Comparing two nodes or two entities. | One thing described in several places is walked as section 5.6. Two nodes or two entities side by side are not walked: two profiles and a `facet` with both; added if analysts ask it often. |

@@ -4,11 +4,10 @@ info:
   version: 1.0.0-proposed
   summary: Questions over a corpus, answered by an agent that works through its graph; its sessions, turns and notes.
   description: >
-    Proposed contract. Specified in services/13-agent-ssd.md, section 6; what is not built yet, in
-    docs/agent/04-agent-runtime-ssd.md, section 6.1. Every /v1 operation needs the identity headers of 10 §9 and the
-    role `reader`; a session belongs to the user who opened it, and any other user's is `not_found`. A request may
-    carry `X-Correlation-Id`; the response returns it, or the one the API created. A `{corpus_id}` in a path may be a
-    corpus alias, resolved at request entry.
+    Proposed contract. Specified in services/13-agent-ssd.md, section 6. Every /v1 operation needs the identity
+    headers of 10 §9 and the role `reader`; a session belongs to the user who opened it, and any other user's is
+    `not_found`. A request may carry `X-Correlation-Id`; the response returns it, or the one the API created. A
+    `{corpus_id}` in a path may be a corpus alias, resolved at request entry.
 servers:
   - url: http://127.0.0.1:8080
     description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations

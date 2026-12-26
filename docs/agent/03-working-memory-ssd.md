@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-25 with [the plan that builds it](../plans/agent-service.md); the library of section 9 stays open (AG-10) |
+| **Status** | Accepted on 2026-12-25 and built in increment A5 ([13 §7.5](../ssd/services/13-agent-ssd.md)); the library of section 9 stays open (AG-10) |
 | **Owner** | `agent` |
 | **Decisions** | AG-6, AG-10 in [Overview §10](00-agent-overview.md#10-decision-register) |
-| **Built** | with the agent service: [Roadmap §3](06-roadmap.md#3-the-increments), increment A5 |
 
-Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is [Proposed].
+Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is of the built system, but for section
+9; where it and [13](../ssd/services/13-agent-ssd.md) differ, 13 holds.
 
 ---
 
@@ -47,7 +47,7 @@ agent. Nothing depends on an outside library: writing the format is a function t
 | WM-1 | A session has one workspace. It lasts as long as the session, across its questions. |
 | WM-2 | The workspace's index, one line per note, is in the model's context at the start of every turn and of every fresh context within one; a change is shown as the line it changed. |
 | WM-3 | A note has a type, a title, a one-line description, sources, and a body in Markdown. |
-| WM-4 | A source of a note meets the rule of an answer's citation: it is in the session's ledger, and a chunk or a document was read, not only listed. A note cannot cite text the agent did not read, or a node or an entity no tool returned. |
+| WM-4 | A source of a note meets the rule of an answer's citation: it is in the session's ledger, and the text of a chunk, or of a chunk of a document, was returned, of which a listing's snippet is a part. A note cannot cite text the agent was not given, or a node or an entity no tool returned. |
 | WM-5 | The model reads, creates, edits, renames, deletes and searches notes with one tool. |
 | WM-6 | Every step of the loop is logged in the workspace's log without the model's doing. |
 | WM-7 | A note records the basis it was written on, and the scope it was drawn from when there is one. |
