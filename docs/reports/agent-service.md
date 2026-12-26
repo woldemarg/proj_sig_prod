@@ -654,4 +654,32 @@ search for `too dark to see` has little else.
 
 ### Rule 2, real text
 
-Not read yet. Until it is, that previews find real Ukrainian names rests on the tests and on the synthetic corpora.
+**It does not hold as written**: the preview shows the place that made the link for 92.2 % of the English links and for
+93.6 % of the Ukrainian ones, and 95 % were asked for. Ukrainian does not stand below English.
+
+Read on 2026-12-26 on a copy of the demonstration's corpus, without a model; only counts left it. Of 5,815 links that a
+fixed seed drew among its passages longer than 200 characters the first 500 of each language were taken, the language
+being told by the letters and, for English, by its commonest words; the others stand in other languages.
+
+| of 500 links | English | Ukrainian |
+|---|---|---|
+| the place that made the link stands in the preview | 461 | 468 |
+| the same in the first 200 characters | 187 | 150 |
+| the name was met by its words or their lemmas | 500 | 500 |
+| it was met by a shared beginning, or not at all | 0 | 0 |
+
+**Why, read after the rule had failed.** The extractor marks one place of a name in a passage, also where the name stands
+in it several times: of the 500 links one place is marked for all in English and for 472 in Ukrainian. The preview shows
+the first of the places that hold as much of the name, and that is often another than the marked one. Counted by the name
+itself, wherever in the passage it stands:
+
+| of 500 links | English | Ukrainian |
+|---|---|---|
+| the whole name stands in the preview | 499 | 497 |
+| the same in the first 200 characters | 215 | 179 |
+
+This second reading was made to explain the first and was no rule. It says that a reader of a listing sees the name.
+
+**What it leaves open.** An entity's key is made of the same lemmas that the preview compares, so every link that this
+corpus holds is one that lemmas join, and the shared beginning is not tried here at all. What there is for it is the 43
+case forms it was chosen on, the tests and the corpora of the follow-up's gate, which write three names so.
