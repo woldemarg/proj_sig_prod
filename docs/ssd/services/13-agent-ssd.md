@@ -90,7 +90,7 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Every profile
 offers `notes`: what a turn leaves a context with is in them. The two for the larger windows offer all nine tools, which
-take 20,762 characters with version 1 of the text, or 9,437 tokens as the profiles estimate. With them `window-32k`
+take 20,775 characters with version 1 of the text, or 9,443 tokens as the profiles estimate. With them `window-32k`
 would fail rule 2, so it offers `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on
 the others: 12,736 characters, 5,789 tokens. All three fit; the least room is 2 tokens, under rule 2 in `window-32k`,
 so there a longer text or tool is paid for with another part.
@@ -325,22 +325,23 @@ the session's steps, those of its earlier turns first: every reference a tool ga
   It names a reference, well formed or not (`[chunk:12]`, `[see chunk:12]`), or it holds nothing but references without
   their colon, footnotes' ids and numbers (`[chunk 12]`, `[^1]`, `[3, 12034]`). Its parts stand between commas or
   semicolons. Any other bracket is text: a link, a word, a note's path, numbers that all have a year's four digits, and
-  one that its paragraph does not close. The brackets are read in one pass, so a mark inside another or over two lines
-  is not missed, and the time grows with the length alone.
+  one that its paragraph does not close. A mark inside another or over two lines is not missed.
 - **Three forms are written out**, as a model writes them on its own. A run of neighbours, `chunk:12-15`, at most ten,
   stands for each chunk in it. What a mark says of its sources, a document's title, date or kind, is set after those it
-  follows, in round brackets: `[chunk:12, letter, 2026-05-01; chunk:40, report]` as `[chunk:12] (letter, 2026-05-01),
-  [chunk:40] (report)`. It goes with them where none of them holds. A number right after a chunk is the chunk of that
-  number where the session was given one, since a model names the kind once for several (`[chunk:12, 40]`); any other
-  number is a source that fails, but for a year and for one among the words. In an answer a whole reference that stands
-  outside a mark, bare or in round brackets, is given its own: a reader opens it and it is held to the rule. A dash with
-  a space beside it is the sentence's there (`chunk:12 – 14 units`), and what stands in a link or another address is
-  left alone. A note's bare reference is a source of it where it holds, and text where it does not, since a note may
-  name what is still to be read. Two readings are beyond the rule: words that stand before each of several sources are
-  read as if they stood after, but for the first of them; and a number that a mark says of a chunk, where a chunk of
-  that number was given too, is that chunk.
+  follows, or before the first of what a semicolon sets apart, after that one, in round brackets: `[chunk:12, letter,
+  2026-05-01; chunk:40, report]` as `[chunk:12] (letter, 2026-05-01), [chunk:40] (report)`. It goes with them where none
+  of them holds. A number right after a chunk is the chunk of that number where the session was given one, since a model
+  names the kind once for several (`[chunk:12, 40]`); any other number is a source that fails, but for a year and for
+  one among the words. After a semicolon the count begins anew, so `[chunk:12, letter; 40, report]` names two chunks. In
+  an answer a whole reference that stands outside a mark, bare or in round brackets, is given its own: a reader opens it
+  and it is held to the rule. A dash with a space beside it is the sentence's there (`chunk:12 – 14 units`), and what
+  stands in a link or another address is left alone. A note's bare reference is a source of it where it holds, and text
+  where it does not, since a note may name what is still to be read. Two readings are beyond the rule: words that stand
+  before each of several sources with commas alone between them are read as if they stood after, but for the first of
+  them; and a number that a mark says of a chunk, where a chunk of that number was given too, is that chunk.
 - **What is left is read again** until it stays as it is: a bracket around a mark may read as one once the mark in it is
-  written out, and no stored text holds a mark that was not checked.
+  written out, and no stored text holds a mark that was not checked. One pass takes a time that grows with the length
+  alone. Marks nested in marks take a pass for each depth; no reply of the gates held such.
 - **It holds** part by part. A part holds when it is a reference in navigation's forms and in the
   ledger: a chunk with its text, a document with the text of a chunk of it, a node by any tool that gave it.
 - **It fails** as `not read`, `given by no tool` or `no reference`. The model is told each part that failed once, by its

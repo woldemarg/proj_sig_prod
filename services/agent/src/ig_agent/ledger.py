@@ -22,8 +22,8 @@ NUMBERED = re.compile(rf"{KIND}\W{{1,2}}\d+|\d+", re.IGNORECASE)  # one without 
 YEAR = re.compile(r"[12]\d{3}")
 BETWEEN = re.compile("[,;]")
 TOKEN = re.compile(r"(?P<gap>\n[ \t]*\n)|[\[\]\n]|[^\[\]\n]+")
-BRACKETS = str.maketrans("", "", "[]()")
-SAID = re.compile(r" \([^()]*\)")  # what a checked mark says of its sources
+BRACKETS = str.maketrans("", "", "[]")
+SAID = re.compile(r" \((?:[^()]|\([^()]*\))*\)")  # what a checked mark says of its sources
 UNREAD, UNKNOWN, UNFORMED = "not read", "given by no tool", "no reference"  # why a mark fails
 
 
@@ -123,24 +123,30 @@ class Ledger:
             return None if ref in self.read else UNREAD
         return None if ref in self.given else UNKNOWN
 
-    def turns(self, names: list[str]) -> list[tuple[list[str], list[str]]]:
-        """The sources of a mark, well formed or not, a few at a time with the words said after them, as a date and a
-        kind; what is said before the first is of the first. A number is a source until something is said, and right
-        after a chunk it is the chunk of that number, where the session was given one."""
-        found, near = [(list[str](), list[str]())], False
-        for name in names:
-            one = name if NAMED.search(name) else name.translate(BRACKETS).strip()
-            if near and f"chunk:{one}" in self.given:
-                one = f"chunk:{one}"
-            number = one.isdecimal() and not YEAR.fullmatch(one) and not found[-1][1]
-            if number or one[:1] == "^" or NAMED.search(one) or (NUMBERED.fullmatch(one) and not one.isdecimal()):
-                near = one.startswith("chunk:") or (near and number)
-                if all(found[-1]):
-                    found.append(([], []))
-                found[-1][0].append(one)
-            elif one:
-                near = False
-                found[-1][1].append(one)
+    def turns(self, groups: Iterable[list[str]]) -> list[tuple[list[str], list[str]]]:
+        """The sources of a mark, well formed or not, a few at a time with the words said of them, as a date and a kind:
+        those after them, and before the first of what a semicolon sets apart. A number is a source until something is
+        said, and next after a chunk it is the chunk of that number, where the session was given one."""
+        found, chunk = [(list[str](), list[str]())], False  # whether the last source is one
+        for names in groups:
+            if found[-1][0]:
+                found.append(([], []))
+            near = chunk
+            for name in names:
+                one = name if NAMED.search(name) else name.translate(BRACKETS).strip()
+                if near and f"chunk:{one}" in self.given:
+                    one = f"chunk:{one}"
+                number = one.isdecimal() and not YEAR.fullmatch(one) and not found[-1][1]
+                if number or one[:1] == "^" or NAMED.search(one) or (NUMBERED.fullmatch(one) and not one.isdecimal()):
+                    chunk = near = one.startswith("chunk:") or (near and number)
+                    if all(found[-1]):
+                        found.append(([], []))
+                    found[-1][0].append(one)
+                elif one:
+                    near = False
+                    found[-1][1].append(one)
+            if not found[-1][0] and len(found) > 1:  # words alone are of the sources before them
+                found[-2][1].extend(found.pop()[1])
         return found if found[0][0] else [(found[0][1], [])]
 
     def citations(self, text: str) -> list[Citation]:
@@ -156,17 +162,21 @@ class Ledger:
         """`footnotes` is what those of a note stand for, each a reference by its id; an answer has none. What a mark
         says of a source that holds is set beside it, in round brackets, and goes with one that fails."""
         failed = list[tuple[str, str]]()
+        # ponytail: a pass for each depth of marks nested in marks; read from the inside if a model ever writes such
         while True:  # until it stays as it is, since a bracket around a mark may read as one without it
             cited, left, end = dict[str, None](), list[str](), 0
             for start, stop in marks(text):
-                named = [footnotes.get(one, one) for one in parts(text[start + 1 : stop - 1])]
+                groups = [parts(some) for some in text[start + 1 : stop - 1].split(";")]
                 held = list[str]()
-                for refs, said in self.turns(named):
+                for refs, words in self.turns([footnotes.get(one, one) for one in names] for names in groups):
                     faults = {ref: why for ref in refs if (why := self.fault(ref))}
                     failed.extend(faults.items())
                     if kept := [ref for ref in refs if ref not in faults]:
                         cited.update(dict.fromkeys(kept))
-                        held.append(f"[{', '.join(kept)}]{f' ({", ".join(said)})' if said else ''}")
+                        said = f" {', '.join(words)}" if words else ""
+                        if said and not SAID.fullmatch(said):  # which has its brackets already
+                            said = f" ({said[1:]})"
+                        held.append(f"[{', '.join(kept)}]{said}")
                 left += [text[end:start], ", ".join(held)] if held else [text[end:start].rstrip(" \t")]
                 end = stop
             if (now := "".join([*left, text[end:]])) == text:

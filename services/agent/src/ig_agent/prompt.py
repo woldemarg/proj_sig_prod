@@ -58,11 +58,11 @@ and widen it when it holds too little.""",
             ("facet",),
             """\
 Read enough. A listing shows how a passage begins, not what it says of your subject: read whole what may speak of it,
-as many passages at a call as it holds; `left` says how many remain. Where a thing has a name, `facet` by `chunk` lists
-the passages that name it: while they are a few dozen, read every one. A passage is a piece of its document, and the
-next may go on about the thing without its name: where there is room, read with `around` 1. For a subject without a
-name read the leading results of each search, then search again in the words you found and in each language of the
-texts, until nothing new comes.""",
+twenty passages or more at a call; `left` says how many remain. Where a thing has a name, `facet` by `chunk` lists the
+passages that name it. Where they are a few dozen, read every one; where they are ten or fewer, read them with `around`
+1, since a passage is a piece of its document and the next may go on about the thing without its name. For a subject
+without a name read the leading results of each search, then search again in the words you found and in each language of
+the texts, until nothing new comes.""",
         ),
         (
             EVERY,

@@ -5,6 +5,7 @@ import io
 import json
 import random
 import re
+import time
 import uuid
 import zipfile
 from typing import Any
@@ -448,6 +449,12 @@ def test_a_note_s_name_within_a_line_takes_its_brackets_with_it(mark: str) -> No
     assert re.fullmatch(r"In \[?findings/x.md\]?, as \[chunk:1\] says\.", found.text) and not copies
 
 
+def test_the_notes_that_a_text_names_are_found_in_time_that_grows_with_its_length() -> None:
+    began = time.perf_counter()
+    made({}).checked("[" * 100_000, LEDGER)
+    assert time.perf_counter() - began < 2
+
+
 def test_a_path_that_is_no_note_s_stays_as_it_was_written() -> None:
     found, copies = made({}).checked("See [[plan.md]], and [[findings/none.md]].", LEDGER)
     assert found.text == "See plan.md, and [[findings/none.md]]." and not (copies or found.failed)
@@ -503,7 +510,7 @@ def test_a_note_as_a_file_reads_back_as_it_was() -> None:
 
 
 def test_an_archive_holds_a_file_for_each_note_an_index_and_a_log() -> None:  # criterion 3
-    space = made({"body": "One[^s, ^t, chunk:3], two [chunk:1, chunk:2].", "sources": [
+    space = made({"body": "One[^s, ^t letter, chunk:3], two [chunk:1, chunk:2].", "sources": [
         {"id": "s", "resource": "chunk:1"}, {"id": "t", "resource": "chunk:2"}
     ]}, table("a", "A [chunk:1]."))  # fmt: skip
     step = ToolStep(seq=1, call=1, tool="search", input={"query": "q"}, outcome="ok", counts={"results": 2})
@@ -515,7 +522,7 @@ def test_an_archive_holds_a_file_for_each_note_an_index_and_a_log() -> None:  # 
     for path in space.notes:
         front, body, ends = parsed(texts[path])
         assert front["type"] and {*re.findall(r"\[\^([^\]]+)\]", body)} <= {*ends}
-    assert "One[^s][^t][chunk:3], two [chunk:1, chunk:2]." in texts["findings/x.md"]  # a footnote to a mark
+    assert "One[^s][^t] (letter)[chunk:3], two [chunk:1, chunk:2]." in texts["findings/x.md"]  # a footnote to a mark
 
 
 # Whatever is asked of it.
