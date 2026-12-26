@@ -28,6 +28,7 @@ OTHERS = [
     {"id": "focused-1", "family": "focused", "question": "Who keeps the bell?"},
 ]
 TOOK = {"prompt_tokens": 50_000, "cached_prompt_tokens": 40_000, "completion_tokens": 1_000}
+EACH = [TOOK | {"prompt_tokens": 49_000}, TOOK | {"prompt_tokens": 51_000}]  # two calls, of which it is the mean
 
 
 class Service:
@@ -57,7 +58,8 @@ class Service:
         [number] = turn
         self.reads[number] = self.reads.get(number, 0) + 1
         if written := min(self.written, self.replies):
-            lines = [*[{"request": {}}, {"reply": {"usage": TOOK}}] * written, {"request": {}}]
+            lines = [one for took in EACH[:written] for one in ({"request": {}}, {"reply": {"usage": took}})]
+            lines.append({"request": {}})
             (self.aside / f"{number}.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
         state = "running" if self.reads[number] == 1 else "answered"
         usage = {"model": self.model if self.replies else None, "calls": self.replies}
@@ -123,7 +125,7 @@ def test_a_follow_up_is_asked_in_its_parent_s_session_after_it(
     assert len(asked) == 4 and asked.index("What of Orvel?") < asked.index("Where is it?")
     assert of["What of Orvel?"] == of["Where is it?"] and len(set(of.values())) == service.sessions == 3
     record = json.loads((tmp_path / "out" / "agent" / "follow-up-1.json").read_text("utf-8"))
-    assert (record["session"], record["turn"]["state"], record["calls"]) == (of["Where is it?"], "answered", [TOOK] * 2)
+    assert (record["session"], record["turn"]["state"], record["calls"]) == (of["Where is it?"], "answered", EACH)
     assert record["lost"] == 1  # a request that got no reply
     assert record["usd"] == pytest.approx(usd(HAIKU, [TOOK] * 2))
     rows = {row["run"]: row for row in paid(spend)}
@@ -212,6 +214,19 @@ def test_a_run_past_the_cap_is_not_begun_and_one_that_comes_to_it_stops(
         file.write(f"2026-01-01,A5.2,probe,another,3,-{DESIGN['spend']['first'][HAIKU]['agent'] * 3}\n")
     with pytest.raises(Refused, match="past the cap"):  # for one there is room, but not for as many as run at once
         run(service=service).run(["sweep"])
+    assert service.asked == []
+
+
+def test_a_run_is_projected_whole_before_its_first_question(
+    run: Callable[..., Run], tmp_path: Path, spend: Path
+) -> None:
+    (tmp_path / "aside").mkdir()
+    service, cap = Service(tmp_path / "aside"), DESIGN["spend"]["cap"]
+    rows = [f"probe,another,3,{cap - 1.9}", f"dev/agent/sweep-2,{HAIKU},2,0.001", f"dev/agent/focused-2,{HAIKU},2,1"]
+    with spend.open("a", encoding="utf-8") as file:
+        file.writelines(f"2026-01-01,A5.16,{row}\n" for row in rows)
+    with pytest.raises(Refused, match="past the cap"):  # there is room for the sweep, but not for every question
+        run(service=service).run([])
     assert service.asked == []
 
 
