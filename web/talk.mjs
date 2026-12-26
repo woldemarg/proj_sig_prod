@@ -224,6 +224,7 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
   // Leaves the session for a new one, which the next question opens.
   function fresh() {
     close();
+    kept.remove();
     named(null);
     form.question.focus();
   }

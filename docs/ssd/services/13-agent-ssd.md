@@ -422,8 +422,10 @@ turn runs the tab says so.
   to delete, and says that everyone with the same token shares the list, since a role's token is one user (O-5). Notes
   shows the session's notes, to read.
 
-The session a corpus's chat was last on is kept for the browser's session under the corpus's name; signing out clears it.
-Stop works once the service has given the turn its id.
+The session a corpus's chat was last on is kept for the browser's session under the corpus's name, once it was read: an
+address that names one the service does not know leaves it. Signing out clears it. Stop works once the service has given
+the turn its id. A question that is refused because a turn of its session runs, asked from another tab, goes back to its
+box, and the session is shown again with that turn.
 
 ---
 
