@@ -74,7 +74,7 @@ def spend(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def run(tmp_path: Path, spend: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Run]:
-    names = {"n1": {"label": "organization", "form": "Orvel Works", "forms": [["orvel"]]}}
+    names = {"n1": {"label": "organization", "form": "Orvel Works", "other": "Орвел", "forms": [["orvel"]]}}
     truth = {"names": names, "questions": [PARENT, *OTHERS, AFTER]}
     (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
     monkeypatch.setattr(agent_gate, "POLL", 0)
@@ -309,6 +309,24 @@ def test_a_baseline_is_given_a_question_at_a_time(
     cost = usd(HAIKU, [half] * 2, "input")  # past the price's step, and nothing of it is written to the cache
     assert all(one["usd"] == pytest.approx(cost) for one in told.values())
     assert len(paid(spend)) == len(given)
+
+
+def test_the_second_baseline_is_given_the_name_as_the_question_writes_it(
+    run: Callable[..., Run], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = list[Json]()
+
+    def command(*_: Any, input: str, **__: Any) -> subprocess.CompletedProcess[str]:
+        asked.append(json.loads(input))
+        done = {"state": "answered", "usage": {"model": HAIKU, "calls": 1} | TOOK}
+        return subprocess.CompletedProcess([], 0, json.dumps(done))
+
+    monkeypatch.setattr(agent_gate.subprocess, "run", command)
+    monkeypatch.setenv("IG_AGENT_BASELINE", "none")
+    second = run("second")
+    second.questions["profile-1"] = PARENT | {"question": "Хто пов'язаний з Орвелом?"}
+    second.run(["profile"])
+    assert [one["name"] for one in asked] == ["Орвел"]
 
 
 def test_a_baseline_s_turn_that_failed_is_paid_for_and_asked_again(

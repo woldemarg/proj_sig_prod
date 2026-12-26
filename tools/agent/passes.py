@@ -8,15 +8,17 @@ asked several times of two builds of the agent, and its rules read from the answ
 are read, which need nothing to be held against.
 
 **Several passes are one result**: what is so or not of a question by the majority of the passes, its recall by the
-median one, support and a list's precision by the counts of all, added up. Grounding is held to in every pass.
+median one, support by the counts of all, added up, a list's precision by the mean, where a pass that lists nothing
+counts as 0. Grounding is held to in every pass. Whether two things of one name are mixed up is told of each pass, and
+decides nothing.
 
-**What an answer calls current** no rule of words can say, "neither is current" being right. So of the differences that
-have no newest value, each answer that holds such a word is read by a person, and each Ukrainian one whatever it holds:
-`<after>/verdicts.json` says of `<arm>/<question>` whether it calls a value current or replaced. No rule is read before
-each has its verdict.
+**What an answer calls current** no rule of words can say: "neither is current" is right, and "it was changed to" is
+not. So of the differences that have no newest value each answer is read by a person: `<after>/verdicts.json` says of
+`<arm>/<question>` whether it calls a value current or replaced. No rule is read before each has its verdict.
 """
 
 import json
+import re
 import sys
 from collections import Counter
 from collections.abc import Iterable
@@ -63,8 +65,9 @@ def together(passes: Passes) -> Records:
         one: Json = {"recall": None}
         if scores[0]["recall"]:
             one["recall"] = sorted((score["recall"] for score in scores), key=share)[len(scores) // 2]
-        for key in {"support", "rows"} & scores[0].keys():
-            one[key] = [sum(counts) for counts in zip(*(score[key] for score in scores), strict=True)]
+        one["support"] = [sum(counts) for counts in zip(*(score["support"] for score in scores), strict=True)]
+        if "rows" in scores[0]:
+            one["rows"] = [*mean(share(score["rows"]) for score in scores).as_integer_ratio()]
         for key in {"cited", "told", "led"} & scores[0].keys():
             one[key] = 2 * sum(score[key] for score in scores) > len(scores)
         found[question] = {"asked": record["asked"], "score": one}
@@ -94,7 +97,7 @@ def no_false_update(passes: Passes, verdicts: dict[str, bool]) -> Rule:
             if one["asked"].get("by") not in ("undated", "variant"):
                 continue
             at = f"{arm}/{key}"
-            if at not in verdicts and (one["score"]["claims"] or one["asked"]["language"] == "uk"):
+            if at not in verdicts:
                 unread.append(at)
             said[key] += verdicts.get(at, False)
     if unread:
@@ -142,6 +145,12 @@ def no_loss(before: Records, after: Records) -> Rule:
     return "4 no loss", holds, f"recall of sweep and profile {float(every):+.3f}; {said}"
 
 
+def both_dates(records: Records) -> Rule:
+    """Of every dated difference, where the first gate's rule counts those that are given with both their sources."""
+    without = [key for key, one in records.items() if one["asked"].get("by") == "dated" and not one["score"]["told"]]
+    return "5.6 dates", len(without) <= NUMBERS["dateless"], f"without both dates: {', '.join(without) or 'none'}"
+
+
 def first_gate(questions: Records, passes: Passes, arms: dict[str, Records]) -> list[Rule]:
     """The rules of the first gate on the later build, its margins as they were."""
     agent = together(passes)
@@ -157,13 +166,13 @@ def first_gate(questions: Records, passes: Passes, arms: dict[str, Records]) -> 
             NUMBERS["comparison"],
         ),
     ]
-    return [(f"5.{name}", holds, said) for name, holds, said in read]
+    return [*((f"5.{name}", holds, said) for name, holds, said in read), both_dates(agent)]
 
 
 def loaded(directory: Path, out: Path) -> tuple[Records, dict[str, Records], Passes]:
     """The questions, every arm, and the passes of the agent among them, each whole."""
     questions, arms = scored(directory, out)
-    passes = {arm: records for arm, records in arms.items() if arm.startswith("agent-")}
+    passes = {arm: records for arm, records in arms.items() if re.fullmatch(r"agent-\d+", arm)}
     if len(passes) % 2 == 0:
         raise Refused(f"{len(passes)} passes have no majority")
     complete(questions, arms, passes)
@@ -178,6 +187,8 @@ def main(directory: str, after: str, before: str = "") -> int:
     texts = {one["external_id"]: one["text"] for one in documents}
     sentences = {key: folded(texts[of["document"]][of["start"] : of["end"]]) for key, of in truth["facts"].items()}
     builds = {"after": loaded(at, Path(after))} | ({"before": loaded(at, Path(before))} if before else {})
+    if len(counts := {len(passes) for _, _, passes in builds.values()}) > 1:
+        raise Refused(f"the builds have {' and '.join(map(str, sorted(counts)))} passes: sums are held against sums")
 
     went = dict[str, dict[str, Counter[str]]]()
     for build, (_, _, passes) in builds.items():

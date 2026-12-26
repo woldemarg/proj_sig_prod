@@ -20,14 +20,14 @@
     "comparison": {"differences": 7, "reported": 6, "contradictions": 1, "states": 3, "newest": 2}
   },
   "passes": {
-    "led": 7, "led_uk": 3, "claimed": 1, "fall": 0.5, "loss": 0.03, "loss_each": 0.05,
+    "led": 7, "led_uk": 3, "claimed": 1, "dateless": 2, "fall": 0.5, "loss": 0.03, "loss_each": 0.05,
     "comparison": {"differences": 16, "reported": 14, "contradictions": 2, "states": 4, "newest": 3}
   },
   "spend": {
-    "package": "A5F", "cap": 20, "passes": 4,
+    "package": "A5F", "cap": 20,
     "first": {
       "claude-haiku-5-5": {"agent": 0.02, "baseline": 0.003},
-      "claude-sonnet-5-5": {"agent": 0.40, "baseline": 0.05}
+      "claude-sonnet-5-5": {"agent": 0.08, "baseline": 0.05}
     }
   },
   "prices": {

@@ -6,6 +6,7 @@ import json
 import random
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -27,12 +28,12 @@ DIGESTS = {  # SHA-256 of `documents.json` and of `truth.json`, as the gate was 
         "0749f26cb974cb85bf22176e6d51f98354771dc5d9bea6fe254b0131add800f8",
     ),
     "dev-cases": (
-        "79cad3d12815da16609f332a9992187312f0847db4e9aa816eae365fc3dd8f4b",
-        "66eb9cb278dfcd9d0962f9db5a659065a546cec492720ae9daba39184ddccb6c",
+        "2dc963b523cdc381f964040050d9e545029fa09e18f98d8e0a04ebf138e3a146",
+        "41907541b4d79c9b6e75790ab493bd3dfcfc9055c2df545d68947ce4a332bdbd",
     ),
     "test-cases": (
-        "d93d8603a3afa2fa15777e64779ba3e378c1e62ef6cc53317024d528d5d838cf",
-        "896696b12009cbd060c73d3e2ce10a978c416df5bc9230922685d51d9601d53e",
+        "6ea04a7b2653a8f035ad92c3a0e07ed8053efedcce7f8e3c5f3af45dfc08d7a9",
+        "2b7ed24b6b67f770cd2b98b8858e055eae19eab1a64402b40b3019c98c674dd6",
     ),
 }
 
@@ -232,8 +233,9 @@ def test_half_of_every_family_is_asked_in_ukrainian_of_texts_in_its_own_language
     assert len({*Counter((one["by"], one["language"]) for one in compared if one["by"] != "dated").values()}) == 1
     for one in truth["questions"]:
         facts = [fact for item in one["items"] for fact in item["facts"]] + [s["fact"] for s in one.get("sides", [])]
-        said = {language(texts[truth["facts"][fact]["document"]]) for fact in facts}
-        assert said in ({one["language"]}, set()) or one["by"] == "spellings"
+        said = Counter(language(texts[truth["facts"][fact]["document"]]) for fact in facts)
+        [other] = {"en", "uk"} - {one["language"]}
+        assert said[other] == (said.total() / 3 if one.get("by") == "spellings" else 0)
 
 
 def language(text: str) -> str:
@@ -256,6 +258,23 @@ def test_a_ukrainian_text_writes_a_name_in_cyrillic_and_in_several_cases(inflect
         if one["language"] == "uk" and one["family"] in ("profile", "roster", "focused", "chain"):
             asked = truth["names"][one["about"]] if "about" in one else None
             assert not re.search("[A-Za-z]", one["question"]) and (not asked or asked["other"] in one["question"])
+
+
+def test_no_sentence_is_written_that_has_another_for_names_by_case(inflected: Built) -> None:
+    def templates(words: Any) -> Iterator[str]:
+        for one in words.values() if isinstance(words, dict) else words:
+            yield from [one] if isinstance(one, str) else templates(one)
+
+    documents, truth = inflected
+    texts, cased = {one["external_id"]: one["text"] for one in documents}, CASES["uk"]
+    instead = [re.sub(r"\{.*?\}", "N", one) for one in templates(cased)]
+    plain = [
+        re.compile(re.sub(r"\\\{.*?\\\}", ".+", re.escape(one)))
+        for one in templates({key: WORDS["uk"][key] for key in cased.keys() & WORDS["uk"].keys()})
+    ]
+    plain = [one for one in plain if not any(map(one.fullmatch, instead))]
+    said = [texts[at["document"]][at["start"] : at["end"]] for at in truth["facts"].values()]
+    assert len(plain) > 10 and not [one.pattern for one in plain if any(map(one.fullmatch, said))]
 
 
 def test_the_cases_of_a_name_have_one_lemma_but_for_the_three_that_are_to_have_more(inflected: Built) -> None:

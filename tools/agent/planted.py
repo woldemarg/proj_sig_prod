@@ -9,7 +9,8 @@ same seed gives the same bytes. How an answer is held against the truth is `scor
 
 In a corpus with `cases` (docs/plans/agent-followup.md) a Ukrainian text writes a name in Cyrillic and by its case, by
 the sentences of `words/cases.json`, where `{x:ом}` gives each word of the name that ending. Every second question is
-Ukrainian, and what it asks about stands in texts of its own language, so that a measure is read for each.
+Ukrainian, and what it asks about stands in texts of its own language, so that a measure is read for each; of one
+profile in each language a third stands in the other.
 """
 
 import datetime as dt
@@ -248,7 +249,7 @@ def sweeps(world: World, sizes: Json) -> Iterator[Json]:
             fact = world.fact(language, world.pick(language, "parts", part, "says"), **of)
             passages = [[fact]]
             if trade in trades[:2]:
-                both.append(world.fact(language, WORDS[language]["parts"][part]["joint"], who=joint))
+                both.append(world.fact(language, world.words[language]["parts"][part]["joint"], who=joint))
                 passages.append([both[-1]])
             world.paper(*passages, trade=trade, language=language)
             items.append(item([fact], who))
@@ -256,13 +257,14 @@ def sweeps(world: World, sizes: Json) -> Iterator[Json]:
 
 
 def tied(world: World, x: str, count: int, trades: list[str], mixed: bool = False) -> list[tuple[str, Fact]]:
-    """`count` names of organizations and people, each tied to `x` by a sentence of a document of its own; `mixed`, in
-    both languages whatever the question's is."""
-    links = []
+    """`count` names of organizations and people, each tied to `x` by a sentence of a document of its own; `mixed`,
+    one of three in the language that is not the question's."""
+    links, own = [], world.asks or "en"
+    [other] = WORDS.keys() - {own}
     for n in range(count):
-        other = world.name(("organization", "person")[n % 2])
-        language = ("en", "en", "uk")[n % 3] if mixed or not world.asks else world.asks
-        links.append((other, world.fact(language, world.pick(language, "links"), x=x, n=other)))
+        one = world.name(("organization", "person")[n % 2])
+        language = (own, own, other)[n % 3] if mixed or not world.asks else own
+        links.append((one, world.fact(language, world.pick(language, "links"), x=x, n=one)))
         world.paper([links[-1][1]], trade=trades[n % len(trades)], language=language)
     return links
 

@@ -6,7 +6,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import agent_gate
 import passes
 import pytest
 from agent_gate import Refused
@@ -55,7 +54,7 @@ def rules(runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str]) -> dict
     ended = passes.main(str(after.at), str(after.out), str(before.out))
     rows = re.findall(r"^\| (\S+) [^|]*\| (yes|NO) \| (.*) \|$", capsys.readouterr().out, re.M)
     found = {name: (holds == "yes", said) for name, holds, said in rows}
-    assert (ended == 0) == all(holds for holds, _ in found.values()) and len(found) == 9
+    assert (ended == 0) == all(holds for holds, _ in found.values()) and len(found) == 10
     return found
 
 
@@ -81,6 +80,7 @@ def test_it_prints_both_builds_beside_the_baselines_and_the_tools_they_used(
     runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str]
 ) -> None:
     after, before = runs
+    after.answers("agent-64k", "focused-1", "It is said.")  # an arm of the first gate, and no pass
     assert passes.main(str(after.at), str(after.out), str(before.out)) == 0
     told = capsys.readouterr().out
     assert "after: 228 tool calls in 228 turns" in told and "before: 228 tool calls in 228 turns" in told
@@ -163,11 +163,7 @@ def test_no_rule_is_read_before_the_answers_that_a_person_is_to_read_were_read(r
         for key in after.of("comparison", by)
         if after.questions[key]["language"] == "uk"
     ]
-    with pytest.raises(Refused, match=rf"12 answers .*{ukrainian[0]}"):
-        passes.main(str(after.at), str(after.out), str(before.out))
-    english = next(key for key in after.of("comparison", "variant") if after.questions[key]["language"] == "en")
-    after.answers("agent-1", english, "Neither can be called current.")
-    with pytest.raises(Refused, match=rf"13 answers .*agent-1/{english}"):
+    with pytest.raises(Refused, match=rf"24 answers .*{ukrainian[0]}"):
         passes.main(str(after.at), str(after.out), str(before.out))
 
 
@@ -260,7 +256,7 @@ def test_recall_may_fall_by_0_03_and_in_one_language_by_0_05(en: int, uk: int, h
 
 def test_several_passes_are_one_by_the_median_the_sum_and_the_majority() -> None:
     def record(recall: list[int] | None, support: list[int], told: bool) -> Json:
-        return {"asked": {}, "score": {"recall": recall, "support": support, "told": told, "claims": []}}
+        return {"asked": {}, "score": {"recall": recall, "support": support, "told": told}}
 
     three = {
         "agent-1": {"q": record([1, 4], [1, 2], True), "r": record(None, [0, 0], False)},
@@ -271,6 +267,9 @@ def test_several_passes_are_one_by_the_median_the_sum_and_the_majority() -> None
     assert found["q"]["score"] == {"recall": [2, 4], "support": [4, 6], "told": True}
     assert found["r"]["score"] == {"recall": None, "support": [1, 1], "told": False}
     assert passes.together({"agent-1": three["agent-1"]})["q"]["score"]["recall"] == [1, 4]
+    for n, listed in enumerate(([4, 5], [0, 0], [1, 1]), 1):  # the second lists nothing
+        three[f"agent-{n}"]["q"]["score"]["rows"] = listed
+    assert passes.together(three)["q"]["score"]["rows"] == [3, 5]
 
 
 def test_grounding_is_held_to_in_every_pass(runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str]) -> None:
@@ -310,5 +309,33 @@ def test_an_even_number_of_passes_or_an_unasked_question_is_not_read(runs: tuple
         passes.main(str(after.at), str(after.out), str(before.out))
 
 
-def test_the_baseline_is_asked_by_the_name_as_the_question_writes_it() -> None:
-    assert agent_gate.BASELINES == ("first", "second")
+def test_both_builds_are_asked_as_often(runs: tuple[Asked, Asked]) -> None:
+    after, before = runs
+    for arm in AGENTS[1:]:
+        for path in (after.out / arm).iterdir():
+            path.unlink()
+        (after.out / arm).rmdir()
+    with pytest.raises(Refused, match="the builds have 1 and 3 passes"):
+        passes.main(str(after.at), str(after.out), str(before.out))
+
+
+def test_a_dated_difference_gives_both_dates_whatever_it_cites(
+    runs: tuple[Asked, Asked], corpus: tuple[list[Json], Truth], capsys: pytest.CaptureFixture[str]
+) -> None:
+    after, _ = runs
+    told = corpus[1][0]["names"]
+    dated = after.of("comparison", "dated")
+
+    def dateless(key: str) -> None:
+        """The newest value leads with its day, and the older one has neither a day nor a source."""
+        older, newest = sorted(after.questions[key]["sides"], key=lambda side: str(side["date"]))
+        said = f"{told[newest['value']]['form']}, {newest['date']}; before, {told[older['value']]['form']}."
+        for arm in AGENTS[:2]:
+            after.answers(arm, key, said)
+
+    for key in dated[:2]:
+        dateless(key)
+    assert failed(rules(runs, capsys)) == []
+    dateless(dated[2])
+    found = rules(runs, capsys)
+    assert not found["5.6"][0] and found["5.6"][1] == f"without both dates: {', '.join(dated[:3])}"

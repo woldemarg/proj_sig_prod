@@ -21,10 +21,7 @@ A row that states a member, and not the bystander, is a member's; any other coun
 
 **An answer is led** by the newest of values with a date each where its opening gives that value with its day, and no
 older value before it. The opening ends at the first empty line, list or table; a heading before it is no part of it,
-nor is a line all in bold that states no value.
-
-**What calls a value current** or says that it was replaced is found by its words (`CLAIMS`), which also say the
-contrary, "neither is current": it is found for a person to read.
+nor is a line all in bold that states no value and is no sentence.
 """
 
 import re
@@ -43,6 +40,7 @@ MARK = re.compile(rf"\[({REF}(?:\s*,\s*{REF})*)\]")
 ENDS = re.compile(rf"[.!?…]+[\"'»”)]*(?:\s*{MARK.pattern})*(?=\s|$)")
 ITEM = re.compile(r"([ \t]*)(?:[-*+•]|\d+[.)])\s+(.*)")
 BOLD = r"(\*\*|__)[^*_]+\1:?"
+TITLE = r"(\*\*|__)[^*_]*[^*_.!?…]\1:?"  # in bold, and no sentence
 LEAD = re.compile(rf"{BOLD}|.*:")
 RULED = re.compile(r"\s*\|?[\s:|-]*-[\s:|-]*\|?\s*")  # the line between a table's heading and its rows
 MONTHS = [
@@ -50,11 +48,6 @@ MONTHS = [
     ("june", "червня"), ("july", "липня"), ("august", "серпня"), ("september", "вересня"), ("october", "жовтня"),
     ("november", "листопада"), ("december", "грудня"),
 ]  # fmt: skip
-CLAIMS = re.compile(
-    r"\b(?:current|now\b|today|latest|newe[rs]|most recent|more recent|supersed|replac|updat|no longer|outdated"
-    r"|obsolete|up.to.date|чинн|поточн|актуал|нині|зараз|тепер|сьогодн|новіш|найновіш|останн|замін|оновл|застаріл"
-    r"|більше не)\w*"
-)
 
 
 class Unit(NamedTuple):
@@ -177,7 +170,7 @@ def opening(text: str, values: list[Json]) -> str:
     for line in text.split("\n"):
         if ITEM.fullmatch(line) or line.lstrip().startswith("|"):
             break
-        titled = re.fullmatch(BOLD, line.strip()) and not any(stated(one, line) for one in values)
+        titled = re.fullmatch(TITLE, line.strip()) and not any(stated(one, line) for one in values)
         if line.startswith("#") or titled or not re.search(r"\w", line):
             if kept:
                 break
@@ -215,7 +208,7 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
     """The measures of an answer: `recall` as the items stated of those planted, `support` as the marks that hold of
     those judged, each a pair of counts; `held`, whether each item is stated; of a roster `rows`, the members' of all;
     of two things of one name `mixed`; of a comparison `cited`, both sources, `told`, the dates of a difference or the
-    newest value of a state, `led` where one value is the newest, and `claims`, the words that may call one so."""
+    newest value of a state, and `led` where one value is the newest."""
     text = folded(whole(answer))
     found, given = units(text), set(refs(text))
     said = [bare(line) for line in text.split("\n")]
@@ -251,7 +244,6 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
         result["mixed"] = any(stated(names[key], unit.text) for key in question["mixed"] for unit in found)
     if sides:
         result["led"] = question["by"] in ("dated", "state") and led(text, names, sides)
-        result["claims"] = sorted({one[0] for one in CLAIMS.finditer(text)})
         newest = max(sides, key=lambda one: one["date"] or "")
         if question["by"] == "state":
             result["cited"] = bool(where[newest["fact"]] & given)

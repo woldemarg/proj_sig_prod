@@ -230,6 +230,7 @@ DAYS = [{"value": "v", "date": "2022-01-02"}, {"value": "w", "date": "2023-05-04
         ("562 litres is of 2 January 2022.", False),
         ("The documents do not agree:\n- 562 on 4 May 2023\n- 417 on 2 January 2022", False),  # a lead, then a list
         ("Документи розходяться.\n\n562 літри (4 травня 2023), 417 (2 січня 2022).", False),
+        ("**No, the documents do not agree.**\n\n562 litres (4 May 2023), then 417.", False),  # a verdict, no heading
         ("- 562 on 4 May 2023\n- 417 before", False),
         ("| 562 | 4 May 2023 |", False),
         ("The documents disagree.\n## Now\n562 on 4 May 2023.", False),
@@ -242,24 +243,6 @@ def test_an_answer_is_led_by_the_newest_value_with_its_day(text: str, leads: boo
     for by, read in (("dated", leads), ("state", leads), ("variant", False)):
         question = {"family": "comparison", "by": by, "items": [], "sides": sides}
         assert score.score(question, NAMES, WHERE, {"text": text, "inclusions": []})["led"] is read
-
-
-@pytest.mark.parametrize(
-    ("text", "words"),
-    [
-        ("The current value is 562, which replaced 417.", ["current", "replaced"]),
-        ("Neither can be called current.", ["current"]),  # for a person to read
-        ("Now it is 562; the newest document is of May.", ["newest", "now"]),
-        ("Чинним є 562, бо новіший документ замінив старий.", ["замінив", "новіший", "чинним"]),
-        ("Останній запис оновлює перший.", ["оновлює", "останній"]),
-        ("The short one holds 417 and the long one 562, as is known.", []),
-        ("Короткий вміщує 417, довгий — 562.", []),
-    ],
-)
-def test_the_words_that_may_call_a_value_current_are_found(text: str, words: list[str]) -> None:
-    sides = [one | {"fact": f"f{n}"} for n, one in enumerate(DAYS, 1)]
-    question = {"family": "comparison", "by": "variant", "items": [], "sides": sides}
-    assert score.score(question, NAMES, WHERE, {"text": text, "inclusions": []})["claims"] == words
 
 
 def test_two_things_of_one_name_are_told_apart() -> None:

@@ -477,8 +477,8 @@ thing in one load and another in the next.
 The first two write a name in one form in every text, a third of their questions are Ukrainian, and no measure is read
 by language. In these two:
 
-- every second question of a family is Ukrainian, and what it asks about stands in texts of its own language, but for
-  one item of a profile, which is told in both;
+- every second question of a family is Ukrainian, and what it asks about stands in texts of its own language; of one
+  profile in each language a third of the links stands in the other;
 - a Ukrainian text writes a name in Cyrillic and in one of four cases, and so does a question. A name is drawn again
   until its cases share one lemma, since the dictionary knows no invented name and gives a lemma each to the cases of
   about half of them, which the graph would then hold as several entities. Three focused questions ask about a name of
@@ -522,7 +522,7 @@ When a planted item counts as stated, and what a citation is held against, is wr
 | list precision | on roster questions: the share of the answer's rows that are planted members; the planted bystander among them counts against it |
 | differences | on comparison questions: the planted disagreements reported with both their sources, which is read from the citations: the answer cites a planted passage of each. A dated one is reported as a revision when the answer also gives both planted dates, and as a contradiction, which counts against it, when it gives the sources without them |
 | newest first | on comparison questions whose values have a date each: the answer's opening, which is what stands before its first empty line, list or table, headings left out, gives the newest value with its day, and no earlier value before it |
-| called current | on comparison questions without a newest value, a difference without dates or two variants: whether the answer calls one value current or says that it was replaced. Words cannot tell, "neither is current" being right, so the scorer finds the words and a person reads the answer |
+| called current | on comparison questions without a newest value, a difference without dates or two variants: whether the answer calls one value current or says that it was replaced. Words cannot tell, "neither is current" being right and "it was changed to" not, so a person reads each such answer |
 | cost | steps, tokens, seconds and hand-offs per answer, at each window size a profile is offered for |
 
 ### 7.4 The gate
@@ -543,8 +543,8 @@ numbers ([A5.16](../plans/agent-service.md#a516-inner-gate-3)):
    misses.
 
 Where the same questions are asked several times, of one build or of two, `tools/agent/passes.py` reads the passes as one
-result: what is so or not of a question by the majority of them, its recall by the median, counts added up, and
-grounding in every pass.
+result: what is so or not of a question by the majority of them, its recall by the median, a list's precision by the
+mean, other counts added up, and grounding in every pass.
 
 An `agent` profile is offered to a corpus only when the gate holds for it. A result below the gate is reported as it
 is; the profile then stays unbound and the map is unchanged.
