@@ -1,6 +1,7 @@
 {
   "corpora": {"dev": 5101, "test": 7207},
   "documents": 800,
+  "analytics": {"resolution_l2": 1.25},
   "entity_types": ["organization", "person", "location", "device", "vessel", "festival", "award", "publication"],
   "sizes": {
     "sweep_names": 24, "sweep_documents": 26, "sweep_trades": 6,

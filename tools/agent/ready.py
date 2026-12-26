@@ -4,7 +4,9 @@
     IG_ADMIN_DATABASE_URL=<administrator> python ready.py check <corpus> <directory>
 
 `<directory>` is what `planted.py` wrote. `load` creates the corpus under the design's entity types and the
-deployment's profiles, registers each document with its day and kind, seals them and waits until their map is served.
+deployment's profiles, but for the analytics one, which takes the design's values: at the shipped ones the domains of so
+small a map are two to five, by the order in which its chunks were filed. It registers each document with its day and
+kind, seals them and waits until their map is served.
 `check` prints counts, no name of the corpus's, and exits 1 where one of these does not hold:
 
 - the corpus's current documents are those that were written, and none of an earlier draw;
@@ -21,6 +23,7 @@ import os
 import sys
 import time
 from collections import defaultdict
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -51,11 +54,22 @@ WHERE corpus_id = %(corpus)s AND r.current AND c.status = 'active' AND c.level =
 """
 
 
+def mapped(api: httpx.Client, corpus: str) -> None:
+    """Binds the corpus to the shipped analytics profile with the design's values in it."""
+    [shipped] = json.loads(files("ig_analytics").joinpath("live.json").read_text("utf-8"))
+    profile = {"kind": "analytics", "name": "agent-gate", "config": shipped["config"] | DESIGN["analytics"]}
+    registered = api.post("/v1/profiles", json=profile).raise_for_status().json()["profile_id"]
+    record = api.get(f"/v1/corpora/{corpus}").raise_for_status().json()
+    profiles = record["profiles"] | {"analytics": registered}
+    api.put(f"/v1/corpora/{corpus}", json={"title": record["title"], "profiles": profiles}).raise_for_status()
+
+
 def load(api: httpx.Client, corpus: str, documents: list[Json]) -> None:
     types = {"entities": [{"label": label} for label in DESIGN["entity_types"]]}
     created = api.put(f"/v1/corpora/{corpus}", json={"title": corpus, "entity_types": types})
     if created.status_code != 409:  # there from an earlier run, which this one goes on with
         created.raise_for_status()
+    mapped(api, corpus)
     held = f"/v1/corpora/{corpus}/documents"
     for one in documents:
         fields = {key: one[key] for key in ("external_id", "title")} | {"metadata": json.dumps(one["metadata"])}
@@ -127,10 +141,10 @@ def check(url: str, corpus: str, directory: Path) -> bool:
     print(f"{len(documents)} documents, {'all' if same else 'NOT those'} of the corpus's; {domains} domains")
     print(f"{whole} of {len(given)} planted sentences in a chunk; {held} of {every} names linked, {held / every:.3f}")
     print(f"{len(truth['questions'])} questions, the scorer wrong on {wrong or 'none'}")
-    mapped = domains >= least["domains"] and held / every >= least["linked"]
+    formed = domains >= least["domains"] and held / every >= least["linked"]
     kept = {key: sorted(refs) for key, refs in given.items()}
     (directory / "where.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
-    return same and mapped and whole == len(given) and not wrong
+    return same and formed and whole == len(given) and not wrong
 
 
 def main(what: str, corpus: str, directory: str) -> int:

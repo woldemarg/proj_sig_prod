@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -70,8 +71,12 @@ def test_a_document_goes_in_with_its_day_and_kind_and_the_map_is_waited_for(monk
     def answer(request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/v1/corpora/c")
         asked.append((request.method, path, request.content))
-        if request.method == "PUT":
-            return httpx.Response(409)  # it is there from an earlier run
+        if request.method == "PUT":  # it is there from an earlier run
+            return httpx.Response(409 if b"entity_types" in request.content else 200)
+        if (request.method, path) == ("GET", ""):
+            return httpx.Response(200, json={"title": "C", "profiles": {"growth": "g@1", "analytics": "a@1"}})
+        if path == "/v1/profiles":
+            return httpx.Response(201, json={"profile_id": "analytics:gate@2"})
         if path == "/batches:seal":
             sealed = sum(one[1] == path for one in asked) == 1
             return httpx.Response(200, json={"batch_seq": 1}) if sealed else httpx.Response(204)
@@ -84,8 +89,13 @@ def test_a_document_goes_in_with_its_day_and_kind_and_the_map_is_waited_for(monk
     monkeypatch.setattr(ready.waves, "served", lambda api, corpus: next(served))
     with httpx.Client(base_url="http://a", transport=httpx.MockTransport(answer)) as api:
         ready.load(api, "c", documents)
-    created, *posted = [one for one in asked if one[0] in ("PUT", "POST")]
+    created, registered, bound, *posted = [one for one in asked if one[0] in ("PUT", "POST")]
     assert [one["label"] for one in json.loads(created[2])["entity_types"]["entities"]] == DESIGN["entity_types"]
+    profile = json.loads(registered[2])
+    assert (profile["kind"], profile["name"], registered[1]) == ("analytics", "agent-gate", "/v1/profiles")
+    [shipped] = json.loads(files("ig_analytics").joinpath("live.json").read_text("utf-8"))
+    assert profile["config"] == shipped["config"] | DESIGN["analytics"] != shipped["config"]
+    assert json.loads(bound[2]) == {"title": "C", "profiles": {"growth": "g@1", "analytics": "analytics:gate@2"}}
     assert [one[1] for one in posted] == ["/documents"] * 2 + ["/batches:seal"] * 2
     assert b'{"kind": "letter"}' in posted[0][2] and b"Text 1" in posted[0][2]
     assert len(waited) == 2
