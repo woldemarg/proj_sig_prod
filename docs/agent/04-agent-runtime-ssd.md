@@ -180,9 +180,9 @@ first answered the questions of the second inner gate; the two others were not r
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
 | tokens to spare under rule 1 | 8,182 | 545 | 27 |
-| `F`: the tools and the system text, in tokens | 9,106 | 9,106 | 5,776, with four tools of the nine |
-| tokens to spare under rule 2 | 65,166 | 530 | 15 |
-| tokens to spare under rule 3 | 84,803 | 7,257 | 1,951 |
+| `F`: the tools and the system text, in tokens | 9,115 | 9,115 | 5,785, with four tools of the nine |
+| tokens to spare under rule 2 | 65,157 | 521 | 6 |
+| tokens to spare under rule 3 | 84,794 | 7,248 | 1,942 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full
@@ -519,7 +519,8 @@ it asks of the model:
   wrote none. A context that reads for the second time with no note written is told so once, at the end of those
   results, while there are steps left to write one in;
 - a statement cites what was read, by the reference as a tool gave it, in a note as in an answer; a count or a part of
-  the map cites its node or its entity; a description's own marks are not copied;
+  the map cites its node or its entity; a footnote of a note is cited by what it stands for; a description's own marks
+  are not copied;
 - what the text says apart from what is concluded; what was not found, and what was not reached; the question's
   language.
 
@@ -562,11 +563,12 @@ that fits `context.card_chars`:
 
 With each form come the strongest of the borders that still fit, and how many there are. A title is a node's own or,
 without one, its three leading terms. If the list does not fit either, the largest nodes that fit are given with their
-number of all. The card is the result of the tool `map` for the top, cut to the card's bound. A result of `map` has a
-bound of its own, so where the card is the larger of the two `map` gives no more of the top, and what a form left out
-comes from `describe`. A turn reads the card once. A fresh context after a hand-off opens with the same one and, where
-the graph has moved since it was read, the line that says so. The index comes as its newest lines within
-`context.index_chars`, with a count of the older notes by folder; `notes` shows it whole and searches it.
+number of all, and `left_out` names the borders too. The card is the result of the tool `map` for the top, cut to the
+card's bound. A result of `map` has a bound of its own, so where the card is the larger of the two `map` gives no more
+of the top, and what a form left out comes from `describe`. A turn reads the card once. A fresh context after a hand-off
+opens with the same one and, where the graph has moved since it was read, the line that says so. The index comes as its
+newest lines within `context.index_chars`, with a count of the older notes by folder; `notes` shows it whole and
+searches it.
 
 **A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`: the newest that was
 answered first, its question cut at a quarter of the bound and its answer at half; the others a line each, the newest

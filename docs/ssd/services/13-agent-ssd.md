@@ -90,9 +90,9 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Every profile
 offers `notes`: what a turn leaves a context with is in them. The two for the larger windows offer all nine tools, which
-take 20,034 characters with version 1 of the text, or 9,106 tokens as the profiles estimate. With them `window-32k`
+take 20,054 characters with version 1 of the text, or 9,115 tokens as the profiles estimate. With them `window-32k`
 would fail rule 2, so it offers `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on
-the others: 12,707 characters, 5,776 tokens. All three fit; the least room is 15 tokens, under rule 2 in `window-32k`,
+the others: 12,727 characters, 5,785 tokens. All three fit; the least room is 6 tokens, under rule 2 in `window-32k`,
 so there a longer text or tool is paid for with another part.
 
 ---
@@ -206,17 +206,17 @@ a node is called is its title or, without one, its three leading terms.
 - **The bound.** A result, a failure among them, is one line of JSON of at most the characters it is called with, which
   are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many items fit and what makes
   room; a page of `facet` is asked for again as long as what fits, three times at most, so that its cursor goes on from
-  the last item shown. `map` comes in the fullest of three forms that fits, and a description loses the names of its
-  entities first, then its passages and entities, then all but its text, and only then a part of that. Of the references
-  read as others, each with all it became, a result shows the first ones, at most twenty and at most a quarter of its
-  bound, and their number; a document's title is cut at 200 characters. A reading is not cut: navigation is asked for
-  nine tenths of the bound, the rest being for the JSON around the text, and where that takes more, as around many short
-  extracts, for less, three times at most and the last time for less than half in proportion, since the JSON around one
-  text does not shrink with it (`too_large` where even that does not fit). So `left` and `next` say where to read on,
-  and where the room and not the model's own `max_chars` ended the reading, `cut` says that fewer calls leave more. In
-  one case the rest of a text is not reached so: navigation cuts a first chunk that is longer than the whole budget and
-  goes on after it ([07 §7.8](07-navigation-ssd.md#78-reading)). There `cut` says that the chunk is to be read alone
-  with more room.
+  the last item shown, and where not one fits it gives none. `map` comes in the fullest of three forms that fits, and a
+  description loses the names of its entities first, then its passages and entities, then all but its text, and only
+  then a part of that. Of the references read as others, each with all it became, a result shows the first ones, at most
+  twenty and at most a quarter of its bound, and their number; a document's title is cut at 200 characters. A reading is
+  not cut: navigation is asked for nine tenths of the bound, the rest being for the JSON around the text, and where that
+  takes more, as around many short extracts, for less, three times at most and the last time for less than half in
+  proportion, since the JSON around one text does not shrink with it (`too_large` where even that does not fit). So
+  `left` and `next` say where to read on, and where the room and not the model's own `max_chars` ended the reading,
+  `cut` says that fewer calls leave more. In one case the rest of a text is not reached so: navigation cuts a first
+  chunk that is longer than the whole budget and goes on after it ([07 §7.8](07-navigation-ssd.md#78-reading)). There
+  `cut` says that the chunk is to be read alone with more room.
 - **A description that is not there is written on request**, and the tool waits for it: it reads the node again every
   two seconds, for as long as `limits.describe_seconds` and the turn's time allow, or until the turn is cancelled. Then
   the node answers by its passport with `state: generating`, and so does one whose text cannot be written: with `why`
