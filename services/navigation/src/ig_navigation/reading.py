@@ -99,9 +99,9 @@ def statement(
     }
 
 
-def filled(conn: http.Conn, corpus: str, chunks: list[int], part: int, left: int, least: int) -> tuple[int, str]:
-    """The text of the first of `chunks` that `part` characters hold whole, and how many they are: `least` at least
-    where `left` characters hold them, else none, with the text of the first."""
+def filled(conn: http.Conn, corpus: str, chunks: list[int], part: int, left: int, least: int) -> tuple[int, list[str]]:
+    """How many of the first of `chunks` `part` characters hold whole, and the piece of the text that each adds: `least`
+    at least where `left` characters hold them, else none, with the piece of the first."""
     rows: list[dict[str, Any]] = []
     for some in batched(chunks, BATCH, strict=False):
         rows += conn.execute(TEXTS, {"corpus": corpus, "chunks": list(some)})
@@ -112,7 +112,7 @@ def filled(conn: http.Conn, corpus: str, chunks: list[int], part: int, left: int
     held = bisect_right(ends, part)
     if held < least:
         held = least if ends[least - 1] <= left else 0
-    return held, "".join(pieces[: held or 1])
+    return held, pieces[: held or 1]
 
 
 def read(
@@ -140,24 +140,26 @@ def read(
     reached, left, cut = 0, budget, False
     for number, listed in enumerate(found["lists"]):
         chunks, part = listed["chunks"], left // (len(found["lists"]) - number)
-        held, text = filled(conn, corpus, chunks, part, left, listed["least"])
+        held, pieces = filled(conn, corpus, chunks, part, left, listed["least"])
         if not held:
             if extracts:
                 break
-            held, text = filled(conn, corpus, chunks, left, left, 1)  # as far towards that chunk as the budget goes
+            held, pieces = filled(conn, corpus, chunks, left, left, 1)  # as far towards that chunk as the budget goes
         if not held:
-            held, text, cut = 1, text[:left], True
+            held, pieces, cut = 1, [pieces[0][:left]], True
+        *starts, length = accumulate(map(len, pieces), initial=0)
         after = f"chunk:{chunks[held]}" if held < len(chunks) else None
         extracts.append(
             {
                 "document": listed["document"],
                 "chunks": [f"chunk:{chunk}" for chunk in chunks[:held]],
-                "text": text,
+                "starts": starts,
+                "text": "".join(pieces),
                 "complete": after is None and not cut,
                 "next": after,
             }
         )
-        reached, left = reached + held, left - len(text)
+        reached, left = reached + held, left - length
     rest = {"documents": found["documents"] - len(extracts), "chunks": found["chunks"] - reached}
     return {
         "scope_size": found["scope_size"],

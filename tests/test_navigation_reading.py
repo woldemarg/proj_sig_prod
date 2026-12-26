@@ -50,6 +50,9 @@ def read(c: TestClient, **body: Any) -> dict[str, Any]:
     assert answer.status_code == 200, answer.text
     found: dict[str, Any] = answer.json()
     assert found["chars"] == sum(len(extract["text"]) for extract in found["extracts"]) <= body.get("max_chars", 10**9)
+    for extract in found["extracts"]:
+        assert len(extract["starts"]) == len(extract["chunks"]) and extract["starts"][0] == 0
+        assert extract["starts"] == sorted(extract["starts"]) and extract["starts"][-1] <= len(extract["text"])
     unfinished = found["left"]["chunks"] > 0 or any(not extract["complete"] for extract in found["extracts"])
     assert found["truncated"] == unfinished
     return found
@@ -70,6 +73,7 @@ def test_a_document_is_joined_once_and_read_on_to_its_end(url: str) -> None:  # 
         [whole] = read(c, refs=document)["extracts"]
         assert (whole["text"], whole["chunks"]) == (WHOLE, refs(*m.ids))
         assert (whole["complete"], whole["next"]) == (True, None)
+        assert whole["starts"] == [0, *(start + len(text) for text, start in m.pieces[:-1])]  # after the one before it
         assert whole["document"] == {"ref": document[0], "title": "t", "date": None, "kind": None}
         for most in (120, 250, 700):
             given, at, texts, ended = [], {}, [], 0
@@ -133,7 +137,7 @@ def test_neighbours_that_touch_are_one_run_and_a_gap_between_two_is_marked(url: 
         apart = one((7, 1), 1)  # in the document's order, whatever the references'
         assert (apart["chunks"], apart["text"]) == ([0, 1, 2, 6, 7, 8], joined(range(3), range(6, 9)))
         assert one((0,), 3)["chunks"] == [0, 1, 2, 3]  # the document has none before
-        assert apart["text"].count(GAP) == 1
+        assert apart["text"].count(GAP) == 1 and apart["text"].index(GAP) == apart["starts"][3]
 
         last, document = len(m.ids) - 1, [f"document:{m.long}"]
         inside = {"all": [{"in": refs(m.ids[2], m.ids[4], m.ids[last])}]}

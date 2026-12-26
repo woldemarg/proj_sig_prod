@@ -49,6 +49,14 @@ class WordsStep(Row):
     text: Annotated[Written, BeforeValidator(lambda text: text[:SHOWN])]
 
 
+class TurnDelta(Shape):
+    """A piece of a reply as it is written, which no store keeps."""
+
+    call: int = Field(ge=1)
+    kind: Literal["think", "say"]
+    text: Written
+
+
 class StepError(Shape):
     code: str
     message: Written

@@ -18,6 +18,7 @@ from ig_agent.profile import NOTE, QUESTION, Profile
 from ig_agent.transcript import Answer, Basis, Generated, MarkStep, StepRef, StoredNote, ToolStep, Usage
 from ig_agent.workspace import FOLDERS, Changed
 from ig_agent.workspace import MOST as NOTES
+from ig_common.worker import JobFailed
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
@@ -58,18 +59,31 @@ def says(text: str, finish: str = "stop", think: str | None = None) -> Reply:
 
 
 LOOK = calls(("search", {"query": "q"}))
-CUT, EMPTY = says("The first wo", "length"), says("")
+CUT, EMPTY, BROKEN = says("The first wo", "length"), says(""), says("The first wo", "broken")
+BREAKS = {  # what the gateway's client raises once a part of a reply was shown
+    "broken": JobFailed("upstream_error", "the gateway's stream ended before its last chunk", retryable=True),
+    "declined": JobFailed("content_rejected", "the model declined", retryable=False),
+}
+
+
+def pieces(message: dict[str, Any]) -> list[dict[str, str]]:
+    """A message's texts as the gateway streams them."""
+    empty = dict.fromkeys(("reasoning", "content"), "")
+    of = {name: message.get(name) or "" for name in empty}
+    return [empty | {name: text[i : i + 7]} for name, text in of.items() for i in range(0, len(text), 7)]
 
 
 class Model:
     """The gateway's chat: it answers by `script`, the last reply again and again, and keeps what it was sent. Its usage
-    counts a token for every `rate` characters."""
+    counts a token for every `rate` characters. What it says is given to `piece` first; one of `BREAKS` ends there."""
 
     def __init__(self, *script: Reply | Callable[[dict[str, Any]], Reply], rate: float = 2.2) -> None:
         self.script, self.rate, self.sent, self.until = script, rate, list[dict[str, Any]](), list[float]()
         self.lock = threading.Lock()
 
-    def __call__(self, body: dict[str, Any], until: float = 0.0) -> dict[str, Any]:
+    def __call__(
+        self, body: dict[str, Any], until: float = 0.0, piece: Callable[[dict[str, Any]], None] = lambda delta: None
+    ) -> dict[str, Any]:
         with self.lock:
             valid("llm-gateway", "ChatRequest", body)
             self.sent.append(copy.deepcopy(body))
@@ -77,6 +91,10 @@ class Model:
             reply = self.script[min(len(self.sent), len(self.script)) - 1]
         reply = reply(body) if callable(reply) else reply
         message = {key: value for key, value in reply["message"].items() if value is not None}
+        for delta in pieces(message):
+            piece(delta)
+        if failure := BREAKS.get(reply["finish_reason"]):
+            raise failure
         choice = {"index": 0, "message": {"role": "assistant"} | message, "finish_reason": reply["finish_reason"]}
         prompt, given = round(len(json.dumps([body["messages"], body["tools"]], ensure_ascii=False)) / self.rate), 50
         usage = {"prompt_tokens": prompt, "completion_tokens": given, "total_tokens": prompt + given}
@@ -99,17 +117,51 @@ def found(count: int = 2, **more: Any) -> dict[str, Any]:
 
 def extract(text: str, chunk: int = 1) -> dict[str, Any]:
     """Navigation's answer to a reading of one chunk, whole."""
-    one = {"document": DOCUMENT, "chunks": [f"chunk:{chunk}"], "complete": True, "next": None, "text": text}
+    one = {"document": DOCUMENT, "chunks": [f"chunk:{chunk}"], "starts": [0], "text": text}
+    one |= {"complete": True, "next": None}
     body = {"extracts": [one], "chars": len(text), "truncated": False, "left": {"documents": 0, "chunks": 0}}
     valid("navigation", "ReadResponse", body | {"basis": BASIS})
     return body | {"basis": BASIS}
 
 
-def graph(answer: Callable[[str, dict[str, Any]], dict[str, Any]]) -> httpx.Client:
-    """Navigation's client over `answer`, which has a request's last path segment and its body."""
+def node(number: int, **more: Any) -> dict[str, Any]:
+    """A domain of the map, described and with entities of two types."""
+    counts = {"organization": {"entities": 40 - number, "density": 0.51234, "top": ["Name One", "Name Two"]}}
+    counts |= {"place": {"entities": 5, "density": 0.1, "top": []}}
+    about = {"node_ref": f"community:{number}", "level": 2, "x": 0.1, "y": 0.2, "r": 0.3, "size": 1000 - number}
+    about |= {"title": f"Topic {number}", "lead": f"What topic {number} is about.", "top_terms": ["one", "two", "six"]}
+    about |= {"summary_state": "fresh", "entity_counts": counts, "entity_counts_partial": False}
+    return about | {"documents": ["Notes A", "Notes B"]} | more
+
+
+def top(*nodes: dict[str, Any], edges: list[dict[str, Any]] | None = None, **basis: Any) -> dict[str, Any]:
+    """Navigation's answers that a turn's card is made of, by the last segments of their paths."""
+    dated = {"documents": 12, "from": "2023-01", "to": "2024-06-30"}
+    facts = {
+        "documents": 14,
+        "chunks": 210,
+        "dated": dated,
+        "kinds": [{"kind": "note", "documents": 9}],
+        "other_kinds": 0,
+    }
+    answer = {"nodes": [*nodes], "edges": edges or [], "truncated": False, "basis": BASIS | basis}
+    types = {"extractor_profile": "e@1", "labels": ["organization", "place"]}
+    for name, one in (("Map", answer), ("DocumentFacts", facts), ("EntityTypes", types)):
+        valid("navigation", name, one)
+    return {"map": answer, "documents": facts, "entity-types": types}
+
+
+def graph(answer: Callable[[str, dict[str, Any]], dict[str, Any]], card: dict[str, Any] | None = None) -> httpx.Client:
+    """Navigation's client over `answer`, which has a request's last path segment and its body, and over the answers
+    that the card is made of."""
+    of_card = card or top(node(1), node(2))
 
     def handle(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=answer(request.url.path.rpartition("/")[2], json.loads(request.content)))
+        path = request.url.path.rpartition("/")[2]
+        if request.method == "GET" and path in of_card:
+            given = of_card[path]
+            return given if isinstance(given, httpx.Response) else httpx.Response(200, json=given)
+        return httpx.Response(200, json=answer(path, json.loads(request.content or "{}")))
 
     return httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle))
 
@@ -138,6 +190,13 @@ class Kept:
         self.answer: Answer | None = None
         self.held, self.before = dict[str, StoredNote](), earlier or []
         self.writes, self.stop = 0, stop
+
+    @property
+    def rows(self) -> list[loop.Step]:
+        """The rows after the first, which is the card's."""
+        [card, *rows] = self.steps
+        assert isinstance(card, ToolStep) and (card.tool, card.call, card.input) == ("map", 0, {})
+        return rows
 
     def look(self) -> None:
         if self.writes == self.stop:
@@ -179,10 +238,11 @@ def turned(
     question: str = "What is said of A?",
     window: int = 200_000,
     most: int = MOST,
+    card: dict[str, Any] | None = None,
 ) -> tuple[list[Any], Kept]:
     """A turn to its end: what its stream gave, and what was kept."""
     store = kept or Kept()
-    client = navigation.Navigation(graph(answer))
+    client = navigation.Navigation(graph(answer, card))
     turn = loop.Turn(question, "c", READER, "agent@1", given or profile(), window, most, model, client, store)
     return [*loop.run(turn)], store
 

@@ -136,7 +136,10 @@ async def lines(response: httpx.Response) -> AsyncGenerator[str]:
 
 async def streamed(server: Server, body: dict[str, Any]) -> AsyncGenerator[Piece]:
     """One streamed attempt at `body` on `server`: each text delta as it comes, then the closing `Answer` with the
-    finish and the usage, its text empty, as `chat.streamed` gives them. Closing it closes the server's stream."""
+    finish and the usage; with tools that `Answer` alone, whole. Closing it closes the server's stream."""
+    if "tools" in body:
+        yield await complete(server, body)
+        return
     sent = body | {"stream": True, "stream_options": {"include_usage": True}}
     text, stop, usage, last = False, None, None, None
     try:

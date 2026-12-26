@@ -22,10 +22,11 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 
 from ig_agent import catalogue, prompt, workspace
-from ig_agent.ledger import Checked, Ledger
+from ig_agent.ledger import Checked, Ledger, bracketed
 from ig_agent.navigation import Navigation, Reader
-from ig_agent.opening import LAST, Earlier, closing, opening
-from ig_agent.profile import REPAIR, Profile
+from ig_agent.opening import LAST, TITLED, Earlier, closing, opening
+from ig_agent.profile import REPAIR, Limits, Profile
+from ig_agent.results import LEAST, Result, clipped, failed
 from ig_agent.transcript import (
     Answer,
     Basis,
@@ -34,6 +35,7 @@ from ig_agent.transcript import (
     StepRef,
     StoredNote,
     ToolStep,
+    TurnDelta,
     Usage,
     WordsStep,
     storable,
@@ -47,8 +49,16 @@ OWN = 600  # of the characters of a step's results, those kept for the loop's ow
 WORDS = 200  # characters of a context's first message beside its parts: what is said around the question, and last
 FRAME = 120  # characters around a result's content: its role, the id of its call
 LOGGED = 200  # calls that `log.md` shows
-NOT_RUN = catalogue.Result('{"error":{"code":"not_run"}}', error={"code": "not_run", "message": "the call was not run"})
+NOT_RUN = Result('{"error":{"code":"not_run"}}', error={"code": "not_run", "message": "the call was not run"})
 clock = time.monotonic
+
+
+class Chat(Protocol):
+    """The gateway: its answer to a request, tried until a `clock`, whose text `piece` has as it comes."""
+
+    def __call__(
+        self, body: dict[str, Any], until: float, piece: Callable[[dict[str, Any]], None]
+    ) -> dict[str, Any]: ...
 
 
 class Store(Protocol):
@@ -77,10 +87,20 @@ class State(TypedDict):
     reply: Message  # the last one, with its `finish_reason`
     missed: bool  # the reply before the last was no answer
     last: Literal["", "handoff", "budget"]  # why the next reply is to write the notes
+    card: Result  # the top of the map, which each context opens with
     failed: tuple[Checked, list[Inclusion]] | None  # the answer whose marks failed, while it is repaired
     noticed: frozenset[str]  # the budgets whose coming end the model was told of
     usage: Usage
     basis: Basis | None
+
+
+def shared(limits: Limits, calls: int) -> tuple[int, int]:
+    """Of so many calls of a reply, how many the step's bound holds, and the characters of each one's result: `LEAST` at
+    the least, while one that is not run takes its refusal. No call is held, and fewer than none, where there is no room
+    for as many refusals (§7.6)."""
+    room, refusal = limits.step_chars - OWN - calls * FRAME, len(NOT_RUN.content)
+    held = min(calls, (room - calls * refusal) // (LEAST - refusal))
+    return held, (room - (calls - held) * refusal) // max(1, held)
 
 
 @dataclass
@@ -94,14 +114,14 @@ class Turn:
     profile: Profile
     window: int  # tokens that the route's model holds
     most: int  # tokens of a reply that the route allows
-    ask: Callable[[dict[str, Any], float], dict[str, Any]]  # the gateway's answer to a request, tried until a `clock`
+    ask: Chat
     navigation: Navigation
     store: Store
     began: float = field(default_factory=lambda: clock())
     seq: Iterator[int] = field(default_factory=count)
 
     def __post_init__(self) -> None:
-        self.system, self.tools = prompt.SYSTEM[self.profile.prompt.version], offered(self.profile)
+        self.system, self.tools = system(self.profile), offered(self.profile)
 
     @cached_property
     def notes(self) -> workspace.Workspace:
@@ -113,14 +133,7 @@ class Turn:
         return round(characters / self.profile.context.chars_per_token)
 
     def held(self, calls: int) -> int:
-        """Of so many calls of a reply, those whose results the step's bound holds: each takes `LEAST` characters at
-        the least, and one that is not run its refusal. Negative where it does not hold as many refusals (§7.6)."""
-        refused = FRAME + len(NOT_RUN.content)
-        return min(calls, (self.room - calls * refused) // (catalogue.LEAST - len(NOT_RUN.content)))
-
-    @property
-    def room(self) -> int:
-        return self.profile.limits.step_chars - OWN
+        return shared(self.profile.limits, calls)[0]
 
     @property
     def ends(self) -> float:
@@ -153,11 +166,15 @@ def offered(profile: Profile) -> list[dict[str, Any]]:
     return catalogue.definitions(profile.tools, {"notes": workspace.tool()})
 
 
+def system(profile: Profile) -> str:
+    return prompt.system(profile.prompt.version, profile.tools)
+
+
 def fixed(profile: Profile) -> int:
     """The characters of the tools and the system text, the same first bytes of every request, and of the loop's own
     words in the first message of a context."""
     tools = json.dumps(offered(profile), ensure_ascii=False)
-    return len(prompt.SYSTEM[profile.prompt.version]) + len(tools) + WORDS
+    return len(system(profile)) + len(tools) + WORDS
 
 
 def answers(reply: Message) -> bool:
@@ -181,14 +198,36 @@ def keep(runtime: Runtime[Turn], usage: Usage, basis: Basis | None, *steps: Step
         runtime.stream_writer(step)
 
 
+def shown(runtime: Runtime[Turn], state: State, body: dict[str, Any]) -> dict[str, Any]:
+    """The gateway's answer to `body`, its text streamed as it comes. The gateway's client tries again until some of it
+    was shown. One that breaks off after that is taken back and asked for once more, which is no other call."""
+    turn, usage, began = runtime.context, state["usage"], False
+    call = usage.model_copy(update={"calls": usage.calls + 1})
+
+    def piece(delta: dict[str, Any]) -> None:
+        nonlocal began
+        began = True
+        for kind, text in (("think", delta.get("reasoning")), ("say", delta.get("content"))):
+            if text:
+                runtime.stream_writer(TurnDelta.model_validate({"call": call.calls, "kind": kind, "text": text}))
+
+    try:
+        return turn.ask(body, max(turn.ends, clock() + LATE), piece)
+    except JobFailed as failure:
+        if not began or not failure.retryable:
+            raise
+    keep(runtime, usage, state["basis"], turn.mark(call, "again", {"reason": "broken"}))
+    return turn.ask(body, max(turn.ends, clock() + LATE), piece)
+
+
 def asked(runtime: Runtime[Turn], state: State, history: list[Message], choice: str, cap: int) -> dict[str, Any]:
     """The model's reply to `history`, as a change of the state. Its words are kept as rows, its reasoning and what
-    stands beside its calls; those of a reply that is nothing are not, and one whose calls cannot each have a result
-    is nothing."""
+    stands beside its calls. Those of a reply that is nothing are not, and one whose calls cannot each have a result is
+    nothing."""
     turn, usage = runtime.context, state["usage"]
     messages = [{"role": "system", "content": turn.system}, *history]
     body = {"model": turn.profile.route, "messages": messages, "tools": turn.tools, "tool_choice": choice}
-    told = turn.ask(body | {"max_tokens": cap}, max(turn.ends, clock() + LATE))
+    told = shown(runtime, state, body | {"max_tokens": cap})
     [first], took = told["choices"], told["usage"]
     if not took["prompt_tokens"]:  # a turn is bounded by what the gateway counts
         raise ApiError("upstream_error", "the server of the route's model counts no tokens", retryable=False)
@@ -253,7 +292,7 @@ def begun(turn: Turn, reply: Message, number: int) -> list[ToolStep]:
     ]
 
 
-def ended(step: ToolStep, result: catalogue.Result, took: int = 0) -> ToolStep:
+def ended(step: ToolStep, result: Result, took: int = 0) -> ToolStep:
     told = {"error": result.error, "counts": result.counts, "refs": result.refs, "result_chars": len(result.content)}
     outcome = "error" if result.error else "ok"
     return ToolStep.model_validate(step.model_dump() | told | {"outcome": outcome, "duration_ms": took})
@@ -263,7 +302,7 @@ def of_notes(call: Message) -> bool:
     return bool(call["function"]["name"] == "notes")
 
 
-def ran(turn: Turn, call: Message, bound: int, basis: Basis | None) -> tuple[catalogue.Result, int]:
+def ran(turn: Turn, call: Message, bound: int, basis: Basis | None) -> tuple[Result, int]:
     """What a call came to, within `bound` characters, and its milliseconds. One of the graph whose turn is out of time
     is not begun, so that a step ends soon after it; the notes are written then."""
     began, limits, name, given = clock(), turn.profile.limits, call["function"]["name"], parsed(call)
@@ -272,29 +311,29 @@ def ran(turn: Turn, call: Message, bound: int, basis: Basis | None) -> tuple[cat
         return NOT_RUN, 0
     bound = min(bound, limits.read_chars if name in ("read", "notes") else limits.result_chars)
     if name not in turn.profile.tools:
-        result = catalogue.failed("unknown_tool", f"the tools are {', '.join(turn.profile.tools)}", bound)
+        result = failed("unknown_tool", f"the tools are {', '.join(turn.profile.tools)}", bound)
     elif given is None:
-        result = catalogue.failed("invalid_arguments", "the arguments are not a JSON object", bound)
+        result = failed("invalid_arguments", "the arguments are not a JSON object", bound)
     elif of_notes(call):
         result = turn.notes.run(given, Ledger(turn.store.refs()), basis, lambda: turn.store.log(LOGGED), bound)
     else:
-        result = catalogue.run(turn.navigation, name, given, turn.corpus, turn.reader, bound)
+        wait = min(limits.describe_seconds, turn.ends - began)
+        result = catalogue.run(turn.navigation, name, given, turn.corpus, turn.reader, bound, wait, turn.store.look)
     return result, round((clock() - began) * 1000)
 
 
-def newest(found: list[catalogue.Result], before: Basis | None) -> Basis | None:
+def newest(found: list[Result], before: Basis | None) -> Basis | None:
     read = [Basis.model_validate(result.basis) for result in found if result.basis]
     return max(read, key=lambda one: one.epoch or 0, default=before)
 
 
-def results(runtime: Runtime[Turn], state: State) -> list[catalogue.Result]:
+def results(runtime: Runtime[Turn], state: State) -> list[Result]:
     """What the last reply's calls came to, in their order, a few run at once and those of the notes after the others,
     one by one. They share the step's bound in equal parts, and where there are more than it holds of the smallest, the
     last are not run (§7.6)."""
     turn, usage, basis = runtime.context, state["usage"], state["basis"]
     calls, steps = state["reply"]["tool_calls"], begun(turn, state["reply"], usage.calls)
-    held = turn.held(len(calls))
-    share = (turn.room - len(calls) * FRAME - (len(calls) - held) * len(NOT_RUN.content)) // max(1, held)
+    held, share = shared(turn.profile.limits, len(calls))
     found = [NOT_RUN] * len(calls)
     for step in steps[:held]:
         runtime.stream_writer(step)
@@ -317,6 +356,12 @@ def results(runtime: Runtime[Turn], state: State) -> list[catalogue.Result]:
     return found
 
 
+def unkept(turn: Turn, history: list[Message]) -> bool:
+    """Whether the last reply of a context is the second that reads, while the turn has written no note but its plan."""
+    reads = ["read" in [call["function"]["name"] for call in said.get("tool_calls") or []] for said in history]
+    return reads[-1] and sum(reads) == 2 and not {*turn.notes.wrote} - {workspace.PLAN}
+
+
 def onward(state: State, runtime: Runtime[Turn], more: list[Message], lines: list[str]) -> dict[str, Any]:
     """The next request: `more` appended, and the loop's own `lines` after it. Where a budget ended, or a fresh context
     is due, they say that the next reply is to write the notes."""
@@ -330,10 +375,13 @@ def onward(state: State, runtime: Runtime[Turn], more: list[Message], lines: lis
     elif size > turn.profile.context.handoff_tokens:
         change["last"] = "handoff"
         lines = [*lines, prompt.HANDOFF]
-    elif (near := turn.near(usage)) - state["noticed"]:
-        change["noticed"] = state["noticed"] | near
-        marks.append(turn.mark(usage, "notice", {f"{name}_left": left for name, left in turn.left(usage).items()}))
-        lines = [*lines, prompt.LEFT.format(**turn.left(usage))]
+    else:
+        if (near := turn.near(usage)) - state["noticed"]:
+            change["noticed"] = state["noticed"] | near
+            marks.append(turn.mark(usage, "notice", {f"{name}_left": left for name, left in turn.left(usage).items()}))
+            lines = [*lines, prompt.LEFT.format(**turn.left(usage))]
+        if unkept(turn, state["history"]):
+            lines = [*lines, prompt.KEEP]
     keep(runtime, usage, state["basis"], *marks)
     said = "\n".join(lines)
     if more and said:  # a message of its own after the results would teach the model to end its turn there (§6.3)
@@ -343,19 +391,46 @@ def onward(state: State, runtime: Runtime[Turn], more: list[Message], lines: lis
     return change | {"history": more, "size": size + turn.tokens(len(said))}
 
 
+def moved(runtime: Runtime[Turn], usage: Usage, before: Basis | None, basis: Basis | None) -> list[str]:
+    """What the model is told of a graph that is not the one it read before, which is marked too."""
+    if not before or not basis or basis == before:
+        return []
+    details = {"before": before.epoch, "epoch": basis.epoch}
+    keep(runtime, usage, basis, runtime.context.mark(usage, "basis", details))
+    return [prompt.MOVED]
+
+
+def carded(runtime: Runtime[Turn], usage: Usage) -> Result:
+    """The top of the map (docs/agent/01 §5.1), read once in a turn and kept as its first call, whose references an
+    answer may cite."""
+    turn, began = runtime.context, clock()
+    step = ToolStep(seq=next(turn.seq), call=usage.calls, tool="map", input={})
+    runtime.stream_writer(step)
+    bound = turn.profile.context.card_chars - TITLED
+    result = catalogue.run(turn.navigation, "map", {}, turn.corpus, turn.reader, bound)
+    keep(runtime, usage, newest([result], None), ended(step, result, round((clock() - began) * 1000)))
+    return result
+
+
 # The nodes.
 
 
 def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """A context of its own: the turn's first, or the one after the notes of a hand-off."""
-    turn, log = runtime.context, list[ToolStep]()
+    turn, usage, basis = runtime.context, state["usage"], state["basis"]
     turn.notes.planned(turn.question)
+    card, log, lines = state["card"], list[ToolStep](), list[str]()
     if state["last"]:
-        mark = turn.mark(state["usage"], "handoff", {"tokens": state["size"]})
-        keep(runtime, state["usage"], state["basis"], mark)
+        keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
         log = turn.store.log(LAST)
-    said = opening(turn.question, turn.notes, turn.store.earlier(), log, turn.profile.context)
-    return {"history": Overwrite([{"role": "user", "content": said}]), "last": ""}
+        lines = [prompt.MOVED] if newest([card], basis) != basis else []
+    else:
+        card = carded(runtime, usage)
+        basis = newest([card], None)
+        lines = moved(runtime, usage, turn.notes.basis(), basis)
+    said = opening(turn.question, card.content, turn.notes, turn.store.earlier(), log, turn.profile.context)
+    history = [{"role": "user", "content": "\n\n".join([said, *lines])}]
+    return {"history": Overwrite(history), "last": "", "card": card, "basis": basis}
 
 
 def model(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
@@ -388,9 +463,7 @@ def tools(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     found, calls = results(runtime, state), state["reply"]["tool_calls"]
     lines = [prompt.CROWDED] if turn.held(len(calls)) < len(calls) else []
     basis = newest(found, state["basis"])
-    if before and basis and basis != before:
-        keep(runtime, usage, basis, turn.mark(usage, "basis", {"before": before.epoch, "epoch": basis.epoch}))
-        lines.append(prompt.MOVED)
+    lines += moved(runtime, usage, before, basis)
     more = [
         {"role": "tool", "tool_call_id": call["id"], "content": result.content, "is_error": result.error is not None}
         for call, result in zip(calls, found, strict=True)
@@ -404,7 +477,7 @@ def notes(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     for step, call in zip(
         begun(turn, state["reply"], usage.calls), state["reply"].get("tool_calls") or [], strict=True
     ):
-        result, took = ran(turn, call, catalogue.LEAST, basis) if of_notes(call) else (NOT_RUN, 0)
+        result, took = ran(turn, call, LEAST, basis) if of_notes(call) else (NOT_RUN, 0)
         keep(runtime, usage, basis, ended(step, result, took))
     over = turn.over(usage) if state["last"] == "handoff" else None  # a fresh context would have no step left
     if over:
@@ -427,7 +500,7 @@ def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__
     """The turn's answer, kept once each of its marks names what the session's tools gave, or a note of it (§7.5). One
     that does not is repaired once; what fails after that is taken out, and the answer says so."""
     turn, ledger = runtime.context, Ledger(runtime.context.store.refs())
-    found, copies = turn.notes.checked(state["reply"]["content"], ledger)
+    found, copies = turn.notes.checked(bracketed(state["reply"]["content"]), ledger)
     if found.failed and not state["failed"]:
         return Command(goto="repair", update={"failed": (found, copies)})
     if state["failed"] and found.bare:  # the marks came back without their answer
@@ -453,7 +526,7 @@ def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     assert state["failed"]
     turn, (failed, _) = runtime.context, state["failed"]
     keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "repair", {"failed": len(failed.failed)}))
-    faults = catalogue.clipped(failed.faults(), REPAIR - FRAME - len(prompt.REPAIR))
+    faults = clipped(failed.faults(), REPAIR - FRAME - len(prompt.REPAIR))
     history = [*state["history"], {"role": "user", "content": prompt.REPAIR.format(faults=faults)}]
     cap = longer(turn, state["size"] + turn.tokens(REPAIR), 0)  # the answer may have needed as much
     try:
@@ -495,10 +568,11 @@ def graph() -> Any:
 GRAPH = graph()
 
 
-def run(turn: Turn) -> Iterator[Step | Answer]:
-    """The rows of the turn's transcript as they are made, a call's also as it begins, and its answer last. A turn that
-    fails raises: `ApiError` or the gateway's `JobFailed`, or what the store raises of a turn that runs no longer."""
+def run(turn: Turn) -> Iterator[Step | TurnDelta | Answer]:
+    """The rows of the turn's transcript as they are made, a call's also as it begins, the pieces of a reply before what
+    came of it, and the answer last. A turn that fails raises: `ApiError` or the gateway's `JobFailed`, or what the
+    store raises of a turn that runs no longer."""
     start = {"history": [], "size": 0, "cap": turn.profile.limits.output_tokens, "reply": {}, "missed": False}
-    start |= {"last": "", "failed": None, "noticed": frozenset(), "usage": Usage(), "basis": None}
+    start |= {"last": "", "card": Result(""), "failed": None, "noticed": frozenset(), "usage": Usage(), "basis": None}
     backstop = {"recursion_limit": 3 * turn.profile.budget.steps + 10}  # above what the budget allows, never the bound
     yield from GRAPH.stream(start, context=turn, stream_mode="custom", config=backstop)

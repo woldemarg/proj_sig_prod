@@ -12,13 +12,14 @@ from itertools import accumulate
 from typing import Annotated, Any, Literal, get_args
 
 from ig_common.http import ApiError
-from ig_common.scope import Ref, Scope, Strict
+from ig_common.scope import REFERENCE, Ref, Strict
 from pydantic import AfterValidator, Field, StringConstraints, TypeAdapter, ValidationError, WithJsonSchema
 
 from ig_agent import catalogue
-from ig_agent.catalogue import Described, Result, clipped, spelt
-from ig_agent.ledger import UNKNOWN, Checked, Ledger
+from ig_agent.catalogue import Described, Scoped
+from ig_agent.ledger import FORMED, UNKNOWN, Checked, Ledger
 from ig_agent.profile import NOTE
+from ig_agent.results import Result, clipped, failed, fitted, spelt
 from ig_agent.transcript import Basis, Generated, Inclusion, NoteType, Source, StepRef, StoredNote, ToolStep
 
 PLAN, INDEX, LOG = "plan.md", "index.md", "log.md"
@@ -54,7 +55,7 @@ Passed = Annotated[
 
 
 class Named(Strict):
-    id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,50}$"), TEXT]
+    id: Annotated[str, StringConstraints(pattern=rf"^[A-Za-z0-9_-]{{1,50}}$|{REFERENCE}"), TEXT]
     resource: Annotated[Ref, TEXT]
 
 
@@ -86,7 +87,7 @@ class Create(Strict):
     ] = None
     tags: Annotated[list[Line], Field(max_length=20)] = []
     sources: Sources = []
-    scope: Annotated[Scope | None, Field(description="What a finding's count, or its absence, was counted in.")] = None
+    scope: Annotated[Scoped | None, Field(description="What a finding's count, or its absence, was counted in.")] = None
     continues: Annotated[str | None, Field(description="The full note that this one goes on from.")] = None
 
 
@@ -220,7 +221,7 @@ def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
         raise refused("a note has a body")
     if DEFINED.search(body):
         raise refused("what a footnote stands for is defined in `sources`, not in the body")
-    own = [one for one in note.sources if one.id != one.resource]  # less those listed for a mark of the body before
+    own = [one for one in note.sources if not FORMED.search(one.id)]  # a reference in a mark stands for itself
     names = {f"^{one.id}": one.resource for one in own}
     if len(names) < len(own):
         raise refused("each of a note's sources has an id of its own")
@@ -241,7 +242,7 @@ def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
         raise refused(f"a note keeps a scope of {SCOPE} characters: name fewer references", "too_long")
     for ref in found.cited:
         if ref not in names.values():
-            names[f"^{ref}"] = ref  # its id is the reference, which that of no `Named` is
+            names[f"^{ref}"] = ref  # its id is the reference
     sources = [Source(id=name[1:], resource=ref, title=ledger.given[ref].title) for name, ref in names.items()]
     return note.model_copy(update={"body": body, "sources": sources, "updated_at": dt.datetime.now(dt.UTC)})
 
@@ -369,9 +370,9 @@ class Workspace:
             now = self._after(asked, was, basis)
             now = now and sound(now, ledger)
         except ValidationError as error:
-            return catalogue.failed("invalid_arguments", catalogue.told(error), bound)
+            return failed("invalid_arguments", catalogue.told(error), bound)
         except ApiError as error:
-            return catalogue.failed(error.code, error.message, bound)
+            return failed(error.code, error.message, bound)
         self._put(was, now)
         done = {"path": asked.path, "done": DONE[asked.command]}
         if now is None:
@@ -466,7 +467,7 @@ class Workspace:
             if all(word in "\n".join(rows).casefold() for word in words):
                 first = next((row for row in rows if any(word in row.casefold() for word in words)), note.title)
                 found.append({"path": note.path, "title": note.title, "line": clipped(first, 200)})
-        content, fit = catalogue.fitted({}, "notes", found, bound)
+        content, fit = fitted({}, "notes", found, bound)
         return Result(content, {"notes": fit})
 
     def _view(self, asked: View, log: Callable[[], Iterable[ToolStep]], bound: int) -> Result:

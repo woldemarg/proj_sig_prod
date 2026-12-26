@@ -32,21 +32,34 @@ class Navigation:
         self.client = client
         self.slots = threading.BoundedSemaphore(AT_ONCE)  # each held for one request
 
-    def ask(self, corpus: str, reader: Reader, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        """The answer to a `POST` of `body` to the corpus's `path`."""
+    def ask(
+        self,
+        corpus: str,
+        reader: Reader,
+        path: str,
+        body: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """The answer to a `POST` of `body` to the corpus's `path`, or to a `GET` where there is none."""
+        request = self.client.build_request(
+            "GET" if body is None else "POST",
+            f"/v1/corpora/{corpus}/{path}",
+            json=body,
+            params=params,
+            headers={"X-User-Id": reader.user, "X-User-Roles": reader.roles, "X-Correlation-Id": reader.correlation_id},
+        )
         try:
-            return self._once(corpus, reader, path, body)
+            return self._once(request)
         except ApiError as failure:
             if not failure.retryable:
                 raise
         time.sleep(PAUSE)
-        return self._once(corpus, reader, path, body)
+        return self._once(request)
 
-    def _once(self, corpus: str, reader: Reader, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        headers = {"X-User-Id": reader.user, "X-User-Roles": reader.roles, "X-Correlation-Id": reader.correlation_id}
+    def _once(self, request: httpx.Request) -> dict[str, Any]:
         try:
             with self.slots:
-                response = self.client.post(f"/v1/corpora/{corpus}/{path}", json=body, headers=headers)
+                response = self.client.send(request)
         except httpx.TimeoutException:
             raise ApiError("upstream_timeout", "navigation did not answer in time", retryable=True) from None
         except httpx.HTTPError:
