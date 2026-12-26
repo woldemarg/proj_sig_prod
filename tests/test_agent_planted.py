@@ -26,6 +26,14 @@ DIGESTS = {  # SHA-256 of `documents.json` and of `truth.json`, as the gate was 
         "5da7f1fa16fd200dcd4e962d87ec444d88f90d4133c3cbfd150176f2d8f5afe2",
         "0749f26cb974cb85bf22176e6d51f98354771dc5d9bea6fe254b0131add800f8",
     ),
+    "dev-cases": (
+        "79cad3d12815da16609f332a9992187312f0847db4e9aa816eae365fc3dd8f4b",
+        "66eb9cb278dfcd9d0962f9db5a659065a546cec492720ae9daba39184ddccb6c",
+    ),
+    "test-cases": (
+        "d93d8603a3afa2fa15777e64779ba3e378c1e62ef6cc53317024d528d5d838cf",
+        "896696b12009cbd060c73d3e2ce10a978c416df5bc9230922685d51d9601d53e",
+    ),
 }
 
 

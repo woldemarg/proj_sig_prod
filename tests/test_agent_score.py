@@ -20,6 +20,11 @@ D1, D2 = (f"document:00000000-0000-4000-8000-00000000000{n}" for n in (1, 2))
 WHERE = {"f1": {"chunk:1", D1}, "f2": {"chunk:2", D2}, "f3": {"chunk:3", D2}}
 
 
+def test_a_name_stands_where_the_first_of_its_forms_does() -> None:
+    for text in ("orvel, that is орвел", "орвел, that is orvel"):
+        assert score.place(NAMES["a"], text) == 0
+
+
 def told(text: str, *inclusions: Any, state: str = "a", family: str = "profile", **more: Any) -> Any:
     items = [{"state": [one], "facts": [f"f{n}"]} for n, one in enumerate(state.split(), 1)]
     question = {"family": family, "items": items} | more

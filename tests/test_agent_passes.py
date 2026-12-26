@@ -196,8 +196,10 @@ def test_what_was_missed_after_a_preview_falls_by_half_in_each_language(
     previewed(after, "agent-1", ukrainian, own[0][:1], where, "search")
     fewer = rules(runs, capsys)
     assert fewer["3"][0] and fewer["3"][1].endswith("to 1")
-    previewed(after, "agent-2", ukrainian, [fact for facts in own for fact in facts], where, "search")
-    assert not rules(runs, capsys)["3"][0]  # though in English nothing was missed so
+    previewed(after, "agent-2", ukrainian, [fact for facts in own[:3] for fact in facts], where, "search")
+    holds, said = rules(runs, capsys)["3"]
+    now = int(said.rsplit(" ", 1)[1])
+    assert not holds and was["uk"] < 2 * now <= was["en"] + was["uk"]  # both languages together fell by half
 
 
 def test_a_missed_item_is_known_by_what_was_shown_of_the_passages_that_name_it(
@@ -224,7 +226,8 @@ def test_a_missed_item_is_known_by_what_was_shown_of_the_passages_that_name_it(
 
 
 def recalls(change: dict[tuple[str, str], str]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Ten sweeps and ten profiles, half in each language, and what `change` gives by language and build."""
+    """Ten sweeps and ten profiles, half in each language, and what `change` gives by language and build; and a roster,
+    which the rule does not count, stated whole before and not at all after."""
     built = []
     for build in ("before", "after"):
         records = {}
@@ -232,6 +235,8 @@ def recalls(change: dict[tuple[str, str], str]) -> tuple[dict[str, Any], dict[st
             language = ("en", "uk")[n % 2]
             asked = {"family": ("sweep", "profile")[n // 10], "language": language}
             records[str(n)] = {"asked": asked, "score": {"recall": change.get((language, build), [60, 100])}}
+        whole = [100 * (build == "before"), 100]
+        records["roster"] = {"asked": {"family": "roster", "language": "en"}, "score": {"recall": whole}}
         built.append(records)
     return built[0], built[1]
 

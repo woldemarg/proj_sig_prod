@@ -473,6 +473,19 @@ of its own: the shipped one with a finer first resolution of the domains. At the
 forms two to five domains, by the order in which its chunks were filed, and a question about its parts would mean one
 thing in one load and another in the next.
 
+**Two of its corpora write names as Ukrainian does**, one to tune on and one to judge on (`dev-cases`, `test-cases`).
+The first two write a name in one form in every text, a third of their questions are Ukrainian, and no measure is read
+by language. In these two:
+
+- every second question of a family is Ukrainian, and what it asks about stands in texts of its own language, but for
+  one item of a profile, which is told in both;
+- a Ukrainian text writes a name in Cyrillic and in one of four cases, and so does a question. A name is drawn again
+  until its cases share one lemma, since the dictionary knows no invented name and gives a lemma each to the cases of
+  about half of them, which the graph would then hold as several entities. Three focused questions ask about a name of
+  the other sort: a passage answers them, not an entity. `ready.py` counts the links of the three sorts apart;
+- twenty questions compare instead of ten: eight differences with dates, four without, four states over time, and four
+  **variants**: two values of different dates that belong to two variants of a thing, so that the later replaces nothing.
+
 ### 7.2 Questions and the baseline
 
 About ten questions per family on the planted corpus, written with the corpus and before any run of the agent. A
@@ -508,6 +521,8 @@ When a planted item counts as stated, and what a citation is held against, is wr
 | false merges | on the two-things-one-name questions: answers that mixed them |
 | list precision | on roster questions: the share of the answer's rows that are planted members; the planted bystander among them counts against it |
 | differences | on comparison questions: the planted disagreements reported with both their sources, which is read from the citations: the answer cites a planted passage of each. A dated one is reported as a revision when the answer also gives both planted dates, and as a contradiction, which counts against it, when it gives the sources without them |
+| newest first | on comparison questions whose values have a date each: the answer's opening, which is what stands before its first empty line, list or table, headings left out, gives the newest value with its day, and no earlier value before it |
+| called current | on comparison questions without a newest value, a difference without dates or two variants: whether the answer calls one value current or says that it was replaced. Words cannot tell, "neither is current" being right, so the scorer finds the words and a person reads the answer |
 | cost | steps, tokens, seconds and hand-offs per answer, at each window size a profile is offered for |
 
 ### 7.4 The gate
@@ -526,6 +541,10 @@ numbers ([A5.16](../plans/agent-service.md#a516-inner-gate-3)):
 5. Comparison questions are judged by `differences` and not by recall: the planted disagreements are reported with
    both their sources, and no planted revision is reported as a contradiction, each within its stated count of
    misses.
+
+Where the same questions are asked several times, of one build or of two, `tools/agent/passes.py` reads the passes as one
+result: what is so or not of a question by the majority of them, its recall by the median, counts added up, and
+grounding in every pass.
 
 An `agent` profile is offered to a corpus only when the gate holds for it. A result below the gate is reported as it
 is; the profile then stays unbound and the map is unchanged.
