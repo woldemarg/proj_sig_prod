@@ -36,6 +36,7 @@ def told(text: str, *inclusions: Any, state: str = "a", family: str = "profile",
         ("b", "It is Tasdin  Merok's.", True),
         ("b", "The Tasdin-Merok letter.", True),
         ("b", "**Tasdin** *Merok* wrote.", True),
+        ("b", "_Tasdin Merok_ wrote.", True),
         ("b", "Tasdin and Merok wrote.", False),  # words that stand apart
         ("b", "It was Tasdin. Merok came later.", False),  # in two sentences
         ("b", "Merok Tasdin wrote.", False),
@@ -44,6 +45,8 @@ def told(text: str, *inclusions: Any, state: str = "a", family: str = "profile",
         ("v", "It holds 1417 litres.", False),
         ("v", "It holds 417.5 litres.", False),
         ("v", "It holds 5,417 litres.", False),
+        ("v", "It holds 0.417 litres.", False),
+        ("v", "The part is KD-14.417/C.", False),
         ("v", "It holds little [chunk:417].", False),  # a mark is no number of the answer's
         ("v", "It holds 417L.", True),
         ("v", "It holds 4178.", False),

@@ -1,6 +1,7 @@
 """The synthetic corpora of the agent's gate (tools/agent/planted.py): what is planted stands where the truth says, in a
 chunk of its own, under names that nothing else begins with."""
 
+import hashlib
 import json
 import random
 import re
@@ -15,6 +16,16 @@ from planted import DESIGN, WORDS, World, built
 from score import folded, stated
 
 Built = tuple[list[dict[str, Any]], dict[str, Any]]
+DIGESTS = {  # SHA-256 of `documents.json` and of `truth.json`, as the gate was read on them
+    "dev": (
+        "fc80d6038a68d6d5a920d089bfe78a91c17d818270e98c1d7df3a7e917d79018",
+        "9d866c1dc1a1f030bcd4edbcb0be683dc5c454156239a1e97b217c71d1ff23c0",
+    ),
+    "test": (
+        "5da7f1fa16fd200dcd4e962d87ec444d88f90d4133c3cbfd150176f2d8f5afe2",
+        "0749f26cb974cb85bf22176e6d51f98354771dc5d9bea6fe254b0131add800f8",
+    ),
+}
 
 
 @pytest.fixture(scope="module", params=DESIGN["corpora"].values(), ids=DESIGN["corpora"])
@@ -174,6 +185,8 @@ def test_a_state_only_grows(corpus: Built) -> None:
             assert told == sorted(told)
 
 
-def test_the_files_are_the_same_bytes_on_any_host(tmp_path: Path) -> None:
-    planted.main("dev", str(tmp_path))
-    assert all(b"\r" not in (tmp_path / f"{name}.json").read_bytes() for name in ("documents", "truth"))
+@pytest.mark.parametrize("name", DIGESTS)
+def test_the_files_are_the_same_bytes_on_any_host(name: str, tmp_path: Path) -> None:
+    planted.main(name, str(tmp_path))
+    held = [(tmp_path / f"{part}.json").read_bytes() for part in ("documents", "truth")]
+    assert tuple(hashlib.sha256(one).hexdigest() for one in held) == DIGESTS[name]
