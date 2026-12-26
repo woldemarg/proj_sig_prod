@@ -117,8 +117,9 @@ def test_of_a_bracket_with_several_references_those_that_hold_stay() -> None:
     assert found.text == "A statement [chunk:3, chunk:4]." and found.cited == ["chunk:3", "chunk:4"]
     assert found.failed == [("chunk:5", "not read"), ("entity:8", "given by no tool")]
     found = LEDGER.checked("A statement [chunk:3, 4]. Another [1, 2]. A third [chunk:998,\nchunk:4,].")
-    assert found.text == "A statement [chunk:3]. Another. A third [chunk:4]."
-    assert found.failed == [(n, "no reference") for n in "412"] + [("chunk:998", "not read")]
+    assert found.text == "A statement [chunk:3, chunk:4]. Another. A third [chunk:4]."  # a number beside a reference
+    assert found.failed == [(n, "no reference") for n in "12"] + [("chunk:998", "not read")]
+    assert LEDGER.checked("So [entity:7, 5, 999].").failed == [("chunk:5", "not read"), ("999", "no reference")]
 
 
 @pytest.mark.parametrize(
@@ -141,8 +142,8 @@ def test_a_source_that_fails_goes_with_what_its_mark_says_of_it() -> None:
     found = LEDGER.checked(
         "So [chunk:5, letter, 2026-05-01], or [chunk:5, chunk:3, letter]. No [chunk:3, chunk 4, x, 4]."
     )
-    assert found.text == "So, or [chunk:3] (letter). No [chunk:3] (x)."  # and no number of a chunk is a word
-    assert found.failed == [("chunk:5", "not read")] * 2 + [("chunk 4", "no reference"), ("4", "no reference")]
+    assert found.text == "So, or [chunk:3] (letter). No [chunk:3, chunk:4] (x)."
+    assert found.failed == [("chunk:5", "not read")] * 2 + [("chunk 4", "no reference")]
 
 
 def test_a_bare_reference_that_fails_may_be_left_as_text() -> None:

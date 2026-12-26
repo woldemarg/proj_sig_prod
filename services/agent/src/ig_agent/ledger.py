@@ -119,13 +119,11 @@ class Ledger:
 
     def aside(self, names: list[str]) -> dict[str, None]:
         """What a mark says of its sources beside their references, as a date and a kind: its parts that are no
-        reference, well formed or not, nor the number of a chunk that was given, unless they are numbers alone."""
+        reference, well formed or not, unless they are numbers alone."""
         rest = [one for one in names if not (one.startswith("^") or NAMED.search(one))]
         digits = [one for one in rest if one.isdigit() and not YEAR.fullmatch(one)]
         rest = [one for one in rest if one.isdigit() or not NUMBERED.fullmatch(one)]
-        if len(digits) == len(rest):
-            return {}
-        return dict.fromkeys(one for one in rest if f"chunk:{one}" not in self.given)
+        return {} if len(digits) == len(rest) else dict.fromkeys(rest)
 
     def citations(self, text: str) -> list[Citation]:
         """The references of a `text` that was checked, numbered."""
@@ -143,6 +141,8 @@ class Ledger:
         left, end = list[str](), 0
         for start, stop in marks(text):
             named = [footnotes.get(one, one) for one in parts(text[start + 1 : stop - 1])]
+            if any(map(FORMED.search, named)):  # beside a reference the number of a chunk that was given is one too
+                named = [ref if (ref := f"chunk:{one}") in self.given else one for one in named]
             said = self.aside(named)
             faults = {ref: why for ref in named if ref not in said and (why := self.fault(ref))}
             kept = [ref for ref in named if ref not in faults and ref not in said]

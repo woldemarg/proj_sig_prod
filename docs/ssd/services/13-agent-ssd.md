@@ -330,11 +330,11 @@ the session's steps, those of its earlier turns first: every reference a tool ga
 - **Three forms are written out**, as a model writes them on its own. A run of neighbours, `chunk:12-15`, at most ten,
   stands for each chunk in it. What a mark says of a source that holds, its document's title, date or kind, is set after
   it in round brackets, `[chunk:12, letter, 2026-05-01]` as `[chunk:12] (letter, 2026-05-01)`; a number there that is a
-  chunk's the session was given fails, since it is more likely one without its kind. In an answer a whole reference that
-  stands outside a mark, bare or in round brackets, is given its own: a reader opens it and it is held to the rule. A
-  dash with a space beside it is the sentence's there (`chunk:12 – 14 units`), and what stands in a link or another
-  address is left alone. A note's bare reference is a source of it where it holds, and text where it does not, since a
-  note may name what is still to be read.
+  chunk's the session was given is that chunk, since a model names the kind once for several (`[chunk:12, 40]`). In an
+  answer a whole reference that stands outside a mark, bare or in round brackets, is given its own: a reader opens it
+  and it is held to the rule. A dash with a space beside it is the sentence's there (`chunk:12 – 14 units`), and what
+  stands in a link or another address is left alone. A note's bare reference is a source of it where it holds, and text
+  where it does not, since a note may name what is still to be read.
 - **It holds** part by part. A part holds when it is a reference in navigation's forms and in the
   ledger: a chunk with its text, a document with the text of a chunk of it, a node by any tool that gave it.
 - **It fails** as `not read`, `given by no tool` or `no reference`. The model is told each part that failed once, by its
