@@ -490,7 +490,8 @@ question, the one with the higher recall, and of equal recall the one with the h
 
 Both are a command of the agent's container ([13 §7.7](../ssd/services/13-agent-ssd.md#77-the-baselines)).
 `tools/agent/agent_gate.py` asks the questions of them and of the agent, keeps a record a question, prices every call,
-and reads the measures and the gate below from those records alone.
+and reads the measures and the gate below from those records alone. A turn of the agent that failed is its record and
+states nothing; a baseline's is asked again, so the agent gains nothing by a provider's bad moment.
 
 ### 7.3 Measures
 

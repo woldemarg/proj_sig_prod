@@ -24,8 +24,8 @@
   "prices": {
     "date": "2026-12-25",
     "usd_per_million": {
-      "claude-haiku-5-5": {"written": 0.125, "output": 0.50, "cached": 0.01, "past": 100000, "past_factor": 5},
-      "claude-sonnet-5-5": {"written": 2.50, "output": 10.00, "cached": 0.10}
+      "claude-haiku-5-5": {"input": 0.10, "written": 0.125, "output": 0.50, "cached": 0.01, "past": 100000, "past_factor": 5},
+      "claude-sonnet-5-5": {"input": 2.00, "written": 2.50, "output": 10.00, "cached": 0.10}
     }
   }
 }

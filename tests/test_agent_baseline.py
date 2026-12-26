@@ -4,6 +4,7 @@ answers of navigation and a model by script: what each asks, in which order, and
 import io
 import json
 import re
+import time
 from typing import Any
 
 import pytest
@@ -12,7 +13,7 @@ from ig_agent import baseline, navigation, prompt
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
-ASKED = {"id": "q-1", "question": "Who keeps A?"}
+ASKED = {"question": "Who keeps A?"}
 
 
 def entity(number: int, match: str) -> dict[str, Any]:
@@ -66,7 +67,7 @@ def test_the_first_searches_the_corpus_and_reads_what_it_found_whole() -> None:
     [system, user] = body["messages"]
     assert (system["role"], user["role"]) == ("system", "user") and user["content"].endswith("Who keeps A?")
     assert re.findall(r"Text (chunk:\d+)\.", user["content"]) == refs
-    assert (given["id"], given["state"], given["error"]) == ("q-1", "answered", None)
+    assert (given["question"], given["state"], given["error"]) == ("Who keeps A?", "answered", None)
     answer = given["answer"]
     assert answer["text"] == "A is kept by B [chunk:2], and by C [chunk:9]." and answer["grounded"]
     assert [(one["ref"], one["document"]) for one in answer["citations"]] == [
@@ -119,13 +120,19 @@ def test_a_search_that_finds_nothing_is_told_to_the_model() -> None:
     assert baseline.NOTHING in model.sent[0]["messages"][1]["content"]
 
 
-def test_a_reply_that_is_no_answer_is_asked_for_once_more() -> None:
+def test_a_reply_that_the_cap_cut_is_asked_for_once_more_with_twice_the_cap() -> None:
     model = Model(says("B is", "length"), says("B."))
     given, _ = turned(model)
-    assert (given["answer"]["text"], given["usage"]["calls"]) == ("B.", 2) and model.sent[0] == model.sent[1]
-    given, _ = turned(Model(says("")))
+    assert (given["answer"]["text"], given["usage"]["calls"]) == ("B.", 2)
+    assert model.sent[1] == model.sent[0] | {"max_tokens": 16000}
+    given, _ = turned(Model(says("B is", "length")))
     assert (given["state"], given["answer"], given["error"]["code"]) == ("failed", None, "upstream_error")
     assert given["usage"]["calls"] == 2  # it was paid for
+
+
+def test_a_bare_reference_is_a_mark_as_in_the_agent_s_answers() -> None:
+    answer = turned(Model(says("B, as chunk:2 has it.")))[0]["answer"]
+    assert (answer["text"], [one["ref"] for one in answer["citations"]]) == ("B, as [chunk:2] has it.", ["chunk:2"])
 
 
 @pytest.mark.parametrize("failure", [JobFailed("rate_limited", "later", True), ApiError("upstream_error", "gone")])
@@ -153,23 +160,27 @@ def test_the_model_is_told_of_sources_what_the_agent_is_told() -> None:
     assert (profile["route"], profile["limits"]["output_tokens"]) == (baseline.ROUTE, baseline.OUTPUT)
 
 
-def test_the_command_answers_each_line_with_a_line(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
-    lines = [json.dumps(ASKED | {"id": f"q-{n}"}) for n in range(3)]
-    monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(lines)))
+def test_the_command_answers_the_question_it_is_given(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(ASKED)))
     environment = {"IG_NAVIGATION_API_URL": "http://n", "IG_LLM_GATEWAY_URL": "http://g", "IG_SERVICE_TOKEN": "t"}
     for name, value in (environment | {"IG_DATABASE_URL": "postgresql://none"}).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(navigation, "client", lambda url: graph(lambda path, _: found(0)))
     sent = list[tuple[str, str]]()
 
-    def request(client: Any, method: str, path: str, body: dict[str, Any], **_: Any) -> dict[str, Any]:
+    def streamed(client: Any, body: dict[str, Any], piece: Any, deadline: float) -> dict[str, Any]:
+        """As 08 §6 has it of a request without tools: the text in pieces, and no message in the closing chunk."""
         sent.append((str(client.base_url), client.headers["X-Caller"]))
-        assert (method, path) == ("POST", "/v1/chat/completions")
-        return Model(says("Nothing."))(body)
+        assert 0 < deadline - time.monotonic() <= 60
+        told = Model(says("Nothing."))(body)
+        del told["choices"][0]["message"]
+        for text in ("Noth", "ing."):
+            piece({"content": text})
+        return told
 
-    monkeypatch.setattr("ig_common.gateway.request", request)
+    monkeypatch.setattr("ig_common.gateway.turn", streamed)
     baseline.main("c")
-    said = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert sorted((one["id"], one["state"]) for one in said) == [(f"q-{n}", "answered") for n in range(3)]
-    assert sent == [("http://g", "agent")] * 3
-    valid("agent", "Answer", said[0]["answer"])
+    said = json.loads(capsys.readouterr().out)
+    assert (said["state"], said["answer"]["text"], said["usage"]["calls"]) == ("answered", "Nothing.", 1), said
+    assert sent == [("http://g", "agent")]
+    valid("agent", "Answer", said["answer"])
