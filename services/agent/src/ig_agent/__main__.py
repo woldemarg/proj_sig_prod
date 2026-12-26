@@ -5,6 +5,9 @@ restarted."""
 import datetime as dt
 import logging
 import sys
+from collections.abc import Mapping
+from pathlib import Path
+from types import MappingProxyType
 from typing import Annotated
 
 import httpx
@@ -41,14 +44,27 @@ class Settings(settings.Settings):
     navigation_api_url: str
     llm_gateway_url: str
     service_token: settings.Secret  # the agent's, for the gateway
+    agent_debug: pydantic.DirectoryPath | None = None  # where the exchanges with the model are written, of the corpora
+    agent_debug_corpora: str = ""  # named here, with commas between: synthetic ones only, since their text is in them
+
+    @property
+    def debug(self) -> dict[str, Path]:
+        names = [one.strip() for one in self.agent_debug_corpora.split(",")]
+        return {name: self.agent_debug for name in names if name and self.agent_debug}
 
 
 def create(
-    url: str, retention: dt.timedelta, model: httpx.Client, graph: httpx.Client, at_once: int, lease: float
+    url: str,
+    retention: dt.timedelta,
+    model: httpx.Client,
+    graph: httpx.Client,
+    at_once: int,
+    lease: float,
+    debug: Mapping[str, Path] = MappingProxyType({}),
 ) -> FastAPI:
     """The agent's API on the database at `url`, connected as role `agent`; a session unused for `retention` is deleted
     when one is opened. A turn asks the gateway through `model` and navigation through `graph`; so many run `at_once`,
-    each under a `lease` in seconds."""
+    each under a `lease` in seconds. `debug` names, for a corpus, the folder of its exchanges with the model."""
     pool = http.pool(url, size=POOL_SIZE, wait=POOL_WAIT)
 
     def measured() -> str:
@@ -59,7 +75,7 @@ def create(
         "InsightGraph Agent", "1.0.0", ready=lambda: http.migrated(pool, SCHEMA_VERSION), metrics=measured, pool=pool
     )
     app.state.retention = retention
-    app.state.turns = turns.Turns(pool, model, graph, at_once, lease)
+    app.state.turns = turns.Turns(pool, model, graph, at_once, lease, debug)
     app.include_router(api.router)
     return app
 
@@ -80,6 +96,7 @@ def main() -> None:
         navigation.client(config.navigation_api_url),
         config.agent_turn_concurrency,
         config.agent_turn_lease,
+        config.debug,
     )
     host, port = config.agent_http_host, config.agent_http_port
     uvicorn.run(app, host=host, port=port, log_config=None, timeout_graceful_shutdown=STOP)

@@ -12,6 +12,7 @@ import time
 import uuid
 import zipfile
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -38,6 +39,7 @@ from ig_agent import __main__ as agent
 from ig_agent import loop, turns
 from ig_agent.results import LEAST
 from ig_agent.transcript import Usage
+from ig_common.settings import SettingsError, load
 from ingestiontest import READER
 from loopback import serving
 from pgtest import connect, needs_database, role_url, rows
@@ -85,10 +87,10 @@ def streamed(answer: dict[str, Any]) -> list[bytes]:
 
 @contextlib.contextmanager
 def served(
-    url: str, chat: Chat, routes: Any = ROUTES, at_once: int = 4, lease: float = 120.0, answer: Any = small
+    url: str, chat: Chat, routes: Any = ROUTES, at_once: int = 4, lease: float = 120.0, answer: Any = small, **more: Any
 ) -> Iterator[TestClient]:
     keep, model = dt.timedelta(days=90), gateway(chat, routes)
-    app = agent.create(role_url(url, "agent"), keep, model, graph(answer), at_once, lease)
+    app = agent.create(role_url(url, "agent"), keep, model, graph(answer), at_once, lease, **more)
     with TestClient(app, headers=READER) as client:
         yield client
         for _ in range(at_once):  # every turn of the test is over before the database is dropped
@@ -390,6 +392,43 @@ def test_a_cancel_closes_the_gateway_s_stream_at_its_next_piece_and_keeps_nothin
     assert [name for name, _ in told[-2:]] == ["delta", "done"] and told[-1][1]["state"] == "cancelled"
     assert (stored["state"], stored["answer"], stored["usage"]["calls"]) == ("cancelled", None, 1)
     assert [step["kind"] for step in stored["steps"]] == ["tool", "tool"]
+
+
+def test_the_exchange_with_the_model_is_written_aside_for_the_corpora_named_alone(
+    url: str, session: str, tmp_path: Path
+) -> None:
+    model = Model(LOOK, says("Alpha, «α», is said [chunk:1]."))
+    refused = {"status": 422, "error": {"code": "content_rejected", "message": "m", "retryable": False}}
+
+    def written(turn: str) -> list[tuple[str, Any]]:
+        lines = (tmp_path / f"{turn}.jsonl").read_text("utf-8").splitlines()
+        return [one for line in lines for one in json.loads(line).items()]
+
+    with served(url, lambda body: model(body) if len(model.sent) < 2 else dict(refused), debug={"c": tmp_path}) as at:
+        turn = begun(at, session)
+        usage = ended(at, session, turn)["usage"]
+        told = written(turn)
+        assert [name for name, _ in told] == ["request", "reply"] * 2
+        assert [said for name, said in told if name == "request"] == model.sent
+        assert sum(said["usage"]["prompt_tokens"] for _, said in told[1::2]) == usage["prompt_tokens"]
+        assert told[-1][1]["choices"][0]["message"]["content"] == "Alpha, «α», is said [chunk:1]."
+        turn = begun(at, session)
+        assert ended(at, session, turn)["state"] == "failed"
+        assert [name for name, _ in written(turn)] == ["request"]  # what was asked is there, and no reply
+    with served(url, Model(LOOK, says("Alpha.")), debug={"another": tmp_path}) as at:
+        ended(at, session, begun(at, session))
+    assert len([*tmp_path.iterdir()]) == 2
+
+
+def test_the_debug_switch_names_a_folder_and_the_corpora(tmp_path: Path) -> None:
+    given = {"IG_DATABASE_URL": "u", "IG_NAVIGATION_API_URL": "n", "IG_LLM_GATEWAY_URL": "g", "IG_SERVICE_TOKEN": "t"}
+    named = {"IG_AGENT_DEBUG_CORPORA": "one, two,"}
+    assert load(agent.Settings, given).debug == load(agent.Settings, given | named).debug == {}
+    folder = {"IG_AGENT_DEBUG": str(tmp_path)}
+    assert load(agent.Settings, given | folder).debug == {}
+    assert load(agent.Settings, given | folder | named).debug == {"one": tmp_path, "two": tmp_path}
+    with pytest.raises(SettingsError, match="IG_AGENT_DEBUG is invalid"):
+        load(agent.Settings, given | {"IG_AGENT_DEBUG": str(tmp_path / "none")})
 
 
 def running(client: TestClient, calls: int) -> str:
