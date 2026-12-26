@@ -39,6 +39,7 @@ def test_a_mark_is_numbered_as_it_comes_first_with_what_a_reader_opens() -> None
 def test_a_run_of_chunks_is_each_of_them() -> None:
     found = LEDGER.checked("One [chunk:3-4]. Two [entity:7, chunk:3 – chunk:4].")
     assert (found.text, found.failed) == ("One [chunk:3, chunk:4]. Two [entity:7, chunk:3, chunk:4].", [])
+    assert LEDGER.checked("One [chunk:3 - 4].").text == "One [chunk:3, chunk:4]."
     assert bracketed("One (chunk:3-4), or chunk:3–4.") == "One ([chunk:3-4]), or [chunk:3–4]."
     assert LEDGER.checked("One [chunk:3-5].").failed == [("chunk:5", "not read")]  # each is held to the rule
     many = "chunk:1-" + "9" * 5000  # digits that no number is read from
@@ -54,6 +55,7 @@ def test_a_reference_outside_a_mark_is_given_its_brackets_and_a_mark_stays_as_it
         f"Most ([community:2], 90 passages) name [entity:7]. So does [{A}]; see [chunk:3, chunk:4] and [see chunk:3]."
     )
     assert bracketed(bracketed(text)) == bracketed(text)
+    assert bracketed("[chunk:3]chunk:4") == "[chunk:3][chunk:4]"
     assert bracketed("Seen in chunk:12-14, chunk:3–chunk:5.") == "Seen in [chunk:12-14], [chunk:3–chunk:5]."
     for after in (" – 14 units were made", " - 5 units", " – 2026-05-01: a change", "\n- 3 units in the first part"):
         assert bracketed(f"Of chunk:12{after}") == f"Of [chunk:12]{after}"  # a dash of the text's own is no run
@@ -142,6 +144,10 @@ def test_of_a_bracket_with_several_references_those_that_hold_stay() -> None:
 def test_what_a_mark_says_of_its_source_stands_beside_it(mark: str, left: str) -> None:
     found = LEDGER.checked(f"So {mark}.")
     assert (found.text, found.failed) == (f"So {left}.", []) and LEDGER.checked(found.text).text == found.text
+
+
+def test_what_a_footnote_says_of_its_source_stands_beside_it() -> None:
+    assert LEDGER.checked("So [^a letter, ^b].", {"^a": "chunk:3", "^b": A}).text == f"So [chunk:3] (letter), [{A}]."
 
 
 def test_a_source_that_fails_goes_with_what_its_mark_says_of_it() -> None:
