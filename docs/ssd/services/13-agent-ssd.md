@@ -323,16 +323,19 @@ the session's steps, those of its earlier turns first: every reference a tool ga
 
 - **A mark** is a pair of square brackets that is meant as a source, by what stands in it outside a bracket of its own.
   It names a reference, well formed or not (`[chunk:12]`, `[see chunk:12]`), or it holds nothing but references without
-  their colon, footnotes' ids and numbers (`[chunk 12]`, `[^1]`, `[3, 12034]`). Any other bracket is text: a link, a
-  word, a note's path, numbers that all have a year's four digits, and one that its paragraph does not close. The
-  brackets are read in one pass, so a mark inside another or over two lines is not missed, and the time grows with the
-  length alone.
-- **Two forms are written out before the check**, as a model writes them on its own. A run of neighbours,
-  `chunk:12-15`, at most ten, stands for each chunk in it. In an answer a whole reference that stands outside a mark,
-  bare or in round brackets, is given its own: a reader opens it and it is held to the rule. A dash with a space beside
-  it is the sentence's there (`chunk:12 – 14 units`), and what stands in a link or another address is left alone. A
-  note's bare reference is text, since a plan names what is still to be read.
-- **It holds** part by part, between commas. A part holds when it is a reference in navigation's forms and in the
+  their colon, footnotes' ids and numbers (`[chunk 12]`, `[^1]`, `[3, 12034]`). Its parts stand between commas or
+  semicolons. Any other bracket is text: a link, a word, a note's path, numbers that all have a year's four digits, and
+  one that its paragraph does not close. The brackets are read in one pass, so a mark inside another or over two lines
+  is not missed, and the time grows with the length alone.
+- **Three forms are written out**, as a model writes them on its own. A run of neighbours, `chunk:12-15`, at most ten,
+  stands for each chunk in it. What a mark says of a source that holds, its document's title, date or kind, is set after
+  it in round brackets, `[chunk:12, letter, 2026-05-01]` as `[chunk:12] (letter, 2026-05-01)`; a number there that is a
+  chunk's the session was given fails, since it is more likely one without its kind. In an answer a whole reference that
+  stands outside a mark, bare or in round brackets, is given its own: a reader opens it and it is held to the rule. A
+  dash with a space beside it is the sentence's there (`chunk:12 – 14 units`), and what stands in a link or another
+  address is left alone. A note's bare reference is a source of it where it holds, and text where it does not, since a
+  note may name what is still to be read.
+- **It holds** part by part. A part holds when it is a reference in navigation's forms and in the
   ledger: a chunk with its text, a document with the text of a chunk of it, a node by any tool that gave it.
 - **It fails** as `not read`, `given by no tool` or `no reference`. The model is told each part that failed once, by its
   reason, in 1,200 characters at the most, and writes the answer again, with the highest cap that the window leaves,
@@ -382,8 +385,8 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   note and those that continue it. The answer keeps one copy of each (`inclusions`), under the first mark that reaches
   it, a footnote's mark written as the reference it stands for, and `citations` numbers the marks of the copies where
   they stand. A deprecated note is left out. The mark of a note that is not there or is the plan, or that has nothing
-  left to stand for, fails as a source's does, and so does a note's mark that shares its line with anything else: the
-  rows it was to show are nowhere in such an answer. A path there that names no note of the session is text.
+  left to stand for, fails as a source's does. A note's mark within a line names the note and includes nothing: it is
+  left as its path, which the page's list of notes has.
 - **A note that an answer used is `stable`**: one it included, and one that its turn wrote or opened and that rests on a
   source the answer cites. The answer names them in `notes`.
 - **As files** ([the Open Knowledge Format's](../../agent/03-working-memory-ssd.md) layout): a note is Markdown under

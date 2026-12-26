@@ -265,7 +265,7 @@ TOOLS = {
     "find_entities": Tool(
         FindEntities,
         "Find the entities (people, organizations, places and whatever types the collection has) that carry a name."
-        " `match` is `exact`, `words` (a longer name holds them all) or `prefix`. They are candidates: one thing may"
+        " Each comes with its `match`: `exact`, `words` (a longer name holds them all) or `prefix`. One thing may"
         " stand under several forms, and two things under one. Take the ones you mean together in one `mentions` clause"
         " of a scope. A `name_degree` far above the `mention_degree` says that `link: any` reaches more chunks.",
         find_entities,

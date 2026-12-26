@@ -55,6 +55,14 @@ Look before you read: a search lists passages, and a passage says nothing until 
 and widen it when it holds too little.""",
         ),
         (
+            ("facet",),
+            """Read enough. Where a few dozen passages name what is asked about, read them all; those that one reading has no room for
+are listed by `facet`, by `chunk`. A passage is a piece of its document: what one names, the next may tell of without
+the name, so read on `around` it, or the document, before you say that something is not told. A collection tells one
+thing in many words and may hold several languages: search again in each, and in the words of what you found, until
+nothing new comes.""",
+        ),
+        (
             EVERY,
             """\
 Where several sources speak of one thing, read each and set down what it states, with its document's date and kind.
@@ -106,9 +114,8 @@ HANDOFF = f"{WRITE} you go on in a new one that opens with the question and your
 BUDGET = f"{WRITE} you answer from your notes, without tools."
 ANSWER = "No tool can be called any more. Answer the question now, and say what is missing in the answer."
 REPAIR = (
-    "These marks of your answer do not hold. {faults}. No tool can be called any more. Write the whole answer again,"
-    " a table's mark alone on its line: in the place of each other cite what you have read, as a tool gave it,"
-    " [chunk:1203], or leave out what rests on it."
+    "These marks of your answer do not hold. {faults}. No tool can be called any more. Write the whole answer again: in"
+    " the place of each cite what you have read, as a tool gave it, [chunk:1203], or leave out what rests on it."
 )
 EMPTY = "Your last reply was empty. Go on: call a tool, or answer the question."
 CROWDED = "The last calls were not run: the results of one reply share a bound. Ask for fewer at once."

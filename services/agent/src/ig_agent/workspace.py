@@ -17,7 +17,7 @@ from pydantic import AfterValidator, Field, StringConstraints, TypeAdapter, Vali
 
 from ig_agent import catalogue
 from ig_agent.catalogue import Described, Scoped
-from ig_agent.ledger import FORMED, UNKNOWN, Checked, Ledger
+from ig_agent.ledger import FORMED, UNKNOWN, Checked, Ledger, bracketed
 from ig_agent.profile import NOTE
 from ig_agent.results import Result, clipped, failed, fitted, spelt
 from ig_agent.transcript import Basis, Generated, Inclusion, NoteType, Source, StepRef, StoredNote, ToolStep
@@ -32,7 +32,7 @@ INCLUDED = re.compile(r"^[ \t]*\[\[([^\[\]\n]+\.md)\]\][ \t]*$", re.MULTILINE)  
 FOOTNOTE = re.compile(r"\^[A-Za-z0-9_-]+")
 DEFINED = re.compile(r"^[ \t]*\[\^[^\]\n]+\]:", re.MULTILINE)
 MARKED = re.compile(rf"{INCLUDED.pattern}|\[\[([^\[\]\n]+\.md)\]\]", re.MULTILINE)  # such a line, or a mark within one
-NO_NOTE, SHARED = "no note to include", "not alone on its line"
+NO_NOTE = "no note to include"
 Changed = dict[str, StoredNote | None]  # each path's note now, or None where there is none any more
 
 
@@ -195,7 +195,7 @@ def footnotes(note: StoredNote) -> dict[str, str]:
 def cited(note: StoredNote) -> str:
     """The note's body with every source cited by its reference, each of which is among the note's `sources`."""
     own = Ledger(StepRef(ref=one.resource, read=True, title=one.title, document=None) for one in note.sources)
-    return own.checked(note.body, footnotes(note)).text
+    return own.checked(bracketed(note.body, own.fault), footnotes(note)).text
 
 
 def whole(text: str, copies: list[Inclusion]) -> str:
@@ -225,7 +225,7 @@ def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
     names = {f"^{one.id}": one.resource for one in own}
     if len(names) < len(own):
         raise refused("each of a note's sources has an id of its own")
-    found = ledger.checked(body, names)
+    found = ledger.checked(bracketed(body, ledger.fault), names)
     others = [*names.values(), *filter(None, [note.resource])]
     failed = [*found.failed, *((ref, why) for ref in others if (why := ledger.fault(ref)))]
     failed += [(ref, UNKNOWN) for ref in references(note.scope or {}) if ref not in ledger.given]
@@ -317,17 +317,16 @@ class Workspace:
 
     def checked(self, text: str, ledger: Ledger) -> tuple[Checked, list[Inclusion]]:
         """An answer's `text` by the ledger's rule, and what its marks of notes stand for now. That of a note that
-        cannot be included fails, and so does one that shares its line; one there that names no note is text. Each note
-        is copied once, under the first mark that reaches it, and a mark that is left with none goes."""
+        cannot be included fails; one that shares its line names a note there, by its path, and does not include it.
+        Each note is copied once, under the first mark that reaches it, and a mark that is left with none goes."""
         found, copies, missing = ledger.checked(text), dict[str, Inclusion](), list[tuple[str, str]]()
 
         def kept(mark: re.Match[str]) -> str:
-            path = mark[1] or mark[2]
-            if mark[2] and path not in self.notes:
-                return mark[0]
-            notes = self._included(path)
-            if mark[2] or not notes:
-                missing.append((path, SHARED if notes else NO_NOTE))
+            if path := mark[2]:
+                return path if path in self.notes else mark[0]
+            notes = self._included(path := mark[1])
+            if not notes:
+                missing.append((path, NO_NOTE))
                 return ""
             new = [note for note in notes if note.path not in copies]
             for note in new:

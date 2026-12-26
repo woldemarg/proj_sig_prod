@@ -137,11 +137,12 @@ describes the link as ended.[^c4410]
 Rules:
 
 - **A statement names its source**, in one of two ways: by a footnote whose id is one of the note's `sources`, or as an
-  answer does, by the reference in square brackets, `[chunk:1203]`. The definitions of footnotes at the end are rendered
-  from `sources`; the model writes the marks only, and a body that holds a definition is refused. A reference cited in
-  the body is listed in `sources` by the service, the reference itself being its id, unless the note lists it already,
-  and is left out again once no mark names it. The body is stored as it was written, so `str_replace` finds what the
-  model wrote; where a note is shown to a reader or copied into an answer, each footnote mark is written as the
+  answer does, by the reference in square brackets, `[chunk:1203]`; a bare one that meets the rule counts as such, and
+  one that does not is text, as in a list of what is still to be read. The definitions of footnotes at the end are
+  rendered from `sources`; the model writes the marks only, and a body that holds a definition is refused. A reference
+  cited in the body is listed in `sources` by the service, the reference itself being its id, unless the note lists it
+  already, and is left out again once no mark names it. The body is stored as it was written, so `str_replace` finds
+  what the model wrote; where a note is shown to a reader or copied into an answer, each footnote mark is written as the
   reference it names. One kind of statement needs none: what the tools say of the note's own `resource` (a node's
   description, terms and counts; an entity's degrees). The `resource` is its source, and it is in the ledger. What the
   text says, in any note, is cited by the chunk or the document that was read.
