@@ -58,17 +58,20 @@ export function summarised(state, event, data) {
   }
 }
 
-// Reads `pieces` (a stream's text as it comes) from `state`, calling `show` with the state after each event. A stream
-// that fails, or ends before `done` or `error`, ends as an `error`, and its streamed text is dropped.
-export async function read(pieces, state, show) {
+// The events of `pieces`, a stream's text as it comes, their data read.
+export async function* events(pieces) {
   const parse = parser();
+  for await (const piece of pieces) for (const { event, data } of parse(piece)) yield { event, data: JSON.parse(data) };
+}
+
+// Reads `pieces` from `state`, calling `show` with the state after each event. A stream that fails, or ends before
+// `done` or `error`, ends as an `error`, and its streamed text is dropped.
+export async function read(pieces, state, show) {
   try {
-    for await (const piece of pieces) {
-      for (const { event, data } of parse(piece)) {
-        state = summarised(state, event, JSON.parse(data));
-        show(state);
-        if (state.ended) return state;
-      }
+    for await (const { event, data } of events(pieces)) {
+      state = summarised(state, event, data);
+      show(state);
+      if (state.ended) return state;
     }
     const error = { code: "interrupted", message: "the stream ended before its summary" };
     state = summarised(state, "error", { error });
