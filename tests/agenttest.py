@@ -96,7 +96,8 @@ class Model:
         if failure := BREAKS.get(reply["finish_reason"]):
             raise failure
         choice = {"index": 0, "message": {"role": "assistant"} | message, "finish_reason": reply["finish_reason"]}
-        prompt, given = round(len(json.dumps([body["messages"], body["tools"]], ensure_ascii=False)) / self.rate), 50
+        sent = json.dumps([body["messages"], body.get("tools")], ensure_ascii=False)
+        prompt, given = round(len(sent) / self.rate), 50
         usage = {"prompt_tokens": prompt, "completion_tokens": given, "total_tokens": prompt + given}
         head = {"id": "x", "object": "chat.completion", "created": 1, "model": "m-1", "route": "agent", "provider": "p"}
         answer = head | {"choices": [choice], "usage": usage | {"cached_prompt_tokens": 7}}

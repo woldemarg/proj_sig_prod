@@ -191,6 +191,18 @@ def why(reply: Message) -> str:
     return {"length": "cut", "crowded": "crowded"}.get(reply["finish_reason"], "empty")
 
 
+def counted(usage: Usage, told: dict[str, Any]) -> Usage:
+    """`usage` with a call of the model, as the gateway answered it."""
+    took = told["usage"]
+    return Usage(
+        model=told["model"],
+        calls=usage.calls + 1,
+        prompt_tokens=usage.prompt_tokens + took["prompt_tokens"],
+        cached_prompt_tokens=usage.cached_prompt_tokens + (took.get("cached_prompt_tokens") or 0),
+        completion_tokens=usage.completion_tokens + took["completion_tokens"],
+    )
+
+
 def keep(runtime: Runtime[Turn], usage: Usage, basis: Basis | None, *steps: Step) -> None:
     turn = runtime.context
     turn.store.put([*steps], usage, basis, turn.notes.taken())
@@ -234,13 +246,7 @@ def asked(runtime: Runtime[Turn], state: State, history: list[Message], choice: 
     reply = first["message"] | {"finish_reason": first["finish_reason"]}
     if turn.held(len(reply.get("tool_calls") or [])) < 0:
         reply = {"role": "assistant", "content": "", "finish_reason": "crowded"}
-    usage = Usage(
-        model=told["model"],
-        calls=usage.calls + 1,
-        prompt_tokens=usage.prompt_tokens + took["prompt_tokens"],
-        cached_prompt_tokens=usage.cached_prompt_tokens + (took.get("cached_prompt_tokens") or 0),
-        completion_tokens=usage.completion_tokens + took["completion_tokens"],
-    )
+    usage = counted(usage, told)
     words = {"think": reply.get("reasoning"), "say": reply["content"] if reply.get("tool_calls") else None}
     rows = [
         WordsStep.model_validate({"seq": next(turn.seq), "call": usage.calls, "kind": kind, "text": text})
