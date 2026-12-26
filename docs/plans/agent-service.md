@@ -722,7 +722,10 @@ Nothing here imports `ig_agent`, so the chain starts from A0.
   measures of Flows §7.3 by it, and the test of rule 1), `ready.py` (the load through the API and the checks below).
 - **Before any model run** the harness must show: a served map of at least 4 domains on each corpus; at least 80 %
   of the planted mentions linked to an entity; every planted fact inside a current chunk; the scorer giving 1 to an
-  answer built from the truth and 0 to an empty one. A corpus that fails is changed, not the threshold; after
+  answer built from the truth and 0 to an empty one. A corpus that fails is changed, not the threshold. Two
+  revisions failed, one of the generator's texts and one of its seed: at the shipped first resolution of the domains,
+  0.25, such a corpus forms two to five of them by the order of its load. The third changed what it is loaded under,
+  an analytics profile of its own with that resolution at 1.25, and holds on both corpora: 7 and 6 domains. After
   three revisions of the generator that still fail, the package is `blocked` and the counts go to the owner, while
   the chains that do not need it go on.
 - Tests: the generator is the same for the same seed, and no stem begins another name or a word of the

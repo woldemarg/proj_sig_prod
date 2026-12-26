@@ -467,7 +467,10 @@ The specification's rule for any claimed improvement is a control and a paired c
 
 The planted corpus is made by `tools/agent/planted.py` from a seed, with the counts of `tools/agent/design.json`: one
 seed for the corpus on which the agent is tuned, another for the one on which it is judged. `tools/agent/ready.py` loads
-it and says whether it can be judged on at all, before any model is asked.
+it and says whether it can be judged on at all, before any model is asked. It binds the corpus to an analytics profile
+of its own: the shipped one with a finer first resolution of the domains. At the shipped one a map of some 55 topics
+forms two to five domains, by the order in which its chunks were filed, and a question about its parts would mean one
+thing in one load and another in the next.
 
 ### 7.2 Questions and the baseline
 
