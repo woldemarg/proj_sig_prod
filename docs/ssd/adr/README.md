@@ -30,7 +30,7 @@ that still applies.
 | [0009](0009-model-relationship-and-reconciliation-scope.md) | "Model Relationship and Reconciliation" is the node description service | Accepted (2026-12-07): reading C | Stage 7 | — |
 | [0010](0010-graph-navigation-and-visualisation.md) | Read-only backend plus web application; relational traversal first | Accepted (2026-12-04) | Stage 4 | — |
 | [0011](0011-identifiers-profiles-and-reprocessing.md) | Stable identifiers, immutable profiles, reprocessing by campaigns | Accepted (2026-12-04) | Stage 0 | — |
-| [0012](0012-question-answering-agent.md) | Questions over the corpus are answered by an agent, a ninth service | Accepted (2026-12-25) | increment A5 of the [agent's roadmap](../../agent/06-roadmap.md) | the route's chat model (AG-9), by the gate |
+| [0012](0012-question-answering-agent.md) | Questions over the corpus are answered by an agent, a ninth service | Accepted (2026-12-25) | increment A5 of the [agent's roadmap](../../agent/06-roadmap.md) | — (the route's chat model, AG-9, decided 2026-12-26) |
 
 ## Decisions inherited from the prototype
 
