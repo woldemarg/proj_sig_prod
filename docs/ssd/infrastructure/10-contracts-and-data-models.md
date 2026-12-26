@@ -121,7 +121,7 @@ A **profile** is an immutable, content-addressed configuration of one processing
 | `passport` | `description` | passports | Tier-0 descriptions |
 | `summary` | `description` | summaries | LLM-generated descriptions |
 | `layout` | `navigation` | layouts | layout coordinates |
-| `agent` | `agent` | turns, from the package that builds them | nothing: an answer keeps the profile it was written under |
+| `agent` | `agent` | turns | nothing: an answer keeps the profile it was written under |
 
 Rules:
 

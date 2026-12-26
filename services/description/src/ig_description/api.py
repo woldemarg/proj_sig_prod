@@ -30,8 +30,6 @@ from ig_description import sources, summaries
 from ig_description.generator import POLL, Generator, Piece
 
 PIECES = 0.05  # seconds between a stream's looks for the generation's next piece
-QUIET = 15.0  # seconds a stream says nothing before it sends a comment, so that no reader's timeout ends it
-COMMENT = ":\n\n"  # a line of an event stream that is no event
 OUTCOMES = {
     "not_found",
     "rate_limited",
@@ -316,9 +314,9 @@ async def _generation(
         try:
             piece = pieces.get_nowait()
         except queue.Empty:
-            if time.monotonic() - said > QUIET:
+            if time.monotonic() - said > http.QUIET:
                 said = time.monotonic()
-                yield COMMENT
+                yield http.COMMENT
             await asyncio.sleep(PIECES)
             continue
         said = time.monotonic()
@@ -355,9 +353,9 @@ async def _waited(
             yield event("done", {})
             return
         if state == "generating" and row["generating_until"] > now:
-            if time.monotonic() - said > QUIET:
+            if time.monotonic() - said > http.QUIET:
                 said = time.monotonic()
-                yield COMMENT
+                yield http.COMMENT
             await asyncio.sleep(POLL)
             continue
         if state == "failed":

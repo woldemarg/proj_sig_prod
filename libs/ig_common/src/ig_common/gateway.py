@@ -82,13 +82,16 @@ def request(
     headers: dict[str, str] | None = None,
     deadline: float = 0.0,
     bounded: bool = False,
+    before: Callable[[], None] = lambda: None,
 ) -> dict[str, Any]:
     """The gateway's answer; its error, as the error model gives it (10 §7), raised as a `JobFailed`. A retryable
     failure is sent again after a pause, doubling, while the pause ends before `deadline` (`time.monotonic`). When
     `bounded`, the deadline bounds the whole call: each attempt is given what is left of it, none starts after it,
-    and a gateway silent past it is `upstream_timeout`."""
+    and a gateway silent past it is `upstream_timeout`. `before` is called before each attempt; what it raises ends the
+    call."""
     pause = PAUSE
     while True:
+        before()
         try:
             return _attempt(client, method, path, body, headers, _left(deadline) if bounded else None)
         except JobFailed as failure:

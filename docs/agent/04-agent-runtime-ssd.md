@@ -89,7 +89,7 @@ A new profile kind, `agent`, bound per corpus like the others
 | Parameter | Meaning | Starting value |
 |---|---|---|
 | `route` | the gateway route | `agent` |
-| `prompt.version`, `prompt.system` | the system text | version 1, section 7.2 |
+| `prompt.version` | the system text, which the service holds by version, so that a corpus's profile cannot carry another | 1, section 7.2 |
 | `tools` | the tools offered | all nine |
 | `budget.steps` | model calls per turn | 40 |
 | `budget.seconds` | a turn's time | 600 |
@@ -107,19 +107,17 @@ A new profile kind, `agent`, bound per corpus like the others
 | `context.index_chars` | the most the workspace's index may hold in an opening | 20,000 |
 | `context.notes_chars` | the most the turn's notes may hold in the context an answer is written from at a budget's end | 160,000 |
 | `context.recall_chars` | the most the session's earlier turns may hold in an opening, and in the context of a budget's end (section 7.4) | 6,000 |
-| `answer.language` | the answer's language | `question`: the language the question was asked in |
 
 ```json
 {
   "route": "agent",
-  "prompt": {"version": 1, "system": "…"},
+  "prompt": {"version": 1},
   "tools": ["map", "describe", "search", "find_entities", "find_nodes", "facet", "read", "neighbors", "notes"],
   "budget": {"steps": 40, "seconds": 600, "tokens": 2000000, "notice": 0.8},
   "limits": {"result_chars": 12000, "read_chars": 20000, "step_chars": 60000, "describe_seconds": 60,
              "parallel": 4, "output_tokens": 8000},
   "context": {"handoff_tokens": 140000, "chars_per_token": 2.2, "card_chars": 30000, "index_chars": 20000,
-              "notes_chars": 160000, "recall_chars": 6000},
-  "answer": {"language": "question"}
+              "notes_chars": 160000, "recall_chars": 6000}
 }
 ```
 
@@ -148,6 +146,7 @@ c  = context.chars_per_token
 O  = limits.output_tokens                 the most one reply adds, thinking included
 S  = limits.step_chars / c                the most the results of one step add
 F  = the tools and the system text, in tokens
+R  = 1,200 characters / c                 the request to repair an answer (section 7.5)
 Op = the largest opening: (a question + card_chars + index_chars + plan.md + the log's tail + recall_chars) / c
 ```
 
@@ -155,9 +154,9 @@ a profile fits when four rules hold:
 
 | # | Rule | So that |
 |---|---|---|
-| 1 | `handoff_tokens + S + 3·O ≤ W` | the reply that writes the notes before a hand-off fits, and so do an answer given in its place and that answer's one repair (section 7.4) |
+| 1 | `handoff_tokens + S + 3·O + R ≤ W` | the reply that writes the notes before a hand-off fits, and so do an answer given in its place and that answer's one repair (section 7.4) |
 | 2 | `F + Op + S + O ≤ handoff_tokens` | a fresh context holds at least one full step before the next hand-off |
-| 3 | `F + (a question + plan.md + index_chars + notes_chars + recall_chars) / c + 2·O ≤ W` | the answer at a budget's end, written from the notes, fits with its repair |
+| 3 | `F + (a question + plan.md + index_chars + notes_chars + the log's tail + recall_chars) / c + 2·O + R ≤ W` | the answer at a budget's end, written from the notes, fits with its repair |
 | 4 | `O ≤` the route's `max_tokens` | the gateway accepts the request ([08 §3.1](../ssd/services/08-llm-gateway-ssd.md#31-route-configuration)) |
 
 The agent checks the four when a turn starts. `F` is estimated from the tools and the system text it is about to
@@ -180,16 +179,16 @@ run:
 | `context.recall_chars` | 6,000 | 3,000 | 2,000 |
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
-| tokens to spare under rule 1 | 8,727 | 1,091 | 773 |
+| tokens to spare under rule 1 | 8,182 | 545 | 227 |
 | tokens to spare under rule 2 | 69,273 | 4,636 | 591 |
-| tokens to spare under rule 3 | 89,909 | 12,364 | 3,727 |
+| tokens to spare under rule 3 | 88,909 | 11,364 | 2,727 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn works with room to spare**: a step may return 24,000 characters, and a fresh context
   holds a full step and more.
 - **`F` is assumed until the tools exist**, so criterion 6 of section 10 is read three times: with the two tools of the
-  first inner gate, with the tools and the system text a profile ships with, and on the stack before the first live
-  turn.
+  first inner gate (3,238 tokens with the first system text: all three profiles fit), with the tools and the system
+  text a profile ships with, and on the stack before the first live turn.
 - **32,000 tokens is the floor.** Every rule holds with a few hundred tokens to spare, a step returns 6,000
   characters (three or four passages), and a fresh context holds one full step and little more. With steps of
   ordinary size about every fourth step of a turn writes notes for a hand-off; that is an estimate, not a
@@ -212,7 +211,7 @@ run:
 | Reliability | A turn has a lease that the process renews by a heartbeat, whatever a step waits for (section 7.7). A process that stops leaves a turn whose lease ends; it then reads as failed and retryable, and the notes it wrote stay. |
 | Scalability | `agent-api` is stateless between requests except for the turns it is running; replicas share the database. A turn is tied to the process that runs it. |
 | Performance | No target. To measure per reference flow: steps, tool time, model time, tokens in and out and read from the provider's cache, time to the answer. |
-| Observability | Metrics: turns by outcome; steps per turn; tool calls by tool and outcome; tool and model latency; tokens by turn; budget ends by kind; answers by grounding outcome; hand-offs. Logs: one line per step with tool, outcome, duration and correlation id. Traces: not in the first version ([Loop §2](07-loop-library.md#2-a-turns-trace-and-mlflow)). |
+| Observability | Metrics: turns by outcome. Logs: one line per turn at its end, with its state, seconds, model, calls and tokens and its correlation id ([13 §4](../ssd/services/13-agent-ssd.md)). The rest is read from the rows a turn keeps: its calls by tool, outcome and duration, its budget ends, hand-offs and repairs, whether the answer is grounded. ponytail: no line and no metric per step, whose row says the same; when a dashboard asks for one. Traces: not in the first version ([Loop §2](07-loop-library.md#2-a-turns-trace-and-mlflow)). |
 
 ---
 
@@ -221,8 +220,8 @@ run:
 | Table | Key | Main columns |
 |---|---|---|
 | `sessions` | `session_id` | `corpus_id`, `user_id`, `title`, `created_at`, `last_turn_at` |
-| `turns` | `turn_id` | `session_id`, `seq`, `question`, `state`, `agent_profile`, `running_until`, `answer` (jsonb: the text, `citations`, `inclusions`, `notes`, `grounded`, `removed`, `partial`), `basis` (jsonb), `usage` (jsonb), `error` (jsonb), `started_at`, `finished_at` |
-| `steps` | (`turn_id`, `seq`) | `call`, the model call the row belongs to; `kind`; `at`; `text` of a `think` or a `say`; of a `tool`: `tool`, `input` (jsonb), `outcome`, `counts` (jsonb), `refs` (jsonb: the references the result returned, each `read` or only seen, with its title and, of a chunk, its document), `error` (jsonb: the code and the message of a call that failed), `result_chars`, `duration_ms`; `code` and `details` (jsonb) of a `mark` |
+| `turns` | `turn_id` | `session_id`, `question`, `state`, `agent_profile`, `correlation_id`, `running_until`, `answer` (jsonb: the text, `citations`, `inclusions`, `notes`, `grounded`, `removed`, `partial`), `basis` (jsonb), `usage` (jsonb), `error` (jsonb), `started_at`, `finished_at` |
+| `steps` | (`turn_id`, `seq`) | `step` (jsonb), a row of the transcript as the API gives it: `call`, the model call the row belongs to; `kind`; `at`; `text` of a `think` or a `say`; of a `tool`: `tool`, `input`, `outcome`, `counts`, `refs` (the references the result returned, each `read` or only seen, with its title and, of a chunk, its document), `error` (the code and the message of a call that failed), `result_chars`, `duration_ms`; `code` and `details` of a `mark` |
 | `notes` | (`session_id`, `path`) | [Memory §7](03-working-memory-ssd.md#7-data-model-and-persistence) |
 
 - **A turn's transcript is its rows in `steps`, in order, and its stream is those rows as they are written** (section
@@ -230,13 +229,14 @@ run:
   calls; `tool`, a call by its input, its counts and its references; `mark`, what the loop did, as a code: `notice`,
   `budget`, `handoff`, `again`, `repair`, `basis`. One renderer on the page then serves a live turn and a stored one. A
   `think` or a `say` is stored up to 4,000 characters; the history keeps it whole.
-- **The ledger** is `steps.refs`. A reference is `read` when its text was returned (`read`, a snippet of `search` or of
-  `facet` by chunk, `describe` for the node it describes, `map` for a node whose `lead` it gave) and `seen` when it was
-  only listed (`facet`, `map`, `neighbors`, `find_entities`, `find_nodes`; the `sources` and `links` of `describe`).
+- **The ledger** is the `refs` of the steps. A reference is `read` when its text was returned (`read`, a snippet of
+  `search` or of `facet` by chunk, `describe` for the node it describes, `map` for a node whose `lead` it gave) and
+  `seen` when it was only listed (`facet`, `map`, `neighbors`, `find_entities`, `find_nodes`; the `sources` and `links`
+  of `describe`).
 - **The opening is in the ledger.** The corpus card a turn opens with is a `map` of the top level that the loop
   makes for the model. It is recorded as the turn's step 0, with its references, as a `map` the model had called
   would be. So a domain the model saw only on the card can be cited, and counted as visited in the plan.
-- `steps.input` is the tool's input as the model gave it: references, a question's words, a scope. It holds no
+- A step's `input` is the tool's input as the model gave it: references, a question's words, a scope. It holds no
   corpus text. The question and the answer are stored, since the session shows them, and so are the model's own lines,
   since a chat opened again must show what it showed live.
 - **The model's messages are not stored.** A turn's history, with every tool result, lives in the process that runs it.
@@ -286,14 +286,15 @@ it. A reply that proves no answer (section 6.3) goes the same way, at its `mark`
 turn shows the marks and one answer.
 
 A turn runs on a thread of the process and is not the request's: a reader that leaves does not stop it, and reads it
-again with `GET` on the turn. One turn runs per session at a time; a second is `conflict`. Turns in flight per
-deployment are bounded by `IG_AGENT_TURN_CONCURRENCY`; beyond it a new turn is `rate_limited`.
+again with `GET` on the turn. One turn runs per session at a time; a second is `conflict`. The turns that a process runs
+are bounded by `IG_AGENT_TURN_CONCURRENCY`; beyond it a new turn is `rate_limited`.
 
 Errors before a turn starts: `not_found` (a session of another user, an unknown turn), `conflict` (`details` tell the
-cause: `turn_id` of the turn that is running; `kind` where the corpus binds no profile of it; `rule` and its numbers
-where the profile does not fit the route's window, section 3.2; none where the key was used with another request),
-`rate_limited`, `dependency_unavailable` (the gateway cannot be reached, or serves no route for the agent),
-`invalid_request`. A turn that started and failed carries one of the codes of section 7.1.
+cause: `turn_id` of the turn that is running; `kind` where the corpus binds no profile of it; `keys` where the release
+cannot run the profile; `rule` and its numbers where the profile does not fit the route's window, section 3.2; none
+where the key was used with another request), `rate_limited`, `dependency_unavailable` (the gateway cannot be reached,
+or serves the agent no route, `route` naming it), `invalid_request`. A turn that started and failed carries one of the
+codes of section 7.1.
 
 Machine-readable: [`agent.openapi.yaml`](../ssd/contracts/agent.openapi.yaml), committed before the API is built; it is
 where the fields of each answer and event are defined.
@@ -344,11 +345,12 @@ Rules:
   text is asked for once more.
 - **One repeat for each request with `none`.** A reply to it is no answer when it holds no text, or when the cap cut it:
   in each empty one that the gate saw the model had thought until the cap. Either way the reply is left out and the same
-  request goes once more, its message still last, for a cut one with the higher cap of the rule above. There is no other
-  repeat beside this one. It is not counted in `budget.steps`, as the repair is not (section 7.3). When the second reply
-  is no answer either, an answer and a repair differ. Without an answer there is nothing to store: the turn fails,
-  retryable, and the notes it wrote stay. Without a repair the first answer is there: that is the second miss of section
-  7.5, and it is stored ungrounded.
+  request goes once more, its message still last, for a cut one with the higher cap of the rule above, which a repair
+  has from its start, since the answer it writes again may have needed it. There is no other repeat beside this one. It
+  is not counted in `budget.steps`, as the repair is not (section 7.3). When the second reply is no answer either, an
+  answer and a repair differ. Without an answer there is nothing to store: the turn fails, retryable, and the notes it
+  wrote stay. Without a repair the first answer is there: that is the second miss of section 7.5, and it is stored
+  ungrounded.
 - **No fallback with tools.** A request that carries tools is served by the route's own backend and model, or fails: a
   replayed turn belongs to the model that wrote it. A stop reason the adapter does not know returns no call; it is an
   upstream error the caller may retry.
@@ -417,7 +419,7 @@ stateDiagram-v2
     [*] --> running: question accepted
     running --> answered: final text, sources checked
     running --> answered: a budget ended, answer from the notes (partial)
-    running --> failed: gateway or navigation unavailable, model declined, no answer twice, lease ended
+    running --> failed: gateway unavailable, model declined, no answer twice, lease ended
     running --> cancelled: the owner cancelled
     answered --> [*]
     failed --> [*]
@@ -430,8 +432,9 @@ A failed turn says why in its `error`, by the catalogue's codes
 
 | Cause | `code` | `reason` | Retryable |
 |---|---|---|---|
-| the gateway or navigation stays out of reach for the turn's time | `dependency_unavailable` | — | yes |
+| the gateway stays out of reach for the turn's time | `dependency_unavailable` | — | yes |
 | the gateway's own error | its code: `upstream_error`, `upstream_timeout`, `rate_limited`, or `content_rejected` where the model declined | — | as the gateway says |
+| a server that counts no tokens of a request: a turn is bounded by them | `upstream_error` | — | no |
 | two replies in a row that are no answer | `upstream_error` | `no_answer` | yes |
 | the lease ended: the process that ran the turn stopped | `internal_error` | `interrupted` | yes |
 | anything else | `internal_error` | — | yes |
@@ -454,7 +457,8 @@ turn(question):
   last := none                                                      # or handoff, or budget
   repeat:
       reply := gateway.chat(history, tools, tool_choice = auto)     # one step
-      void := reply is cut, or holds neither a call nor text        # no answer; section 6.3
+      void := reply is cut, or holds neither a call nor text,       # no answer; section 6.3
+               or makes more calls than a step can answer             # section 7.6
       if not void:  history += reply                                # unchanged, with its replay value; else left out
       if reply finished with text and no call:  break               # the answer
       if last is not none:                                          # this reply was to write the notes
@@ -467,7 +471,7 @@ turn(question):
           history := prefix + [a new opening]; last := none; continue
       if void:
           the second in a row fails the turn, retryable; the next step asks again: after a cut reply with a higher
-          cap, after an empty one with a line of the loop's own
+          cap, after another with a line of the loop's own
       else:
           results := execute every call, read-only ones in parallel,    # section 7.6
                      the results together within limits.step_chars
@@ -602,10 +606,11 @@ If the list does not fit either, the largest nodes that fit are given with the c
 `describe` give what a form left out. The index comes as its newest lines within `context.index_chars`, with a
 count of the older notes by folder; `notes` shows it whole and searches it.
 
-**A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`: the newest first, its
-question and then its answer, cut at half the bound; the older ones a line each, as many as fit. A cut says so. An
-answer is given as it is stored, so a table it included stays its mark, with the note's title beside it: the note is in
-the workspace to open. The citations of an earlier answer are valid in this one, since the ledger is the session's.
+**A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`: the newest that was
+answered first, its question cut at a quarter of the bound and its answer at half; the others a line each, the newest
+first, as many as fit. A cut says so. An answer is given as it is stored, so a table it included stays its mark, with
+the note's title beside it: the note is in the workspace to open. The citations of an earlier answer are valid in this
+one, since the ledger is the session's.
 
 Four things keep the rest small, in this order:
 
@@ -617,33 +622,34 @@ Four things keep the rest small, in this order:
 3. **Notes.** What matters from a result is written down, so nothing needs to be read twice. A list gathered over
    many steps is one note that grows by a row, not a note per item
    ([Memory §5](03-working-memory-ssd.md#5-a-note)).
-4. **A hand-off, in two steps.** The loop keeps an estimate of the next prompt: the prompt and the reply of the
-   last call, as the gateway reported them, and the characters appended since, at `context.chars_per_token`. When
-   the estimate passes `context.handoff_tokens`, that step's results carry a request: write what the answer needs
-   into the notes and bring `plan.md` up to date, because the next reply is the last before a fresh context. The
-   model writes with everything still in front of it, the results of that step included. In that next reply only
-   `notes` calls are executed; any other call is answered with an error that says so and is not run, so nothing is
-   read that would be lost at once. The loop then starts a new history: the same prefix, and an opening with the
-   question, the corpus card, the current index, the plan, the earlier turns and the log's last ten entries. The earlier
-   history is dropped whole, never edited.
+4. **A hand-off, in two steps.** The loop keeps an estimate of the next prompt: the prompt and the reply of the last
+   call, as the gateway reported them, and the characters appended since, at `context.chars_per_token`. When the
+   estimate passes `context.handoff_tokens`, that step's results carry a request: write what the answer needs into the
+   notes and bring `plan.md` up to date, because the next reply is the last before a fresh context. The model writes
+   with everything still in front of it, the results of that step included. In that next reply only `notes` calls are
+   executed; any other call is answered with an error that says so and is not run, so nothing is read that would be lost
+   at once. The loop then starts a new history: the same prefix, and an opening with the question, the corpus card, the
+   current index, the plan, the earlier turns and the log's tail: of the last ten calls, the last one first, as many as
+   1,000 characters hold. The earlier history is dropped whole, never edited.
 
 **A budget's end is a hand-off into a context without tools.** The same request goes out when a budget is spent, and
 when `budget.steps` leaves two calls (section 7.3). The reply that follows writes the notes. The answer is then asked
 for with `tool_choice = none` on a new history: the prefix, the question, the plan, the index, the session's earlier
-turns, and the notes this turn wrote or changed, whole, the most recently changed first, then those it opened, as many
-as fit `context.notes_chars`: a follow-up may answer from a note of an earlier turn that it only read; and last a line
-that no tool can be called and the answer is wanted now, with what is missing (section 6.3). A note that did not fit is
-named. So an answer at a bound is written with its notes in front of the model, their sources included, and not from
-their index lines; and what the last step returned is noted before it is dropped. An answer the model gives on its own,
-after a hand-off, has only what it opened: the system text asks it to open the notes the answer rests on.
+turns, the log's tail, which says what the last writes came to, and the notes this turn wrote or changed, whole, the
+most recently changed first, then those it opened, as many as fit `context.notes_chars`: a follow-up may answer from a
+note of an earlier turn that it only read; and last a line that no tool can be called and the answer is wanted now, with
+what is missing (section 6.3). A note that did not fit is named. So an answer at a bound is written with its notes in
+front of the model, their sources included, and not from their index lines; and what the last step returned is noted
+before it is dropped. An answer the model gives on its own, after a hand-off, has only what it opened: the system text
+asks it to open the notes the answer rests on.
 
 **Why a turn fits.** The estimate errs high as long as `context.chars_per_token` is not above the text's real ratio,
 which is why it is measured for the corpus's scripts. A call is therefore made with no hand-off pending only when its
 prompt is at most `handoff_tokens`. The step it opens adds a reply and the results of a step, so the next prompt is at
 most `handoff_tokens + O + S`, and its reply, the notes, adds `O`. If the model answers there instead, the answer and
-its one repair add `2·O`. That is rule 1 of section 3.2; rule 3 is the same count for the context of a budget's end. A
-repeat adds nothing, since the reply it replaces is left out (section 6.3). Neither depends on what the model chooses to
-ask for.
+its one repair add `2·O`, and the request for the repair `R`. That is rule 1 of section 3.2; rule 3 is the same count
+for the context of a budget's end. A repeat adds nothing, since the reply it replaces is left out (section 6.3). Neither
+depends on what the model chooses to ask for.
 
 [Reference] A provider can clear old tool results or summarise earlier turns on its side. Neither is used: the
 gateway keeps the agent provider-neutral, and a hand-off through the workspace is the same mechanism a follow-up
@@ -653,9 +659,10 @@ question already uses.
 
 1. The model's final text cites inline, by reference in navigation's forms: `[chunk:1203]`, `[document:<uuid>]`,
    `[community:7]`. A bracket holds one reference, or several separated by commas, each a citation of its own. A bracket
-   that holds a reference and something else, or numbers alone (`[3]`, `[1, 2]`), is a mark that fails, and so is a
-   footnote mark (`[^c1203]`) in an answer. Any other bracket is text and is left alone: a Markdown link, a year, a
-   word.
+   that holds a reference and something else, a bracket of its own among them, or numbers alone (`[3]`, `[1, 2]`), is a
+   mark that fails, and so is a footnote mark (`[^c1203]`) in an answer. Each part between commas is checked by itself.
+   Any other bracket is text and is left alone: a Markdown link, a year, a word. So a chunk's number without its kind is
+   seen as a mark, but for one between 1000 and 2999, which cannot be told from a year.
 2. The service checks every citation. The same table is the rule for a source of a note
    ([Memory §5](03-working-memory-ssd.md#5-a-note)):
 
@@ -669,16 +676,20 @@ question already uses.
    is cited by its chunk or its document, which must have been read. So a statement of how much, or of nothing
    found, has something valid to cite, and a statement of content cannot rest on a listing.
 
-3. A mark that fails takes one repair: the model is told which, and answers
+3. A mark that fails takes one repair: the model is told which marks and why each fails (its text was not read, no tool
+   gave it, it is no reference, a note's mark is not alone on its line), in 1,200 characters at the most, and answers
    again with `tool_choice = none`; the message says so, and a reply that is no answer is asked for once more (section
-   6.3). A second miss is a repaired answer that fails the check again, or no repaired answer at all: the failing marks
-   are removed from the last answer there is, and it is stored with `grounded: false` and their count.
-4. The stored `answer` keeps the references as the model wrote them: they stay valid in an export and for another
-   client. Beside it the service stores `citations[]` `{n, ref, title, document?, chunk_id?}`, the valid references
-   numbered in order of first appearance. `chunk_id` is the chunk a reader opens: the chunk itself, or for a document
-   the first of its chunks the session read; a node or an entity has none and is opened as such; those of an included
-   note (point 7) follow the mark that includes it, taken from the copy stored with the answer. The numbers are the
-   page's: it shows each reference as `[n]`, a link that opens the chunk in its document.
+   6.3). A second miss is a repaired answer that fails the check again, or no repaired answer at all, because the reply
+   was none, held its marks without the answer, or the gateway failed: an answer is not lost for its marks. The failing
+   marks are removed from the last answer there is, and it is stored with `grounded: false` and their count, each
+   reference of a bracket counted by itself; those of a bracket that hold stay in it.
+4. The stored `answer` keeps the references where the model wrote them, those of one bracket separated by a comma and a
+   space: they stay valid in an export and for another client. Beside it the service stores `citations[]` `{n, ref,
+   title, document?, chunk_id?}`, the valid references numbered in order of first appearance. `chunk_id` is the chunk a
+   reader opens: the chunk itself, or for a document the first of its chunks the session read; a node or an entity has
+   none and is opened as such; those of an included note (point 7) follow the mark that includes it, taken from the copy
+   stored with the answer. The numbers are the page's: it shows each reference as `[n]`, a link that opens the chunk in
+   its document.
 5. An answer without a citation is stored as it is, with `citations: []`; the page shows that it names no source.
 6. **What was not found.** An answer to a question about the whole corpus says where it looked: the parts where it
    found something, the parts it checked and found nothing in, and the parts it did not reach, from the marks of
@@ -686,15 +697,17 @@ question already uses.
    never moves a part into the second.
 7. **A table is included, not written again.** A line of the answer that holds only a note's path in double square
    brackets, `[[findings/x-table.md]]`, stands for that note's body, and after it for the bodies of the notes that
-   continue it, in their order: a table of several notes is named once, by its first ([Memory
-   §5](03-working-memory-ssd.md#5-a-note)). The mark is valid when the note is in the session's workspace, is not
-   `plan.md` and is not deprecated; a deprecated note further down the chain is left out. A mark that fails is repaired
-   as a citation that fails is. The stored answer keeps the mark, and beside it the service stores what the mark stood
-   for when it was checked: `inclusions[]` `{path, under, title, body}`, one per note, `under` being the path
-   of the mark it stands for, copied with no model call. In the copy each footnote mark is written as the reference it
-   names, by its own note's `sources`: two notes of a chain may give one id to two chunks, and a stored answer and its
-   copies then hold one form of mark. The page and the export show that copy in the mark's place. Its size is bounded by
-   the workspace's: 200 notes of 8,000 characters each at the starting values ([Memory
+   continue it, in their order: a table of several notes is named once, by its first, and a note that two marks reach is
+   copied under the first of them alone ([Memory §5](03-working-memory-ssd.md#5-a-note)). The mark is valid when the
+   note is in the session's workspace, is not `plan.md` and is not deprecated, or has a note after it that is not; a
+   deprecated note of the chain is left out. The mark of a note that shares its line with anything else, a citation
+   after it or a dash before it, fails too, since the answer would hold a path where its rows should be. A mark that
+   fails is repaired as a citation that fails is. The stored answer keeps the mark, and beside it the service stores
+   what the mark stood for when it was checked: `inclusions[]` `{path, under, title, body}`, one per note, `under` being
+   the path of the mark it stands for, copied with no model call. In the copy each footnote mark is written as the
+   reference it names, by its own note's `sources`: two notes of a chain may give one id to two chunks, and a stored
+   answer and its copies then hold one form of mark. The page and the export show that copy in the mark's place. Its
+   size is bounded by the workspace's: 200 notes of 8,000 characters each at the starting values ([Memory
    §6](03-working-memory-ssd.md#6-the-notes-tool)), far above the sized case of 200 rows in three or four notes. The
    `answer` event and a turn's read carry the copies whole, so the page shows a table with no second request. ponytail:
    a copy per answer and no bound of its own, so a table that grows over several turns is stored once per answer; the
@@ -719,17 +732,24 @@ the reader, for whom every citation is one click from its text.
   are the loop's.
 - A tool's failure is a result, not the turn's: `is_error` with the common error object, which says whether to
   narrow, wait or give up on that path. A navigation error that is retryable is retried once before it is reported.
-- Navigation unreachable, or the gateway failing with a retryable error, is retried within the turn's time; a
-  failure that is not retryable (a refused key, a missing route, a spend limit) fails the turn at once.
+- Navigation out of reach is a tool's failure like any other: the model is told, and may answer from what it has. The
+  gateway failing with a retryable error is asked again within the turn's time; a failure that is not retryable (a
+  refused key, a missing route, a spend limit) fails the turn at once.
 - A result longer than `limits.result_chars` is cut at an item boundary and says so. `read` is not cut this way: an
   extract is one item, and cutting at its boundary would drop the text that was asked for. Its result is bounded by its
   own `max_chars`, at most `limits.read_chars`, the JSON around the text included, and an extract that did not fit says
   `complete: false`.
-- **The results of a step share `limits.step_chars`.** Each of a reply's `n` calls may return at most
-  `step_chars / n`, and no more than its own limit; a `read` is made with its `max_chars` lowered to that. A result
-  cut for this reason says so, and says that fewer calls in a step leave more for each. ponytail: equal parts; parts
-  by need when the flows show a `read` starved beside calls that return counts.
-- `describe`'s wait for a description ([Toolset §5.2](01-toolset-ssd.md#52-describe)) counts against `budget.seconds`.
+- **The results of a step share `limits.step_chars`.** 600 characters of it are kept for the loop's own lines, and 120
+  for each result's frame: its role and the id of its call. Each of a reply's `n` calls may return at most an equal
+  part of the rest, and no more than its own limit; a `read` is made
+  with its `max_chars` lowered to that. A result cut for this reason says so. No part is less than the 1,000 characters
+  that a result may need: of a reply with more calls than the step holds such parts, the last are not run, each has a
+  result that says so, and the model is told to ask for fewer at once. A reply with more calls than the bound holds
+  even such refusals (36 at 6,000 characters) is no answer: it is left out and asked for again (section 6.3), since a
+  history with a call unanswered is refused. ponytail: equal parts; parts by need when the
+  flows show a `read` starved beside calls that return counts.
+- A call of a step is not begun once the turn's time is over, nor once the turn no longer runs. `describe`'s wait for a
+  description ([Toolset §5.2](01-toolset-ssd.md#52-describe)) counts against `budget.seconds`.
 - A tool the profile does not list is not offered, and a call to an unknown tool is an error result.
 
 ### 7.7 Idempotency and recovery
@@ -737,9 +757,9 @@ the reader, for whom every citation is one click from its text.
 | Work | Key | Repeat behaviour |
 |---|---|---|
 | opening a session, asking a question | `Idempotency-Key` | the same session or turn is returned |
-| a turn | `turns.running_until` | renewed by one heartbeat of the process every third of `IG_AGENT_TURN_LEASE`, as the job worker keeps a job's; a step is written only while the turn is still `running` and this process's. The heartbeat leaves a turn that has run past `budget.seconds` and five model deadlines, so a hung thread is in the end taken for dead. Once the lease has passed, the turn reads as `failed`, retryable |
+| a turn | `turns.running_until` | renewed by a heartbeat beside the turn every third of `IG_AGENT_TURN_LEASE`, as the job worker keeps a job's; a step is written only while the turn is still `running`. One process alone runs a turn, so its state is the fence and no owner is stored. The heartbeat leaves off when the turn has run past `budget.seconds` by six calls of the model at their longest, the one in flight and the five of section 7.3, so a hung thread is in the end taken for dead. Once the lease has passed, the turn reads as `failed`, retryable |
 | a note's write | the step | the write and its step commit together |
-| a cancelled turn | `state` | the loop reads it before each call, and between the pieces of a reply that is streamed, and stops; what the call in flight brings is not stored |
+| a cancelled turn | `state` | it is read before each call of the model, a repeat among them, and before each call of a tool, and every write of a step finds it too; so no call begins after it. It is read also between the pieces of a reply that is streamed. What the call in flight brings is not stored |
 
 ---
 
@@ -747,7 +767,7 @@ the reader, for whom every citation is one click from its text.
 
 | With | Interaction | Failure scenario and behaviour |
 |---|---|---|
-| `navigation` | every graph tool | down: the turn fails before its first step, or a step's error is reported to the model, which may continue with other tools; a served run that changes during a turn: the next result's basis differs, the model is told once, and references resolve to successors |
+| `navigation` | every graph tool | down: each call's error is reported to the model, which may wait, go on with other tools or answer from what it has; a served run that changes during a turn: the next result's basis differs, the model is told once, and references resolve to successors |
 | `description` | through navigation's `describe` | a description is generating, or the corpus binds no `summary` profile: [Toolset §5.2](01-toolset-ssd.md#52-describe) |
 | `llm-gateway` | every model call; the route's window and output bound, read when a turn starts | rate-limited: waited for within the turn's time; refusal: the turn fails `content_rejected`; a route whose model changed: applies to the next turn, which is checked against the new window and not started if the profile does not fit it |
 | `coordinator` | reads the corpora's and the profiles' contracts, and registers its own profiles at its start | — |

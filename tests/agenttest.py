@@ -1,0 +1,212 @@
+"""A model by script and a navigation by rule, for the tests of the agent's loop and of its turns."""
+
+import copy
+import datetime as dt
+import functools
+import json
+import threading
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import yaml
+from ig_agent import loop, navigation
+from ig_agent.opening import Earlier
+from ig_agent.profile import NOTE, QUESTION, Profile
+from ig_agent.transcript import Answer, Basis, Generated, MarkStep, StepRef, StoredNote, ToolStep, Usage
+from ig_agent.workspace import FOLDERS, Changed
+from ig_agent.workspace import MOST as NOTES
+from jsonschema import Draft202012Validator
+from referencing import Registry
+from referencing.jsonschema import DRAFT202012
+
+CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
+READER = navigation.Reader("reader-1", "reader", str(uuid.uuid4()))
+BASIS = {"epoch": 3, "run_id": "00000000-0000-4000-8000-0000000000aa"}
+DOCUMENT = {"ref": f"document:{uuid.UUID(int=7)}", "title": "Notes «A»", "date": "2024-01-15", "kind": None}
+Reply = dict[str, Any]
+
+
+@functools.cache
+def schema(contract: str, name: str) -> Draft202012Validator:
+    loaded = yaml.safe_load((CONTRACTS / f"{contract}.openapi.yaml").read_text(encoding="utf-8"))
+    registry: Registry = Registry().with_resource("urn:c", DRAFT202012.create_resource(loaded))
+    return Draft202012Validator({"$ref": f"urn:c#/components/schemas/{name}"}, registry=registry)
+
+
+def valid(contract: str, name: str, document: Any) -> None:
+    """Raises unless `document` is a `name` of the contract file `contract`."""
+    schema(contract, name).validate(document)
+
+
+def calls(*asked: tuple[str, Any], say: str = "", think: str | None = None) -> Reply:
+    """A reply that calls tools: each its name and its arguments, a text as it stands."""
+    named = [
+        {"id": f"t{n}", "type": "function", "function": {"name": name, "arguments": given}}
+        for n, (name, given) in enumerate(
+            (name, given if isinstance(given, str) else json.dumps(given)) for name, given in asked
+        )
+    ]
+    message = {"content": say, "tool_calls": named, "replay": {"blocks": len(named)}, "reasoning": think}
+    return {"finish_reason": "tool_calls", "message": message}
+
+
+def says(text: str, finish: str = "stop", think: str | None = None) -> Reply:
+    return {"finish_reason": finish, "message": {"content": text, "reasoning": think}}
+
+
+LOOK = calls(("search", {"query": "q"}))
+CUT, EMPTY = says("The first wo", "length"), says("")
+
+
+class Model:
+    """The gateway's chat: it answers by `script`, the last reply again and again, and keeps what it was sent. Its usage
+    counts a token for every `rate` characters."""
+
+    def __init__(self, *script: Reply | Callable[[dict[str, Any]], Reply], rate: float = 2.2) -> None:
+        self.script, self.rate, self.sent, self.until = script, rate, list[dict[str, Any]](), list[float]()
+        self.lock = threading.Lock()
+
+    def __call__(self, body: dict[str, Any], until: float = 0.0) -> dict[str, Any]:
+        with self.lock:
+            valid("llm-gateway", "ChatRequest", body)
+            self.sent.append(copy.deepcopy(body))
+            self.until.append(until)
+            reply = self.script[min(len(self.sent), len(self.script)) - 1]
+        reply = reply(body) if callable(reply) else reply
+        message = {key: value for key, value in reply["message"].items() if value is not None}
+        choice = {"index": 0, "message": {"role": "assistant"} | message, "finish_reason": reply["finish_reason"]}
+        prompt, given = round(len(json.dumps([body["messages"], body["tools"]], ensure_ascii=False)) / self.rate), 50
+        usage = {"prompt_tokens": prompt, "completion_tokens": given, "total_tokens": prompt + given}
+        head = {"id": "x", "object": "chat.completion", "created": 1, "model": "m-1", "route": "agent", "provider": "p"}
+        answer = head | {"choices": [choice], "usage": usage | {"cached_prompt_tokens": 7}}
+        valid("llm-gateway", "ChatResponse", answer)
+        return answer
+
+
+def hit(number: int, **more: Any) -> dict[str, Any]:
+    found = {"chunk_id": number, "score": 1 / number, "rank": number, "role": "base", "document": DOCUMENT}
+    return found | {"snippet": f"Snippet {number}. " * 10} | more
+
+
+def found(count: int = 2, **more: Any) -> dict[str, Any]:
+    body = {"results": [hit(n) for n in range(1, count + 1)], "mode_used": "bridge", "basis": BASIS} | more
+    valid("navigation", "SearchResponse", body)
+    return body
+
+
+def extract(text: str, chunk: int = 1) -> dict[str, Any]:
+    """Navigation's answer to a reading of one chunk, whole."""
+    one = {"document": DOCUMENT, "chunks": [f"chunk:{chunk}"], "complete": True, "next": None, "text": text}
+    body = {"extracts": [one], "chars": len(text), "truncated": False, "left": {"documents": 0, "chunks": 0}}
+    valid("navigation", "ReadResponse", body | {"basis": BASIS})
+    return body | {"basis": BASIS}
+
+
+def graph(answer: Callable[[str, dict[str, Any]], dict[str, Any]]) -> httpx.Client:
+    """Navigation's client over `answer`, which has a request's last path segment and its body."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=answer(request.url.path.rpartition("/")[2], json.loads(request.content)))
+
+    return httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle))
+
+
+def small(path: str, body: dict[str, Any]) -> dict[str, Any]:
+    return found() if path == "search" else extract("The text.")
+
+
+SHIPPED = {
+    one["name"]: one["config"]
+    for one in json.loads((Path(loop.__file__).parent / "profiles.json").read_text(encoding="utf-8"))
+}
+WINDOWS = {"window-200k": 200_000, "window-64k": 64_000, "window-32k": 32_000}
+MOST = 16_384
+
+
+class Stopped(Exception):
+    pass
+
+
+class Kept:
+    """A store in memory (`loop.Store`), which may stop the turn at a write."""
+
+    def __init__(self, stop: int | None = None, earlier: list[Earlier] | None = None) -> None:
+        self.steps, self.usage, self.basis = list[loop.Step](), Usage(), None
+        self.answer: Answer | None = None
+        self.held, self.before = dict[str, StoredNote](), earlier or []
+        self.writes, self.stop = 0, stop
+
+    def look(self) -> None:
+        if self.writes == self.stop:
+            raise Stopped
+
+    def put(self, steps: list[loop.Step], usage: Usage, basis: Basis | None, notes: Changed) -> None:
+        self.look()
+        self.writes += 1
+        self.steps, self.usage, self.basis = self.steps + steps, usage, basis
+        self.held = {path: note for path, note in (self.held | notes).items() if note}
+
+    def refs(self) -> list[StepRef]:
+        return [ref for step in self.steps if isinstance(step, ToolStep) for ref in step.refs]
+
+    def notes(self) -> list[StoredNote]:
+        return [*self.held.values()]
+
+    def log(self, most: int) -> list[ToolStep]:
+        return [step for step in reversed(self.steps) if isinstance(step, ToolStep)][:most]
+
+    def earlier(self) -> list[Earlier]:
+        return self.before
+
+    def answered(self, answer: Answer, notes: Changed) -> None:
+        self.answer = answer
+        self.held |= {path: note for path, note in notes.items() if note}
+
+
+def profile(name: str = "window-200k", **changed: dict[str, Any]) -> Profile:
+    config = SHIPPED[name]
+    return Profile.model_validate(config | {part: config[part] | more for part, more in changed.items()})
+
+
+def turned(
+    model: Model,
+    given: Profile | None = None,
+    answer: Callable[[str, dict[str, Any]], dict[str, Any]] = small,
+    kept: Kept | None = None,
+    question: str = "What is said of A?",
+    window: int = 200_000,
+    most: int = MOST,
+) -> tuple[list[Any], Kept]:
+    """A turn to its end: what its stream gave, and what was kept."""
+    store = kept or Kept()
+    client = navigation.Navigation(graph(answer))
+    turn = loop.Turn(question, "c", READER, "agent@1", given or profile(), window, most, model, client, store)
+    return [*loop.run(turn)], store
+
+
+def marks(kept: Kept) -> list[tuple[int, str, dict[str, Any]]]:
+    return [(step.call, step.code, step.details) for step in kept.steps if isinstance(step, MarkStep)]
+
+
+def asked(model: Model) -> list[tuple[str, int]]:
+    return [(body["tool_choice"], body["max_tokens"]) for body in model.sent]
+
+
+def note(path: str, body: str, **more: Any) -> StoredNote:
+    """A note of a session, as one that an earlier turn wrote."""
+    now = dt.datetime.now(dt.UTC)
+    fields = {"title": "T", "description": "D", "status": "draft", "updated_at": now}
+    fields |= {"type": FOLDERS.get(path.partition("/")[0], "plan"), "generated": Generated(by="agent:a@1", at=now)}
+    return StoredNote(path=path, body=body, **fields | more)
+
+
+def full() -> Kept:
+    """The store of a turn whose session is at every one of its bounds."""
+    long = {"title": "t" * 200, "description": "d" * 200}
+    paths = ["plan.md", *(f"findings/n-{n}.md" for n in range(NOTES - 1))]
+    kept = Kept(earlier=[Earlier("q" * QUESTION, "answered", Answer(text="a" * 30_000))] * 100)
+    kept.held = {path: note(path, "b" * NOTE, **long) for path in paths}
+    return kept

@@ -460,7 +460,7 @@ def _snapshot(conn: Connection) -> Iterator[http.Conn]:
 
 
 router = APIRouter(prefix="/v1/corpora/{corpus_id}")
-Snapshot = Annotated[http.Conn, Depends(_snapshot)]
+Snapshot = Annotated[http.Conn, Depends(_snapshot, scope="function")]
 snapshot = contextlib.contextmanager(_snapshot)
 Reader = Annotated[str, Depends(http.role("reader"))]
 NodePath = Annotated[str, Path(pattern=NODE_REF)]
