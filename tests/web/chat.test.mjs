@@ -87,6 +87,9 @@ test("a scope of any shape a model may write has a line, and never an error", ()
   assert.equal(line({ all: [{ dated: { from: "2026-01-01" } }, { kind: ["a", "b"] }] }), "dated 2026-01-01 to … · of kind a, b");
   assert.equal(line({ all: [{ any: [{ in: "community:1" }, { text: ["x", "y"] }] }] }), "in community:1 or with “x”, “y”");
   assert.equal(line({ all: [{ in: { a: 1 } }, { any: [{ in: "community:1" }, {}] }, { not: {} }] }), 'in {"a":1} · in community:1');
+  assert.equal(line({ in: ["community:1"] }), "in community:1"); // a clause by itself is a scope too
+  assert.equal(line({ mentions: ["entity:5"], within: "document" }), "mentions entity:5 (whole documents)");
+  assert.equal(line({}), "");
   assert.equal(account({ tool: "search", input: { query: { toString: 1 }, near: { a: [1] } } }), '“{"toString":1}” · near {"a":[1]}');
   for (const odd of [{}, { all: null }, { all: [null, 7, {}] }, { all: { in: null } }, "community:1", { all: [{ not: null }] }]) {
     assert.equal(typeof line(odd), "string", JSON.stringify(odd));

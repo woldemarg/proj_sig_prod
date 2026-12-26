@@ -233,6 +233,20 @@ test("a session that cannot be read is read again until it is shown, and no ques
   assert.deepEqual([it.form.note.textContent, it.form.send.disabled, it.store.last, it.store.waits], ["", false, "s1", 2]);
 });
 
+test("a session that is read again asks only for the turns that did not come", async () => {
+  let failing = 1;
+  const it = chat({
+    session: async () => ({ turns: ["t1", "t2", "t3"].map((id) => brief(id, "answered")) }),
+    turn: async (_, id) => {
+      if (id === "t2" && failing--) throw new TypeError("no connection");
+      return turn(id, "answered");
+    },
+  }, "s1");
+  await it.one.open();
+  assert.deepEqual(it.lines().map(([question]) => question), ["question t1", "question t2", "question t3"]);
+  assert.deepEqual(it.asked.filter(([name]) => name === "turn").map(([, , id]) => id), ["t1", "t2", "t3", "t2"]);
+});
+
 test("a question's key is not kept for another session", async () => {
   const answers = [new TypeError("no network"), null];
   const it = chat({ ...opening, session: async () => ({ turns: [] }), ask: () => { const error = answers.shift(); return streamed(error ? [] : WHOLE, error); } });

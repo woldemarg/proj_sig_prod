@@ -64,7 +64,7 @@ export function account({ tool, input }) {
   const rest = [];
   for (const [key, value] of Object.entries(input)) {
     if (value === null) continue;
-    if (key === "scope") rest.push(...[value.all ?? []].flat().map(clause).filter(Boolean));
+    if (key === "scope") rest.push(...[value.all ?? value].flat().map(clause).filter(Boolean)); // or a clause by itself
     else if (tool === "notes" && !["command", "path", "query"].includes(key)) continue;
     else if (["query", "name"].includes(key)) words.push(quoted(value));
     else if (["command", "path", "refs", "node_ref", "mode"].includes(key)) rest.push(some(value));

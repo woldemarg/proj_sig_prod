@@ -115,9 +115,10 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
     const mine = shown;
     named(id);
     form.send.disabled = true; // until its turns are shown: a question goes under them
+    const come = {}; // the turns that came, by id: a second try asks for the others alone
     const turns = await read(mine, async () => {
       const held = await api.session(id);
-      return Promise.all(held.turns.map((turn) => api.turn(id, turn.turn_id)));
+      return Promise.all(held.turns.map(async ({ turn_id: turn }) => (come[turn] ??= await api.turn(id, turn))));
     });
     if (mine !== shown) return;
     form.send.disabled = false;
