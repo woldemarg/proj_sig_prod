@@ -336,9 +336,11 @@ the session's steps, those of its earlier turns first: every reference a tool ga
   an answer a whole reference that stands outside a mark, bare or in round brackets, is given its own: a reader opens it
   and it is held to the rule. A dash with a space beside it is the sentence's there (`chunk:12 – 14 units`), and what
   stands in a link or another address is left alone. A note's bare reference is a source of it where it holds, and text
-  where it does not, since a note may name what is still to be read. Two readings are beyond the rule: words that stand
+  where it does not, since a note may name what is still to be read. Three readings are beyond the rule: words that stand
   before each of several sources with commas alone between them are read as if they stood after, but for the first of
-  them; and a number that a mark says of a chunk, where a chunk of that number was given too, is that chunk.
+  them; a number that a mark says of a chunk, where a chunk of that number was given too, is that chunk; and a chunk's
+  bare number that has words of its own (`[chunk:12 (a letter); 55 (a report)]`) is not taken for a source, and stays
+  words that no one checks.
 - **What is left is read again** until it stays as it is: a bracket around a mark may read as one once the mark in it is
   written out, and no stored text holds a mark that was not checked. One pass takes a time that grows with the length
   alone. Marks nested in marks take a pass for each depth; no reply of the gates held such.
