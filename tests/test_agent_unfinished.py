@@ -380,7 +380,7 @@ def test_a_repair_of_what_was_put_together_stays_in_the_window(rewrite: bool) ->
 
     of_c, of_d = (calls(("search", {"query": name})) for name in "CD")
     script = (NAMED, long(1), ALL, of_c, long(2), ALL, of_d, long(3, " [chunk:77]"), ALL)
-    model = Model(*script, *([EMPTY, EMPTY] if rewrite else []), long(1))
+    model = Model(*script, *([says("No."), says("No.")] if rewrite else []), long(1))
     limits, context = {"output_tokens": 2000}, {"rewrite": rewrite, "handoff_tokens": 20_000}
 
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
