@@ -1849,7 +1849,7 @@ reasoning, with a call written as text at its end. Its marks are valid, so it co
 from seven readings and two passes of single questions, two are of this kind. The loop does not see it; that is a fault
 of its own and not of this change.
 
-**What it costs.** The turn's opening grows with the conversation, by 5,000 to 8,000 tokens at its end, and the turns take
+**What it costs.** The turn's opening grows with the conversation, by 6,000 to 8,000 tokens at its end, and the turns take
 fewer calls: 377 in both conversations where they took 498, for 0.80 USD in place of 1.17. An answer was sent back 26
 times where it was 35 (issue #455).
 
@@ -1862,4 +1862,4 @@ No earlier answer was opened as a note: there was no need, since all of them fit
 
 **What stays open.** Under a small window the last answer stands there and few more, so a conversation there is
 remembered by the notes and by what `notes` opens, which this model does not use. That was not read. And a conversation of
-more than 40,000 characters, some forty answers of this length, has the older ones by a line again.
+more than 40,000 characters, some 35 answers of this length, has the older ones by a line again.
