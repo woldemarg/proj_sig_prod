@@ -150,7 +150,12 @@ A5.10 and A5.11 stream a turn as it is written, A5.12 and A5.13 are the chat on 
 corpora with their questions and the scorer, A5.15 the two baselines, and A5.16 is the third gate: paid runs against
 plain retrieval on two models. Migrations 0043 to 0047.
 
-**Status on 2026-12-26.**
+The A5 follow-up (owner, 2026-12-26) adds no stage either. Its plan:
+[`docs/plans/agent-followup.md`](../plans/agent-followup.md). A5F.1 cuts a preview around what a passage was found by,
+A5F.2 makes corpora whose Ukrainian names change by case, A5F.3 is version 2 of the instruction, with tools and a loop
+that a model of modest size can use, and A5F.4 its gate. No migration.
+
+**Status on 2026-12-27.**
 
 | Stage | Milestone | Status |
 |---|---|---|
@@ -201,7 +206,11 @@ A5 Agent service adds no stage ([plan](../plans/agent-service.md)); its three ga
 All three hold. On the questions of sweeps, profiles and rosters over a synthetic corpus, each asked once, the agent
 states more of what was planted than plain retrieval with one call of the same model, by 0.233 on the configured chat
 model and 0.257 on `claude-sonnet-5-5`, and it cites nothing whose text it was not given
-([report](../reports/agent-service.md)).
+([report](../reports/agent-service.md)). The A5 follow-up adds no stage; its gate was read on 2026-12-27 on an open model
+of 26 billion parameters, the two of A5 being out of reach, and its five rules hold. The newest of two dated values opens
+7 answers of 8, none before, and on sweeps, profiles and rosters the agent states 0.205 more than plain retrieval, which
+answers focused questions and comparisons as well ([report](../reports/agent-service.md)). The two others are still to be
+asked.
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the

@@ -41,6 +41,7 @@ from ig_agent.results import (
     clipped,
     ending,
     failed,
+    fitted,
     held,
     listed,
     listing,
@@ -73,7 +74,8 @@ MANY = (
     "{left} passages of this scope are left, too many to read one after another. Narrow it with one more clause, or"
     " `search` in it for the leading ones."
 )
-READ_ALL = "No passage of this scope is left that does not stand above."
+READ_ALL = "Passages in this scope: {chunks}. You have read all of them: their text stands above."
+ABOVE = "the text of the others stands above too"
 PARTS = (
     "Only a part of each passage is shown. Next call: `read` with the `refs` of those that may speak of what you look"
     " for: each comes with what stands around it in its document, a short one whole."
@@ -372,14 +374,32 @@ def missed(refs: list[str], extracts: list[dict[str, Any]]) -> bool:
     return bool(of_chunks and extracts and not {*refs} & {*extracts[0]["chunks"]})
 
 
+def dated(parts: list[dict[str, Any]], bound: int) -> str:
+    """What to do with values of different dates, where one of the texts `parts` has a date."""
+    return advised(DATED, bound) if any(one["document"]["date"] for one in parts) else ""
+
+
+def already_read(call: Call, answer: dict[str, Any]) -> Result:
+    """A scope of which the context holds every passage, from navigation's reading of it as it was asked for: its size,
+    and its passages by document without their text a second time. A reading that says only that nothing is left a model
+    of modest size takes for a thing that is nowhere, and looks for it elsewhere or gives up (13 §7.1)."""
+    (head, counts, others), parts, size = sized(answer, call.bound), answer["extracts"], answer["scope_size"]
+    items = [{"document": named(one["document"]), "chunks": one["chunks"]} for one in parts]
+    then = f"{READ_ALL.format(**size)} {dated(parts, call.bound)}".rstrip()
+    content, shown = fitted(head, "already_read", items, call.bound - len(ending(then)), ABOVE)
+    refs = once([listed(ref, one["document"]) for one in parts[:shown] for ref in one["chunks"]] + others)
+    return Result(content, counts | {"already_read": size["chunks"]}, refs, answer["basis"], then=then)
+
+
 def read(call: Call, asked: Read) -> Result:
     """A text is not cut here, which would drop what was asked for. A tenth of the bound is left for the JSON around it;
     where that takes more, as around many short extracts, the text is asked for again with a smaller budget, so that it
     is navigation that says where to read on; and a second time with less than half in proportion, since the JSON around
     one text does not shrink with it. Navigation cuts one thing, a first chunk longer than the whole budget, and goes on
     after it: of the rest of that chunk the result tells by itself, and its extract is marked `cut`. A scope alone is
-    read on from call to call: what the context `had` of it is left out. Where the first passage asked for has no room
-    beside what stands around it, it is read without that."""
+    read on from call to call: what the context `had` of it is left out, and where that is all of it, the result names
+    them as `already_read`. Where the first passage asked for has no room beside what stands around it, it is read
+    without that."""
     alone = asked.scope is not None and not asked.refs
     body: dict[str, Any] = {"around": 0 if alone else 3} | asked.model_dump(by_alias=True, exclude_none=True)
     bound, clauses, had = call.bound, body["scope"]["all"] if alone else [], [*call.had] if alone else []
@@ -400,6 +420,10 @@ def read(call: Call, asked: Read) -> Result:
     most, more_from = min(asked.max_chars or bound, bound * 9 // 10), None
     for part in (9, 4, 4):  # tenths of the budget in proportion that the next reading would get
         answer = ask(most)
+        if had and not answer["extracts"]:  # nothing of it is unread: what it holds, as it was asked for
+            whole = call.ask("chunks:read", body | {"max_chars": most, "around": 0})  # and no more than that
+            if whole["extracts"]:
+                return already_read(call, whole)
         if asked.around is None and body["around"] and missed(asked.refs or [], answer["extracts"]):
             body["around"] = 0
             answer = ask(most)
@@ -414,12 +438,9 @@ def read(call: Call, asked: Read) -> Result:
             extracts[0]["cut"] = True
         elif alone and left:
             then = (ONWARD if onward and left <= FAR * some else MANY).format(left=left)
-        elif alone and call.had and not parts:
-            then = f"{READ_ALL} {advised(DATED, bound)}".strip()
         elif answer["truncated"] and roomier:
             head["cut"] = SHORT
-        if not then and any(one["document"]["date"] for one in parts):
-            then = advised(DATED, bound)
+        then = then or dated(parts, bound)
         more_from = 0 if onward else bound + 1 if "cut" in head and roomier else None
         content = spelt(head | {"extracts": extracts})
         if (size := len(content) + len(ending(then))) <= bound:

@@ -12,7 +12,7 @@ from score import truthful
 
 Json = dict[str, Any]
 Truth = tuple[Json, dict[str, list[str]]]
-HAIKU, SONNET = DESIGN["prices"]["usd_per_million"]
+HAIKU, SONNET, *_ = DESIGN["prices"]["usd_per_million"]  # of the third gate, then an open model
 DOCUMENT = f"document:{uuid.UUID(int=7)}"
 TOOK = {"prompt_tokens": 50_000, "cached_prompt_tokens": 40_000, "completion_tokens": 1_000}
 SIZE = {"result_chars": 100, "duration_ms": 5}  # of a tool's result, and what it took

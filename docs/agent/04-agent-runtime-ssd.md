@@ -658,11 +658,13 @@ holds the material alone did ([report](../reports/agent-service.md)). The draft 
 without it the newest of several values no longer came first. It is itself the answer where the passages have no room
 beside it, where the gateway fails, where no answer comes, or where what comes cites nothing that holds, or less than
 half of the draft's sources, those of its included notes among them, as a model does that writes what it would look for
-next. So this step adds to an answer and never loses one,
-and it is asked once: the repeat of section 6.3 is for a request that has no draft behind it. An answer after a hand-off
-is not written again: what the contexts before it read stands in the notes, which the model has just answered under, and
-a writing that goes by the last context's passages could leave that out. [Measured] No turn of that model came to a
-hand-off, so nothing says yet what a second writing would gain there.
+next. A passage and its document are one source there, and a passage named by its number alone is that passage: the
+check below has such a mark written out, and where that does not come and the text is left with less than half of the
+draft's sources, the draft is the answer after all. So this step adds to an answer and never loses one, and it is asked
+once: the repeat of section 6.3 is for a request that has no draft behind it. An answer after a hand-off is not written
+again: what the contexts before it read stands in the notes, which the model has just answered under, and a writing
+that goes by the last context's passages could leave that out. [Measured] No turn of that model came to a hand-off, so
+nothing says yet what a second writing would gain there.
 
 1. The model's final text cites inline, by reference in navigation's forms: `[chunk:1203]`, `[document:<uuid>]`,
    `[community:7]`. A bracket holds one reference, or several separated by commas or semicolons, each a citation of its
@@ -889,7 +891,7 @@ Whether the answers are good is judged on the reference flows against a baseline
 
 | # | Topic | Status |
 |---|---|---|
-| AG-9 | The model of the `agent` route, its effort and thinking. | Decided by the owner, 2026-12-26: `claude-haiku-5-5`, the stack's configured chat model, for every kind of question. It rests on what was measured the same day with effort `medium` and adaptive thinking ([report](../reports/agent-service.md#results-on-test-2026-12-26)). It and `claude-sonnet-5-5` both hold every rule of the gate, with a gain in recall of 0.233 and 0.257 over plain retrieval on the questions of sweeps, profiles and rosters. An answer of the first costs 0.009 US dollars at the mean and 0.075 at the most, of the second 0.065 and 0.270. The second finds more in sweeps and profiles; in lists of one kind it reads less and falls behind plain retrieval, where the first is ahead of it. The second stays the alternative where a corpus is asked for sweeps and its price is accepted. `claude-opus-5-5`, the third candidate, was not run. |
+| AG-9 | The model of the `agent` route, its effort and thinking. | Decided by the owner, 2026-12-26: `claude-haiku-5-5`, the stack's configured chat model, for every kind of question. It rests on what was measured the same day with effort `medium` and adaptive thinking ([report](../reports/agent-service.md#results-on-test-2026-12-26)). It and `claude-sonnet-5-5` both hold every rule of the gate, with a gain in recall of 0.233 and 0.257 over plain retrieval on the questions of sweeps, profiles and rosters. An answer of the first costs 0.009 US dollars at the mean and 0.075 at the most, of the second 0.065 and 0.270. The second finds more in sweeps and profiles; in lists of one kind it reads less and falls behind plain retrieval, where the first is ahead of it. The second stays the alternative where a corpus is asked for sweeps and its price is accepted. `claude-opus-5-5`, the third candidate, was not run. All of it is of the build before the A5 follow-up: with version 2 of the instruction, a turn's opening and the second writing of an answer neither of the two is asked yet; an open model of 26 billion parameters is, and holds the follow-up's gate ([report](../reports/agent-service.md#results-2026-12-27)). What the two are still to be asked is in [the Roadmap, A6](06-roadmap.md#a6-later). |
 | RQ-1 | A cost limit per user or per corpus. | Open. The budget bounds a turn; nothing bounds a day. Needed with the first deployment that has more than a few users. |
 | RQ-2 | A cheaper model for simple steps. | Not planned. One model per turn keeps one cache and one history; a second model is considered only if AG-9 shows the capable model is needed for few steps. |
 | RQ-3 | Streaming the final text. | Closed: built. What the model writes is streamed, the final text with it (sections 6.1, 6.3; decided by the owner on 2026-12-25). |

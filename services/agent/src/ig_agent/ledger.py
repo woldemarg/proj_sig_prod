@@ -126,6 +126,10 @@ class Ledger:
             return None if ref in self.read else UNREAD
         return None if ref in self.given else UNKNOWN
 
+    def numbered(self, failed: Iterable[tuple[str, str]]) -> list[str]:
+        """The passages that marks which failed name by their numbers alone, of those that were read."""
+        return [ref for name, _ in failed if (ref := f"chunk:{name}") in self.read]
+
     def turns(self, groups: Iterable[list[str]]) -> list[tuple[list[str], list[str]]]:
         """The sources of a mark, well formed or not, a few at a time with the words said of them, as a date and a kind:
         those after them, and before the first of what a semicolon sets apart. A number is a source until something is

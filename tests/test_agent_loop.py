@@ -253,13 +253,21 @@ def test_an_answer_is_written_once_more_from_every_passage_that_was_read() -> No
         ("It is this:\n\n[[findings/t.md]]", "A alone [chunk:1].", False),  # the note cites another
         ("A is so.", "A is so [chunk:1].", True),
         ("A is so.", "I will look for the rest.", False),
-        (f"A [chunk:1], B [chunk:2], C [{DOCUMENT['ref']}].", "A alone [chunk:1].", False),  # a third of them
+        (f"A [chunk:1], B [chunk:2], C [{DOCUMENT['ref']}].", "A alone [chunk:1].", True),  # their document is no third
+        (f"A [chunk:1] [{DOCUMENT['ref']}], C [community:1], D [community:2].", "A [chunk:1].", False),  # nor a second
+        ("A [chunk:1], B [chunk:2].", f"Both are so [{DOCUMENT['ref']}].", True),  # a passage by its document
+        (f"Both are so [{DOCUMENT['ref']}].", "A alone [chunk:1].", True),  # and a document by its passage
+        (f"A [{DOCUMENT['ref']}], B [community:1].", "A alone [chunk:1].", True),  # which is one source of the two
+        ("A [chunk:1], B [chunk:2], C [community:1].", "A alone [chunk:1].", False),  # a third: a node is a source
+        ("A is so.", "It is so [7].", False),  # the number of no passage that was read is no source
     ],
 )
 def test_the_draft_gives_way_to_a_reply_that_cites_as_it_does(draft: str, then: str, taken: bool) -> None:
     write = calls(("notes", {"command": "create", "path": "findings/t.md", "title": "T", "content": "B [chunk:2]."}))
-    _, kept = turned(Model(LOOK, READ_TWO, write, says(draft), says(then)), answer=of_two)
+    model = Model(LOOK, READ_TWO, write, says(draft), says(then))
+    _, kept = turned(model, answer=of_two)
     assert kept.answer and kept.answer.text.startswith((then if taken else draft)[:12])
+    assert len(model.sent) == 5  # and is not taken first to be given up at its marks
 
 
 def test_a_profile_without_the_second_writing_keeps_the_answer_that_the_look_ended_with() -> None:
@@ -280,6 +288,20 @@ def test_an_answer_after_a_hand_off_keeps_what_the_notes_alone_hold() -> None:
     _, kept = turned(model, given, long, question="What is said of A, and in chunk:2?")
     assert [mark[1] for mark in marks(kept)] == ["handoff"] and len(model.sent) == 5
     assert kept.answer and [one.ref for one in kept.answer.citations] == ["chunk:1", "chunk:2"]
+
+
+def test_a_reply_that_names_its_passages_by_their_numbers_alone_is_taken_where_its_marks_are_mended() -> None:
+    draft, numbered = says("A is so [chunk:1]."), says("A is so [1], and so is B [2].")
+    mended = says("A is so [chunk:1], and so is B [chunk:2].")
+    _, kept = turned(Model(LOOK, READ_TWO, draft, numbered, mended), answer=of_two)
+    assert [code for _, code, _ in marks(kept)] == ["again", "repair"] and kept.answer and kept.answer.grounded
+    assert kept.answer.text == mended["message"]["content"]
+    for lost in (EMPTY, says("A is so, and so is B.")):  # and where they are not, it has no source left
+        _, kept = turned(Model(LOOK, READ_TWO, draft, numbered, lost), answer=of_two)
+        assert kept.answer and (kept.answer.text, kept.answer.grounded) == ("A is so [chunk:1].", True)
+    half = says("A is so [chunk:1], and so is B [2].")  # what it keeps is enough
+    _, kept = turned(Model(LOOK, READ_TWO, draft, half, EMPTY), answer=of_two)
+    assert kept.answer and (kept.answer.text, kept.answer.grounded) == ("A is so [chunk:1], and so is B.", False)
 
 
 def test_an_answer_that_no_passage_was_read_for_stands_as_it_came() -> None:

@@ -93,6 +93,7 @@ class State(TypedDict):
     handed: bool  # the context was opened by a hand-off: what was read before it is in the notes alone
     card: Result  # the top of the map, which each context opens with
     failed: tuple[Checked, list[Inclusion]] | None  # the answer whose marks failed, while it is repaired
+    draft: str  # what the answer was written after, where it took a draft's place
     noticed: frozenset[str]  # the budgets whose coming end the model was told of
     usage: Usage
     basis: Basis | None
@@ -572,20 +573,30 @@ def apart(turn: Turn, read: list[str], draft: str = "") -> tuple[list[Message], 
     return [{"role": "user", "content": said}], sum(len(one) + 2 for one in read) <= room
 
 
-def sources(turn: Turn, text: str) -> set[str]:
-    """What an answer cites, by itself and by the notes that it includes."""
+def sources(turn: Turn, text: str) -> dict[str, str | None]:
+    """What an answer cites, by itself and by the notes that it includes, a passage or a document with its document. A
+    passage that it names by its number alone is one of them here: the answer's check has such a mark written out."""
     ledger = Ledger(turn.store.refs())
     found, copies = turn.notes.checked(bracketed(text), ledger)
-    return {*ledger.checked(workspace.whole(found.text, copies)).cited}
+    cited = [*ledger.checked(workspace.whole(found.text, copies)).cited, *ledger.numbered(found.failed)]
+    return {ref: one.document if (one := ledger.read.get(ref)) else None for ref in cited}
+
+
+def stands(turn: Turn, draft: str, text: str) -> bool:
+    """Whether a `text` may stand in the place of its `draft`: it cites something, and half of the draft's sources at
+    the least. A passage and its document are one source, whichever of them either names."""
+    had, has = sources(turn, draft), sources(turn, text)
+    beside = {of for ref, of in had.items() if of != ref}  # the documents that it names a passage of
+    kept = [ref in has or of in has or ref in has.values() for ref, of in had.items() if ref not in beside]
+    return bool(has) and 2 * sum(kept) >= len(kept)
 
 
 def rewrite(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """The answer, written from every passage that the context held and the draft that the model ended its look with: at
     the end of a long context a model leaves out much of what stands far above. The draft stays where the passages have
-    no room beside it, and where nothing better comes: no answer, or one that cites nothing or less than half of what
-    the draft does, as where a model writes what it will look for next. So this is asked once, and tried again for so
-    long only as an answer after the turn's time is: a model that thinks in silence past the client's wait would do so
-    again."""
+    no room beside it, and where nothing better comes: no answer, or one that does not keep the draft's sources, as
+    where a model writes what it will look for next. So this is asked once, and tried again for so long only as an
+    answer after the turn's time is: a model that thinks in silence past the client's wait would do so again."""
     turn, draft = runtime.context, state["reply"]["content"]
     read = catalogue.passages(one.result for one in state["had"])
     history, whole = apart(turn, read, draft)
@@ -596,10 +607,9 @@ def rewrite(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
         change = asked(runtime, state, history, "none", turn.profile.limits.output_tokens, clock() + LATE)
     except ApiError, JobFailed:  # of the gateway: the draft is an answer
         return {}
-    had, has = sources(turn, draft), sources(turn, change["reply"]["content"])
-    if not answers(change["reply"]) or not has or 2 * len(had & has) < len(had):
+    if not answers(change["reply"]) or not stands(turn, draft, change["reply"]["content"]):
         return {"usage": change["usage"]}
-    return change | {"history": Overwrite([*history, back(change["reply"])])}
+    return change | {"history": Overwrite([*history, back(change["reply"])]), "draft": draft}
 
 
 def answer(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
@@ -620,13 +630,16 @@ def answer(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
 
 def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__end__"]]:
     """The turn's answer, kept once each of its marks names what the session's tools gave, or a note of it (§7.5). One
-    that does not is repaired once; what fails after that is taken out, and the answer says so."""
+    that does not is repaired once; what fails after that is taken out, and the answer says so. Where that leaves less
+    of its draft's sources than it was taken for, the draft is the answer."""
     turn, ledger = runtime.context, Ledger(runtime.context.store.refs())
     found, copies = turn.notes.checked(bracketed(state["reply"]["content"]), ledger)
     if found.failed and not state["failed"]:
         return Command(goto="repair", update={"failed": (found, copies)})
     if state["failed"] and found.bare:  # the marks came back without their answer
         found, copies = state["failed"]
+    if state["failed"] and state["draft"] and not stands(turn, state["draft"], found.text):
+        found, copies = turn.notes.checked(bracketed(state["draft"]), ledger)
     citations = ledger.citations(workspace.whole(found.text, copies))
     given = Answer(
         text=found.text,
@@ -703,6 +716,7 @@ def run(turn: Turn) -> Iterator[Step | TurnDelta | Answer]:
         "history": [],
         "had": [],
         "handed": False,
+        "draft": "",
         "size": 0,
         "cap": turn.profile.limits.output_tokens,
         "reply": {},

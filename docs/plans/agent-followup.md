@@ -2,6 +2,11 @@
 
 The plan of the milestone "A5 follow-up" (epic #441, issues #442 to #445), approved by the owner on 2026-12-26.
 
+**Built.** The gate was read on 2026-12-27 on the open model of package 3 alone, and its five rules hold
+([report](../reports/agent-service.md#results-2026-12-27)). Two faults that its records showed, of `read` and of the
+loop, are mended after it and outside its rules. 28.9 USD were spent. Left for later: the two
+models of A5, asked by the same rules.
+
 ## Context
 
 The agent milestone (A5) passed its gate and left two known weaknesses:

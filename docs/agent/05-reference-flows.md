@@ -555,6 +555,12 @@ focused question gains one answer of ten for up to twice the price; the owner le
 (2026-12-26). Rule 5 sees dates and not words: all four dated differences were given with both dates, and every answer
 called them a disagreement, none a revision.
 
+[Measured] On 2026-12-27 the follow-up's gate was read on an open model of 26 billion parameters, the two others being
+out of reach, on a new corpus with half of the questions in Ukrainian: its five rules hold, and focused questions and
+comparisons are answered as well by plain retrieval ([report](../reports/agent-service.md#results-2026-12-27)). What the
+rules do not see: a list that is not whole and does not say so, and an answer that is a plan of what to look for.
+
+
 ---
 
 ## 8. Open questions
