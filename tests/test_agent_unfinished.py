@@ -220,14 +220,14 @@ def test_a_passage_of_which_only_a_part_was_given_is_unread() -> None:
 
 
 def test_what_a_context_read_is_unread_in_the_next_one_where_it_was_not_noted_down() -> None:
-    reads = calls(("read", {"scope": A}))
+    read_a, read_b, known = calls(("read", {"scope": A})), calls(("read", {"scope": B})), having({"A": 1, "B": 1})
     for noted, left in ((says("- A [chunk:100]"), False), (EMPTY, True)):
-        script = (NAMED_A, reads, noted, DRAFT, ALL, DRAFT)
-        turned(probe := Model(*script), on(), having({"A": 1}))
-        tight = {"handoff_tokens": probe(probe.sent[1])["usage"]["prompt_tokens"] + 60}  # which the reading passes
-        _, kept = turned(model := Model(*script), on(context=tight), having({"A": 1}))
-        assert "handoff" in [code for _, code, _ in marks(kept)]
-        assert (f"\n- A, {A}: 1\n" in last(model, 3)) == left
+        script = (NAMED, read_a, DRAFT, ALL, read_b, noted, DRAFT, ALL, DRAFT)  # with A read, B alone is left
+        turned(probe := Model(*script), on(), known)
+        tight = {"handoff_tokens": probe(probe.sent[4])["usage"]["prompt_tokens"] + 60}  # which that of B passes
+        _, kept = turned(model := Model(*script), on(context=tight), known)
+        assert [code for _, code, _ in marks(kept)][:2] == ["again", "handoff"]
+        assert [f"- {one}: 1\n" in last(model, 6) for one in (f"A, {A}", f"B, {B}")] == [left, left]
 
 
 def test_a_read_follows_what_its_scope_asks_for() -> None:
