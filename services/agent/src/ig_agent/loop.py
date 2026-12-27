@@ -291,8 +291,7 @@ def asked(
     except JobFailed as failure:
         if not bare or failure.code != "invalid_request":
             raise
-        body.pop("effort")
-        told = shown(runtime, state, body, until, hidden)
+        told = shown(runtime, state, {key: value for key, value in body.items() if key != "effort"}, until, hidden)
     [first], took = told["choices"], told["usage"]
     if not took["prompt_tokens"]:  # a turn is bounded by what the gateway counts
         raise ApiError("upstream_error", "the server of the route's model counts no tokens", retryable=False)
