@@ -92,7 +92,7 @@ A new profile kind, `agent`, bound per corpus like the others
 | `prompt.version` | the system text, which the service holds by version, so that a corpus's profile cannot carry another | 2, section 7.2 |
 | `tools` | the tools offered | all nine |
 | `budget.steps` | model calls per turn | 40 |
-| `budget.seconds` | a turn's time | 600 |
+| `budget.seconds` | a turn's time: a guard against one that hangs, since `steps` is what a long question uses up ([measured] the open model takes up to 854 for them) | 1,800 |
 | `budget.tokens` | prompt and completion tokens per turn, as the gateway reports them | 2,000,000 |
 | `budget.notice` | the share of a budget at which the model is told | 0.8 |
 | `limits.result_chars` | the most a tool result may hold, `read` excepted | 12,000 |
@@ -116,7 +116,7 @@ A new profile kind, `agent`, bound per corpus like the others
   "route": "agent",
   "prompt": {"version": 2},
   "tools": ["search", "read", "find_entities", "find_nodes", "facet", "map", "describe", "neighbors", "notes"],
-  "budget": {"steps": 40, "seconds": 600, "tokens": 2000000, "notice": 0.8},
+  "budget": {"steps": 40, "seconds": 1800, "tokens": 2000000, "notice": 0.8},
   "limits": {"result_chars": 12000, "read_chars": 40000, "step_chars": 60000, "describe_seconds": 60,
              "parallel": 4, "output_tokens": 8000},
   "context": {"handoff_tokens": 140000, "chars_per_token": 2.2, "card_chars": 30000, "index_chars": 20000,
@@ -537,13 +537,17 @@ looks for reasons, of two kinds:
   call as any other, and is not made where none would be left after it.
 - **The passages that the graph has and the session was not given**, on each thing that the turn looked for: a name or a
   phrase in a search or in `find_entities`, or an entity in a scope. Where the name is an entity's own they are those
-  that mention it. Where the graph knows none, they are those that hold each of its words, by their beginning, as a
-  scope finds them: [measured] a question for all things of one kind was searched for once by the kind's name, which
-  gave ten passages of the fifty that hold the word, and the turn ended there. A word of one or two letters is left out,
-  and a text of five words or more is a sentence and no thing to look for. Navigation counts them, as `read` tells of a
-  scope what is left of it, those of the last thing looked for first; a name is looked up once in a turn. A thing of
-  more than 100 is passed over, since no question asks to have each one read, and of the others the twelve with the most
-  are told. The count ends with the turn's time, and with a call that navigation does not answer.
+  linked to it by either link ([Toolset §4.2](01-toolset-ssd.md#42-belonging)), its mentions and the places where a
+  known name of it stands: [measured] over the recorded long turns the passages unread by mention held 390 of the
+  planted items that the turns had missed, and those by either link, half as many again, 851. A name that is a common
+  word too stands in many more, so where that leaves more than 100 the mentions alone are counted. Where the graph knows
+  none, they are those that hold each of its words, by their beginning, as a scope finds them: [measured] a question for
+  all things of one kind was searched for once by the kind's name, which gave ten passages of the fifty that hold the
+  word, and the turn ended there. A word of one or two letters is left out, and a text of five words or more is a
+  sentence and no thing to look for. Navigation counts them, as `read` tells of a scope what is left of it, those of the
+  last thing looked for first; a name is looked up once in a turn. A thing of more than 100 is passed over, since no
+  question asks to have each one read, and of the others the twelve with the most are told. The count ends with the
+  turn's time, and with a call that navigation does not answer.
 
 Where there is something, the draft goes back with it and with the call that reads it on. A thing is told of until a
 `read` has asked for it by its scope, and what that leaves unread is then the model's own choice: [measured] told of
@@ -976,6 +980,6 @@ Whether the answers are good is judged on the reference flows against a baseline
 | RQ-4 | The tools for outside clients. | The direction is AG-16; what is open is TQ-12 of the [Toolset](01-toolset-ssd.md#12-open-questions). |
 | RQ-5 | A check that a cited chunk supports its statement. | Open. A second model call per answer; decided by the support rate the reference flows measure. |
 | RQ-6 | Profiles for small windows. | Measured on 2026-12-26 with the route capped at each size, twelve questions each on `claude-haiku-5-5` ([report](../reports/agent-service.md#results-on-test-2026-12-26)). At 64,000 tokens the recall is that of the largest window, for three fifths of the cost, with three hand-offs in the twelve turns. At 32,000 it is 0.49 where the largest window has 0.74: lists that a search finds and focused questions hold, sweeps and profiles do not. A reading returned two passages at the mean and a search showed seven at the most, and none of the four tools lists the rest, though the counts are given; the tools and the size of a step changed together, so the measurement does not part them. So that profile is for short questions. Still open: a model that has such a window, not one capped at it; none was run. |
-| RQ-7 | One budget for short and long questions. | One serves both, at the size measured. On the synthetic corpora of 800 documents no turn met the end of its budget: the most that one took was 73% of its tokens on `claude-haiku-5-5`, 55% of its steps on `claude-sonnet-5-5` and 14% of its seconds. Twice the budget changed no result beyond chance ([report](../reports/agent-service.md#results-on-test-2026-12-26)). Not measured: a list of hundreds of rows. Computed from the profile's bounds, 200 rows are about 40 steps and over two million tokens, and 600 seconds give those steps 15 seconds each ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)). A corpus that is asked such questions binds a profile with a higher budget. |
+| RQ-7 | One budget for short and long questions. | One serves both, at the size measured. On the synthetic corpora of 800 documents no turn met the end of its budget: the most that one took was 73% of its tokens on `claude-haiku-5-5`, 55% of its steps on `claude-sonnet-5-5` and 14% of its seconds. Twice the budget changed no result beyond chance ([report](../reports/agent-service.md#results-on-test-2026-12-26)). Not measured: a list of hundreds of rows. Computed from the profile's bounds, 200 rows are about 40 steps and over two million tokens, and 1,800 seconds give those steps 45 seconds each ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)). A corpus that is asked such questions binds a profile with a higher budget. |
 | RQ-8 | A stored state of a running turn. | Open; not in the first version ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)). [Reference, S6] The library's saver for PostgreSQL writes a graph's state after every step into four tables of its own, which its own setup creates and migrates; by its documentation it writes the whole value of every key at each step, and it has no expiry: deleting is the caller's. To decide before it is used: (1) What is saved. The history is corpus text. Kept out of the saver it cannot be resumed (run, [Loop §1](07-loop-library.md#1-the-loops-runtime-library)), so a turn that is resumed either stores its history, encrypted and deleted when the turn ends, or starts again from its notes as a hand-off does, which needs no saver. (2) Who creates the tables: a schema change here is a migration in the one global order, so the saver's tables come as a migration of the `agent` schema and its own setup is not run. (3) How long: a turn's saved state is deleted when the turn ends, and with its session at the latest. Opened by a turn that must wait for its reader, or by turns long enough that losing one matters. |
 | RQ-9 | The back end of traces. | Open; the owner's, who on 2026-12-25 decided that increment A5 builds none: a failed run of its gate is read from a debug switch's files, for synthetic corpora only (section 4). MLflow is the candidate ([Loop §2](07-loop-library.md#2-a-turns-trace-and-mlflow)). To decide: whether the deployment runs an MLflow server behind the telemetry collector, which is a deployable with a store of its own; and whether any corpus's text may be held in its traces. A yes amends the data-protection rule of [11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security), which has no exception today, and names its bound: which corpora, and who sets it. Until then the filter has no switch. |

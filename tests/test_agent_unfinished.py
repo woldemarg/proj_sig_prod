@@ -35,7 +35,7 @@ from agenttest import MOST as MOST_TOKENS
 from ig_agent import loop, navigation, prompt
 from ig_agent.profile import Profile
 from ig_agent.transcript import TurnDelta, WordsStep
-from ig_agent.unread import MOST, WHOLE, bounds, follows, places, sought, telling, unread, untouched
+from ig_agent.unread import MOST, WHOLE, follows, places, sought, telling, unread, untouched
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
@@ -62,16 +62,26 @@ def entity(number: int, name: str, match: str = "exact") -> dict[str, Any]:
     )
 
 
+def linked(entity: int, link: str = "any") -> str:
+    """The scope that the passages of an `entity` are told as."""
+    return json.dumps({"all": [{"mentions": [f"entity:{entity}"], "link": link}]})
+
+
+A, B = linked(1), linked(2)
+
+
 def having(
     known: dict[str, int],
     sent: list[tuple[str, Any]] | None = None,
     match: str = "exact",
     words: dict[str, int] | None = None,
     also: tuple[int, int] = (-1, 0),
+    stands: dict[str, int] | None = None,
 ) -> Answer:
     """Navigation that knows these names, each an entity by its place that so many passages mention, and passages that
     hold these beginnings of `words`. A passage's number begins with its entity's: `chunk:200` is the first that
-    mentions `entity:2`; those of the words go on from there. One passage mentions an entity `also`."""
+    mentions `entity:2`; those of the words go on from there. One passage mentions an entity `also`, and
+    a name `stands` in so many more, which only the wider link finds."""
     names, many = [*known], [*known.items(), *(words or {}).items()]
 
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -89,6 +99,8 @@ def having(
         said = " ".join(one["text"][0] for one in body["scope"]["all"] if "text" in one)
         number = ids[0] if ids else next((n for n, (word, _) in enumerate(many, 1) if word == said), 0)
         count = many[number - 1][1] if number else 0
+        if any(one.get("link") == "any" for one in body["scope"]["all"]):
+            count += (stands or {}).get(many[number - 1][0], 0)
         numbers = [*range(100 * number, 100 * number + count), *([also[1]] if number == also[0] else [])]
         left = [n for n in numbers if f"chunk:{n}" not in gone]
         size = {"chunks": len(left), "documents": len(left)}
@@ -127,8 +139,8 @@ def test_the_passages_on_a_thing_that_the_turn_was_not_given_are_counted() -> No
     graph = of(having({"A": 3, "B": 1, "C": WHOLE + 1, "D": WHOLE}))
     left = unread(graph, "c", READER, ["A", "B", "C", "D", "entity:1"], ["chunk:100", "chunk:200"])
     # a thing looked for twice is one; of B there is no other, of C more than are read one by one
-    assert left == {"entity:1": ("A", 2), "entity:2": ("B", 0), "entity:3": ("C", WHOLE + 1), "entity:4": ("D", WHOLE)}
-    assert [*untouched(left, {})[0]] == ["entity:1", "entity:4"]
+    assert [*left.values()] == [("A", 2), ("B", 0), ("C", WHOLE + 1), ("D", WHOLE)]
+    assert [*untouched(left, {})[0]] == [A, linked(4)]
     assert unread(of(having({"A": 3}, match="prefix")), "c", READER, ["A"], []) == {}  # another name than was asked
     many = {f"N{n}": n + 1 for n in range(MOST + 3)}
     [told] = telling(unread(of(having(many)), "c", READER, many, []))
@@ -142,14 +154,21 @@ def test_what_has_nothing_unread_is_not_counted_again() -> None:
     first = unread(graph, "c", READER, things, had, known)
     assert [count for _, count in first.values()] == [2, 0, 0, 0]
     sent.clear()
-    assert unread(graph, "c", READER, things, had, known) == {"entity:1": ("A", 2)} and len(sent) == 1
+    assert unread(graph, "c", READER, things, had, known) == {A: ("A", 2)} and len(sent) == 1
 
 
 @pytest.mark.parametrize("thing", ["flow in m³/s", "x" * 160])
 def test_a_text_that_no_scope_takes_stands_in_the_way_of_no_other(thing: str) -> None:
     sent = list[tuple[str, Any]]()
-    assert unread(of(having({"A": 3}, sent)), "c", READER, [thing, "A"], []) == {"entity:1": ("A", 3)}
+    assert unread(of(having({"A": 3}, sent)), "c", READER, [thing, "A"], []) == {A: ("A", 3)}
     assert [path for path, _ in sent] == ["entities:search", "entities:search", "chunks:read"]
+
+
+def test_a_name_is_counted_where_it_stands_unless_that_is_too_much_to_read() -> None:
+    few, common = {"A": 5}, {"A": WHOLE}  # a common word that is a name too
+    assert unread(of(having({"A": 3}, stands=few)), "c", READER, ["A"], []) == {A: ("A", 8)}
+    assert unread(of(having({"A": 3}, stands=common)), "c", READER, ["A"], []) == {linked(1, "mention"): ("A", 3)}
+    assert unread(of(having({"A": 0}, stands={"A": 1})), "c", READER, ["A"], []) == {A: ("A", 1)}
 
 
 def test_a_thing_is_told_of_until_a_read_has_asked_for_it() -> None:
@@ -174,22 +193,33 @@ def test_a_thing_is_told_of_until_a_read_has_asked_for_it() -> None:
     assert untouched({"entity:1": ("A", 2)}, {"entity:1": 0}) == ({}, {"entity:1": 0})
 
 
+def test_what_a_read_leaves_is_told_of_no_more_and_a_search_is_no_read() -> None:
+    lists = calls(("search", {"query": "z", "scope": B}))
+    script = [NAMED, DRAFT, ALL, calls(("read", {"scope": A})), lists, DRAFT, ALL, lists, DRAFT, ALL]
+    turned(model := Model(*script), on(), having({"A": 9, "B": 3}))
+    assert f"\n- B, {B}: 3\nNext call" in last(model, 7) and "- A" not in last(model, 7)  # by a call of two before
+    assert len(model.sent) == 10  # and as nothing was read since, the look ends
+
+
 def test_a_read_follows_what_its_scope_asks_for() -> None:
     [words] = places(of(having({})), "c", READER, "annual report")
-    [scope, both] = bounds(words), {"mentions": ["entity:1", "entity:2"], "link": "any"}
-    assert follows({"scope": {"all": [both, {"in": ["community:7"]}]}}, "entity:2")
-    assert not follows({"scope": {"all": [both]}}, "entity:3") and not follows({"scope": {"all": [both]}}, words)
-    assert follows({"scope": scope}, words) and follows({"scope": json.dumps(scope)}, words)
-    assert not follows({"scope": {"all": scope["all"][:1]}}, words)
-    assert not follows({"refs": ["chunk:1"]}, "entity:1") and not follows({"scope": 1}, "entity:1")
-    assert not follows({"scope": {"all": [{"not": {"mentions": ["entity:1"]}}, {"in": ["chunk:1"]}]}}, "entity:1")
+    both = {"mentions": ["entity:1", "entity:2"], "link": "any"}
+    assert follows({"scope": {"all": [both, {"in": ["community:7"]}]}}, B)
+    assert not follows({"scope": {"all": [both]}}, linked(3)) and not follows({"scope": {"all": [both]}}, words)
+    assert follows({"scope": json.loads(words)}, words) and follows({"scope": words}, words)
+    assert not follows({"scope": {"all": json.loads(words)["all"][:1]}}, words)
+    found = {"all": [{"mentions": ["entity:1"]}]}  # where the name was found, and not where else it stands
+    assert not follows({"scope": found}, A) and follows({"scope": found}, linked(1, "mention"))
+    assert not follows({"refs": ["chunk:1"]}, A) and not follows({"scope": 1}, A)
+    assert not follows({"query": "z", "scope": A}, A)  # a search lists, and does not read
+    assert not follows({"scope": {"all": [{"not": json.loads(A)["all"][0]}, {"in": ["chunk:1"]}]}}, A)
 
 
 def test_the_second_thing_is_told_of_again_where_a_passage_of_the_first_mentions_it_too() -> None:
-    script = [NAMED, DRAFT, ALL, calls(("read", {"scope": {"all": [{"mentions": ["entity:1"]}]}})), DRAFT, ALL, DRAFT]
+    script = [NAMED, DRAFT, ALL, calls(("read", {"scope": A})), DRAFT, ALL, DRAFT]
     turned(model := Model(*script), on(), having({"A": 1, "B": 2}, also=(2, 100)))
-    assert "- B, entity:2: 3\n- A, entity:1: 1\n" in last(model, 3)
-    assert "\n- B, entity:2: 2\nNext call" in last(model, 6) and len(model.sent) == 7
+    assert f"- B, {B}: 3\n- A, {A}: 1\n" in last(model, 3)
+    assert f"\n- B, {B}: 2\nNext call" in last(model, 6) and len(model.sent) == 7
 
 
 @pytest.mark.parametrize(
@@ -202,6 +232,7 @@ def test_the_second_thing_is_told_of_again_where_a_passage_of_the_first_mentions
         ('"AB-14.02/C"', ["AB-14.02/C"]),  # a designation as it stands
         ("price of oil", ["pric", "oil"]),  # but for what no scope asks for
         ("U.S.A.", ["U.S.A"]),
+        ("gap 5'-3' of it", ["gap"]),
         ("об’єднання", ["об’єдна"]),
         ("of it", []),
         ("who prints each paper and who writes for them", []),  # a sentence is no thing
@@ -212,7 +243,7 @@ def test_what_the_graph_knows_by_no_name_is_counted_by_its_words(thing: str, cla
     assert places(of(having({})), "c", READER, thing) == ({place: thing} if clauses else {})
     graph = of(having({"A": 3}, words={" ".join(clauses): 4}))
     left = unread(graph, "c", READER, ["A", thing], ["chunk:200"])
-    assert left == ({place: (thing, 3)} if clauses else {}) | {"entity:1": ("A", 3)}
+    assert left == ({place: (thing, 3)} if clauses else {}) | {A: ("A", 3)}
     turned(
         model := Model(calls(("search", {"query": thing})), DRAFT, ALL, DRAFT),
         on(),
@@ -224,7 +255,7 @@ def test_what_the_graph_knows_by_no_name_is_counted_by_its_words(thing: str, cla
 
 def test_the_words_of_a_thing_are_counted_where_no_entity_has_that_name() -> None:
     known = having({"Annals": 3}, words={"Anna": 9})
-    assert unread(of(known), "c", READER, ["Annals"], []) == {"entity:1": ("Annals", 3)}
+    assert unread(of(known), "c", READER, ["Annals"], []) == {A: ("Annals", 3)}
     # the call that the model is told is of the first thing, words or an entity
     both = unread(of(having({"A": 3}, words={"Anna": 9})), "c", READER, ["A", "Annals"], [])
     assert telling(both)[0].endswith("""{"all": [{"text": ["Anna"]}]}.""")
@@ -247,8 +278,8 @@ def test_a_name_is_looked_up_once_in_a_turn_and_the_newest_first() -> None:
     counted = [str(body["scope"]["all"][0]) for path, body in sent if path == "chunks:read" and "scope" in body]
     assert [*dict.fromkeys(counted[-4:])] == [
         "{'text': ['Unkno']}",
-        "{'mentions': ['entity:2'], 'link': 'mention'}",
-        "{'mentions': ['entity:1'], 'link': 'mention'}",
+        "{'mentions': ['entity:2'], 'link': 'any'}",
+        "{'mentions': ['entity:1'], 'link': 'any'}",
     ]  # of what is no name the words are looked for
 
 
@@ -259,7 +290,7 @@ def test_two_things_of_one_name_are_told_of_apart() -> None:
         both = {"items": [entity(1, "A"), entity(2, "A")], "total": 2, "truncated": False, "basis": BASIS}
         return both if path == "entities:search" else known(path, body)
 
-    assert unread(of(answer), "c", READER, ["A"], []) == {"entity:1": ("A", 3), "entity:2": ("A", 2)}
+    assert unread(of(answer), "c", READER, ["A"], []) == {A: ("A", 3), B: ("A", 2)}
 
 
 @pytest.mark.parametrize(("at", "of_b"), [("entities:search", "A"), ("chunks:read", "entity:1")])
@@ -279,7 +310,7 @@ def test_what_navigation_does_not_answer_for_is_left_out(at: str, of_b: str) -> 
 
     # a name that is none, or an entity that is gone, stands in nobody's way
     left, _ = fails("invalid_request" if at == "entities:search" else "not_found", False)
-    assert left == {"entity:2": ("B", 2)}
+    assert left == {B: ("B", 2)}
     left, sent = fails("upstream_timeout", True)
     assert left == {} and not [body for _, body in sent if "B" in str(body)]  # nor is one asked for after it
 
@@ -294,7 +325,7 @@ def test_an_answer_that_leaves_something_out_goes_back_with_what_is_left() -> No
     assert last(model, 2) == prompt.CHECK.format(question="Who keeps A and B, and when?", draft="Of A [chunk:1].")
     assert {one.call for one in given if isinstance(one, TurnDelta)} == {2, 4}
     parts = prompt.LACKING.format(parts="- who keeps B\n- when")
-    things = prompt.MENTIONED.format(things="- A, entity:1: 3", scope='{"all": [{"mentions": ["entity:1"]}]}')
+    things = prompt.MENTIONED.format(things=f"- A, {A}: 3", scope=A)
     assert last(model, 3) == prompt.UNFINISHED.format(left=f"{parts}\n\n{things}")
     assert back["messages"][:-1] == [*before["messages"], {"role": "assistant", "content": "Of A [chunk:1]."}]
     assert marks(kept) == [(3, "again", {"reason": "unfinished"})] and kept.usage.calls == 4
@@ -314,7 +345,7 @@ def test_a_thing_that_a_scope_named_is_told_of_by_the_name_that_a_result_gave_it
         return {"by": "entity", "items": [item], "total": 1, "truncated": False, "basis": BASIS} | size
 
     turned(model, on(), answer)
-    assert "- A, entity:1: 2" in last(model, 4)
+    assert f"- A, {A}: 2" in last(model, 4)
 
 
 @pytest.mark.parametrize(
@@ -369,8 +400,8 @@ def test_a_thing_is_told_of_once_and_the_parts_as_long_as_they_become_fewer() ->
     _, kept = turned(model, on(), having({"A": 3, "B": 2}), question=question)
     told = [str(body["messages"][-1]["content"]) for body in model.sent if "tools" in body]
     back = [one for one in told if "not taken as the answer" in one]
-    assert ["- A, entity:1: 3" in one for one in back] == [True, False]
-    assert ["- B, entity:2: 2" in one for one in back] == [True, False] and "- who" not in back[1]
+    assert [f"- A, {A}: 3" in one for one in back] == [True, False]
+    assert [f"- B, {B}: 2" in one for one in back] == [True, False] and "- who" not in back[1]
     assert len(model.sent) == 9 and kept.answer and len(marks(kept)) == 2
 
 
@@ -380,7 +411,7 @@ def test_parts_that_became_no_fewer_are_not_told_of_after_a_thing_was() -> None:
     _, kept = turned(model, on(), having({"A": 3, "B": 2}), question="Who keeps A and B?")
     assert len(model.sent) == 9 and kept.answer  # told of the part and A, then of B alone, and then of nothing
     told = last(model, 6)
-    assert "- B, entity:2: 2" in told and "- who keeps A" not in told
+    assert f"- B, {B}: 2" in told and "- who keeps A" not in told
 
 
 def test_a_call_that_failed_looked_for_nothing_and_a_passage_only_named_is_unread() -> None:
@@ -395,7 +426,7 @@ def test_a_call_that_failed_looked_for_nothing_and_a_passage_only_named_is_unrea
         return read
 
     turned(model := Model(looks, DRAFT, ALL, DRAFT), on(), answer)
-    left = prompt.MENTIONED.format(things="- A, entity:1: 3", scope='{"all": [{"mentions": ["entity:1"]}]}')
+    left = prompt.MENTIONED.format(things=f"- A, {A}: 3", scope=A)
     assert last(model, 3) == prompt.UNFINISHED.format(left=left)
 
 
@@ -588,7 +619,7 @@ def test_a_context_that_goes_on_begins_with_what_the_turn_looked_for_and_has_not
     turned(probe := Model(*script), on(), known)
     tight = {"handoff_tokens": probe(probe.sent[1])["usage"]["prompt_tokens"] + 60}  # which the second reading passes
     _, kept = turned(model := Model(*script), on(context=tight), known)
-    left = prompt.MENTIONED.format(things="- A, entity:1: 3", scope='{"all": [{"mentions": ["entity:1"]}]}')
+    left = prompt.MENTIONED.format(things=f"- A, {A}: 3", scope=A)
     assert last(model, 3).endswith(f"{prompt.RESUMED}\n\n{left}")
     assert left in last(model, 5) and kept.answer  # which it is told of once more where it answers all the same
     turned(model := Model(*script), on(context=tight | {"look_on": False}), known)
@@ -653,4 +684,4 @@ def test_a_context_that_has_no_room_for_that_is_left_and_the_next_one_is_told() 
     room = probe(probe.sent[1])["usage"]["prompt_tokens"] + 20  # which the draft passes
     _, kept = turned(model := Model(*script), on(context={"handoff_tokens": room}), having({"A": 3}))
     assert [code for _, code, _ in marks(kept)] == ["again", "handoff", "again"]
-    assert "- A, entity:1: 3" in last(model, 6) and kept.answer and kept.answer.text.startswith("Of A, more")
+    assert f"- A, {A}: 3" in last(model, 6) and kept.answer and kept.answer.text.startswith("Of A, more")

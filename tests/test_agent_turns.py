@@ -163,7 +163,7 @@ def test_a_turn_streams_the_rows_that_are_stored_and_a_repeated_key_gives_them_a
         assert names == ["turn", "step", "step", "think", "say", "step", "step", "step", "step", "answer", "done"]
         opened, end = told[0][1], told[-1][1]
         assert (opened["state"], opened["steps"], opened["answer"]) == ("running", [], None)
-        assert opened["budget"] == {"steps": 40, "seconds": 600, "tokens": 2_000_000}
+        assert opened["budget"] == {"steps": 40, "seconds": 1800, "tokens": 2_000_000}
 
         stored = ended(client, session, opened["turn_id"])
         rows_ = [data for name, data in told if name in schemas and name != "turn" and data.get("outcome") != "started"]
@@ -270,12 +270,12 @@ def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: st
 
 def test_a_session_knows_its_own_notes_turns_and_calls_alone(url: str, session: str) -> None:
     said = map(says, (*["The first."] * 3, "The second.", "Another's."))
-    model = Model(NOTED, *said, EMPTY, EMPTY, says("The fourth."))
+    model = Model(NOTED, *said, *[EMPTY] * 4, says("The fourth."))  # two at a step, two at the answer
     with served(url, model) as client:
         other = str(client.post(SESSIONS, json={}).json()["session_id"])
         asked = ((session, IN_ONE), (session, "Two?"), (other, "Else?"), (session, "Three?"), (session, "Four?"))
         told = [ended(client, of, begun(client, of, question)) for of, question in asked]
-        one, _, _, _, _, another, _, _, four = (sent["messages"][1]["content"] for sent in model.sent)
+        one, _, _, _, _, another, *_, four = (sent["messages"][1]["content"] for sent in model.sent)
         assert all("Earlier in this" not in said and "findings/" not in said for said in (one, another))
         assert f"1. {IN_ONE}\n3. Three? (failed)\n\nQuestion 2: Two?\n\nAnswer 2: The second." in four
         before = rows(url, turns.EARLIER, session, told[-1]["turn_id"])
@@ -635,7 +635,7 @@ def test_a_deleted_session_lets_go_its_own_readers_alone(url: str, session: str)
     [
         ([{"status": 401, "error": {"code": "unauthenticated", "message": "m", "retryable": False}}],
          "internal_error", None, False),  # the service's own token, and nothing of the reader's
-        ([LOOK, EMPTY, EMPTY], "upstream_error", {"reason": "no_answer"}, True),
+        ([LOOK, *[EMPTY] * 5], "upstream_error", {"reason": "no_answer"}, True),
         ([LOOK, {"status": 422, "error": {"code": "content_rejected", "message": "m", "retryable": False}}],
          "content_rejected", None, False),
         ([LOOK, {"choices": [{"finish_reason": "stop"}], "usage": {"prompt_tokens": 1}}], "internal_error", None, True),

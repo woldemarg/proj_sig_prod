@@ -20,7 +20,7 @@ TOKEN = re.compile(r"\w(?:[\w./'’-]*\w)?")  # a word, or a designation with it
 WHOLE = 100  # passages on one thing: where there are more, a search of them serves, and not a reading of each
 MOST = 12  # things that the model is told of at once, those with the most unread
 PHRASE = 4  # words of a thing that is no name: a text with more is a sentence, and no thing to look for
-Left = dict[str, tuple[str, int]]  # by the place of a thing, an entity or a scope, its name and how many passages
+Left = dict[str, tuple[str, int]]  # by the scope that has its passages, a thing's name and how many are unread
 
 
 def parts_in(question: str, said: str) -> list[str]:
@@ -47,9 +47,12 @@ def stem(word: str) -> str:
     return word[: len(word) - len(word) // 3] if plain else word
 
 
-def bounds(place: str) -> dict[str, Any]:
-    """The scope that has the passages of a `place`: an entity by its reference, or a scope as a text."""
-    return {"all": [{"mentions": [place]}]} if ENTITY.fullmatch(place) else json.loads(place)
+def scopes(place: str) -> list[str]:
+    """Those that have the passages of a `place`, the widest first: an entity's by either link, since the names that
+    were found in a passage are not all that stand in it, and by its mentions; or the scope that the place is."""
+    if not ENTITY.fullmatch(place):
+        return [place]
+    return [json.dumps({"all": [{"mentions": [place], "link": link}]}) for link in ("any", "mention")]
 
 
 def places(graph: Navigation, corpus: str, reader: Reader, thing: str) -> dict[str, str]:
@@ -79,10 +82,11 @@ def unread(
     had: Collection[str],
     known: dict[str, dict[str, str]] | None = None,
 ) -> Left:
-    """By its place each of the `things`, and how many passages speak of it that are not among those the turn `had`.
-    Where a thing is spoken of is kept in `known`, less a place that has nothing unread or that navigation does not
-    count. An answer does not wait for navigation: once a call of it fails that might pass, no more is asked."""
-    known, left = {} if known is None else known, Left()
+    """By the scope that has them, how many passages speak of each of the `things` that are not among those the turn
+    `had`, by its widest scope that leaves no more than can be read. Where a thing is spoken of is kept in `known`, less
+    a place that has nothing unread or that navigation does not count. An answer does not wait for navigation: once a
+    call of it fails that might pass, no more is asked."""
+    known, left, seen = {} if known is None else known, Left(), set[str]()
     for thing in things:
         if thing not in known:
             try:
@@ -90,37 +94,42 @@ def unread(
             except ApiError:
                 return left
         for place, name in [*known[thing].items()]:
-            if place in left:
+            if place in seen:
                 continue
-            asked = {"scope": bounds(place), "max_chars": 1}
-            result = catalogue.run(graph, "read", asked, corpus, reader, LEAST, had=had)
-            count = result.counts.get("chunks", 0) + result.counts.get("left", 0)  # none of what is all read
+            seen.add(place)
+            for scope in scopes(place):
+                asked = {"scope": json.loads(scope), "max_chars": 1}
+                result = catalogue.run(graph, "read", asked, corpus, reader, LEAST, had=had)
+                count = result.counts.get("chunks", 0) + result.counts.get("left", 0)  # none of what is all read
+                if count <= WHOLE:
+                    break
             if not count:
                 del known[thing][place]
             if not result.error:
-                left[place] = name, count
+                left[scope] = name, count
             elif result.error["code"] not in ("not_found", "invalid_arguments"):
                 return left
     return left
 
 
-def follows(given: dict[str, Any], place: str) -> bool:
-    """Whether a `read` asks for the passages of a `place`, within whatever else."""
+def follows(given: dict[str, Any], scope: str) -> bool:
+    """Whether a `read` asks for the passages of a `scope`, within whatever else."""
 
-    def items(scope: dict[str, Any]) -> set[tuple[str, str]]:
-        return {(form, one) for clause in scope["all"] for form in ("mentions", "text") for one in clause.get(form, [])}
+    def items(scope: dict[str, Any]) -> set[tuple[str, str | None]]:
+        forms = [(clause.get(form, []), clause.get("link")) for clause in scope["all"] for form in ("mentions", "text")]
+        return {(one, link) for named, link in forms for one in named}
 
-    return items(bounds(place)) <= items(catalogue.meant("read", given).get("scope") or {"all": []})
+    return items(json.loads(scope)) <= items(catalogue.meant("read", given).get("scope") or {"all": []})
 
 
 def untouched(left: Left, told: dict[str, int], followed: Collection[str] = ()) -> tuple[Left, dict[str, int]]:
     """Of the things that have passages `left` those to tell of, and how many the model was `told` after that. A thing
     is told of until a `read` has `followed`, and what that leaves unread, now 0, is the model's own choice; and none,
     where the model was told of all of them and nothing was read since."""
-    own = {place for place, count in told.items() if not count or place in followed}
-    things = {place: one for place, one in left.items() if 0 < one[1] <= WHOLE and place not in own}
-    counts = {place: count for place, (_, count) in left.items()}
-    read = followed or any(counts.get(place, count) < count for place, count in told.items())
+    own = {scope for scope, count in told.items() if not count or scope in followed}
+    things = {scope: one for scope, one in left.items() if 0 < one[1] <= WHOLE and scope not in own}
+    counts = {scope: count for scope, (_, count) in left.items()}
+    read = followed or any(counts.get(scope, count) < count for scope, count in told.items())
     if not read and things.keys() <= told.keys():
         return {}, told
     return things, told | counts | dict.fromkeys(own, 0)
@@ -131,5 +140,5 @@ def telling(things: Left) -> list[str]:
     if not things:
         return []
     most = sorted(things.items(), key=lambda one: -one[1][1])[:MOST]
-    lines = "\n".join(f"- {name}, {place}: {count}" for place, (name, count) in most)
-    return [prompt.MENTIONED.format(things=lines, scope=json.dumps(bounds(most[0][0]), ensure_ascii=False))]
+    lines = "\n".join(f"- {name}, {scope}: {count}" for scope, (name, count) in most)
+    return [prompt.MENTIONED.format(things=lines, scope=most[0][0])]

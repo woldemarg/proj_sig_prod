@@ -325,15 +325,14 @@ What makes it work:
   type T. The roster is then the sweep of section 3 with a table: step 2 is asked per domain
   (`facet in community:<d>, by entity, labels [T]`), the third distance, and a row says which domain it came from.
 
-The arithmetic, computed from the profile's bounds and not run: after the listing, eight rows a step. A list of 200
-rows is about 25 steps of reading and writing; with the listing, the merging and a hand-off about every fifth step
-on the largest profile, about 40 model steps. That is the starting budget's 40 steps with nothing to spare, and well
-over its two million tokens, since each of those steps sends a prompt of some tens of thousands. The budget of
-seconds is likely met before either: 600 seconds over 40 steps is 15 seconds a step, for a model call with such a
-prompt and eight reads. A list of this size needs a budget higher in all three, or a second turn that goes on from
-the plan
-([Runtime §3.1](04-agent-runtime-ssd.md#31-agent-profile), RQ-7). On the 64,000 profile most steps are followed by a
-hand-off and the same list takes about half as many steps again; on the 32,000 profile a step holds two such reads.
+The arithmetic, computed from the profile's bounds and not run: after the listing, eight rows a step. A list of 200 rows
+is about 25 steps of reading and writing; with the listing, the merging and a hand-off about every fifth step on the
+largest profile, about 40 model steps. That is the starting budget's 40 steps with nothing to spare, and well over its
+two million tokens, since each of those steps sends a prompt of some tens of thousands. Its 1,800 seconds give each step
+45, for a model call with such a prompt and eight reads. A list of this size needs a budget higher in steps and tokens,
+or a second turn that goes on from the plan ([Runtime §3.1](04-agent-runtime-ssd.md#31-agent-profile), RQ-7). On the
+64,000 profile most steps are followed by a hand-off and the same list takes about half as many steps again; on the
+32,000 profile a step holds two such reads.
 A long list is not a question for a small window.
 
 **What each provides, and what has no second provider.** A second column is a second pass over the table. For an
