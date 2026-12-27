@@ -313,8 +313,10 @@ Chat on an `openai` backend. [Proposed, PL-162] The contract is in that API's sh
   holds text: the API itself names none;
 - the route's `effort` as `reasoning_effort`, where its `thinking` is `adaptive`; `xhigh` and `max` go as `high`, since
   the levels above it are not every server's. [Proposed, PL-183] A request with `effort: none` has `none` sent in its
-  place: a server that refuses that value is given a route whose thinking is off, which says nothing of either. Servers
-  differ in how they are told so, and some think unasked;
+  place. Not every server knows that value. One that refuses it answers `invalid_request`, and the caller may ask again
+  without it, as the agent does; one that reads a level it does not know as another may reason more. Either is better
+  given a route whose thinking is off, which says nothing of effort. Servers differ in how they are told so, and some
+  think unasked;
 - not sent: a `reasoning` in a turn sent back, a tool result's `is_error`, whose text says it, and any mark that a tool
   is strict, since which servers enforce a schema differs and the caller checks the arguments;
 - beside the key, the headers of the caller's correlation id and trace context (GW-12);

@@ -605,6 +605,15 @@ def told(error: ValidationError) -> str:
     return "; ".join(said)
 
 
+def meant(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """The `arguments` as a call of the tool `name` reads them; none, where it would refuse them."""
+    try:
+        asked = TOOLS[name].arguments.model_validate(mended(TOOLS[name].arguments.model_validate, arguments))
+    except ValidationError:
+        return {}
+    return asked.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
 def run(
     navigation: Navigation,
     name: str,

@@ -2,8 +2,9 @@
 asked, its calls are run, their results go back, until it answers or a budget ends.
 
 What the model is sent grows and is never edited: a node returns what it appends, and only `opened` begins a history
-anew. Each row of the transcript goes to the turn's store, which refuses it once the turn no longer runs, and then into
-the graph's stream. ponytail: no saver of the library, so a turn does not outlive its process (RQ-8)."""
+anew, or a node that writes the answer, after which no tool is called. Each row of the transcript goes to the turn's
+store, which refuses it once the turn no longer runs, and then into the graph's stream. ponytail: no saver of the
+library, so a turn does not outlive its process (RQ-8)."""
 
 import json
 import logging
@@ -44,14 +45,14 @@ from ig_agent.transcript import (
     Usage,
     WordsStep,
 )
-from ig_agent.unread import sought, unread
+from ig_agent.unread import parts_in, sought, unread
 
 Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
+Sources = dict[str, str | None]  # what a text cites, each with its document
 KEPT = 2  # of `budget.steps`, the calls that a turn keeps for its end: what it read written down, and the answer
 log = logging.getLogger("ig_agent.loop")
-NONE = re.compile(r"\W*none\b", re.IGNORECASE)  # how the model says that no part of a question is without an answer
-WORD = re.compile(r"\w{4,}")  # of a question: what names a part of it has one
+RUN = re.compile(r"(?m)^(.*+)(?:\n\1$){2,}+")  # a line that a model at a loss writes again and again
 NAMES = 1000  # tokens in which the parts of a question are named that a draft leaves out
 LATE = 60.0  # seconds in which a call after the turn's time, as an answer's is, may be tried again
 OWN = 600  # of the characters of a step's results, those kept for the loop's own lines
@@ -133,6 +134,7 @@ class Turn:
     ask: Chat
     navigation: Navigation
     store: Store
+    known: dict[str, dict[str, str]] = field(default_factory=dict)  # by a name the entities of that very name
     began: float = field(default_factory=lambda: clock())
     seq: Iterator[int] = field(default_factory=count)
 
@@ -276,18 +278,26 @@ def asked(
     stands beside its calls. Those of a reply that is nothing are not, and one whose calls cannot each have a result is
     nothing. What may pass is tried again while the turn has time, or before `until`. The `system` text is the turn's
     where none is given; a `bare` request is answered without reasoning, where a model may reason past the cap before it
-    writes a line, and a `hidden` one is not shown as it comes."""
+    writes a line, and goes as any other to a server that refuses that; a `hidden` one is not shown as it comes."""
     turn, usage = runtime.context, state["usage"]
     messages = [{"role": "system", "content": system or turn.system}, *history]
     body = {"model": turn.profile.route, "messages": messages, "max_tokens": cap}
     body |= {"effort": "none"} if bare else {}
     if choice == "auto" or any(one.get("tool_calls") for one in history):  # a history of calls needs its tools
         body |= {"tools": turn.tools, "tool_choice": choice}
-    told = shown(runtime, state, body, until or max(turn.ends, clock() + LATE), hidden)
+    until = until or max(turn.ends, clock() + LATE)
+    try:
+        told = shown(runtime, state, body, until, hidden)
+    except JobFailed as failure:
+        if not bare or failure.code != "invalid_request":
+            raise
+        body.pop("effort")
+        told = shown(runtime, state, body, until, hidden)
     [first], took = told["choices"], told["usage"]
     if not took["prompt_tokens"]:  # a turn is bounded by what the gateway counts
         raise ApiError("upstream_error", "the server of the route's model counts no tokens", retryable=False)
     reply = first["message"] | {"finish_reason": first["finish_reason"]}
+    reply["content"] = RUN.sub(r"\1", reply["content"])
     if turn.held(len(reply.get("tool_calls") or [])) < 0:
         reply = {"role": "assistant", "content": "", "finish_reason": "crowded"}
     usage = counted(usage, told)
@@ -295,7 +305,7 @@ def asked(
     rows = [
         WordsStep.model_validate({"seq": next(turn.seq), "call": usage.calls, "kind": kind, "text": text})
         for kind, text in words.items()
-        if text and text.strip() and not nothing(reply)
+        if text and text.strip() and not nothing(reply) and not hidden
     ]
     keep(runtime, usage, state["basis"], *rows)
     grown = 0 if nothing(reply) else took["completion_tokens"]  # a reply that is nothing is not in the next request
@@ -544,23 +554,23 @@ def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
     return result if result.extracts else None
 
 
-def while_it_runs(turn: Turn, things: Iterable[str]) -> Iterator[str]:
-    """The `things`, each while the turn has time; of a turn that no longer runs the store tells."""
-    for thing in things:
-        turn.store.look()
-        if clock() >= turn.ends:
-            return
-        yield thing
-
-
 def mentioned(turn: Turn, sought: Iterable[str], told: Collection[str] = ()) -> dict[str, str]:
     """A line for each thing that the turn `sought`, but for those it was `told` of, and that passages mention which it
-    was not given; by the thing's reference, and none where the profile does not ask for it."""
+    was not given; by the thing's reference, and none where the profile does not ask for it. The last that it looked for
+    is counted first, while the turn has time; of a turn that no longer runs the store tells."""
     if not turn.profile.context.look_on:
         return {}
-    refs, things = turn.store.refs(), while_it_runs(turn, sought)
+
+    def things() -> Iterator[str]:
+        for thing in reversed([*sought]):
+            turn.store.look()
+            if clock() >= turn.ends:
+                return
+            yield thing
+
+    refs = turn.store.refs()
     had = dict.fromkeys(one.ref for one in reversed(refs) if one.read and one.ref.startswith("chunk:"))
-    left = unread(turn.navigation, turn.corpus, turn.reader, things, had, told)
+    left = unread(turn.navigation, turn.corpus, turn.reader, things(), had, told, turn.known)
     titles = {one.ref: one.title for one in refs if one.title}  # a scope has the reference alone
     return {ref: f"- {titles.get(ref, name)}, {ref}: {count}" for ref, (name, count) in left.items()}
 
@@ -580,9 +590,9 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
         onward = prompt.RESUMED if {*turn.notes.wrote} - {workspace.PLAN} else prompt.UNNOTED
-        left = mentioned(turn, state["sought"])
-        lines = [*([prompt.MOVED] if newest([card], basis) != basis else []), onward, *telling(left)]
-        room = turn.room - len("".join(telling(left)))
+        left = telling(mentioned(turn, state["sought"]))
+        lines = [*([prompt.MOVED] if newest([card], basis) != basis else []), onward, *left]
+        room = turn.room - len("".join(left))
         said = reopening(turn.question, card.content, turn.notes, earlier, turn.store.log(LAST), context, room)
     else:
         card = of_itself(runtime, usage, "map", {}, context.card_chars - TITLED)  # docs/agent/01 §5.1
@@ -604,8 +614,14 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
 
 def model(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """One call of the model. A reply that is nothing is left out, as if it had not been asked for, and what is asked
-    after it is asked without reasoning, which may be what filled it."""
-    change = asked(runtime, state, state["history"], "auto", state["cap"], bare=state["missed"])
+    after it is asked without reasoning, which may be what filled it. Where the gateway fails, a turn that has an answer
+    to give, which was sent back, ends with that."""
+    try:
+        change = asked(runtime, state, state["history"], "auto", state["cap"], bare=state["missed"])
+    except ApiError, JobFailed:
+        if not state["draft"]:
+            raise
+        return {"reply": worded(""), "missed": True}
     if nothing(change["reply"]):
         return change
     output = runtime.context.profile.limits.output_tokens
@@ -642,7 +658,7 @@ def tools(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     ]
     change = onward(state | {"basis": basis}, runtime, more, lines) | {"basis": basis, "had": had, "offered": False}
     ran = [call for call, result in zip(calls, found, strict=True) if not result.error]
-    looks = [sought(call["function"]["name"], parsed(call) or {}) for call in ran]
+    looks = [sought(call["function"]["name"], parsed(call) or {}) for call in ran if not of_notes(call)]
     return change | {"sought": {name: None for look in looks for name in look}}
 
 
@@ -679,7 +695,8 @@ def apart(turn: Turn, read: list[str], draft: str = "") -> tuple[list[Message], 
     """The context of its own that an answer is written in, with the `draft` where it has room and as many of the
     passages `read` as leave room for the answer and its repair, and whether that is all of them."""
     told = turn.question, turn.notes, turn.earlier, turn.store.log(LAST), turn.profile.context
-    left = turn.window - 2 * turn.profile.limits.output_tokens - turn.tokens(REPAIR)
+    output = turn.profile.limits.output_tokens
+    left = turn.window - output - max(output, turn.tokens(len(draft))) - turn.tokens(REPAIR)  # either may be repaired
     around = fixed(turn.profile) + len(closing(*told, " ", draft))
     room = int(left * turn.profile.context.chars_per_token) - around
     if draft and room < 0:
@@ -688,7 +705,7 @@ def apart(turn: Turn, read: list[str], draft: str = "") -> tuple[list[Message], 
     return [{"role": "user", "content": said}], sum(len(one) + 2 for one in read) <= room
 
 
-def sources(turn: Turn, text: str) -> dict[str, str | None]:
+def sources(turn: Turn, text: str) -> Sources:
     """What an answer cites, by itself and by the notes that it includes, a passage or a document with its document. A
     passage that it names by its number alone is one of them here: the answer's check has such a mark written out."""
     ledger = Ledger(turn.store.refs())
@@ -697,10 +714,10 @@ def sources(turn: Turn, text: str) -> dict[str, str | None]:
     return {ref: one.document if (one := ledger.read.get(ref)) else None for ref in cited}
 
 
-def stands(turn: Turn, draft: str, text: str) -> bool:
-    """Whether a `text` may stand in the place of its `draft`: it cites something, and half of the draft's sources at
-    the least. A passage and its document are one source, whichever of them either names."""
-    had, has = sources(turn, draft), sources(turn, text)
+def stands(had: Sources, has: Sources) -> bool:
+    """Whether a text that cites what it `has` may stand in the place of a draft that `had` those: it cites something,
+    and half of the draft's sources at the least. A passage and its document are one source, whichever of them either
+    names."""
     beside = {of for ref, of in had.items() if of != ref}  # the documents that it names a passage of
     kept = [ref in has or of in has or ref in has.values() for ref, of in had.items() if ref not in beside]
     return bool(has) and 2 * sum(kept) >= len(kept)
@@ -710,10 +727,13 @@ def joined(turn: Turn, before: str, now: str) -> str:
     """What a turn answers by the answer it had `before` and the one that came `now`: the later one, where it keeps the
     sources of the first; both, where it tells only of what was missing; the first, where the later one adds no source,
     as where a model writes what it will look for next."""
-    had = sources(turn, before)
-    if not had or stands(turn, before, now):
+    if not before:
         return now
-    return f"{before}\n\n{now}" if {*sources(turn, now)} - {*had} else before
+    had, has = sources(turn, before), sources(turn, now)
+    if stands(had, has):
+        return now
+    new = any(ref not in {*had, *had.values()} and of not in had for ref, of in has.items())
+    return f"{before}\n\n{now}" if new else before
 
 
 def over(state: State, runtime: Runtime[Turn], history: list[Message], draft: str) -> dict[str, Any]:
@@ -721,15 +741,18 @@ def over(state: State, runtime: Runtime[Turn], history: list[Message], draft: st
     nothing better comes: none, or one that does not keep the draft's sources. A gateway that fails is tried again for
     so long only as at an answer after the turn's time: a model that thinks in silence past the client's wait would do
     so again."""
-    turn, output, change = runtime.context, runtime.context.profile.limits.output_tokens, {"reply": worded("")}
+    turn, output, had = runtime.context, runtime.context.profile.limits.output_tokens, sources(runtime.context, draft)
+    change = dict[str, Any]({"reply": worded("")})
 
     def better(reply: Message) -> bool:
-        return answers(reply) and stands(turn, draft, reply["content"])
+        return answers(reply) and stands(had, sources(turn, reply["content"]))
 
     with suppress(ApiError, JobFailed):  # of the gateway
         change = final(runtime, state, history, output, turn.tokens(REPAIR) + output, clock() + LATE, better)
-    reply = change["reply"] if better(change["reply"]) else worded(draft)
-    return change | {"reply": reply, "history": Overwrite([*history, back(reply)]), "draft": draft}
+    if not better(change["reply"]):
+        sent = fixed(turn.profile) + sum(len(one["content"]) for one in history)
+        change |= {"reply": worded(draft), "size": turn.tokens(sent + len(draft))}
+    return change | {"history": Overwrite([*history, back(change["reply"])]), "draft": draft}
 
 
 def rewrite(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
@@ -772,7 +795,7 @@ def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__
         return Command(goto="repair", update={"failed": (found, copies)})
     if state["failed"] and found.bare:  # the marks came back without their answer
         found, copies = state["failed"]
-    if state["failed"] and state["draft"] and not stands(turn, state["draft"], found.text):
+    if state["failed"] and state["draft"] and not stands(sources(turn, state["draft"]), sources(turn, found.text)):
         found, copies = turn.notes.checked(bracketed(state["draft"]), ledger)
     citations = ledger.citations(workspace.whole(found.text, copies))
     given = Answer(
@@ -791,9 +814,11 @@ def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__
 
 def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """The answer written once more by a model that is told which of its marks failed. Where that gives none, or the
-    gateway fails, the first one stays."""
+    gateway fails, or the window has no room for it, as after an answer put together of several, the first one stays."""
     assert state["failed"]
     turn, (failed, _) = runtime.context, state["failed"]
+    if state["size"] + turn.tokens(REPAIR) + turn.profile.limits.output_tokens > turn.window:
+        return {}
     keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "repair", {"failed": len(failed.failed)}))
     faults = clipped(failed.faults(), REPAIR - FRAME - len(prompt.REPAIR))
     history = [*state["history"], {"role": "user", "content": prompt.REPAIR.format(faults=faults)}]
@@ -806,45 +831,59 @@ def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
 
 
 def lacking(state: State, runtime: Runtime[Turn], draft: str) -> tuple[list[str], Usage]:
-    """The parts of the question that a `draft` leaves without an answer, as a request of its own names them: each in
-    the question's words, so that a line without any is no part of it, as "none" in another language is not. Where the
-    gateway fails there are none."""
-    turn = runtime.context
+    """The parts of the question that a `draft` leaves without an answer, as a request of its own names them. Where the
+    gateway fails there are none, and it was a call as any other."""
+    turn, usage = runtime.context, state["usage"]
     history = [{"role": "user", "content": prompt.CHECK.format(question=turn.question, draft=draft)}]
     alone: dict[str, Any] = {"system": prompt.CHECKING, "bare": True, "hidden": True}
     try:
         change = asked(runtime, state, history, "none", NAMES, clock() + LATE, **alone)
     except ApiError, JobFailed:
-        return [], state["usage"]
-    text, words = change["reply"]["content"], {*WORD.findall(turn.question.casefold())}
-    if change["reply"]["finish_reason"] != "stop" or NONE.match(text):
-        return [], change["usage"]
-    lines = [line.strip("-* ") for line in text.split("\n")]
-    return [line for line in lines if words & {*WORD.findall(line.casefold())}], change["usage"]
+        usage = usage.model_copy(update={"calls": usage.calls + 1})
+        keep(runtime, usage, state["basis"])
+        return [], usage
+    whole = change["reply"]["finish_reason"] == "stop"
+    return parts_in(turn.question, change["reply"]["content"]) if whole else [], change["usage"]
+
+
+def remaining(state: State, runtime: Runtime[Turn], draft: str) -> tuple[list[str], dict[str, str], Usage]:
+    """What a turn that would end with this `draft` has left to look for while a budget lasts: the parts without an
+    answer, as long as they become fewer, and the passages on things that it was not told of. Nothing, where it was just
+    told and called no tool."""
+    turn, usage = runtime.context, state["usage"]
+    checked = usage.model_copy(update={"calls": usage.calls + 1})
+    if state["offered"] or not turn.profile.context.look_on or turn.over(checked):
+        return [], {}, usage
+    parts, usage = lacking(state, runtime, draft)
+    if turn.over(usage):
+        return [], {}, usage
+    things = mentioned(turn, state["sought"], state["told"])
+    return [] if 0 < state["lacking"] <= len(parts) else parts, things, usage
 
 
 def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """Whether a reply without a call ends the look. A small model ends it with what it would look for next, or with a
-    few facts of each thing: it is told of what is left while a budget lasts, of the parts without an answer as long as
-    they become fewer, and of the passages on one thing once. Asked only whether that is all, it would go on from any
-    answer. What is sent back is kept to the turn's end, which may come before a better one."""
-    turn, usage, given = runtime.context, state["usage"], state["reply"]["content"]
-    text, ends = joined(turn, state["draft"], given), dict[str, Any]({"offered": False})
-    if text != given:  # what may be repaired is the last that the model reads
-        ends |= {"reply": worded(text), "history": Overwrite([*state["history"][:-1], back(worded(text))])}
-    checked = usage.model_copy(update={"calls": usage.calls + 1})
-    if state["offered"] or not turn.profile.context.look_on or turn.over(checked):
-        return ends
-    parts, usage = lacking(state, runtime, text)
-    if 0 < state["lacking"] <= len(parts):
-        parts = []
-    things = {} if turn.over(usage) else mentioned(turn, state["sought"], state["told"])
-    if turn.over(usage) or not (parts or things):
-        return ends | {"usage": usage}
+    few facts of each thing: it is told of what is left. Asked only whether that is all, it would go on from any answer.
+    What is sent back is kept to the turn's end, which may come before a better one, but for a text that leaves parts
+    out and cites nothing: that is no answer, and one that finds nothing is better."""
+    turn, given = runtime.context, state["reply"]["content"]
+    text = joined(turn, state["draft"], given)
+    parts, things, usage = remaining(state, runtime, text)
+    if not parts and not things:
+        ends = {"offered": False, "usage": usage, "draft": state["draft"] and text}
+        if text == given:
+            return ends
+        size = state["size"] + turn.tokens(len(text))  # what may be repaired is the last that the model reads
+        return ends | {
+            "size": size,
+            "reply": worded(text),
+            "history": Overwrite([*state["history"][:-1], back(worded(text))]),
+        }
     lines = [prompt.LACKING.format(parts="\n".join(f"- {one}" for one in parts))] if parts else []
     keep(runtime, usage, state["basis"], turn.mark(usage, "again", {"reason": "unfinished"}))
     said = prompt.UNFINISHED.format(left="\n\n".join([*lines, *telling(things)]))
-    change = onward(state | {"usage": usage}, runtime, [], [said]) | {"usage": usage, "draft": text}
+    change = onward(state | {"usage": usage}, runtime, [], [said]) | {"usage": usage}
+    change |= {"draft": text if not parts or sources(turn, text) else ""}
     if "last" in change:  # the next context has not been told
         return change
     return change | {"offered": True, "told": state["told"] | {*things}, "lacking": len(parts) or state["lacking"]}
@@ -857,10 +896,13 @@ def after_model(state: State) -> str:
 
 
 def after_complete(state: State, runtime: Runtime[Turn]) -> str:
-    """An answer is written once more where the profile says so and the context read a passage."""
+    """An answer is written once more where the profile says so and its context read a passage, or began with the last
+    of several notes alone."""
     if state["last"] or state["offered"]:
         return onto(state)
-    return "rewrite" if runtime.context.profile.context.rewrite and texts(state["had"]) else "check"
+    turn = runtime.context
+    more = texts(state["had"]) or (turn.notes.read and len({*turn.notes.wrote} - {workspace.PLAN}) > 1)
+    return "rewrite" if turn.profile.context.rewrite and more else "check"
 
 
 def onto(state: State) -> str:

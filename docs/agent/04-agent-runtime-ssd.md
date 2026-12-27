@@ -531,20 +531,24 @@ each thing. Asked only whether that is all it goes on from any answer, a complet
 looks for reasons, of two kinds:
 
 - **The parts of the question that the draft leaves without an answer.** A request of its own names them: it holds the
-  question and the draft alone, has no tools and asks for no reasoning, and nothing of it is streamed. A reply that is
-  cut, or that fails, names none, and neither does a line that has no word of the question. It is not asked where no
-  call would be left after it.
-- **The passages that the graph has and the session was not given**, on each thing that the turn looked for: by a name, in a
-  search or in `find_entities`, that is an entity's own, or by an entity in a scope. Navigation counts them, as `read`
-  tells of a scope what is left of it. A thing of more than 100 is passed over, since no question asks to have each one
-  read, and of the others the twelve with the most are told. The count ends with the turn's time, and with a call that
-  navigation does not answer.
+  question and the draft alone, has no tools and asks for no reasoning, and nothing of it is streamed or kept as a row.
+  A reply that is cut, or that fails, names none, and neither does a line that is not in the question's words. It is a
+  call as any other, and is not made where none would be left after it.
+- **The passages that the graph has and the session was not given**, on each thing that the turn looked for: by a name,
+  in a search or in `find_entities`, that is an entity's own, or by an entity in a scope. Navigation counts them, as
+  `read` tells of a scope what is left of it, those of the last thing looked for first; a name is looked up once in a
+  turn. A thing of more than 100 is passed over, since no question asks to have each one read, and of the others the
+  twelve with the most are told. The count ends with the turn's time, and with a call that navigation does not answer.
 
-Where there is something, the draft goes back with it and with the call that reads it on. Each thing is told of once,
-and the parts as long as they become fewer, so the look ends. The budget bounds this as it does any step.
+Where there is something, the draft goes back with it and with the call that reads it on. A draft is held against each
+thing once and against the parts as long as they become fewer, so the look ends. The budget bounds this as it does any
+step. A context that opens after a hand-off is told of all that is unread, and an answer that comes there goes back for
+a thing that no draft was held against yet.
 
 **A draft that was sent back is kept to the turn's end**, through a hand-off too, since the model may come back with
-less, or not at all. What comes later takes its place where it keeps the draft's sources, by the rule of section 7.5;
+less, or not at all: the gateway may fail, or the budget end. A text that cites nothing and leaves parts of the question
+out is no draft: a plan of what to look for next is worth less than an answer that found nothing. What comes later takes
+its place where it keeps the draft's sources, by the rule of section 7.5;
 where it tells only of what was missing, the two stand together; where it adds no source, the draft stands alone. At a
 budget's end the answer is written over it, and it is the answer where nothing better comes.
 
@@ -689,10 +693,12 @@ keeps notes by itself loses nothing: its own stand beside the loop's.
 budget is spent, and when `budget.steps` leaves two calls (section 7.3). The answer is then asked for, without tools, on
 a new history: the prefix, the question, the plan, the index, the session's earlier
 turns, the log's tail, which says what the last writes came to, and the notes this turn wrote or changed, whole, the
-most recently changed first, then those it opened, as many as fit `context.notes_chars`: a follow-up may answer from a
+first of them first, then those it opened, as many as fit `context.notes_chars`: a follow-up may answer from a
 note of an earlier turn that it only read; after them the passages of the context left, as many as the window has room
 for beside the answer and its repair; and last a line that no tool can be called and the answer is wanted now, with
-what is missing (section 6.3). A note that did not fit is named. So an answer at a bound is written with its notes in
+what is missing (section 6.3). `context.notes_chars` is the bound of
+what a turn may answer from, and a note that did not fit is named. The last ones give way, since the context they were
+written from stands beside them in its passages. So an answer at a bound is written with its notes in
 front of the model, their sources included, and not from their index lines; and what the last step returned is noted
 before it is dropped. A turn with no passage and no note but its plan has nothing to write the answer from: it is asked
 for on the history itself, which holds what else the turn found, where the window has room for it.
@@ -911,8 +917,9 @@ Acceptance criteria:
 2. No request of the agent's database role or service token changes a row outside the `agent` schema; the one exception
    is the registration of the service's own profiles at its start.
 3. A turn never makes more model calls than `budget.steps` and three: the repair of an answer, and one repeat of the
-   answer's request and of the repair's. It passes its time or token budget by at most five calls: the reply that writes
-   the notes, the answer, and those three.
+   answer's request and of the repair's; or four, where a draft is written again: that request and its repeat, and the
+   same two. It passes its time or token budget by at most five calls: the request for the notes, the answer's and the
+   first three, or those four.
 4. Within a turn, every request to the gateway begins with the bytes of the request before it, up to a hand-off.
 5. With no `agent` profile bound, no request of a corpus's text reaches the gateway's `agent` route.
 6. On each starting profile of section 3.2, against a scripted model that asks for the most in every reply (calls,

@@ -1378,6 +1378,16 @@ grounded.
 
 "Before" is one pass and "now" the mean of two.
 
+| By language, both passes | English | Ukrainian |
+|---|---|---|
+| of the items read only before the last restart, the notes state | 87 of 192, 0.45 | 83 of 98, 0.85 |
+| … those of chains left out | 87 of 121, 0.72 | 83 of 98, 0.85 |
+| under 64k the answers state | 32 of 100, 0.32 | 17 of 22, 0.77 |
+| under 32k the answers state | 43 of 92, 0.47 | 57 of 76, 0.75 |
+
+The chains stand in the English questions alone, and are most of the difference. Written without reasoning, notes in
+Ukrainian keep no less than those in English.
+
 **What was read is mostly kept.** A 32k window now answers about as roomy did before the change, 0.21 beside 0.23. The
 answers state 144 of the 170 items that their notes hold. By kind the notes state 50 of 52 items of profiles, 108 of 153
 of rosters, 12 of 14 of sweeps, and none of the 71 of chains, for the reason given above; without chains 0.78 of all.
@@ -1392,21 +1402,28 @@ than 6 are the last of a turn, that its budget ended.
 the question, until the cap cut it, and the loop kept 52,000 characters of that as ten notes, where 5,800 say the same.
 The rounds are now left out; of the 70 texts recorded so far that changes this one alone.
 
-**What was changed after the reading.** Beside the rounds, a second review of the code found three more things, each
-mended with a test, and none read by the rules above:
+**What was changed after the reading.** Beside the rounds, two reviews of the code found more things, each mended with a
+test, and none read by the rules above:
 
 - of a passage that two searches had shown two parts of, the request for the notes held the longer alone; it holds both;
 - a context that had only searched, and wrote that nothing bears on the question, had its note refused for want of a
   source; the passages that the searches listed are its scope;
 - where the second writing of an answer was refused by the gateway, what the first had taken was missing in the turn's
-  usage if the draft was repaired after it.
+  usage if the draft was repaired after it;
+- an answer given as a context began, before it read anything, was written from the last notes alone, those that its
+  opening shows whole; it is now written once more from all of them. None of the 16 turns ended so;
+- where the notes outgrow the room of an answer, the first of them were left out and the last stood there twice, as
+  notes and as passages; now the last give way. One turn of the 16 had notes that did not fit;
+- a server that does not know a request without reasoning refused it, and the turn failed; it is asked again as any
+  other;
+- a line written again and again, three times running or more, is kept once.
 
 **The tools that were used**, calls in 8 turns:
 
 | | `search` | `find_entities` | `read` | `facet` | `notes` by the model | by the loop | refused |
 |---|---|---|---|---|---|---|---|
 | 64k | 63 | 63 | 57 | 2 | 4 | 18 | 46: 43 made before, 3 not found |
-| 32k | 104 | 25 | 110 | 0 | 6 | 29 | 30: 20 made before, 8 not run at a restart, 2 invalid |
+| 32k | 104 | 25 | 110 | 0 | 6 | 29 | 30: 20 made before, 8 beyond the four calls that a step holds, 2 invalid |
 
 `map` opens each turn by the loop; `describe`, `neighbors` and `find_nodes` were called by none.
 
@@ -1414,7 +1431,7 @@ mended with a test, and none read by the rules above:
 to 69 % of what was planted: a turn that stops early is now what costs most (issue #455). One answer opens with 2,579
 lines of one word, by which the model marks its reasoning, before a good text: asked without reasoning, it fell into
 repeating the mark. In all the replies recorded so far the mark stands in about 1 of 600, and in 1 of 34 of those
-written without tools; it is counted, and not yet taken out.
+written without tools. Of such a run one line now stays.
 
 ## Long research: a turn looks on while something is left (issue #455)
 
