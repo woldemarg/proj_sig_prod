@@ -78,8 +78,8 @@ answers/<n>.md                 generated: what the session's turn <n> answered
   dated entry per tool call with the tool, the shape of its input and the counts of its result. No corpus text. It is
   what a fresh context reads to learn what was already done.
 - **`answers/<n>.md`** is the answer to the session's question `<n>`, counted from the first, under its question as the
-  title. It is opened, searched and, in the whole index, listed as a note is, and no command changes it. A question
-  without an answer has no such note. What a conversation told is so as near as what its turns wrote down.
+  title. It is opened, searched after the notes and, in the whole index, listed as a note is; an answer includes it by
+  its path as it does a note, and no command changes it. A question without an answer has no such note. What a conversation told is so as near as what its turns wrote down.
 - **`plan.md`** is the one note every session has. The loop creates it with the question; the model keeps in it the
   sub-questions it raised, what it covered and what is left. For a sweep over forty domains it is the list of domains
   with a mark on each: found; looked and found nothing; not visited. The answer reports the three apart
@@ -283,7 +283,8 @@ flowchart LR
   cites. A table note is included in the answer by its path and not written again ([Runtime
   §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)).
 - **Export.** `GET /v1/corpora/{corpus_id}/agent/sessions/{session_id}/workspace` gives the notes as JSON, or, asked for
-  `application/zip`, the files of section 4 as an archive: a bundle another tool can read.
+  `application/zip`, the files of section 4 as an archive: a bundle another tool can read. It leaves out `answers/`,
+  which are the session's turns and are read there.
 - **Retention.** A session and its notes are deleted `IG_AGENT_RETENTION` after its last turn, or by its owner at
   any time.
 - **A basis that moved.** A note names its basis. When a later turn reads the graph on another, the loop tells the
@@ -332,7 +333,8 @@ Acceptance criteria:
 
 1. No stored note has a source or a `resource` that fails the citation rule in its session's ledger, and no stored
    finding lacks both a source and a `scope`.
-2. The index lists exactly the session's notes after any sequence of commands.
+2. The index lists exactly the session's notes, and in a part of their own its earlier answers, after any sequence of
+   commands.
 3. An exported archive holds a file per note, `index.md` and `log.md`; every file's front matter parses as YAML and
    holds `type`; every footnote in a body has a definition.
 4. A user other than the session's owner gets `not_found` for the session and its workspace.

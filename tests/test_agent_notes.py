@@ -26,9 +26,9 @@ from agenttest import (
 )  # fmt: skip
 from ig_agent import catalogue, loop, prompt
 from ig_agent.ledger import Ledger
-from ig_agent.opening import TITLED, closing, opening, reopening
+from ig_agent.opening import TITLED, closing, noting, opening, reopening
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION
-from ig_agent.transcript import Answer, Basis, Earlier, Inclusion, StoredNote, ToolStep
+from ig_agent.transcript import Answer, Basis, Citation, Earlier, Inclusion, StepRef, StoredNote, ToolStep
 from ig_agent.workspace import MOST, Workspace
 from ig_common.worker import JobFailed
 
@@ -79,9 +79,8 @@ def test_a_turn_opens_with_the_plan_the_index_and_what_was_asked_before() -> Non
     assert said.startswith("The question:\n\nAnd the third of those?\n\n# The top of the map\n\n{")
     assert said.index("# The top of the map") < said.index("# Your notes, index.md")
     listed = "1. Which are there?\n3. Why did it fail? (failed)"  # in the order they were asked
-    assert (
-        f"{prompt.EARLIER}\n\n{listed}\n\nQuestion 2: And the second?\n\nAnswer 2: The second is B [chunk:1]." in said
-    )
+    last = "Question 2: And the second?\n\nAnswer 2: The second is B [chunk:1]."
+    assert f"{prompt.EARLIER}{prompt.OPENED}\n\n{listed}\n\n{last}" in said
     assert "[[findings/t.md]] (Of rows)" in said and "| a |" not in said  # as its mark, with the note's title
 
 
@@ -114,6 +113,47 @@ def test_what_was_answered_before_is_a_note_to_read_alone() -> None:
     hit, refusal = results(model, 2)
     assert [one["path"] for one in hit["notes"]] == ["answers/3.md"]
     assert "is only read" in refusal["error"]["message"] and [*kept.held] == ["plan.md"]
+
+
+def test_an_answer_may_include_an_earlier_one_and_a_search_gives_the_notes_before_them() -> None:
+    cites = [Citation(n=1, ref="chunk:1", title="T", document=None, chunk_id=1)]
+    before = [Earlier("Which are there?", "answered", Answer(text="A and B [chunk:1].", citations=cites))]
+    model = Model(
+        calls(("notes", WRITE[1] | {"content": "A alone [chunk:1]."}), ("read", {"refs": ["chunk:1"]})),
+        calls(("notes", {"command": "search", "query": "a"})),
+        says("As before:\n\n[[answers/1.md]]\n\nIt stands in [[answers/1.md]] too."),
+    )
+    _, kept = turned(model, kept=earlier(before=before))
+    [hits] = results(model, 2)
+    assert [one["path"] for one in hits["notes"]][-1] == "answers/1.md" and len(hits["notes"]) > 1
+    answer = kept.answer
+    assert answer and answer.grounded and answer.text.endswith("It stands in answers/1.md too.")
+    [copy] = answer.inclusions
+    assert (copy.path, copy.title, copy.body) == ("answers/1.md", "Which are there?", "A and B [chunk:1].")
+    assert [one.ref for one in answer.citations] == ["chunk:1"] and "answers/1.md" not in answer.notes
+
+
+def test_a_request_without_tools_is_not_told_of_one() -> None:
+    before = [Earlier("Which are there?", "answered", Answer(text="A and B."))]
+    context = profile().context
+    for said in (
+        closing("q", Workspace([note("plan.md", "P")], ""), before, [], context),
+        noting("q", before, "T", context),
+    ):
+        assert prompt.EARLIER in said and prompt.OPENED not in said
+
+
+@pytest.mark.parametrize("command", ["insert", "delete", "rename", "deprecate", "create"])
+def test_no_command_changes_an_earlier_answer(command: str) -> None:
+    more = {
+        "insert": {"line": 0, "content": "B"},
+        "rename": {"to": "findings/a.md"},
+        "create": {"title": "T", "content": "B [chunk:1]."},
+    }
+    space = Workspace([note("plan.md", "P")], "", [Earlier("Which?", "answered", Answer(text="A."))])
+    ledger = Ledger([StepRef(ref="chunk:1", read=True, title="T", document=None)])
+    done = space.run({"command": command, "path": "answers/1.md"} | more.get(command, {}), ledger, None, list, 1000)
+    assert done.error and space.answers["answers/1.md"].body == "A." and [*space.notes] == ["plan.md"]
 
 
 def test_an_answer_is_written_beside_the_earlier_ones_that_the_turn_opened() -> None:

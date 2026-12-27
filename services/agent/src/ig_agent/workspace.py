@@ -326,7 +326,8 @@ class Workspace:
         for n, turn in enumerate(earlier, 1):
             if turn.answer:
                 asked, path = clipped(" ".join(turn.question.split()), 200), f"answers/{n}.md"
-                note = self._new(path, "finding", title=asked, description="", body=told(turn.answer))
+                of = [Source(id=one.ref, resource=one.ref, title=one.title) for one in turn.answer.citations]
+                note = self._new(path, "finding", title=asked, description="", body=told(turn.answer), sources=of)
                 self.answers[path] = note.model_copy(update={"description": gist(note), "status": "stable"})
         self.wrote, self.opened = dict[str, None](), dict[str, None]()  # in this turn, the last one last
         self.read = dict[str, None]()  # the chunks that this turn's contexts read before they were left, noted down
@@ -422,7 +423,8 @@ class Workspace:
 
     def _included(self, path: str) -> list[StoredNote]:
         """The note that a mark stands for, and after it those that continue it; none where the mark fails."""
-        note, after = self.notes.get(path), {one.continues: one for one in self.notes.values() if one.continues}
+        note = self.notes.get(path) or self.answers.get(path)
+        after = {one.continues: one for one in self.notes.values() if one.continues}
         if note is None or note.type == "plan":
             return []
         chain = [note]
@@ -446,7 +448,7 @@ class Workspace:
 
         def kept(mark: re.Match[str]) -> str:
             if path := mark[2]:
-                return path if path in self.notes else mark[0]
+                return path if path in self.notes or path in self.answers else mark[0]
             notes = self._included(path := mark[1])
             if not notes:
                 missing.append((path, NO_NOTE))
@@ -465,7 +467,7 @@ class Workspace:
         near = [path for path in {**self.wrote, **self.opened} if path in self.notes and path != PLAN]
         near = [path for path in near if self.notes[path].status != "deprecated"]
         near = [path for path in near if refs & {one.resource for one in self.notes[path].sources}]
-        used = [*dict.fromkeys([*(copy.path for copy in copies), *near])]
+        used = [*dict.fromkeys([*(copy.path for copy in copies if copy.path in self.notes), *near])]
         for path in used:
             if (note := self.notes[path]).status == "draft":
                 self.notes[path] = self.changed[path] = note.model_copy(update={"status": "stable"})
@@ -597,7 +599,7 @@ class Workspace:
 
     def _search(self, query: str, bound: int) -> Result:
         words, found = query.casefold().split(), list[dict[str, Any]]()
-        for note in [*self.answers.values(), *self.in_order()]:
+        for note in [*self.in_order(), *self.answers.values()]:
             rows = [note.title, note.description, *note.tags, *note.body.split("\n")]
             if all(word in "\n".join(rows).casefold() for word in words):
                 first = next((row for row in rows if any(word in row.casefold() for word in words)), note.title)

@@ -28,9 +28,10 @@ def first(rows: Sequence[str], most: int) -> str:
     return "\n".join(row for row, end in zip(rows, ends, strict=True) if end <= most)
 
 
-def recalled(earlier: Sequence[Earlier], most: int) -> str:
+def recalled(earlier: Sequence[Earlier], most: int, opened: str = "") -> str:
     """The session's turns before this one, by their numbers: a line for each, as many of the last ones as fit, and of
-    the last that was answered the question and the answer, cut at half of `most`."""
+    the last that was answered the question and the answer, cut at half of `most`. A request with tools is told how each
+    is `opened`."""
     if not earlier:
         return ""
     last, rows, lines = 0, list[str](), list[str]()
@@ -44,21 +45,28 @@ def recalled(earlier: Sequence[Earlier], most: int) -> str:
                 f"Answer {n}: {cut(told(turn.answer), most // 2)}",
             ]
     others = lines[: max(last - 1, 0)] + lines[last:]
-    left = most - sum(len(row) + 2 for row in rows) - len(prompt.EARLIER) - 80  # the title, and the line of the rest
+    left = (
+        most - sum(len(row) + 2 for row in rows) - len(prompt.EARLIER + opened) - 80
+    )  # the title, and the line of the rest
     fit = [*filter(None, first(others[::-1], left).split("\n")[::-1])]
     out = [f"(the first {len(others) - len(fit)} are left out here)"] if len(fit) < len(others) else []
-    return "\n\n".join(filter(None, [prompt.EARLIER, "\n".join([*out, *fit]), *rows]))
+    return "\n\n".join(filter(None, [prompt.EARLIER + opened, "\n".join([*out, *fit]), *rows]))
 
 
 def kept(
-    question: str, notes: Workspace, earlier: Sequence[Earlier], log: Iterable[ToolStep], context: Context
+    question: str,
+    notes: Workspace,
+    earlier: Sequence[Earlier],
+    log: Iterable[ToolStep],
+    context: Context,
+    opened: str = prompt.OPENED,
 ) -> list[str]:
     """What every context has; `log` is the calls before it, where a turn goes on or ends in a fresh one."""
     return [
         prompt.QUESTION.format(question=question),
         part("Your notes, index.md", notes.index(context.index_chars - TITLED), context.index_chars),
         part("Your plan, plan.md", notes.notes[PLAN].body, NOTE),
-        part("Earlier in this conversation", recalled(earlier, context.recall_chars), context.recall_chars),
+        part("Earlier in this conversation", recalled(earlier, context.recall_chars, opened), context.recall_chars),
         part("Your last calls", first([*map(entry, log)], LOG_TAIL - TITLED), LOG_TAIL),
     ]
 
@@ -116,7 +124,7 @@ def closing(
     """The message that an answer is written from: the notes, and the `passages` that the turn read, by document; the
     `draft` is what the model wrote with all of it far above."""
     at_hand = part("Your notes", notes.at_hand(context.notes_chars - TITLED), context.notes_chars)
-    parts = [*kept(question, notes, earlier, log, context), at_hand]
+    parts = [*kept(question, notes, earlier, log, context, ""), at_hand]
     if not passages and not draft:
         return "\n\n".join(filter(None, [*parts, prompt.ANSWER]))
     keeping = ", and keep what your draft has right" if draft else ", and say what is missing in it"

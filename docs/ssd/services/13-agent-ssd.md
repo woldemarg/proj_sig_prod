@@ -91,10 +91,10 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Version 1 is the
 text that the third gate was read under, and the rule holds from there. Every profile offers `notes`: what a turn leaves
-a context with is in them. The two for the larger windows offer all nine tools, which take 21,353 characters with
-version 2 of the text, or 9,706 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
-`search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,130 characters,
-5,968 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-32k`, 104 tokens, and
+a context with is in them. The two for the larger windows offer all nine tools, which take 21,431 characters with
+version 2 of the text, or 9,741 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
+`search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,208 characters,
+6,004 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-32k`, 69 tokens, and
 past that is paid for with another part. A corpus stays on the profile that it is bound to. One of version 1 fits too,
 and its text is the same to the letter, and its answer is the one that the model ends its look with, as before; the
 tools and the rest of the loop are those of this release, so its turns differ from those of the release before. Version
@@ -535,8 +535,10 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   nothing else, but for a list's sign, emphasis, punctuation and sources, which go to the next line. Beside words, or in
   a table's cell, it names the note and includes nothing: it is left as its path, which the page's list of notes has.
 - **An earlier answer is a note to read alone**, `answers/<n>.md`, by the number of its question in the session. A turn
-  makes them from the stored turns as it begins; `view`, `search` and the whole index have them, an opened one is among
-  the notes that a new context and the writing of an answer hold, and a command that would change one is refused.
+  makes them from the stored turns as it begins; `view`, `search`, after the notes, and the whole index have them, an
+  opened one is among the notes that a new context and the writing of an answer hold, and a command that would change
+  one is refused. An answer includes one as it does a note, and does not name it in `notes`, since the session keeps
+  none of that path.
 - **A note that an answer used is `stable`**: one it included, and one that its turn wrote or opened and that rests on a
   source the answer cites. The answer names them in `notes`.
 - **As files** ([the Open Knowledge Format's](../../agent/03-working-memory-ssd.md) layout): a note is Markdown under

@@ -189,9 +189,9 @@ first answered the questions of the second and the third inner gate, the two oth
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
 | tokens to spare under rule 1 | 8,182 | 545 | 27 |
-| `F`: the tools and the system text, in tokens | 9,706 | 9,706 | 5,968, with four tools of the nine |
-| tokens to spare under rule 2 | 55,475 | 112 | 104 |
-| tokens to spare under rule 3 | 84,203 | 6,657 | 1,759 |
+| `F`: the tools and the system text, in tokens | 9,741 | 9,741 | 6,004, with four tools of the nine |
+| tokens to spare under rule 2 | 55,440 | 77 | 69 |
+| tokens to spare under rule 3 | 84,168 | 6,622 | 1,724 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full
