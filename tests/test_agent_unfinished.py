@@ -40,7 +40,7 @@ from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
 LOOKS = {"look_on": True, "rewrite": False}
-NAMED = calls(("search", {"query": "A OR B"}))
+NAMED, NAMED_A = calls(("search", {"query": "A OR B"})), calls(("search", {"query": "A"}))
 DRAFT, ALL = says("Of A [chunk:1]."), says("None.")
 Answer = Callable[[str, dict[str, Any]], dict[str, Any]]
 
@@ -290,14 +290,17 @@ def test_the_entities_of_one_name_are_one_thing_to_look_for() -> None:
     known = having({"A": 3, "B": 2}, sent)
 
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
-        both = {"items": [entity(1, "A"), entity(2, "A")], "total": 2, "truncated": False, "basis": BASIS}
+        items = [entity(1, "A"), entity(2, "B")][body.get("name") == "B" :]
+        both = {"items": items, "total": 2, "truncated": False, "basis": BASIS}
         return both if path == "entities:search" else known(path, body)
 
     assert unread(of(answer), "c", READER, ["A", "entity:2"], []) == {linked(1, 2): ("A", 5)} and len(sent) == 1
+    assert [*unread(of(answer), "c", READER, ["B", "A"], [])] == [B, linked(1, 2)]  # the one has more than the other
+    sent.clear()
     # a scope of both is told once more only where a reading asked for one; the name comes before a reference
     look = calls(("read", {"scope": json.loads(linked(1, 2))}))
-    turned(model := Model(NAMED, look, DRAFT, ALL, look, DRAFT, ALL), on(), answer)
-    assert [body["scope"]["all"][0]["mentions"] for path, body in sent[1:] if body.get("max_chars") == 1] == [
+    turned(model := Model(NAMED_A, look, DRAFT, ALL, look, DRAFT, ALL), on(), answer)
+    assert [body["scope"]["all"][0]["mentions"] for _, body in sent if body.get("max_chars") == 1] == [
         ["entity:1", "entity:2"]
     ] * 2
     assert last(model, 4).count(linked(1, 2)) == 2
@@ -311,6 +314,11 @@ def test_a_thing_is_counted_on_by_the_link_that_it_was_told_by() -> None:
     had = [f"chunk:{n}" for n in range(100, 103)]
     assert unread(graph, "c", READER, ["A"], had, told=[narrow]) == {narrow: ("A", 0)}
     assert unread(graph, "c", READER, ["A"], had) == {A: ("A", WHOLE)}
+    # in a turn: a hundred are left by the wider link once it read one of those that it was told of
+    once = calls(("read", {"scope": json.loads(narrow)}))
+    answer = having({"A": 3}, stands={"A": WHOLE - 2})
+    _, kept = turned(Model(NAMED_A, DRAFT, ALL, once, DRAFT, ALL), on(), answer)
+    assert marks(kept) == [(3, "again", {"reason": "unfinished"})]
 
 
 @pytest.mark.parametrize(("at", "of_b"), [("entities:search", "A"), ("chunks:read", "entity:1")])
@@ -427,7 +435,7 @@ def test_a_thing_is_told_of_once_and_the_parts_as_long_as_they_become_fewer() ->
 
 def test_parts_that_became_no_fewer_are_not_told_of_after_a_thing_was() -> None:
     parts, more = says("- who keeps A"), calls(("search", {"query": "B"}))
-    model = Model(calls(("search", {"query": "A"})), DRAFT, parts, more, DRAFT, parts, READS[0], DRAFT, parts)
+    model = Model(NAMED_A, DRAFT, parts, more, DRAFT, parts, READS[0], DRAFT, parts)
     _, kept = turned(model, on(), having({"A": 3, "B": 2}), question="Who keeps A and B?")
     assert len(model.sent) == 9 and kept.answer  # told of the part and A, then of B alone, and then of nothing
     told = last(model, 6)

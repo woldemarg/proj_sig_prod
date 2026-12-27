@@ -567,8 +567,7 @@ def mentioned(turn: Turn, state: State) -> Left:
     refs = turn.store.refs()
     had = dict.fromkeys(one.ref for one in reversed(refs) if one.read and one.ref.startswith("chunk:"))
     left = unread(turn.navigation, turn.corpus, turn.reader, things(), had, turn.known, state["told"])
-    names = {ref: name for name, at in turn.known.values() for ref in at if name != ref}
-    names |= {one.ref: one.title for one in refs if one.title}  # a scope has the reference alone
+    names = {one.ref: one.title for one in refs if one.title}  # a scope has the reference alone
     return {scope: (names.get(name, name), count) for scope, (name, count) in left.items()}
 
 
