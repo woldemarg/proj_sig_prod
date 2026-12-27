@@ -342,11 +342,11 @@ class Workspace:
             rows.append(f"Older: {', '.join(older)}.")
         return "\n".join(rows)
 
-    def at_hand(self, most: int) -> str:
-        """The notes that the turn wrote, the last one first, and after them those it opened: whole, as many as `most`
-        characters hold, and then the names of the others."""
+    def at_hand(self, most: int, oldest: bool = False) -> str:
+        """The notes that the turn wrote, the last one first or the `oldest`, and after them those it opened: whole, as
+        many as `most` characters hold, and then the names of the others."""
         rows, left, room = list[str](), list[str](), most - 500
-        for path in dict.fromkeys([*reversed(self.wrote), *reversed(self.opened)]):
+        for path in dict.fromkeys([*(self.wrote if oldest else reversed(self.wrote)), *reversed(self.opened)]):
             text = spelt(shown(self.notes[path], self.notes[path].body))
             if path == PLAN:
                 continue
