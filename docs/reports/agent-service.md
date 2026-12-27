@@ -1286,3 +1286,27 @@ and of answers further back it can open nothing: only 3 of the 48 turns wrote a 
 request of its own, in place of asking the model to call a tool (issue #453); a turn does not end while the loop knows
 of passages left in a scope that the model began to read; and a conversation's earlier answers are kept in their order,
 where a turn can open them.
+
+## Long research: the loop writes down what a context read (issue #453)
+
+### Rules (2026-12-27, before the first paid run of the changed build)
+
+What was changed was found on the 19 requests for notes that the turns above had recorded, asked again apart from the
+agent; 375 planted items stood in the passages of their contexts. In the agent's own words a reply without tools states
+0.37 of them: the system text sends the model to plan its next search, and its reasoning fills the reply. With a system
+text of its own and no reasoning it states 0.59 to 0.61, at a fifth of the cost and a seventh of the time. Reasoning at
+the lowest effort does worse, 0.35, and the passages in portions, a request each, no better. What is still left out
+speaks of its subject without its name, which another passage of the document gives.
+
+The same four wide questions are asked again under 64k and under 32k, twice each, 16 turns, beside the one reading above.
+The conversations are not: the change does not touch a turn that never leaves its context. The owner allowed 10 USD more
+for this and the changes after it.
+
+| # | Rule | Holds when |
+|---|---|---|
+| 1 | what a context read is written down | of the contexts that were left with something read, at least 9 in 10 leave a note of the loop's |
+| 2 | the notes hold it | of the items read only before the last restart, the turn's notes state at least half, both profiles together; before, 35 of 209 |
+| 3 | the answer holds it | under 64k the answer states a share of them that is no more than 0.15 below what roomy states of all that it read, 0.57; before, none |
+| 4 | the turn gains by it | the mean recall is above the reading before the change, under each profile: 0.12 and 0.09 |
+
+Reported beside them: the items read, the calls, the restarts, and the steps that a 32k context has beside its notes.
