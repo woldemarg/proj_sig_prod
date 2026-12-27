@@ -307,17 +307,19 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 | `repair` | asks for the answer again with `tool_choice: none`, telling which marks failed, repeated once as `answer` is; with no answer the first one stays | `check` |
 
 - **An answer is taken where nothing is left** (`complete`). The loop names what is left by two things. A request with
-  the question and the draft alone, without tools or reasoning and not streamed, asks for the parts of the question
-  that have no answer; one that is cut or fails names none. And `ig_agent.unread` counts, for each thing that the turn
-  looked for by a name that is an entity's own, in `search`, in `find_entities` or in a scope, the passages that
-  mention it and that nothing gave the session, by the reading that `read` makes of a scope. A thing with more than 100
-  is passed over, and of the others the twelve with the most are told. The model gets its draft back with that and the
-  call that reads it on (`again`, `reason` `unfinished`). A draft goes back for each thing once and for the parts as
-  long as they become fewer. A line of which neither the whole nor a word of four letters stands in the question is no
-  part of it, so that "none" ends the look in any language. The request for the parts is one of the turn's calls,
-  though it fails, and is not made where no call would be left after it. The last thing that the turn looked for is
-  counted first, each name looked up once in a turn, and the count ends with the turn's time, with its cancel, and with
-  a call that navigation does not answer. [Measured] Asked only whether that was
+  the question and the draft alone, without tools or reasoning and not streamed, asks for the parts of the question that
+  have no answer; one that is cut or fails names none. And `ig_agent.unread` counts, for each thing that the turn looked
+  for in `search`, in `find_entities` or in a scope, the passages on it that nothing gave the session, by the reading
+  that `read` makes of a scope: those that mention the entities of that very name, or, where there are none, those that
+  hold each word of it, without the last third of a word that has five letters or more and is no designation; of a text
+  with five such words or more there are none. A thing with more than 100 is passed over, and of the others the twelve
+  with the most are told. The model gets its draft back with that and the call that reads it on (`again`, `reason`
+  `unfinished`). A thing is told of until the turn reads on it, and none where it was told of all and read on none
+  since; the parts are told of as long as they become fewer. A line of which neither the whole nor a word of four
+  letters stands in the question is no part of it, so that "none" ends the look in any language. The request for the
+  parts is one of the turn's calls, though it fails, and is not made where no call would be left after it. The last
+  thing that the turn looked for is counted first, each name looked up once in a turn, and the count ends with the
+  turn's time, with its cancel, and with a call that navigation does not answer. [Measured] Asked only whether that was
   all, the open model of 26 billion parameters went on from 25 of 25 answers to wide questions and from 67 of 75 to
   single ones, which were done ([report](../../reports/agent-service.md)).
 - **An answer that was sent back is kept** (`draft`) until the turn ends, through a hand-off too, and is the answer

@@ -35,7 +35,7 @@ from agenttest import MOST as MOST_TOKENS
 from ig_agent import loop, navigation, prompt
 from ig_agent.profile import Profile
 from ig_agent.transcript import TurnDelta, WordsStep
-from ig_agent.unread import MOST, WHOLE, sought, unread
+from ig_agent.unread import MOST, WHOLE, sought, telling, unread, untouched
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
@@ -62,10 +62,16 @@ def entity(number: int, name: str, match: str = "exact") -> dict[str, Any]:
     )
 
 
-def having(known: dict[str, int], sent: list[tuple[str, Any]] | None = None, match: str = "exact") -> Answer:
-    """Navigation that knows these names, each an entity by its place that so many passages mention. A passage's number
-    begins with its entity's: `chunk:200` is the first that mentions `entity:2`."""
-    names = [*known]
+def having(
+    known: dict[str, int],
+    sent: list[tuple[str, Any]] | None = None,
+    match: str = "exact",
+    words: dict[str, int] | None = None,
+) -> Answer:
+    """Navigation that knows these names, each an entity by its place that so many passages mention, and passages that
+    hold these beginnings of `words`. A passage's number begins with its entity's: `chunk:200` is the first that
+    mentions `entity:2`; those of the words go on from there."""
+    names, many = [*known], [*known.items(), *(words or {}).items()]
 
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
         if sent is not None:
@@ -77,10 +83,12 @@ def having(known: dict[str, int], sent: list[tuple[str, Any]] | None = None, mat
             return {"items": items, "total": len(items), "truncated": False, "basis": BASIS}
         if "scope" not in body:
             return extract("The text.")
-        [of, *less] = body["scope"]["all"]
-        number = int(of["mentions"][0][7:])
-        gone = {ref for one in less for ref in one["not"]["in"]}
-        left = [n for n in range(100 * number, 100 * number + known[names[number - 1]]) if f"chunk:{n}" not in gone]
+        gone = {ref for one in body["scope"]["all"] if "not" in one for ref in one["not"]["in"]}
+        ids = [int(ref[7:]) for one in body["scope"]["all"] for ref in one.get("mentions", [])]
+        said = " ".join(one["text"][0] for one in body["scope"]["all"] if "text" in one)
+        number = ids[0] if ids else next((n for n, (word, _) in enumerate(many, 1) if word == said), 0)
+        count = many[number - 1][1] if number else 0
+        left = [n for n in range(100 * number, 100 * number + count) if f"chunk:{n}" not in gone]
         size = {"chunks": len(left), "documents": len(left)}
         return part(*left[:1], left=len(left[1:])) | {"scope_size": size, "resolved": []}
 
@@ -118,10 +126,52 @@ def test_the_passages_on_a_thing_that_the_turn_was_not_given_are_counted() -> No
     left = unread(graph, "c", READER, ["A", "B", "C", "D", "Unknown", "entity:1"], ["chunk:100", "chunk:200"])
     # of B there is no other, of C more than are read one by one; and a thing looked for twice is one
     assert left == {"entity:4": ("D", WHOLE), "entity:1": ("A", 2)}
-    assert unread(graph, "c", READER, ["A", "D"], [], told=["entity:4"]) == {"entity:1": ("A", 3)}
     assert unread(of(having({"A": 3}, match="prefix")), "c", READER, ["A"], []) == {}  # another name than was asked
     many = {f"N{n}": n + 1 for n in range(MOST + 3)}
-    assert [one for one, _ in unread(of(having(many)), "c", READER, many, []).values()] == [*reversed(many)][:MOST]
+    [told] = telling(unread(of(having(many)), "c", READER, many, []))
+    assert [line.split(",")[0][2:] for line in told.split("\n") if line.startswith("- ")] == [*reversed(many)][:MOST]
+
+
+def test_a_thing_is_told_of_until_the_model_has_read_on_it() -> None:
+    left = {"entity:1": ("A", 9), "entity:2": ("B", 4)}
+    things, told = untouched(left, {})
+    assert things == left and told == {"entity:1": 9, "entity:2": 4}
+    assert untouched(left, told) == ({}, told)  # it read on none of them
+    some = left | {"entity:1": ("A", 5)}  # it began with one, and what it leaves of that is its own choice
+    things, told = untouched(some, told)
+    assert things == {"entity:2": ("B", 4)} and untouched(some, told) == ({}, told)
+    new = {"entity:3": ("C", 1)}
+    assert untouched(some | new, told)[0] == {"entity:2": ("B", 4)} | new
+    assert untouched(new, told | {"entity:3": 1})[0] == new  # B is read whole
+    script = [NAMED, DRAFT, ALL, calls(("read", {"scope": {"all": [{"mentions": ["entity:1"]}]}})), DRAFT, ALL, DRAFT]
+    turned(model := Model(*script), on(), having({"A": 1, "B": 2}))
+    assert "- B, entity:2: 2\n- A, entity:1: 1\n" in last(model, 3)
+    assert "\n- B, entity:2: 2\nNext call" in last(model, 6) and len(model.sent) == 7
+
+
+@pytest.mark.parametrize(
+    ("thing", "clauses"),
+    [
+        ("periodicals", ["periodic"]),
+        ("щорічне видання", ["щоріч", "видан"]),  # each word, in whichever form
+        ("fair", ["fair"]),
+        ('"AB-14.02/C"', ["AB-14.02/C"]),  # a designation as it stands
+        ("oil of it", []),
+        ("who prints each paper and who writes for them", []),  # a sentence is no thing
+    ],
+)
+def test_what_the_graph_knows_by_no_name_is_counted_by_its_words(thing: str, clauses: list[str]) -> None:
+    graph = of(having({"A": 3}, words={" ".join(clauses): 4}))
+    place = json.dumps([{"text": [one]} for one in clauses], ensure_ascii=False)
+    left = unread(graph, "c", READER, ["A", thing], ["chunk:200"])
+    assert left == ({place: (thing, 3)} if clauses else {}) | {"entity:1": ("A", 3)}
+    turned(
+        model := Model(calls(("search", {"query": thing})), DRAFT, ALL, DRAFT),
+        on(),
+        having({}, words={" ".join(clauses): 4}),
+    )
+    told = prompt.MENTIONED.format(things=f"- {thing}, {place}: 4", scope=f'{{"all": {place}}}')
+    assert (told in last(model, 3)) if clauses else len(model.sent) == 3
 
 
 def test_a_name_is_looked_up_once_in_a_turn_and_the_newest_first() -> None:
@@ -130,8 +180,12 @@ def test_a_name_is_looked_up_once_in_a_turn_and_the_newest_first() -> None:
     model = Model(next(looks), DRAFT, ALL, next(looks), DRAFT, ALL, next(looks), DRAFT, ALL)
     turned(model, on(), having({"A": 3, "B": 2}, sent))
     assert [body["name"] for path, body in sent if path == "entities:search"] == ["A", "B", "Unknown"]
-    counted = [body["scope"]["all"][0]["mentions"] for path, body in sent if path == "chunks:read" and "scope" in body]
-    assert counted == [["entity:1"], ["entity:2"]]  # nor is one counted again that the model was told of
+    counted = [str(body["scope"]["all"][0]) for path, body in sent if path == "chunks:read" and "scope" in body]
+    assert [*dict.fromkeys(counted[-4:])] == [
+        "{'text': ['Unkno']}",
+        "{'mentions': ['entity:2'], 'link': 'mention'}",
+        "{'mentions': ['entity:1'], 'link': 'mention'}",
+    ]  # of what is no name the words are looked for
 
 
 def test_two_things_of_one_name_are_told_of_apart() -> None:
@@ -176,7 +230,7 @@ def test_an_answer_that_leaves_something_out_goes_back_with_what_is_left() -> No
     assert last(model, 2) == prompt.CHECK.format(question="Who keeps A and B, and when?", draft="Of A [chunk:1].")
     assert {one.call for one in given if isinstance(one, TurnDelta)} == {2, 4}
     parts = prompt.LACKING.format(parts="- who keeps B\n- when")
-    things = prompt.MENTIONED.format(things="- A, entity:1: 3", ref="entity:1")
+    things = prompt.MENTIONED.format(things="- A, entity:1: 3", scope='{"all": [{"mentions": ["entity:1"]}]}')
     assert last(model, 3) == prompt.UNFINISHED.format(left=f"{parts}\n\n{things}")
     assert back["messages"][:-1] == [*before["messages"], {"role": "assistant", "content": "Of A [chunk:1]."}]
     assert marks(kept) == [(3, "again", {"reason": "unfinished"})] and kept.usage.calls == 4
@@ -277,7 +331,7 @@ def test_a_call_that_failed_looked_for_nothing_and_a_passage_only_named_is_unrea
         return read
 
     turned(model := Model(looks, DRAFT, ALL, DRAFT), on(), answer)
-    left = prompt.MENTIONED.format(things="- A, entity:1: 3", ref="entity:1")
+    left = prompt.MENTIONED.format(things="- A, entity:1: 3", scope='{"all": [{"mentions": ["entity:1"]}]}')
     assert last(model, 3) == prompt.UNFINISHED.format(left=left)
 
 
@@ -470,7 +524,7 @@ def test_a_context_that_goes_on_begins_with_what_the_turn_looked_for_and_has_not
     turned(probe := Model(*script), on(), known)
     tight = {"handoff_tokens": probe(probe.sent[1])["usage"]["prompt_tokens"] + 60}  # which the second reading passes
     _, kept = turned(model := Model(*script), on(context=tight), known)
-    left = prompt.MENTIONED.format(things="- A, entity:1: 3", ref="entity:1")
+    left = prompt.MENTIONED.format(things="- A, entity:1: 3", scope='{"all": [{"mentions": ["entity:1"]}]}')
     assert last(model, 3).endswith(f"{prompt.RESUMED}\n\n{left}")
     assert left in last(model, 5) and kept.answer  # which it is told of once more where it answers all the same
     turned(model := Model(*script), on(context=tight | {"look_on": False}), known)
