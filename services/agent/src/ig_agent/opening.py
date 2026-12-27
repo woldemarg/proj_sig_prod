@@ -12,6 +12,7 @@ from ig_agent.workspace import PLAN, Workspace, entry, told
 
 LAST = 10  # calls of the log that a fresh context is shown, as many of them as fit
 TITLED = 40  # characters of a part that its title takes
+ANSWERED = "Question {n}: {question}\n\nAnswer {n}: {answer}"
 
 
 def cut(text: str, most: int) -> str:
@@ -29,27 +30,32 @@ def first(rows: Sequence[str], most: int) -> str:
 
 
 def recalled(earlier: Sequence[Earlier], most: int, opened: str = "") -> str:
-    """The session's turns before this one, by their numbers: a line for each, as many of the last ones as fit, and of
-    the last that was answered the question and the answer, cut at half of `most`. A request with tools is told how each
-    is `opened`."""
+    """The session's turns before this one, by their numbers: of the last that was answered the question and the answer,
+    cut at half of `most`; a line for each of the others, as many of the last ones as fit; and in the place of its line
+    each answer that fits whole, the last first. A request with tools is told how one that is not here is `opened`."""
     if not earlier:
         return ""
-    last, rows, lines = 0, list[str](), list[str]()
+    title, lines = prompt.EARLIER + opened, dict[int, str]()
     for n, turn in enumerate(earlier, 1):
         state = "" if turn.answer else f" ({turn.state})"
-        lines.append(f"{n}. {cut(' '.join(turn.question.split()), 160)}{state}")
-        if turn.answer:
-            last = n
-            rows = [
-                f"Question {n}: {cut(turn.question, most // 4)}",
-                f"Answer {n}: {cut(told(turn.answer), most // 2)}",
-            ]
-    others = lines[: max(last - 1, 0)] + lines[last:]
-    around = len(prompt.EARLIER + opened) + 80  # the title, and the line of the rest
-    left = most - around - sum(len(row) + 2 for row in rows)
-    fit = [*filter(None, first(others[::-1], left).split("\n")[::-1])]
-    out = [f"(the first {len(others) - len(fit)} are left out here)"] if len(fit) < len(others) else []
-    return "\n\n".join(filter(None, [prompt.EARLIER + opened, "\n".join([*out, *fit]), *rows]))
+        lines[n] = f"{n}. {cut(' '.join(turn.question.split()), 160)}{state}"
+    answers = {n: (turn.question, told(turn.answer)) for n, turn in enumerate(earlier, 1) if turn.answer}
+    left, whole = most - len(title) - 80, dict[int, str]()  # less the line of the rest
+    if answers:
+        n, (asked, said) = answers.popitem()
+        whole[n] = ANSWERED.format(n=n, question=cut(asked, most // 4), answer=cut(said, most // 2))
+        left -= len(whole[n]) + 2
+        del lines[n]
+    fit = len([*filter(None, first([*lines.values()][::-1], left).split("\n"))])
+    rest = [f"(the first {len(lines) - fit} are left out here)"] if fit < len(lines) else []
+    lines = {n: lines[n] for n in [*lines][len(lines) - fit :]}
+    left -= sum(len(line) + 1 for line in lines.values())
+    for n, (asked, said) in reversed(answers.items()):
+        text = ANSWERED.format(n=n, question=asked, answer=said)
+        if n in lines and len(text) + 1 - len(lines[n]) <= left:
+            left -= len(text) + 1 - len(lines.pop(n))
+            whole[n] = text
+    return "\n\n".join(filter(None, [title, "\n".join([*rest, *lines.values()]), *(whole[n] for n in sorted(whole))]))
 
 
 def kept(

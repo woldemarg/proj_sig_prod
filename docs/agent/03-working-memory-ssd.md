@@ -272,9 +272,10 @@ flowchart LR
 ```
 
 - **A turn starts from the index.** A follow-up question does not replay the earlier turn's messages: it starts with the
-  question, the index, the plan and the session's earlier questions and answers within a bound of the profile
-  (`context.recall_chars`), and opens the notes and the earlier answers it needs. A short answer writes no note, and a
-  question about "the second of those", or about the first thing asked, must still mean something.
+  question, the index, the plan and the session's earlier questions and answers, as many whole as a bound of the profile
+  holds (`context.recall_chars`), and opens the notes, and the earlier answers that had no room, where it needs them. A
+  short answer writes no note, and a question about "the second of those", or about the first thing asked, must still
+  mean something.
 - **What a context read is in the notes before it is left.** Within a long turn, and at a budget's end, the loop writes
   it down itself, as `findings/read-N.md`, whether or not the model has kept notes ([Runtime
   §7.4](04-agent-runtime-ssd.md#74-context)), and opens the notes itself: the next context, or the answer, has before it,

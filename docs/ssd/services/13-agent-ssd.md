@@ -497,12 +497,12 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   turns, each within what the window's rules count for it (section 3.1). The top is what the tool `map` gives without a
   `parent`, read once in a turn and kept as its first step, so that an answer may cite what it named; where it could not
   be read, its place says why and the turn goes on. Of the index the newest lines that fit, and the number of the older
-  notes by folder. Of the earlier turns a line each, numbered in the order they were asked, as many of the last
-  as fit, and the last one answered, its question cut at a quarter of the bound and its answer at half. After a hand-off
-  come the last calls, ten at the most and as many as 1,000 characters hold, a line each: what was asked, and what it
-  came to or why it was refused. Then come the notes that the turn wrote and those it opened, whole, as many as half of
-  the room beside a full step holds, and the names of the rest. The top of the map gives way where it does not fit
-  beside them.
+  notes by folder. The earlier turns are numbered in the order they were asked: the last one answered, its question cut
+  at a quarter of the bound and its answer at half; a line for each other, as many of the last as fit; and in the place
+  of its line each answer that fits whole, the last first. After a hand-off come the last calls, ten at the most and as
+  many as 1,000 characters hold, a line each: what was asked, and what it came to or why it was refused. Then come the
+  notes that the turn wrote and those it opened, whole, as many as half of the room beside a full step holds, and the
+  names of the rest. The top of the map gives way where it does not fit beside them.
 - **What a context read is written down before it is left** (`findings`), at a hand-off and at a budget's end, whatever
   the model asks for at that moment. The request holds the question, the earlier turns and what the tools gave: the
   passages as plain text by document, of one that a search listed and nothing read the part that it showed, and the

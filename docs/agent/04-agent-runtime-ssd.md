@@ -106,7 +106,7 @@ A new profile kind, `agent`, bound per corpus like the others
 | `context.card_chars` | the most the corpus card may hold in an opening | 30,000 |
 | `context.index_chars` | the most the workspace's index may hold in an opening | 20,000 |
 | `context.notes_chars` | the most the turn's notes may hold in the context an answer is written from at a budget's end | 160,000 |
-| `context.recall_chars` | the most the session's earlier turns may hold in an opening, and in the context an answer is written from (section 7.4) | 6,000 |
+| `context.recall_chars` | the most the session's earlier turns may hold in an opening, and in the context an answer is written from (section 7.4) | 40,000 |
 | `context.nearest_chars` | the most the passages nearest to the question may hold in the opening of a turn; 0 leaves them out (section 7.4) | 20,000 |
 | `context.rewrite` | whether an answer is written once more in a context of its own (section 7.5); a profile without the key keeps the answer that the look ended with | `true` |
 | `context.look_on` | whether a reply without a call is held against what is left before it ends the look (section 7.2); a profile without the key takes it as it comes | `true` |
@@ -120,7 +120,7 @@ A new profile kind, `agent`, bound per corpus like the others
   "limits": {"result_chars": 12000, "read_chars": 40000, "step_chars": 60000, "describe_seconds": 60,
              "parallel": 4, "output_tokens": 8000},
   "context": {"handoff_tokens": 140000, "chars_per_token": 2.2, "card_chars": 30000, "index_chars": 20000,
-              "notes_chars": 160000, "recall_chars": 6000, "nearest_chars": 20000,
+              "notes_chars": 160000, "recall_chars": 40000, "nearest_chars": 20000,
               "rewrite": true, "look_on": true}
 }
 ```
@@ -185,13 +185,13 @@ first answered the questions of the second and the third inner gate, the two oth
 | `context.rewrite` | `true` | `true` | `true` |
 | `context.look_on` | `true` | `true` | `true` |
 | `context.index_chars` | 20,000 | 8,000 | 2,000 |
-| `context.recall_chars` | 6,000 | 3,000 | 2,000 |
+| `context.recall_chars` | 40,000 | 3,000 | 2,000 |
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
 | tokens to spare under rule 1 | 8,182 | 545 | 27 |
 | `F`: the tools and the system text, in tokens | 9,741 | 9,741 | 6,004, with four tools of the nine |
-| tokens to spare under rule 2 | 55,440 | 77 | 69 |
-| tokens to spare under rule 3 | 84,168 | 6,622 | 1,724 |
+| tokens to spare under rule 2 | 39,985 | 77 | 69 |
+| tokens to spare under rule 3 | 68,713 | 6,622 | 1,724 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full
@@ -649,14 +649,14 @@ says so. The index comes as its newest lines within `context.index_chars`, with 
 `notes` shows it whole and searches it.
 
 **A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`, by their numbers and in the
-order they were asked: a line each, as many of the last as fit, with the number of those left out; then the last that
-was answered, its question cut at a quarter of the bound and its answer at half. A cut says so. An answer is given as it
-is stored, so a table it included stays its mark, with the note's title beside it: the note is in the workspace to open.
-So is every earlier answer, as `answers/<n>.md` ([Memory §4](03-working-memory-ssd.md#4-the-workspace)): one that a turn
-opened stands with its notes after a restart and where its answer is written. [Measured] Without that a conversation of
-24 questions was answered as well as single ones and could not tell its first question
-([report](../reports/agent-service.md)). The citations of an earlier answer are valid in this one, since the ledger is
-the session's.
+order they were asked. The last that was answered comes with its answer, cut at half of the bound; of the others there
+is a line each, as many of the last as fit, with the number of those left out; and each answer that fits whole stands in
+the place of its line, the last first. An answer is given as it is stored, so a table it included stays its mark, with
+the note's title beside it: the note is in the workspace to open. So is every earlier answer, as `answers/<n>.md`
+([Memory §4](03-working-memory-ssd.md#4-the-workspace)): one that a turn opened stands with its notes after a restart
+and where its answer is written. [Measured] Without that a conversation of 24 questions was answered as well as single
+ones and could not tell its first question; and told by a line where each answer stands, a model of modest size opened them in one turn of 46 and looked for everything anew ([report](../reports/agent-service.md)). So what fits is shown.
+The citations of an earlier answer are valid in this one, since the ledger is the session's.
 
 **A turn begins where plain retrieval would end.** Its opening holds the passages nearest to the question, whole, within
 `context.nearest_chars`, which the loop searches for and reads before the model is asked. [Measured] Left to begin by
