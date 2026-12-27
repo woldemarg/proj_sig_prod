@@ -99,7 +99,7 @@ class State(TypedDict):
     missed: bool  # the reply before the last was no answer
     sought: Annotated[dict[str, None], operator.or_]  # what the turn looked for, by its names or their entities
     offered: bool  # the last answer was sent back, and no tool is called after it
-    told: dict[str, int]  # by its place each thing at the last telling, its passages unread; 0: not told of again
+    told: dict[str, int]  # by its scope each thing at the last telling, its passages unread; 0: not told of again
     followed: frozenset[str]  # of those the ones that a `read` has asked for since
     lacking: int  # the parts of the question that it was last told are without an answer; none where it was not told
     last: Literal["", "handoff", "budget"]  # why the context is left
@@ -550,7 +550,7 @@ def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
 
 
 def mentioned(turn: Turn, sought: Iterable[str]) -> Left:
-    """By its place each thing that the turn `sought` and how many passages speak of it that it was not given; none
+    """By its scope each thing that the turn `sought` and how many passages speak of it that it was not given; none
     where the profile does not ask for it. The last that it looked for is counted first, while the turn has time; of a
     turn that no longer runs the store tells."""
     if not turn.profile.context.look_on:
@@ -568,7 +568,7 @@ def mentioned(turn: Turn, sought: Iterable[str]) -> Left:
     left = unread(turn.navigation, turn.corpus, turn.reader, things(), had, turn.known)
     names = {place: name for found in turn.known.values() for place, name in found.items() if name != place}
     names |= {one.ref: one.title for one in refs if one.title}  # a scope has the reference alone
-    return {place: (names.get(place, name), count) for place, (name, count) in left.items()}
+    return {scope: (names.get(name, name), count) for scope, (name, count) in left.items()}
 
 
 # The nodes.
@@ -651,8 +651,7 @@ def tools(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     change = onward(state | {"basis": basis}, runtime, more, lines) | {"basis": basis, "had": had, "offered": False}
     ran = [call for call, result in zip(calls, found, strict=True) if not result.error]
     looks = [sought(call["function"]["name"], parsed(call) or {}) for call in ran if not of_notes(call)]
-    reads = [parsed(call) or {} for call in ran if call["function"]["name"] == "read"]
-    followed = {place for place in state["told"] if any(follows(given, place) for given in reads)}
+    followed = {scope for scope in state["told"] if any(follows(parsed(call) or {}, scope) for call in ran)}
     return change | {
         "sought": {name: None for look in looks for name in look},
         "followed": state["followed"] | followed,
