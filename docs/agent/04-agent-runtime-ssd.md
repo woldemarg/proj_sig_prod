@@ -441,7 +441,7 @@ server is named yet, and the first one is tried with two rounds of tools before 
 stateDiagram-v2
     [*] --> running: question accepted
     running --> answered: final text, sources checked
-    running --> answered: a budget ended, answer from the notes (partial)
+    running --> answered: a budget ended or two replies were lost, answer from the notes (partial)
     running --> failed: gateway unavailable, model declined, no answer twice, lease ended
     running --> cancelled: the owner cancelled
     answered --> [*]
@@ -485,8 +485,9 @@ turn(question):
                or makes more calls than a step can answer             # section 7.6
       if not void:  history += reply                                # unchanged, with its replay value; else left out
       if reply finished with text and no call:                      # the answer, or a draft of it
-          if it comes after a draft that was sent back, with no call between:  the better of the two stands
-          else if context.look_on, a budget lasts, and something is left:      # said below
+          reply := it and the draft kept so far, as one answer       # said below
+          if a tool was called since a draft was last sent back, context.look_on, a budget lasts, and something is left:
+              keep reply as the draft
               history += what is left; continue                     # or last := handoff, where the context is full
           if context.rewrite, passages were read in this context, and they fit beside the reply:
               reply := gateway.chat(prefix + [question, plan.md, the index, the earlier turns, the notes, every passage
@@ -512,10 +513,12 @@ turn(question):
       if last = budget, or budget.steps leaves no more than two calls:          # the answer, from the notes
           history := prefix + [question, plan.md, the index, the earlier turns, the notes the turn wrote or
                                changed and then those it opened, within context.notes_chars, as many of the
-                               passages read as fit, "no tool can be called: answer now, and say what is missing"]
+                               passages read as fit, the draft where one was kept,
+                               "no tool can be called: answer now, and say what is missing"]
           reply := gateway.chat(history, no tools); break                       # no answer: once more, 6.3
       history := prefix + [question, the card where it fits, the index, plan.md, the earlier turns, the log's tail,
-                           the notes the turn wrote or changed and then those it opened, "go on from them"]
+                           the notes the turn wrote or changed and then those it opened, "go on from them",
+                           what the turn looked for and has unread passages of]                    # said below
       last := none
   check the answer's sources; one repair                            # section 7.5
   store the answer; mark the notes it used stable
@@ -529,15 +532,26 @@ looks for reasons, of two kinds:
 
 - **The parts of the question that the draft leaves without an answer.** A request of its own names them: it holds the
   question and the draft alone, has no tools and asks for no reasoning, and nothing of it is streamed. A reply that is
-  cut, or that fails, names none.
+  cut, or that fails, names none, and neither does a line that has no word of the question. It is not asked where no
+  call would be left after it.
 - **The passages that the graph has and the session was not given**, on each thing that the turn looked for: by a name, in a
   search or in `find_entities`, that is an entity's own, or by an entity in a scope. Navigation counts them, as `read`
   tells of a scope what is left of it. A thing of more than 100 is passed over, since no question asks to have each one
-  read, and of the others the twelve with the most are told.
+  read, and of the others the twelve with the most are told. The count ends with the turn's time, and with a call that
+  navigation does not answer.
 
 Where there is something, the draft goes back with it and with the call that reads it on. Each thing is told of once,
-and the parts as long as they become fewer, so the look ends. Where the model calls nothing after that, the better of
-its two texts stands, by the rule of section 7.5. The budget bounds this as it does any step.
+and the parts as long as they become fewer, so the look ends. The budget bounds this as it does any step.
+
+**A draft that was sent back is kept to the turn's end**, through a hand-off too, since the model may come back with
+less, or not at all. What comes later takes its place where it keeps the draft's sources, by the rule of section 7.5;
+where it tells only of what was missing, the two stand together; where it adds no source, the draft stands alone. At a
+budget's end the answer is written over it, and it is the answer where nothing better comes.
+
+**A fresh context is told what is unread.** What stands in the notes is what was found, and a model that goes on from
+them does not know where it stopped: [measured] under the 32k profile it had begun to read all that names a thing, was
+handed off after five passages of 36, and searched by other words from there. So the opening after a hand-off ends with
+the same list of passages, of whatever the turn has looked for.
 
 **The system text** is the service's own, held by version (`ig_agent.prompt`). Its paragraphs on the map, the ways in
 and the tools are the tool catalogue's, and those on notes, sources and the answer are the loop's ([Toolset
@@ -575,8 +589,8 @@ it asks of the model:
 | `budget.seconds` | time since the turn began | the same, with the time left | the same two calls follow; a call in flight is waited for within the route's timeout |
 | `budget.tokens` | the sum of the gateway's reported usage | the same | the same two calls follow |
 
-A turn that ends on a budget is `answered` with `partial: true`, and the answer says what was not covered, from
-`plan.md`. The steps budget, counted so, is never passed. Time and tokens may be passed by five calls at the most: the
+A turn that ends on a budget is `answered` with `partial: true`, and so is one that ends on a second reply in a row
+which is none (section 6.3); the answer says what was not covered, from `plan.md`. The steps budget, counted so, is never passed. Time and tokens may be passed by five calls at the most: the
 two kept back, the repair, and a repeat of the answer and of the repair. An answer that has a draft is written past
 a budget too: that call, the repair and a repeat of each are four. What a context read is asked for once: where no text
 comes, or the cap cuts it, the answer is written, or the fresh context opened, from the notes there are. A repeat at a

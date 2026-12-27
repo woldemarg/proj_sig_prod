@@ -302,7 +302,7 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 | `tools` | runs the reply's calls and appends their results | `model`; `findings` where the context is full or a budget has ended |
 | `findings` | writes down what the context read, by a request of its own and calls of `notes` that the loop makes (section 7.5); without a request where the tools gave nothing | `opened` for a fresh context, `answer` at a budget's end |
 | `rewrite` | where the profile's `context.rewrite` is on: writes the answer in a context of its own, a request without tools, from the passages that were read, the notes and the draft that the model ended with (section 7.5). Where the reply is no answer, or keeps less than the draft, it asks once more, without reasoning; the draft is the answer where nothing better comes | `check` |
-| `answer` | the same at a budget's end, where there is no draft and as many of the passages go as fit; it asks once more after a reply that is no answer, without reasoning, and a second one fails the turn (`upstream_error`, `reason` `no_answer`), or does so with the gateway's `content_rejected`, which without tools stands for an empty text and for a refusal | `check` |
+| `answer` | the same at a budget's end, where as many of the passages go as fit; over the draft that was sent back, as `rewrite` does, where there is one and it has room; else it asks once more after a reply that is no answer, without reasoning, and a second one fails the turn (`upstream_error`, `reason` `no_answer`), or does so with the gateway's `content_rejected`, which without tools stands for an empty text and for a refusal | `check` |
 | `check` | checks the answer's sources (section 7.4) and stores it | `repair`, once, where a mark fails; else the end |
 | `repair` | asks for the answer again with `tool_choice: none`, telling which marks failed, repeated once as `answer` is; with no answer the first one stays | `check` |
 
@@ -313,10 +313,16 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   mention it and that nothing gave the session, by the reading that `read` makes of a scope. A thing with more than 100
   is passed over, and of the others the twelve with the most are told. The model gets its draft back with that and the
   call that reads it on (`again`, `reason` `unfinished`). Each thing is told of once and the parts as long as they
-  become fewer. Where the model calls nothing then, the second text stands if it keeps half of the first one's sources,
-  as in section 7.5, and else the first. A budget that has ended ends this too. [Measured] Asked only whether that was
+  become fewer. A line without a word of the question is no part of it, so that "none" ends the look in any language.
+  The parts are not asked for where no call would be left after it, and the count ends with the turn's time, with its
+  cancel, and with a call that navigation does not answer. [Measured] Asked only whether that was
   all, the open model of 26 billion parameters went on from 25 of 25 answers to wide questions and from 67 of 75 to
   single ones, which were done ([report](../../reports/agent-service.md)).
+- **An answer that was sent back is kept** (`draft`) until the turn ends, through a hand-off too. A later one takes its
+  place where it keeps half of its sources, as in section 7.5; where it has other sources only, the two stand together;
+  where it adds none, the first stands. What stands is what the last message says that a repair is asked on.
+- **A context after a hand-off opens with what is unread** besides the notes: the same count, of all that the turn
+  looked for, where `context.look_on` is on. The notes take that much less.
 - **What the model is sent** begins with the tools and the system text, the same bytes in every request, and after them
   grows and is never edited, so that a provider's cache holds it. A reply goes back as it came, with its `replay` and
   without its `reasoning`, which is a reader's. The request that writes down what a context read has a system text of
@@ -560,7 +566,7 @@ turn runs the tab says so.
   sources are listed under the text. A note that the answer includes stands in the place of its mark, its references
   numbered with the answer's.
 - **Under an answer** the page says what it took (calls of the model, seconds, tokens and those from the cache) and the
-  epoch it read, whether a budget ended it, and how many of its marks did not hold and were taken out.
+  epoch it read, whether its look was ended for it, and how many of its marks did not hold and were taken out.
 - **Two drawers** hang over the canvas. Conversations lists the reader's sessions, the latest hundred, each to open or
   to delete, and says that everyone with the same token shares the list, since a role's token is one user (O-5). Notes
   shows the session's notes, to read.
