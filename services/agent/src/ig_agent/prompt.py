@@ -191,12 +191,12 @@ CHECK = (
 )
 UNFINISHED = (
     "That is not taken as the answer yet: it called no tool, and this is left.\n\n{left}\n\nCall the tools for it now."
+    " Where none of it can bear on the question, write your whole answer again."
 )
 LACKING = "Parts of the question without an answer:\n{parts}"
 MENTIONED = (
     "Passages that mention what you looked for, and that you have not been given:\n{things}\nNext call: `read` with a"
-    ' `scope` of the one you need, {{"all": [{{"mentions": ["{ref}"]}}]}}. Where none of them can bear on the question,'
-    " write your whole answer again."
+    ' `scope` of the one you need, {{"all": [{{"mentions": ["{ref}"]}}]}}.'
 )
 ANSWER = "No tool can be called any more. Answer the question now, and say what is missing in the answer."
 WHOLE = (

@@ -1,6 +1,7 @@
 """An answer that comes before the look is done (docs/agent/04 §7.2): the loop says what is left, by the parts of the
 question and by what the graph has of the things that the turn looked for, and takes the answer where nothing is."""
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -11,7 +12,9 @@ from agenttest import (
     EMPTY,
     READER,
     READS,
+    Kept,
     Model,
+    Stopped,
     calls,
     extract,
     found,
@@ -22,7 +25,7 @@ from agenttest import (
     says,
     turned,
 )
-from ig_agent import navigation, prompt
+from ig_agent import loop, navigation, prompt
 from ig_agent.profile import Profile
 from ig_agent.transcript import TurnDelta
 from ig_agent.unread import MOST, WHOLE, sought, unread
@@ -90,6 +93,8 @@ def test_what_a_call_looks_for_is_its_names_and_the_entities_of_its_scope() -> N
     assert [*sought("find_entities", {"name": "A"})] == ["A"]
     assert [*sought("read", {"scope": scope, "query": "A"})] == ["entity:5", "entity:6"]
     assert [*sought("read", {"refs": ["chunk:1"]})] == [*sought("search", {})] == []
+    less = {"all": [{"not": {"mentions": ["entity:7"]}}, {"mentions": ["entity:5"]}]}
+    assert [*sought("facet", {"scope": less})] == [*sought("facet", {"scope": json.dumps(less)})] == ["entity:5"]
 
 
 def test_the_passages_on_a_thing_that_the_turn_was_not_given_are_counted() -> None:
@@ -103,17 +108,36 @@ def test_the_passages_on_a_thing_that_the_turn_was_not_given_are_counted() -> No
     assert [one for one, _ in unread(of(having(many)), "c", READER, many, []).values()] == [*reversed(many)][:MOST]
 
 
-def test_what_navigation_does_not_answer_for_is_left_out() -> None:
-    def fails(at: str) -> Answer:
-        def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
-            if path == at:
-                raise ApiError("dependency_unavailable", "gone")
-            return having({"A": 3})(path, body)
+def test_two_things_of_one_name_are_told_of_apart() -> None:
+    known = having({"A": 3, "B": 2})
 
-        return answer
+    def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        both = {"items": [entity(1, "A"), entity(2, "A")], "total": 2, "truncated": False, "basis": BASIS}
+        return both if path == "entities:search" else known(path, body)
 
-    for at in ("entities:search", "chunks:read"):
-        assert unread(of(fails(at)), "c", READER, ["A"], []) == {}
+    assert unread(of(answer), "c", READER, ["A"], []) == {"entity:1": ("A", 3), "entity:2": ("A", 2)}
+
+
+@pytest.mark.parametrize(("at", "of_b"), [("entities:search", "A"), ("chunks:read", "entity:1")])
+def test_what_navigation_does_not_answer_for_is_left_out(at: str, of_b: str) -> None:
+    def fails(code: str, retryable: bool) -> tuple[dict[str, Any], list[tuple[str, Any]]]:
+        sent = list[tuple[str, Any]]()
+        known = having({"A": 3, "B": 2}, sent)
+
+        class Fails(navigation.Navigation):
+            def ask(self, *args: Any, **more: Any) -> dict[str, Any]:
+                [_, _, path, body] = args
+                if path == at and of_b in str(body):
+                    raise ApiError(code, "no", retryable=retryable)
+                return super().ask(*args, **more)
+
+        return unread(Fails(graph(known)), "c", READER, ["A", "B"], []), sent
+
+    # a name that is none, or an entity that is gone, stands in nobody's way
+    left, _ = fails("invalid_request" if at == "entities:search" else "not_found", False)
+    assert left == {"entity:2": ("B", 2)}
+    left, sent = fails("upstream_timeout", True)
+    assert left == {} and not [body for _, body in sent if "B" in str(body)]  # nor is one asked for after it
 
 
 def test_an_answer_that_leaves_something_out_goes_back_with_what_is_left() -> None:
@@ -150,8 +174,17 @@ def test_a_thing_that_a_scope_named_is_told_of_by_the_name_that_a_result_gave_it
 
 
 def test_an_answer_that_leaves_nothing_out_stands() -> None:
-    cut = says("- who keeps B", "length")  # a check that does not come to its end says nothing
-    for check, sent in ((ALL, 3), (says("- none"), 3), (says("NONE"), 3), (cut, 3), (EMPTY, 3), (BROKEN, 4)):
+    cut = says("- what is said of A", "length")  # a check that does not come to its end says nothing
+    other = says("- Немає.")  # nor does one that has no word of the question
+    for check, sent in (
+        (ALL, 3),
+        (says("- none"), 3),
+        (says("NONE"), 3),
+        (other, 3),
+        (cut, 3),
+        (EMPTY, 3),
+        (BROKEN, 4),
+    ):
         _, kept = turned(model := Model(NAMED, DRAFT, check), on(), having({}))
         assert kept.answer and kept.answer.text.startswith("Of A") and len(model.sent) == sent
         assert [reason for _, _, reason in marks(kept)] == [{"reason": "broken"}] * (sent - 3)  # it goes once more
@@ -160,10 +193,11 @@ def test_an_answer_that_leaves_nothing_out_stands() -> None:
 
 
 def test_a_thing_is_told_of_once_and_the_parts_as_long_as_they_become_fewer() -> None:
-    two, one = says("- who\n- when"), says("- when")
+    two, one = says("- who keeps it\n- since when"), says("- since when")
+    question = "Who keeps A and B, and since when?"
     more = calls(("search", {"query": "B"}))
     model = Model(NAMED, DRAFT, two, more, DRAFT, one, READS[0], DRAFT, one)
-    _, kept = turned(model, on(), having({"A": 3, "B": 2}))
+    _, kept = turned(model, on(), having({"A": 3, "B": 2}), question=question)
     told = [str(body["messages"][-1]["content"]) for body in model.sent if "tools" in body]
     back = [one for one in told if "not taken as the answer" in one]
     assert ["- A, entity:1: 3" in one for one in back] == [True, False]
@@ -175,13 +209,100 @@ def test_a_thing_is_told_of_once_and_the_parts_as_long_as_they_become_fewer() ->
     ("second", "stands"),
     [
         ("Of A and of B [chunk:1] [chunk:2].", "Of A and of B"),
-        ("I will look for B.", "Of A "),
-        ("B [chunk:9].", "Of A "),
+        ("I will look for B.", "Of A [chunk:1]."),
+        ("B [chunk:9].", "Of A [chunk:1]."),
+        ("Of B [chunk:2].", "Of A [chunk:1].\n\nOf B [chunk:2]."),
     ],
 )
-def test_where_nothing_is_called_after_that_the_better_of_the_two_stands(second: str, stands: str) -> None:
+def test_where_nothing_is_called_after_that_what_the_two_say_together_stands(second: str, stands: str) -> None:
     _, kept = turned(Model(NAMED, DRAFT, ALL, says(second)), on(), having({"A": 3}))
-    assert kept.answer and kept.answer.text.startswith(stands)
+    assert kept.answer and kept.answer.text.startswith(stands) and not kept.answer.partial
+
+
+def test_what_is_repaired_is_the_answer_that_stands() -> None:
+    failing = says("Of A [chunk:1] [chunk:77].")
+    model = Model(NAMED, failing, ALL, says("I will look for B."), DRAFT)
+    _, kept = turned(model, on(), having({"A": 3}))
+    [*_, answered, told] = model.sent[4]["messages"]
+    assert answered == {"role": "assistant", "content": "Of A [chunk:1] [chunk:77]."} and "chunk:77" in told["content"]
+    assert kept.answer and (kept.answer.text, kept.answer.grounded) == ("Of A [chunk:1].", True)
+
+
+MORE = calls(("search", {"query": "B"}))
+OF_B = says("Of B [chunk:2].")
+BOTH = "Of A [chunk:1].\n\nOf B [chunk:2]."
+
+
+def test_what_was_sent_back_stands_beside_what_is_found_after_it() -> None:
+    _, kept = turned(model := Model(NAMED, DRAFT, ALL, MORE, OF_B, ALL), on(), having({"A": 3}))
+    assert kept.answer and kept.answer.text == BOTH
+    assert BOTH in last(model, 5)  # and that is what the check is asked of
+    model = Model(NAMED, DRAFT, ALL, READS[0], OF_B, ALL, says("I will look on."))
+    _, kept = turned(model, on(context={"rewrite": True}), having({"A": 3}))
+    assert BOTH in last(model, 6) and kept.answer and kept.answer.text == BOTH
+
+
+def test_what_was_sent_back_is_not_lost_where_the_turn_ends_without_an_answer() -> None:
+    lost = (NAMED, DRAFT, ALL, EMPTY, EMPTY, says("- A [chunk:1]"))  # two replies in a row that are nothing; the notes
+    for end, text in ((says("Of A, whole [chunk:1]."), "Of A, whole [chunk:1]."), (EMPTY, "Of A [chunk:1].")):
+        _, kept = turned(model := Model(*lost, end), on(), having({"A": 3}))
+        assert "# Your draft of the answer\n\nOf A [chunk:1]." in last(model, 6) and "tools" not in model.sent[6]
+        assert kept.answer and (kept.answer.text, kept.answer.partial) == (text, True)
+
+
+def test_a_context_that_is_left_after_that_takes_what_was_sent_back_with_it() -> None:
+    script = (NAMED, DRAFT, ALL, MORE, says("- A [chunk:1]"), OF_B, ALL)
+    turned(probe := Model(*script), on(), having({"A": 3}))
+    room = probe(probe.sent[3])["usage"]["prompt_tokens"] + 60  # which the results of `MORE` pass
+    _, kept = turned(model := Model(*script), on(context={"handoff_tokens": room}), having({"A": 3}))
+    assert [code for _, code, _ in marks(kept)] == ["again", "handoff"] and kept.answer and kept.answer.text == BOTH
+    assert len(model.sent) == len(script)
+
+
+def test_a_context_that_goes_on_begins_with_what_the_turn_looked_for_and_has_not_read() -> None:
+    script = (NAMED, READS[0], says("- A [chunk:1]"), DRAFT, ALL, DRAFT)
+    known = having({"A": 3, "B": 0})
+    turned(probe := Model(*script), on(), known)
+    tight = {"handoff_tokens": probe(probe.sent[1])["usage"]["prompt_tokens"] + 60}  # which the second reading passes
+    _, kept = turned(model := Model(*script), on(context=tight), known)
+    left = prompt.MENTIONED.format(things="- A, entity:1: 3", ref="entity:1")
+    assert last(model, 3).endswith(f"{prompt.RESUMED}\n\n{left}")
+    assert left in last(model, 5) and kept.answer  # which it is told of once more where it answers all the same
+    turned(model := Model(*script), on(context=tight | {"look_on": False}), known)
+    assert last(model, 3).endswith(prompt.RESUMED)
+
+
+def test_a_draft_that_has_no_room_beside_what_the_answer_needs_is_the_answer_still() -> None:
+    long = says(f"Of A [chunk:1]. {'It is so. ' * 3000}")
+    model = Model(NAMED, long, ALL, EMPTY, EMPTY, says("- A [chunk:1]"), says("Not known."))
+    _, kept = turned(model, on(limits={"output_tokens": 4096}), having({"A": 3}), window=24_000)
+    assert "It is so" not in last(model, 6) and kept.answer and kept.answer.text.startswith("Of A [chunk:1]. It is so.")
+
+
+def test_a_look_at_what_is_unread_ends_with_the_turn_and_with_its_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent = list[tuple[str, Any]]()
+    known, now = having({"A": 3, "B": 2}, sent), [0.0]
+    monkeypatch.setattr(loop, "clock", lambda: now[0])
+
+    def slow(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        now[0] += 1000 if path == "entities:search" else 0
+        return known(path, body)
+
+    _, kept = turned(model := Model(NAMED, DRAFT, ALL), on(budget={"seconds": 900}), slow)
+    assert [body["name"] for path, body in sent if path == "entities:search"] == ["A"]
+    assert model.until[2] == loop.LATE and kept.answer and kept.answer.text == "Of A [chunk:1]."
+
+    class Cancelled(Kept):
+        def look(self) -> None:
+            if len(model.sent) == 3:  # the check has come back
+                raise Stopped
+            super().look()
+
+    model, stopped = Model(NAMED, DRAFT, ALL), Cancelled()
+    sent.clear()
+    with pytest.raises(Stopped):
+        turned(model, on(), known, stopped)
+    assert "entities:search" not in [path for path, _ in sent]
 
 
 def test_a_look_that_goes_on_is_written_from_all_that_it_read() -> None:
@@ -192,7 +313,7 @@ def test_a_look_that_goes_on_is_written_from_all_that_it_read() -> None:
 
 
 def test_a_budget_that_is_spent_takes_the_answer_as_it_is() -> None:
-    for steps, sent in ((4, 2), (5, 3), (6, 4)):  # no call is left for the check; for the look after it; for neither
+    for steps, sent in ((4, 2), (5, 2), (6, 4)):  # no call is left for the check, nor for the look after it
         model = Model(NAMED, DRAFT, ALL, says("I look for more."))
         _, kept = turned(model, on(budget={"steps": steps}), having({"A": 3}))
         assert (len(model.sent), kept.usage.calls) == (sent, sent) and kept.answer and not kept.answer.partial
