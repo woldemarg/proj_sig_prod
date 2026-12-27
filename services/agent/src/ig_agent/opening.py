@@ -117,12 +117,16 @@ def closing(
     draft: str = "",
 ) -> str:
     """The message that an answer is written from: the notes, and the `passages` that the turn read, by document; the
-    `draft` is what the model wrote with all of it far above."""
-    at_hand = part("Your notes", notes.at_hand(context.notes_chars - TITLED), context.notes_chars)
+    `draft` is what the model wrote with all of it far above. Where the notes outgrow their room, the first of them
+    stay: the last were written from the passages that stand beside them."""
+    at_hand = part("Your notes", notes.at_hand(context.notes_chars - TITLED, oldest=True), context.notes_chars)
     parts = [*kept(question, notes, earlier, log, context), at_hand]
-    if not passages:
+    if not passages and not draft:
         return "\n\n".join(filter(None, [*parts, prompt.ANSWER]))
     keeping = ", and keep what your draft has right" if draft else ", and say what is missing in it"
-    what = "your notes and the passages" if at_hand else "the passages"
-    read = [f"# The passages that you have read\n\n{passages}", draft and f"# Your draft of the answer\n\n{draft}"]
+    what = " and ".join(filter(None, [at_hand and "your notes", passages and "the passages"])) or "it"
+    read = [
+        passages and f"# The passages that you have read\n\n{passages}",
+        draft and f"# Your draft of the answer\n\n{draft}",
+    ]
     return "\n\n".join(filter(None, [*parts, *read, prompt.WHOLE.format(what=what, keeping=keeping), DATED]))

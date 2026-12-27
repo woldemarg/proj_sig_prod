@@ -307,7 +307,8 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 
 - **What the model is sent** begins with the tools and the system text, the same bytes in every request, and after them
   grows and is never edited, so that a provider's cache holds it. A reply goes back as it came, with its `replay` and
-  without its `reasoning`, which is a reader's. The request that writes down what a context read has a system text of
+  without its `reasoning`, which is a reader's. Of a reply's text a line that stands three times or more running is
+  kept once: [measured] asked without reasoning, a model wrote the mark of its reasoning 2,579 times before an answer. The request that writes down what a context read has a system text of
   its own and no tools.
 - **A request after the first of a context is measured before it is sent**: the last one as the gateway counted it, its
   reply, and what was appended since at the profile's `chars_per_token`; the first is within the window by the profile's
@@ -321,7 +322,9 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 - **The budgets** are read before each request with `auto`. Of the steps two are kept, to write down what was read and
   for the answer, so a turn makes `budget.steps` calls and three more at the most: a repeat of the answer's request,
   the repair, and its repeat; or four, where a draft is written again: that request and its repeat, and the same two. A
-  request for the notes that fails is one of the steps. A call begun before the turn's time ended is waited for, and of
+  request for the notes that fails is one of the steps. One without reasoning (`effort: none`) that the gateway refuses
+  (`invalid_request`), as where a server does not know that value, goes again with the route's own effort, and is no
+  other call. A call begun before the turn's time ended is waited for, and of
   a step's calls none is begun after it; a request begun after it, as the answer's may be, may still be tried again for
   a minute.
 - **The calls of a reply** run together, `limits.parallel` at once, and share `limits.step_chars` in equal parts, less
@@ -488,7 +491,8 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   model, which has the same tools and budget: [measured] left to begin by itself, an open model of 26 billion parameters
   told less than the same model did of those passages alone ([report](../../reports/agent-service.md)).
 - **The answer is written in a context of its own**, where the profile's `context.rewrite` is on, as the shipped ones
-  have it. Where the turn read passages, the model's answer is a draft (`again`, `reason` `draft`): the question, the
+  have it. Where its context read passages, or began after a hand-off with several notes, of which an opening shows the
+  last that fit, the model's answer is a draft (`again`, `reason` `draft`): the question, the
   notes, every passage of its context as plain text, by document and in the document's order, and the draft are sent
   once more, and that reply is the answer. [Measured] At the end of a long context the model of 26 billion parameters
   left out what stood far above, whatever it was told there; the draft keeps what it had right, the order of dated
@@ -505,8 +509,9 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   from them and the passages at hand. A line of a passage that begins as a title or a reference does there is quoted
   (`> `), so that no text of a corpus stands as another document's.
 - **An answer at a budget's end** is written so too, without a draft, and from as many of the passages as fit. The
-  notes stand before them, within `context.notes_chars`: whole, those the turn wrote, the last one first, and after them
-  those it opened; what does not fit is named. A turn that has neither passages nor a note but its plan answers after
+  notes stand before them, within `context.notes_chars`: whole, those the turn wrote, the first one first, and after
+  them those it opened; what does not fit is named, the last ones before the first, since those were written from the
+  passages that stand here too. A turn that has neither passages nor a note but its plan answers after
   what else it found, where the window has room for that, the answer and its repair.
 - **A table is included** by a line of the answer that holds a note's path in double square brackets. It stands for the
   note and those that continue it. The answer keeps one copy of each (`inclusions`), under the first mark that reaches

@@ -30,11 +30,12 @@ from agenttest import (
 )
 from ig_agent import catalogue, held, loop, prompt
 from ig_agent.ledger import Ledger
-from ig_agent.opening import Earlier, noting, reopening
+from ig_agent.opening import Earlier, closing, noting, reopening
 from ig_agent.profile import NOTE, Profile
 from ig_agent.results import Result
 from ig_agent.transcript import Answer, Basis, StepRef, ToolStep
 from ig_agent.workspace import Workspace
+from ig_common.worker import JobFailed
 
 SMALL = {  # two readings of `long` pass it
     "context": {"handoff_tokens": 20_000},
@@ -175,6 +176,73 @@ def test_an_answer_after_a_restart_is_written_from_the_notes_and_the_passages() 
     assert json.dumps(KEPT)[1:-1] in said(model, 5) and "[chunk:2] word" in said(model, 5)
     assert "[chunk:1] word" not in said(model, 5)
     assert kept.answer and [one.ref for one in kept.answer.citations] == ["chunk:1", "chunk:2"]
+
+
+def test_an_answer_given_as_a_context_begins_is_written_from_all_the_notes_of_the_turn() -> None:
+    def longer(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        return found() if path == "search" else extract("word " * 2800, 1)
+
+    notes = [says("\n".join(f"- {n}.{at} {'a' * 80} [chunk:1]" for at in range(70))) for n in (1, 2, 3)]
+    script = [one for note in notes for one in (*READS, note)]
+    model = Model(*script, says("Of 3 [chunk:1]."), says("Of all [chunk:1]."))
+    given = profile(**SMALL | {"context": {"handoff_tokens": 22_000}})
+    _, kept = turned(model, given, longer)
+    assert "- 3.69 aa" in said(model, 9) and "- 1.0 aa" not in said(model, 9)  # what the draft was an answer to
+    asked = said(model, 10)
+    assert all(f"- {n}.{at} aa" in asked for n in (1, 2, 3) for at in (0, 69))
+    assert "# Your draft of the answer\n\nOf 3 [chunk:1]." in asked
+    assert prompt.WHOLE.format(what="your notes", keeping=", and keep what your draft has right") in asked
+    assert "The passages that you have read" not in asked and kept.answer and kept.answer.text == "Of all [chunk:1]."
+
+
+def test_an_answer_of_a_context_that_was_never_left_is_not_written_from_notes() -> None:
+    own = [
+        ("notes", {"command": "create", "path": f"findings/{n}.md", "title": n, "content": f"{n} [chunk:1]"})
+        for n in "ab"
+    ]
+    _, kept = turned(model := Model(LOOK, calls(*own), says("Of A [chunk:1].")), profile(), long)
+    assert len(model.sent) == 3 and {"findings/a.md", "findings/b.md"} < {*kept.held}
+    turned(model := Model(LOOK, says("Nothing.")), profile(), long)  # nor is one of a turn that has none
+    assert len(model.sent) == 2
+
+
+@pytest.mark.parametrize("name", WINDOWS)
+def test_where_the_notes_outgrow_the_answer_those_of_the_first_contexts_stand_in_it(name: str) -> None:
+    context = Profile.model_validate(SHIPPED[name]).context
+    made = [note(f"findings/read-{n}.md", f"- {n} {'a' * 4000} [chunk:1]") for n in range(1, 60)]
+    space = Workspace([*made, note("plan.md", "P")], "agent:a@1")
+    space.wrote = dict.fromkeys(one.path for one in made)
+    asked = closing("q", space, [], [], context, "The passages of the last.")
+    shown = [n for n in range(1, 60) if f"- {n} aa" in asked]
+    assert shown == [*range(1, len(shown) + 1)] and 3 < len(shown) < 59  # the passages of the last stand there too
+    assert "findings/read-59.md" in asked.split("Not shown: ")[1]
+
+
+def test_a_server_that_takes_no_request_without_reasoning_is_asked_with_it() -> None:
+    def refuses(body: dict[str, Any]) -> Any:
+        assert body["effort"] == "none"
+        raise JobFailed("invalid_request", "no such effort", retryable=False)
+
+    _, kept = turned(model := Model(CUT, refuses, says("A is so.")))  # a step
+    assert [one.get("effort") for one in model.sent] == [None, "none", None] and kept.usage.calls == 2
+    assert model.sent[2] == {key: value for key, value in model.sent[1].items() if key != "effort"}
+    model = Model(*READS, refuses, says(FOUND), LOOK, says("A [chunk:1]."), says("A is so [chunk:1]."))
+    _, kept = turned(model, profile(**SMALL), long)  # the notes
+    assert [step.outcome for step in noted(kept)] == ["ok"] and kept.answer
+    with pytest.raises(JobFailed):  # one that asks for reasoning and is refused is not sent again
+        turned(model := Model(lambda body: refuses({"effort": "none"})))
+    assert len(model.sent) == 1
+    model = Model(LOOK, READS[0], refuses, says(FOUND), CUT, refuses, says("A is so [chunk:1]."))
+    _, kept = turned(model, profile(budget={"steps": 4}))  # an answer
+    assert kept.answer and kept.answer.text == "A is so [chunk:1]."
+
+
+def test_a_line_that_comes_again_and_again_is_kept_once() -> None:
+    marks_of, rows = "thought\n" * 2579, "| a | b |\n| a | b |\n\n- A [chunk:1]\n- B\n- B\n- B\n- B of it"
+    _, kept = turned(Model(*READS, says(f"{marks_of}{FOUND}"), says(f"{marks_of}{rows}")), profile(**SMALL), long)
+    assert [note.body for path, note in kept.held.items() if path != "plan.md"] == [f"thought\n{KEPT}"]
+    once = "| a | b |\n| a | b |\n\n- A [chunk:1]\n- B\n- B of it"  # twice is no round, and three times is one
+    assert kept.answer and kept.answer.text == f"thought\n{once}"
 
 
 def test_what_is_written_down_is_what_the_tools_gave_and_not_where_they_found_it() -> None:
