@@ -244,16 +244,17 @@ a node is called is its title or, without one, its three leading terms.
   `scope` is read as it is.
 - **A scope is read on by the same call.** `read` with a `scope` and no `refs` leaves out the chunks whose text the
   context holds or the turn has noted down (section 7.5), and where some are left its end says how many and that the
-  same call gives those that follow. Where more than four times as many are left as it gave, it says to narrow the
-  scope or to search in it. Where none is left, the scope is asked for once more as it was written, and the result
-  gives its size and, under `already_read`, its passages by document without their text a second time, as many as the
-  call's room holds; its end says how many there are and that all of them were read, and stand above or in the notes.
-  [Measured] Told that only in a last line, beside a size of 0, the model of 26 billion parameters took the thing for
-  one that is nowhere and searched for it again ([report](../../reports/agent-service.md)). A scope that holds nothing
-  says so by its size. A chunk that was cut for its room is not yet read. One that is retired since no scope takes:
-  navigation gives it in its error's `details`, and the reading is asked for without it. ponytail: they are left out by
-  the clauses that a scope has room for, 200 chunks each; where a context holds more, the end says to narrow the scope,
-  since the same call would give the same again.
+  same call gives those that follow. Where more than four times as many are left as such a call gives that has its step
+  to itself, it says to narrow the scope or to search in it: one that shares its step with three others gives a third
+  of that and would be given up too soon. Where none is left, the scope is asked for once more as it was written, and
+  the result gives its size and, under `already_read`, its passages by document without their text a second time, as
+  many as the call's room holds; its end says how many there are and that all of them were read, and stand above or in
+  the notes. [Measured] Told that only in a last line, beside a size of 0, the model of 26 billion parameters took the
+  thing for one that is nowhere and searched for it again ([report](../../reports/agent-service.md)). A scope that
+  holds nothing says so by its size. A chunk that was cut for its room is not yet read. One that is retired since no
+  scope takes: navigation gives it in its error's `details`, and the reading is asked for without it. ponytail: they
+  are left out by the clauses that a scope has room for, 200 chunks each; where a context holds more, the end says to
+  narrow the scope, since the same call would give the same again.
 - **The bound.** A result, a failure among them, is one line of JSON, and that line after it, of at most the characters
   it is called with, which are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many
   items fit and what makes room; a page of `facet` is asked for again as long as what fits, three times at most, so that
@@ -318,7 +319,7 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   more than four such words is a sentence and has none. A thing with more than 100 passages is passed over, and of the
   others the twelve with the most are told. The model gets its draft back with them, each by its name, its scope and its
   count, and with the call that reads one on, or with the request to read several in one step, as many as
-  `limits.parallel` allows and as its bound gives 6,000 characters each (`again`, `reason` `unfinished`). A thing is
+  `limits.parallel` allows and as its bound gives 5,000 characters each (`again`, `reason` `unfinished`). A thing is
   told of until a `read` asks for it by its scope (`followed`), and none where all were told of and no count fell since;
   the parts are told of as long as they become fewer. A line of which neither the whole nor a word of four letters
   stands in the question is no part of it, so that "none" ends the look in any language. The request for the parts is

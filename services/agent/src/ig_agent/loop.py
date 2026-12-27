@@ -388,7 +388,8 @@ def read(turn: Turn, given: dict[str, Any], bound: int, had: Collection[str]) ->
     if lost and not (given.get("refs") or given.get("scope")):
         return failed("not_found", prompt.MADE_UP.format(refs=names), bound)
     said = f"{prompt.LEFT_OUT.format(refs=names)}\n\n" if lost else ""
-    found = catalogue.run(turn.navigation, "read", given, turn.corpus, turn.reader, bound - len(said), had=[*had])
+    room, full = bound - len(said), turn.profile.limits.read_chars
+    found = catalogue.run(turn.navigation, "read", given, turn.corpus, turn.reader, room, had=[*had], full=full)
     return replace(found, then=(said + found.then).rstrip())  # what to do next stays the last
 
 
@@ -580,8 +581,8 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
         onward = prompt.RESUMED if {*turn.notes.wrote} - {workspace.PLAN} else prompt.UNNOTED
-        unread_here = mentioned(turn, state | {"had": []})  # which this context does not have
-        left = telling(untouched(unread_here, {})[0], turn.profile.limits)
+        things = mentioned(turn, state | {"had": []})  # which this context does not have
+        left = telling(untouched(things, {})[0], turn.profile.limits)
         lines = [*([prompt.MOVED] if newest([card], basis) != basis else []), onward, *left]
         room = turn.room - len("".join(left))
         said = reopening(turn.question, card.content, turn.notes, earlier, turn.store.log(LAST), context, room)

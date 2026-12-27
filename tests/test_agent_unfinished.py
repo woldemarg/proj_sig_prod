@@ -36,7 +36,7 @@ from agenttest import MOST as MOST_TOKENS
 from ig_agent import loop, navigation, prompt
 from ig_agent.profile import Profile
 from ig_agent.transcript import TurnDelta, WordsStep
-from ig_agent.unread import COUNTED, MOST, WHOLE, Place, follows, placed, sought, telling, unread, untouched
+from ig_agent.unread import COUNTED, MOST, WHOLE, WORTH, Place, follows, placed, sought, telling, unread, untouched
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
@@ -164,11 +164,13 @@ def test_as_many_things_are_read_in_one_step_as_it_gives_a_text_worth_reading() 
         ("window-200k", 1, 1),
         ("window-32k", 5, 1),  # whose step holds one reading
     ):
-        [told] = telling(dict([*left.items()][:things]), profile(window).limits)
+        limits = profile(window).limits
+        [told] = telling(dict([*left.items()][:things]), limits)
         said = (
             prompt.READ_EACH.format(most=at_once, scope=first) if at_once > 1 else prompt.READ_ONE.format(scope=first)
         )
         assert told.endswith(f"\n{said}"), (window, things)
+        assert loop.shared(limits, at_once)[1] >= WORTH
 
 
 def test_what_has_nothing_unread_is_not_counted_again() -> None:

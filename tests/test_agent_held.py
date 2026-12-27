@@ -132,6 +132,15 @@ def test_a_scope_too_wide_to_be_read_to_its_end_is_read_on_too() -> None:
     assert len(sent) == 2 and "Narrow it" in model.sent[1]["messages"][-1]["content"]
 
 
+def test_a_reading_that_shares_its_step_is_judged_by_what_it_would_give_alone() -> None:
+    scopes = [{"all": [{"text": [f"word{n}"]}]} for n in range(4)]
+    for left, said in ((10, catalogue.ONWARD), (11, catalogue.MANY)):  # of 40,000 characters it has 14,730
+        model = Model(calls(*[("read", {"scope": scope}) for scope in scopes]), says("An answer."))
+        turned(model, None, lambda *_, left=left: part(1, left=left))
+        ends = [one["content"].split("\n\n")[-1] for one in model.sent[1]["messages"][-4:]]
+        assert ends == [said.format(left=left)] * 4
+
+
 def test_a_call_whose_result_was_cut_for_room_is_run_again_where_there_is_more() -> None:
     one = calls(("search", {"query": "q", "k": 50}))
     crowd = calls(*[("search", {"query": "q", "k": 50})], *[("search", {"query": f"q{n}"}) for n in range(5)])

@@ -1759,9 +1759,11 @@ each thing that bears on the question be read in the next step, several calls at
 | steps of several readings | 0 | 16 |
 | steps without a call | 0 | 0 |
 
-A step's bound is shared by its calls. So the loop asks for as many as it gives 6,000 characters each, some four
+A step's bound is shared by its calls. So the loop asks for as many as it gives 5,000 characters each, some four
 passages: four under the windows of 200,000 and 64,000 tokens, and one under that of 32,000, whose step holds one
-reading and where the sentence stays as it was.
+reading and where the sentence stays as it was. A reading of a scope that has more than four times what it gave says that
+this is too many to read on. By a third of a step, as three others leave it, that would be said of a thing with some 25
+passages, which is read to its end by itself; so it is now judged by what a reading gives that has its step to itself.
 
 ### Rules (2026-12-27, before the first paid run of the changed build)
 

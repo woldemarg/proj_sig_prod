@@ -161,7 +161,9 @@ def test_a_call_is_one_request_of_navigation_with_the_reader_s_identity(
 
 
 def test_a_scope_that_does_not_fit_says_how_it_is_read_on() -> None:
-    def said(left: int, had: list[str], given: dict[str, Any], bound: int = 12000) -> tuple[str, dict[str, Any]]:
+    def said(
+        left: int, had: list[str], given: dict[str, Any], bound: int = 12000, full: int = 0
+    ) -> tuple[str, dict[str, Any]]:
         def answer(body: dict[str, Any]) -> httpx.Response:
             valid("navigation", "ReadRequest", body)
             texts = [] if left < 0 else ["t" * min(300, body["max_chars"] // 2)] * 2
@@ -174,7 +176,7 @@ def test_a_scope_that_does_not_fit_says_how_it_is_read_on() -> None:
         sent = list[httpx.Request]()
         transport = httpx.MockTransport(lambda request: sent.append(request) or answer(json.loads(request.content)))
         graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=transport))
-        result = catalogue.run(graph, "read", given, "c", READER, bound, had=had)
+        result = catalogue.run(graph, "read", given, "c", READER, bound, had=had, full=full)
         assert len(result.message()) <= bound and not result.error
         assert result.counts.get("left", 0) == (max(left, 0) if "refs" not in given else 0)  # of a scope alone
         return result.then, json.loads(sent[0].content)
@@ -184,6 +186,9 @@ def test_a_scope_that_does_not_fit_says_how_it_is_read_on() -> None:
     assert said(8, [], {"scope": scope})[0] == catalogue.ONWARD.format(left=8)
     assert said(8, [], {"scope": scope}, 1000)[0] == catalogue.ONWARD.format(left=8)
     assert said(9, [], {"scope": scope})[0] == catalogue.MANY.format(left=9)  # more than four times what it gave
+    # or, of a call that shares its step, than it would have given alone
+    assert said(32, [], {"scope": scope}, 3000, 12000)[0] == catalogue.ONWARD.format(left=32)
+    assert said(33, [], {"scope": scope}, 3000, 12000)[0] == catalogue.MANY.format(left=33)
     assert said(-1, ["chunk:1"], {"scope": scope})[0] == ""  # a scope that holds nothing has nothing above either
     assert said(-1, [], {"scope": scope})[0] == ""
     end, sent = said(8, ["chunk:1"], {"refs": ["chunk:1"], "scope": scope})

@@ -88,7 +88,7 @@ DATED = (
     ' list, gives the newest value with its date and then the earlier: "As of 2024-03-05 it is 40 [chunk:1203]; a'
     ' report of 2023-01-09 gave 35 [chunk:88]."'
 )
-FAR = 4  # times what one reading gave: a scope that holds more is not read to its end
+FAR = 4  # times what a reading gives that has its step to itself: a scope with more is not read to its end
 SEVERAL = re.compile(r"(?:^|\s)OR(?=\s|$)")  # what stands between the things that one query looks for
 SOUGHT = 12  # of them, how many a search looks for
 SUCH = '{"all": [{"mentions": ["entity:5512"]}]}'  # a scope, for a tool that is not told the grammar of one
@@ -447,7 +447,8 @@ def read(call: Call, asked: Read) -> Result:
             head["cut"] = LONGER
             extracts[0]["cut"] = True
         elif alone and left:
-            then = (ONWARD if onward and left <= FAR * some else MANY).format(left=left)
+            near = left * bound <= FAR * some * max(call.full, bound)
+            then = (ONWARD if onward and near else MANY).format(left=left)
         elif answer["truncated"] and roomier:
             head["cut"] = SHORT
         then = then or dated(parts, bound)
@@ -624,15 +625,16 @@ def run(
     wait: float = 0,
     look: Callable[[], object] = lambda: None,
     had: Collection[str] = (),
+    full: int = 0,
 ) -> Result:
     """A call of the tool `name` with the `arguments` a model wrote, whatever its provider enforced: its result, or its
     failure as one, within `bound` characters, which are `LEAST` at the least. `wait` is the seconds that a description
     may take to be written, and `look` is called as it waits: what it raises ends the call. `had` names the chunks whose
-    text the model has before it."""
+    text the model has before it, and `full` is the bound of such a call that shares its step with no other."""
     tool = TOOLS[name]
     try:
         asked = tool.arguments.model_validate(mended(tool.arguments.model_validate, arguments))
-        result = tool.call(Call(partial(navigation.ask, corpus, reader), bound, wait, look, had), asked)
+        result = tool.call(Call(partial(navigation.ask, corpus, reader), bound, wait, look, had, full), asked)
         return result if len(result.message()) <= bound else failed("too_large", FRAME, bound)
     except ValidationError as error:
         return failed("invalid_arguments", told(error), bound)
