@@ -718,7 +718,7 @@ def test_a_step_that_waits_longer_than_the_lease_is_not_taken_for_dead(url: str,
 def test_a_turn_far_past_its_time_loses_its_lease(url: str, session: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(turns, "CALLS_AFTER", -10)  # as if all of its time had passed
     held, told = Held(LOOK, says("An answer.")), list[tuple[str, dict[str, Any]]]()
-    with served(url, held, lease=0.3) as client:
+    with served(url, held, lease=3) as client:  # long enough for the turn to come to its first call
         reader = threading.Thread(target=lambda: told.extend(events(asked(client, session, **STREAM))))
         reader.start()
         assert held.inside.wait(20)
