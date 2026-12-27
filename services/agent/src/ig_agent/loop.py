@@ -580,7 +580,8 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
         onward = prompt.RESUMED if {*turn.notes.wrote} - {workspace.PLAN} else prompt.UNNOTED
-        left = telling(untouched(mentioned(turn, state | {"had": []}), {})[0])  # which this context does not have
+        unread_here = mentioned(turn, state | {"had": []})  # which this context does not have
+        left = telling(untouched(unread_here, {})[0], turn.profile.limits)
         lines = [*([prompt.MOVED] if newest([card], basis) != basis else []), onward, *left]
         room = turn.room - len("".join(left))
         said = reopening(turn.question, card.content, turn.notes, earlier, turn.store.log(LAST), context, room)
@@ -869,7 +870,7 @@ def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
         }
     lines = [prompt.LACKING.format(parts="\n".join(f"- {one}" for one in parts))] if parts else []
     keep(runtime, usage, state["basis"], turn.mark(usage, "again", {"reason": "unfinished"}))
-    said = prompt.UNFINISHED.format(left="\n\n".join([*lines, *telling(things)]))
+    said = prompt.UNFINISHED.format(left="\n\n".join([*lines, *telling(things, turn.profile.limits)]))
     change = onward(state | {"usage": usage}, runtime, [], [said]) | {"usage": usage}
     change |= {"draft": text if not parts or sources(turn, text) else ""}
     if "last" in change:  # the next context has not been told

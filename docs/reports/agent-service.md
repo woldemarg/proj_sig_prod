@@ -1741,3 +1741,38 @@ mended was not asked again for this issue; that of issue #458 holds it.
 - *Chains*, as above.
 - *A model that is not small.* This was read on one model. The two of the gate are to be asked with the look on and off
   before a corpus of theirs is given it.
+
+## Long research: what is told of is read together (issue #458)
+
+### Requests asked again (2026-12-27)
+
+The turns of issue #455 were told 53 times of two things or more that had unread passages, 218 in all. In its next step
+the model read 43 of them, and 2 of those steps held more than one reading. What it had been told was how the first is
+read.
+
+18 of these requests, spread evenly over the 53, were asked again apart from the agent, with another last sentence: that
+each thing that bears on the question be read in the next step, several calls at once, up to four. 0.08 USD.
+
+| 18 requests, 58 things | as it was | asked for several at once |
+|---|---|---|
+| things read in the next step | 17 | 45 |
+| steps of several readings | 0 | 16 |
+| steps without a call | 0 | 0 |
+
+A step's bound is shared by its calls. So the loop asks for as many as it gives 6,000 characters each, some four
+passages: four under the windows of 200,000 and 64,000 tokens, and one under that of 32,000, whose step holds one
+reading and where the sentence stays as it was.
+
+### Rules (2026-12-27, before the first paid run of the changed build)
+
+The 76 single questions of dev-cases are asked once of the changed build, beside those of issue #455, and the four wide
+ones once under 64k, beside the two passes there. Under 32k nothing is changed.
+
+| # | Rule | Holds when |
+|---|---|---|
+| 1 | single questions cost less | they take no more than 0.85 of the 813 calls |
+| 2 | and lose nothing | their mean recall is no more than 0.04 below 0.796 |
+| 3 | nor do the wide ones | the mean recall under 64k is no more than 0.05 below 0.48 |
+| 4 | every turn ends in an answer | none fails |
+
+Reported beside them: the price, how often a turn was sent back, and the tools that were used.

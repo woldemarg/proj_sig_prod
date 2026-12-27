@@ -11,6 +11,7 @@ from ig_common.http import ApiError
 
 from ig_agent import catalogue, prompt
 from ig_agent.navigation import Navigation, Reader
+from ig_agent.profile import Limits
 from ig_agent.results import LEAST
 from ig_agent.workspace import references
 
@@ -19,6 +20,7 @@ NONE = re.compile(r"\W*none\b", re.IGNORECASE)  # how the model says that no par
 WORD = re.compile(r"\w{4,}")  # which names a part of a question
 TOKEN = re.compile(r"\w(?:[\w./'’-]*\w)?")  # a word, or a designation with its signs
 WHOLE = 100  # passages on one thing: where there are more, a search of them serves, and not a reading of each
+WORTH = 6_000  # characters of a reading, some four passages: what a call of several in a step has to get
 MOST = 12  # things that the model is told of at once, those with the most unread
 COUNTED = 3 * MOST  # things that a look counts, a request or two each: the newest that the turn looked for
 PHRASE = 4  # words of a thing that is no name: a text with more is a sentence, and no thing to look for
@@ -142,10 +144,13 @@ def untouched(left: Left, told: dict[str, int], followed: Collection[str] = ()) 
     return things, told | counts | dict.fromkeys(own, 0)
 
 
-def telling(things: Left) -> list[str]:
-    """What the model is told of the `things`, those with the most passages."""
+def telling(things: Left, limits: Limits) -> list[str]:
+    """What the model is told of the `things`, those with the most passages: to read as many of them in one step as its
+    bound gives a text worth reading."""
     if not things:
         return []
     most = sorted(things.items(), key=lambda one: -one[1][1])[:MOST]
     lines = "\n".join(f"- {name}, {scope}: {count}" for scope, (name, count) in most)
-    return [prompt.MENTIONED.format(things=lines, scope=most[0][0])]
+    at_once = min(limits.parallel, limits.step_chars // WORTH, len(most))
+    said = prompt.READ_EACH if at_once > 1 else prompt.READ_ONE
+    return [prompt.MENTIONED.format(things=lines, next=said.format(most=at_once, scope=most[0][0]))]

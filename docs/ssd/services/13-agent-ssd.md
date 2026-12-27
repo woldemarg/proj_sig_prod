@@ -317,18 +317,19 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   the case, is asked for without its last third, and a designation, which has other signs, as it stands. A text with
   more than four such words is a sentence and has none. A thing with more than 100 passages is passed over, and of the
   others the twelve with the most are told. The model gets its draft back with them, each by its name, its scope and its
-  count, and with the call that reads the first on (`again`, `reason` `unfinished`). A thing is told of until a `read`
-  asks for it by its scope (`followed`), and none where all were told of and no count fell since; the parts are told of
-  as long as they become fewer. A line of which neither the whole nor a word of four letters stands in the question is
-  no part of it, so that "none" ends the look in any language. The request for the parts is one of the turn's calls,
-  though it fails, and is not made where no call would be left after it. The last thing that the turn looked for is
-  counted first, the names before the entities that a scope asked for, since a name may be that of several, and no more
-  than 36 are, three times what is told; each name is looked up once in a turn and a place with nothing unread counted
-  once, and the count ends with the turn's time, with its cancel, and with a call that navigation does not answer, which
-  counts its thing as neither read nor empty: the next look asks for it again. An answer longer than a reply may be
-  (`limits.output_tokens`), as several put together may come to be, is not held against anything, since no reply would
-  write it whole again. [Measured] Asked only whether that was all, the open model of 26 billion parameters went on from
-  25 of 25 answers to wide questions and from 67 of 75 to single ones, which were done
+  count, and with the call that reads one on, or with the request to read several in one step, as many as
+  `limits.parallel` allows and as its bound gives 6,000 characters each (`again`, `reason` `unfinished`). A thing is
+  told of until a `read` asks for it by its scope (`followed`), and none where all were told of and no count fell since;
+  the parts are told of as long as they become fewer. A line of which neither the whole nor a word of four letters
+  stands in the question is no part of it, so that "none" ends the look in any language. The request for the parts is
+  one of the turn's calls, though it fails, and is not made where no call would be left after it. The last thing that
+  the turn looked for is counted first, the names before the entities that a scope asked for, since a name may be that
+  of several, and no more than 36 are, three times what is told; each name is looked up once in a turn and a place with
+  nothing unread counted once, and the count ends with the turn's time, with its cancel, and with a call that navigation
+  does not answer, which counts its thing as neither read nor empty: the next look asks for it again. An answer longer
+  than a reply may be (`limits.output_tokens`), as several put together may come to be, is not held against anything,
+  since no reply would write it whole again. [Measured] Asked only whether that was all, the open model of 26 billion
+  parameters went on from 25 of 25 answers to wide questions and from 67 of 75 to single ones, which were done
   ([report](../../reports/agent-service.md)).
 - **An answer that was sent back is kept** (`draft`) until the turn ends, through a hand-off too, and is the answer
   where the gateway fails after it (`partial`). One that cites nothing and leaves parts out is not kept. A later one

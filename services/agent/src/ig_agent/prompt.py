@@ -195,8 +195,12 @@ UNFINISHED = (
 )
 LACKING = "Parts of the question without an answer:\n{parts}"
 MENTIONED = (
-    "Passages with the name or the words of what you looked for, and that you have not been given:\n{things}\nNext"
-    " call: `read` with a `scope` of the one you need, {scope}."
+    "Passages with the name or the words of what you looked for, and that you have not been given:\n{things}\n{next}"
+)
+READ_ONE = "Next call: `read` with a `scope` of the one you need, {scope}."
+READ_EACH = (  # told only of the first, a small model read one a step and answered after each
+    "In your next step call `read` for each one that bears on the question, several calls at once, up to {most}, each"
+    " with its own `scope`, such as {scope}."
 )
 ANSWER = "No tool can be called any more. Answer the question now, and say what is missing in the answer."
 WHOLE = (

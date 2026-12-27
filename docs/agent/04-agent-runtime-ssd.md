@@ -554,15 +554,17 @@ looks for reasons, of two kinds:
   the turn's time, and with a call that navigation does not answer, after which the thing is asked for again at the next
   look.
 
-Where there is something, the draft goes back with it and with the call that reads it on. A thing is told of until a
-`read` has asked for it by its scope, and what that leaves unread is then the model's own choice: [measured] told of
-five things a turn read the first to its end and forgot the four others. A passage that mentions two of them, or that a
-search lists, does not count as a reading of either. Where the model was told of all that is left and was given nothing
-of it since, the look ends, as it does where the parts become no fewer, where it was just told and called no tool, and
-where the draft, put together of several, is longer than a reply that would write it again.
-The budget bounds this as it does any step. A context that opens after a hand-off is told of all that is unread, what
-the one before it read and did not come to note down among it, and an answer that comes there goes back for what no
-`read` has asked for yet.
+Where there is something, the draft goes back with it and with the call that reads it on, or, of several things, with
+the request to read those that bear on the question in one step, as many as it gives some four passages each: [measured]
+told only how the first is read, the open model read 17 of 58 things in its next step, and answered again after each;
+asked for several calls at once it read 45. A thing is told of until a `read` has asked for it by its scope, and what
+that leaves unread is then the model's own choice: [measured] told of five things a turn read the first to its end and
+forgot the four others. A passage that mentions two of them, or that a search lists, does not count as a reading of
+either. Where the model was told of all that is left and was given nothing of it since, the look ends, as it does where
+the parts become no fewer, where it was just told and called no tool, and where the draft, put together of several, is
+longer than a reply that would write it again. The budget bounds this as it does any step. A context that opens after a
+hand-off is told of all that is unread, what the one before it read and did not come to note down among it, and an
+answer that comes there goes back for what no `read` has asked for yet.
 
 **A draft that was sent back is kept to the turn's end**, through a hand-off too, since the model may come back with
 less, or not at all: the gateway may fail, or the budget end. A text that cites nothing and leaves parts of the question
