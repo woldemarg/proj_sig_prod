@@ -8,7 +8,8 @@ host once the first run's walk has loaded its corpus, whose agent's model is the
 - A reader opens a session, asks, and reads the turn's stream to its end: the turn is answered, it opens with the top of
   the map, the model's first call finds passages, and every call that began has ended.
 - Its answer cites a passage that a search gave it, and nothing was taken out of it.
-- Its answer comes in pieces before it is given whole.
+- Its answer comes in pieces before it is given whole. It is the draft: the stub cites nothing where it has no tools, so
+  what it writes in the last call does not take the draft's place.
 - The turn read again holds the rows, the answer and the usage of the stream.
 - The same key gives the same turn and its events again.
 - A second question's turn is cancelled while it runs, and has no answer.
@@ -101,10 +102,11 @@ def main() -> int:
     assert stored["answer"]["grounded"] and stored["answer"]["removed"] == 0, stored["answer"]
     assert given[cited["ref"]]["read"] and cited["ref"] == f"chunk:{cited['chunk_id']}" and cited["title"], cited
     model = stored["usage"]["calls"]
-    drafts = [
-        data["text"] for name, data in every if name == "delta" and (data["call"], data["kind"]) == (model, "say")
-    ]
-    assert "".join(drafts) == stored["answer"]["text"] and len(drafts) > 1, drafts
+    draft, written = (
+        [data["text"] for name, data in every if name == "delta" and (data["call"], data["kind"]) == (number, "say")]
+        for number in (model - 1, model)
+    )
+    assert "".join(draft) == stored["answer"]["text"] and len(draft) > 1 and written, (draft, written)
     print(f"answered in {took:.1f} s: {model} model calls, {len(rows)} rows, {len(calls)} of them tool calls")
     print("calls: " + ", ".join(f"{row['tool']} {(row['error'] or {'code': 'ok'})['code']}" for row in calls))
 
