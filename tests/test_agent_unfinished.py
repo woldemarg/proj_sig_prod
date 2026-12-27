@@ -174,6 +174,15 @@ def test_a_thing_is_told_of_until_a_read_has_asked_for_it() -> None:
     assert untouched({"entity:1": ("A", 2)}, {"entity:1": 0}) == ({}, {"entity:1": 0})
 
 
+def test_what_a_read_leaves_is_told_of_no_more_and_a_search_is_no_read() -> None:
+    of_a, of_b = ({"all": [{"mentions": [f"entity:{n}"]}]} for n in (1, 2))
+    lists = calls(("search", {"query": "z", "scope": of_b}))
+    script = [NAMED, DRAFT, ALL, calls(("read", {"scope": of_a})), lists, DRAFT, ALL, lists, DRAFT, ALL]
+    turned(model := Model(*script), on(), having({"A": 9, "B": 3}))
+    assert "\n- B, entity:2: 3\nNext call" in last(model, 7) and "- A" not in last(model, 7)  # by a call of two before
+    assert len(model.sent) == 10  # and as nothing was read since, the look ends
+
+
 def test_a_read_follows_what_its_scope_asks_for() -> None:
     [words] = places(of(having({})), "c", READER, "annual report")
     [scope, both] = bounds(words), {"mentions": ["entity:1", "entity:2"], "link": "any"}
