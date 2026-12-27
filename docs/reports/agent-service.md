@@ -1415,3 +1415,34 @@ to 69 % of what was planted: a turn that stops early is now what costs most (iss
 lines of one word, by which the model marks its reasoning, before a good text: asked without reasoning, it fell into
 repeating the mark. In all the replies recorded so far the mark stands in about 1 of 600, and in 1 of 34 of those
 written without tools; it is counted, and not yet taken out.
+
+## Long research: a turn looks on while something is left (issue #455)
+
+### Rules (2026-12-27, before the first paid run of the changed build)
+
+What was changed was found on recorded turns, asked again apart from the agent. Of 25 wide turns that ended before their
+budget, 9 ended with what the model would look for next, or passed over parts of the question; the others gave each part
+a few facts. Asked only whether that was all, the model went on from 25 of these 25 answers, and from 67 of 75 answers to
+single questions, which were done. Two things tell them apart:
+
+- **The parts of the question.** A request with the question and the draft alone, which asks for the parts left without an
+  answer, names some for 9 of the 25, those that end with a plan, and for 4 of the 75. It costs 0.0001 USD.
+- **What the graph has.** The wide turns had been given 810 of the 5,011 passages that mention what they looked for by
+  name. The single ones had been given nearly all: 82 of 86 in rosters, 21 of 21 in comparisons, 31 of 32 in chains.
+
+So an answer that leaves a part out, or passages on a thing that the turn looked for, goes back to the model with what is
+left. Each thing is told of once, and the parts as long as they become fewer.
+
+The four wide questions are asked again under 64k and under 32k, twice each, 16 turns, beside the second reading above;
+and once with roomy, beside its one pass of issue #452. The 76 single questions of dev-cases are asked once of the build
+before this change and once of the build with it, both on the same day. The corpora are synthetic.
+
+| # | Rule | Holds when |
+|---|---|---|
+| 1 | a wide turn looks on | the turns are given more of the planted items than in the second reading, under each profile: 0.43 under 64k, 0.30 under 32k |
+| 2 | and answers with more | the mean recall over the 16 turns is at least 0.05 above the second reading's 0.23 |
+| 3 | single questions lose nothing | their mean recall is no more than 0.04 below that of the build before the change |
+| 4 | and cost little more | they take no more than 1.5 times the calls and the price of that build |
+| 5 | every turn ends in an answer | no turn of these fails, and each answer is stored as grounded |
+
+Reported beside them: how often each of the two found something, what it led to, and the tools that were used.

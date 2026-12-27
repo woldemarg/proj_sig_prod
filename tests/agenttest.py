@@ -245,9 +245,10 @@ class Kept:
 
 
 def profile(name: str = "window-200k", **changed: dict[str, Any]) -> Profile:
-    """A shipped profile with what is `changed` of its parts; the passages that a turn opens with are asked for."""
+    """A shipped profile with what is `changed` of its parts; the passages that a turn opens with are asked for, and so
+    is a look at what a draft leaves out."""
     config = SHIPPED[name]
-    changed["context"] = {"nearest_chars": 0} | changed.get("context", {})
+    changed["context"] = {"nearest_chars": 0, "look_on": False} | changed.get("context", {})
     return Profile.model_validate(config | {part: config[part] | more for part, more in changed.items()})
 
 

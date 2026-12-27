@@ -181,14 +181,13 @@ def test_a_reply_that_breaks_off_is_taken_back_and_asked_for_once_more() -> None
 
 
 @pytest.mark.parametrize("second", [CUT, EMPTY])
-def test_a_second_in_a_row_fails_the_turn(second: Reply) -> None:
-    model = Model(LOOK, CUT, second)
-    with pytest.raises(ApiError) as failed:
-        turned(model)
-    assert (failed.value.code, failed.value.details) == ("upstream_error", {"reason": "no_answer"})
-    assert len(model.sent) == 3
+def test_after_a_second_in_a_row_the_turn_answers_from_what_it_has(second: Reply) -> None:
+    model = Model(LOOK, CUT, second, says("From what was found."))
+    _, kept = turned(model, answer=none_found)
+    assert [choice for choice, _ in asked(model)] == ["auto", "auto", "auto", "none"]
+    assert [code for _, code, _ in marks(kept)] == ["again", "again"] and kept.answer and kept.answer.partial
     model = Model(CUT, LOOK, EMPTY, LOOK, says("An answer."))  # not in a row
-    assert turned(model)[1].answer
+    assert (kept := turned(model)[1]).answer and not kept.answer.partial
 
 
 @pytest.mark.parametrize(("first", "cap"), [(CUT, MOST), (EMPTY, 8000)])
@@ -278,12 +277,14 @@ def test_the_draft_gives_way_to_a_reply_that_cites_as_it_does(draft: str, then: 
 
 
 def test_a_profile_without_the_second_writing_keeps_the_answer_that_the_look_ended_with() -> None:
-    before = {key: value for key, value in SHIPPED["window-200k"]["context"].items() if key != "rewrite"}
+    since = ("rewrite", "look_on")  # neither is on in a profile that was stored before it
+    before = {key: value for key, value in SHIPPED["window-200k"]["context"].items() if key not in since}
     given = Profile.model_validate(SHIPPED["window-200k"] | {"prompt": {"version": 1}, "context": before | NONE_NEAR})
     model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), says("Another [chunk:2]."))
     _, kept = turned(model, given, answer=of_two)
     assert (kept.answer and kept.answer.text, len(model.sent), marks(kept)) == ("A is so [chunk:1].", 3, [])
-    assert all(Profile.model_validate(one).context.rewrite for one in SHIPPED.values())
+    shipped = [Profile.model_validate(one).context for one in SHIPPED.values()]
+    assert all(one.rewrite and one.look_on for one in shipped)
 
 
 def test_a_reply_that_names_its_passages_by_their_numbers_alone_is_taken_where_its_marks_are_mended() -> None:
@@ -889,4 +890,4 @@ def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, ear
     turn.notes.wrote = dict.fromkeys(kept.held)  # as if by this turn: what it is answered from holds as many as it may
     [*_] = loop.run(turn)
     told = [code for _, code, _ in marks(kept)]
-    assert max(sizes) <= window and "repair" in told and ("handoff" in told) is not early
+    assert max(sizes) <= window and "repair" in told and (early or "handoff" in told)

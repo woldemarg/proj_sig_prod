@@ -36,10 +36,14 @@ flowchart LR
     MD -->|"no answer"| AG["again<br/>once: a higher cap,<br/>or a line of the loop's own"]
     AG --> MD
     TL -->|"the context is full,<br/>or a budget ends"| FD["findings<br/>what it read, written down"]
-    AG -->|"the same"| FD
+    AG -->|"the same,<br/>or twice in a row"| FD
     FD -->|"hand-off"| OP
     FD -->|"a budget's end,<br/>or two calls left"| AN["answer<br/>from the notes, no tools"]
-    MD -->|"text that finished,<br/>no tool calls"| CK["check<br/>the sources, against the ledger"]
+    MD -->|"text that finished,<br/>no tool calls"| CO["complete<br/>what is left of the question,<br/>and of what was looked for"]
+    CO -->|"something is"| MD
+    CO -->|"the context is full"| FD
+    CO -->|"nothing is"| RW["rewrite<br/>from the passages and the draft, no tools"]
+    RW --> CK["check<br/>the sources, against the ledger"]
     AN --> CK
     CK -->|"a mark fails, once"| RP["repair<br/>the answer again, no tools"]
     RP --> CK

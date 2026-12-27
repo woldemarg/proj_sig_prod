@@ -49,6 +49,7 @@ class Context(BaseModel):
     recall_chars: PositiveInt
     nearest_chars: NonNegativeInt = 0  # of the passages nearest to the question, which a turn opens with
     rewrite: bool = False  # an answer is written once more, from the passages that its context read
+    look_on: bool = False  # an answer that leaves a part of the question, or what was looked for unread, is sent back
 
 
 class Profile(BaseModel):

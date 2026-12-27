@@ -296,15 +296,27 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 | Node | Does | Goes on to |
 |---|---|---|
 | `opened` | begins a history: the first of a turn from the question, the top of the map, the index of the notes and the passages nearest to the question; the one after a hand-off from the notes themselves in the place of those passages (section 7.5) | `model` |
-| `model` | one request with `tool_choice: auto` | `rewrite` with an answer, or `check` where the context read no passage; `tools` with calls; `again` with neither |
-| `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more, without reasoning; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model`, or `findings` as after `tools` |
+| `model` | one request with `tool_choice: auto` | `complete` with an answer; `tools` with calls; `again` with neither |
+| `complete` | holds an answer against what is left, where the profile's `context.look_on` is on (below) | `model`, or `findings` where the context is full, with something left; else `rewrite`, or `check` where the context read no passage |
+| `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more, without reasoning | `model`, or `findings` as after `tools` and after a second in a row, from which the turn answers with what it has |
 | `tools` | runs the reply's calls and appends their results | `model`; `findings` where the context is full or a budget has ended |
 | `findings` | writes down what the context read, by a request of its own and calls of `notes` that the loop makes (section 7.5); without a request where the tools gave nothing | `opened` for a fresh context, `answer` at a budget's end |
 | `rewrite` | where the profile's `context.rewrite` is on: writes the answer in a context of its own, a request without tools, from the passages that were read, the notes and the draft that the model ended with (section 7.5). Where the reply is no answer, or keeps less than the draft, it asks once more, without reasoning; the draft is the answer where nothing better comes | `check` |
-| `answer` | the same at a budget's end, where there is no draft and as many of the passages go as fit; it asks once more after a reply that is no answer, without reasoning, and a second one fails the turn: as it does in `again`, or with the gateway's `content_rejected`, which without tools stands for an empty text and for a refusal | `check` |
+| `answer` | the same at a budget's end, where there is no draft and as many of the passages go as fit; it asks once more after a reply that is no answer, without reasoning, and a second one fails the turn (`upstream_error`, `reason` `no_answer`), or does so with the gateway's `content_rejected`, which without tools stands for an empty text and for a refusal | `check` |
 | `check` | checks the answer's sources (section 7.4) and stores it | `repair`, once, where a mark fails; else the end |
 | `repair` | asks for the answer again with `tool_choice: none`, telling which marks failed, repeated once as `answer` is; with no answer the first one stays | `check` |
 
+- **An answer is taken where nothing is left** (`complete`). The loop names what is left by two things. A request with
+  the question and the draft alone, without tools or reasoning and not streamed, asks for the parts of the question
+  that have no answer; one that is cut or fails names none. And `ig_agent.unread` counts, for each thing that the turn
+  looked for by a name that is an entity's own, in `search`, in `find_entities` or in a scope, the passages that
+  mention it and that nothing gave the session, by the reading that `read` makes of a scope. A thing with more than 100
+  is passed over, and of the others the twelve with the most are told. The model gets its draft back with that and the
+  call that reads it on (`again`, `reason` `unfinished`). Each thing is told of once and the parts as long as they
+  become fewer. Where the model calls nothing then, the second text stands if it keeps half of the first one's sources,
+  as in section 7.5, and else the first. A budget that has ended ends this too. [Measured] Asked only whether that was
+  all, the open model of 26 billion parameters went on from 25 of 25 answers to wide questions and from 67 of 75 to
+  single ones, which were done ([report](../../reports/agent-service.md)).
 - **What the model is sent** begins with the tools and the system text, the same bytes in every request, and after them
   grows and is never edited, so that a provider's cache holds it. A reply goes back as it came, with its `replay` and
   without its `reasoning`, which is a reader's. The request that writes down what a context read has a system text of
@@ -627,7 +639,7 @@ The increment's acceptance criteria are [the Runtime's,
 
 | Topic | Note |
 |---|---|
-| The modules | `api` (the sessions and the operations), `turns` (a turn's life and its rows), `loop` (what a turn does), `held` (what a context holds, and what a call may still ask given that), `prompt` (what the loop says to the model), `profile` (the profile and the window's rules), `transcript` (the shapes that the loop makes, the store keeps and the stream carries), `catalogue` and `navigation` (the tools). `ledger` holds the rule of a citation, for an answer and a note; `workspace`, `opening` and `bundle` the notes (section 7.5). The loop knows its store by a protocol, so it runs without a database |
+| The modules | `api` (the sessions and the operations), `turns` (a turn's life and its rows), `loop` (what a turn does), `unread` (what the graph has of what a turn looked for), `held` (what a context holds, and what a call may still ask given that), `prompt` (what the loop says to the model), `profile` (the profile and the window's rules), `transcript` (the shapes that the loop makes, the store keeps and the stream carries), `catalogue` and `navigation` (the tools). `ledger` holds the rule of a citation, for an answer and a note; `workspace`, `opening` and `bundle` the notes (section 7.5). The loop knows its store by a protocol, so it runs without a database |
 | The page's modules | in `web`: `talk` (a question's way: asked, followed, stopped), `chat` (a turn and its rows), `answer` (what cites, the answer, a note), `markdown`, `shelf` (the drawers), `place` (the address and the session kept) |
 
 ---
