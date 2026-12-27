@@ -326,6 +326,8 @@ def test_the_draft_is_the_answer_where_nothing_better_comes(then: list[Reply], w
     looks = says("I will look.")
     model = Model(LOOK, READ_TWO, says("A is so [chunk:9]."), looks, looks, says("A is so [chunk:1]."))
     assert turned(model, answer=of_two)[1].usage.calls == 6  # the replies that were not taken are counted at the repair
+    model = Model(LOOK, READ_TWO, says("A is so [chunk:9]."), CUT, EMPTY, says("A is so [chunk:1]."))
+    assert turned(model, answer=of_two)[1].usage.calls == 5  # and the first, where the gateway refuses the second
 
 
 @pytest.mark.parametrize(

@@ -185,12 +185,15 @@ def test_what_is_written_down_is_what_the_tools_gave_and_not_where_they_found_it
     read = Result("{}", extracts=[catalogue.by_chunk(one) for one in text])
     refused = had("facet", '{"error":1}', error={"code": "x", "message": ""})
     of = text[0]["document"]
-    shown = [{"document": of, "text": {"chunk:1": "O…"}}, {"document": of, "text": {"chunk:2": "T…"}}]
+    shown = [{"document": of, "text": {"chunk:1": "O… and more"}}, {"document": of, "text": {"chunk:2": "T…"}}]
     searched = had("search", '{"results":1}', excerpts=shown)
     given = held.material([held.Had(None, read), searched, had("facet", '{"counts":2}'), refused])
     assert "\n[chunk:1] One.\n[chunk:2] T…\n" in given and "O…" not in given  # of one that was read, the whole
     assert given.endswith('## facet {}\n{"counts":2}') and "results" not in given
     assert held.material([had("search", "{}")]) == ""
+    parts = [{"document": of, "text": {"chunk:2": text}} for text in ("T is…", "…made of W", "T is…")]
+    twice = held.material([had("search", "{}", excerpts=parts[:2]), had("search", "{}", excerpts=parts[2:])])
+    assert "\n[chunk:2] T is… …made of W" in twice  # two searches show two parts of one
 
 
 def test_what_a_search_showed_is_written_down_too_and_nothing_is_asked_for_where_nothing_came() -> None:
@@ -198,6 +201,9 @@ def test_what_a_search_showed_is_written_down_too_and_nothing_is_asked_for_where
     _, kept = turned(model, profile(budget={"steps": 4}))
     assert "[chunk:2] Snippet 2." in said(model, 2) and '"snippet"' not in said(model, 2)
     assert kept.held["findings/read-1.md"].body == "- A: what it is [chunk:2]"  # it may be cited
+    model = Model(LOOK, LOOK, says("Nothing is said of A."), says("An answer."))
+    one = turned(model, profile(budget={"steps": 4}))[1].held["findings/read-1.md"]
+    assert one.body == "Nothing is said of A." and one.scope and str(one.scope).count("chunk:") == 2
     model = Model(LOOK, LOOK, says("An answer."))
     turned(model, profile(budget={"steps": 4}), lambda path, body: found(0))
     assert len(model.sent) == 3 and not any(one.get("effort") for one in model.sent)
@@ -214,9 +220,13 @@ def test_a_turn_that_never_writes_down_what_it_read_or_found_ends_by_its_budget(
     def much(path: str, body: dict[str, Any]) -> dict[str, Any]:
         return found(20) if path == "search" else long(path, body)
 
-    for found_alone in (False, True):  # a context is left at each look
+    for found_alone, room, answer in (
+        (False, 12_000, much),
+        (True, 12_000, much),
+        (True, 1000, lambda path, body: found(0)),  # with nothing to write down no call is counted for it
+    ):  # a context is left at each look
         model = Model(lambda body, alone=found_alone: looks(body, alone))
-        _, kept = turned(model, profile(context={"handoff_tokens": 12_000}, budget={"steps": 20}), much)
+        _, kept = turned(model, profile(context={"handoff_tokens": room}, budget={"steps": 20}), answer)
         assert len(model.sent) == kept.usage.calls <= 20 and kept.answer and kept.answer.text == "Nothing."
         assert [code for _, code, _ in marks(kept)].count("handoff") >= 8
         assert said(model, 2).endswith(prompt.UNNOTED)  # which no note stands above
@@ -246,7 +256,11 @@ def test_a_text_longer_than_a_note_is_kept_in_several_that_go_on_from_each_other
 def test_a_block_that_a_text_repeats_is_kept_once() -> None:
     round_of = "\n\n".join(f"## T, {n}\nNothing of it." for n in range(9))  # a line may stand again, in another block
     [one] = gathered("\n\n".join(["## T\nA [chunk:1].", *[round_of] * 200]), ["chunk:1"])
-    assert one["content"] == f"## T\nA [chunk:1].\n\n{round_of}"
+    assert one["content"] == f"## T\nA [chunk:1].\n\n{round_of}\n\n## T, 0\nNothing of it."
+    apart = (
+        "## T\n\nA [chunk:1].\n\n## U\n\nB [chunk:1].\n\n## T\n\n- It was stopped [chunk:1].\n\n## V\n\nB [chunk:1]."
+    )
+    assert gathered(apart, ["chunk:1"])[0]["content"] == apart  # a title of two documents, a line said of two things
 
 
 def test_that_nothing_was_found_is_kept_with_what_was_looked_through() -> None:

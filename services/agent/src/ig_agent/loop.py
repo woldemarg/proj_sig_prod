@@ -24,7 +24,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 
 from ig_agent import catalogue, prompt, workspace
-from ig_agent.held import Had, answered, grounded, material, repeated, texts
+from ig_agent.held import Had, answered, glimpsed, grounded, material, repeated, texts
 from ig_agent.ledger import Checked, Ledger, bracketed
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.opening import LAST, TITLED, Earlier, closing, first, noting, opening, reopening
@@ -310,7 +310,8 @@ def final(
     """The change after a request in which no tool can be called, as `history` says at its end. Where its reply is not
     `good` it goes once more, without reasoning, and after a cut one with a higher `cap`, which leaves `kept` tokens of
     the window. Without tools the gateway refuses a reply that holds no text, as it does one that the model declined:
-    the second such ends the turn."""
+    the second such ends the turn, or is an empty one where an `until` says that another text can stand for it, since
+    what the first took is counted."""
     turn, usage, reason = runtime.context, state["usage"], "empty"
     try:
         change = asked(runtime, state, history, "none", cap, until)
@@ -322,7 +323,12 @@ def final(
         if failure.code != "content_rejected":
             raise
     keep(runtime, usage, state["basis"], turn.mark(usage, "again", {"reason": reason}))
-    return asked(runtime, state | {"usage": usage}, history, "none", cap, until, bare=True)
+    try:
+        return asked(runtime, state | {"usage": usage}, history, "none", cap, until, bare=True)
+    except ApiError, JobFailed:
+        if until is None:
+            raise
+        return {"usage": usage, "reply": {"content": "", "finish_reason": "stop"}}
 
 
 def parsed(call: Message) -> dict[str, Any] | None:
@@ -600,9 +606,10 @@ def findings(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
             usage = usage.model_copy(update={"calls": usage.calls + 1})  # a turn is bounded by what it asks for
             change = {"usage": usage, "reply": {"content": "", "finish_reason": "stop"}}
         usage, reply, ledger = change["usage"], change["reply"], Ledger(turn.store.refs())
+        looked = [*read, *glimpsed(state["had"])]
         made = [
             written(runtime, usage, basis, one, ledger)
-            for one in turn.notes.gathered(turn.question, reply["content"], [*read], ledger, turn.room // 6)
+            for one in turn.notes.gathered(turn.question, reply["content"], looked, ledger, turn.room // 6)
         ]
         if made and all(made) and reply["finish_reason"] == "stop":
             turn.notes.read |= read

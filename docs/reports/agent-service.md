@@ -1318,10 +1318,11 @@ items read only before the last restart, 0.27. So the build was changed before i
 - *The request for the notes.* The first one had asked for the name of each thing, and most of what was left out had
   none: "the fuel comes from A" where another passage says of what. It now asks for the passages one by one, and for
   such a line too. On the 19 recorded requests it states 0.67 and 0.68, twice asked, in place of 0.59.
-- *The writing of the answer.* The requests that 17 of these turns had their answer written by were asked again. As they
-  were, 13 were cut by `max_tokens` in the middle of the reasoning and 2 came back as calls written in words; without
-  reasoning all 17 gave an answer. A reply that is no answer, or cites less than the draft, is now asked for once more
-  without reasoning. The first request keeps it: taken from every question it had cost the Ukrainian lists of the gate.
+- *The writing of the answer.* The last requests of 17 recorded turns, of this pass and of the reading above, by which
+  their answers were written, were asked again. As they were, 13 were cut by `max_tokens` in the middle of the reasoning
+  and 2 came back as calls written in words; without reasoning all 17 gave an answer. A reply that is no answer, or cites
+  less than the draft, is now asked for once more without reasoning. The first request keeps it: taken from every
+  question it had cost the Ukrainian lists of the gate.
 - *What an independent review of the code found.* In a small window a long note was not shown to the context that went
   on, though its passages passed for read; a request for notes that failed was not counted; and a context was told of
   notes where there were none.
@@ -1378,7 +1379,7 @@ grounded.
 "Before" is one pass and "now" the mean of two.
 
 **What was read is mostly kept.** A 32k window now answers about as roomy did before the change, 0.21 beside 0.23. The
-answers state 144 of the 170 items that their notes hold. By kind the notes state 43 of 52 items of profiles, 108 of 153
+answers state 144 of the 170 items that their notes hold. By kind the notes state 50 of 52 items of profiles, 108 of 153
 of rosters, 12 of 14 of sweeps, and none of the 71 of chains, for the reason given above; without chains 0.78 of all.
 
 **Rule 3 fails on the chains.** They are 45 of the 122 items that it counts, and no answer under 64k states one; of the
@@ -1388,9 +1389,17 @@ other 77 the answers state 49, 0.64. What a restart still loses is what one pass
 than 6 are the last of a turn, that its budget ended.
 
 **One request for the notes went round.** Under 64k it named the same passages again and again, that they do not bear on
-the question, until the cap cut it, and the loop kept 52,000 characters of that as ten notes, where 5,600 say the same.
-A block that a text repeats is now kept once. This was changed after the reading; it changes no other note of the 32
-turns of both readings.
+the question, until the cap cut it, and the loop kept 52,000 characters of that as ten notes, where 5,800 say the same.
+The rounds are now left out; of the 70 texts recorded so far that changes this one alone.
+
+**What was changed after the reading.** Beside the rounds, a second review of the code found three more things, each
+mended with a test, and none read by the rules above:
+
+- of a passage that two searches had shown two parts of, the request for the notes held the longer alone; it holds both;
+- a context that had only searched, and wrote that nothing bears on the question, had its note refused for want of a
+  source; the passages that the searches listed are its scope;
+- where the second writing of an answer was refused by the gateway, what the first had taken was missing in the turn's
+  usage if the draft was repaired after it.
 
 **The tools that were used**, calls in 8 turns:
 

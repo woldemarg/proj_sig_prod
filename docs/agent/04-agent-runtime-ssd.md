@@ -346,9 +346,10 @@ Rules:
   after it, and at a step after a line that asks for a shorter one: what a model repeats without end it repeats under
   any cap. A finished turn may be empty, with no text and no call: the loop leaves it out and asks on with a message of
   its own. At a step with `auto` such a repeat, of a cut turn or of an empty one, asks for no reasoning, which may be
-  what filled the reply, and is a step of `budget.steps`; a second reply in a row that is no answer fails the turn, retryable, and the notes it wrote stay. [Reference] Current models
-  check that a replayed history was not edited, and a thinking block is valid only in the conversation that produced it;
-  this is why the loop is append-only (AR-9) and why a turn stays on one route (AR-12).
+  what filled the reply, and is a step of `budget.steps`; a second reply in a row that is no answer fails the turn,
+  retryable, and the notes it wrote stay. [Reference] Current models check that a replayed history was not edited, and a
+  thinking block is valid only in the conversation that produced it; this is why the loop is append-only (AR-9) and why
+  a turn stays on one route (AR-12).
 - **No forced tool.** `tool_choice` takes `auto` and `none` only. [Reference] Current models of the chat provider
   refuse a request that forces a tool; the loop steers by its prompt and ends a turn with `none`.
 - **`none` is said, not only set.** A request with `none` ends in a message that says that no tool can be called and asks
@@ -617,22 +618,22 @@ Four things keep the rest small, in this order:
    reply of the last call, as the gateway reported them, and the characters appended since, at
    `context.chars_per_token`. When the estimate passes `context.handoff_tokens`, the results of that step are the last
    of this context, and the loop itself writes down what it read, in a context of its own. The request holds the
-   question, the earlier turns, every passage of the context by document, of one that a search listed and nothing read
-   the part that it showed, what the other tools gave, and the words that ask for a line for each thing found, with its
-   reference. It has no tools and a system text of its own, and asks for no reasoning
+   question, the earlier turns, every passage of the context by document, of one that searches listed and nothing read
+   the parts that they showed, what the other tools gave, and the words that ask for a line for each thing found, with
+   its reference. It has no tools and a system text of its own, and asks for no reasoning
    ([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts)).
    The text is kept by calls of `notes` that the loop makes, as `findings/read-N.md`, in as many notes as it takes,
    each held to the rules of any note and of such a size that a context which goes on can show it: a sixth of what a
-   full step leaves there. Marks that name nothing the session read are taken out first, a line that is left without a
-   source says so, a block that the text repeats is kept once, and a text that cites nothing has the passages it looked
-   through as its scope. Where the session holds as many notes as it may, the oldest of these that no answer used gives
-   way. The loop then starts a new
-   history: the same prefix, and an opening with the question, the corpus card, the current index, the plan, the
-   earlier turns, the log's tail (of the last ten calls, the last one first, as many as 1,000 characters hold) and the
-   notes themselves, whole, in half of the room that a full step leaves; those that find no room are named, to be
-   opened by `view`. A context that has none is told so, and goes on from its last calls. The earlier history is
-   dropped whole, never edited. A `read` of a scope goes on after what the turn has noted down: those passages count as
-   read. Where no text came, or the cap cut it, they do not, and the log says why.
+   full step leaves there. The rounds of a model that writes again what it wrote are left out, marks that name nothing
+   the session read are taken out, a line that is left without a source says so, and a text that cites nothing has the
+   passages it looked through as its scope. Where the session holds as many notes as it may, the oldest of these that no
+   answer used gives way. The loop then starts a new history: the same prefix, and an opening with the question, the
+   corpus card, the current index, the plan, the earlier turns, the log's tail (of the last ten calls, the last one
+   first, as many as 1,000 characters hold) and the notes themselves, whole, in half of the room that a full step
+   leaves; those that find no room are named, to be opened by `view`. A context that has none is told so, and goes on
+   from its last calls. The earlier history is dropped whole, never edited. A `read` of a scope goes on after what the
+   turn has noted down: those passages count as read. Where no text came, the cap cut it or a note was refused, they do
+   not.
 
 [Measured] The model was asked for this first, by a line at the end of the results that told it to call `notes` in its
 next reply. An open model of 26 billion parameters did so 7 times of 19; in the others it asked for the next search or

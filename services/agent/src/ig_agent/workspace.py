@@ -290,6 +290,16 @@ def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
     return note.model_copy(update={"body": body, "sources": sources, "updated_at": dt.datetime.now(dt.UTC)} | says)
 
 
+def unrepeated(text: str) -> str:
+    """A `text` less the rounds of a model that writes again what it wrote. A title or a line may stand in it twice; a
+    block that stood before, after another that did, is of a round."""
+    blocks = text.split("\n\n")
+    again = [block in blocks[:n] for n, block in enumerate(blocks)]
+    return "\n\n".join(
+        block for block, one, last in zip(blocks, again, [False, *again], strict=False) if not (one and last)
+    )
+
+
 class Workspace:
     def __init__(self, kept: Iterable[StoredNote], by: str) -> None:
         self.notes = {note.path: note for note in kept}
@@ -351,13 +361,12 @@ class Workspace:
         self, question: str, text: str, read: list[str], ledger: Ledger, most: int
     ) -> Iterator[dict[str, Any]]:
         """The calls that keep a `text` of findings, written from the chunks `read`: without the marks that do not hold,
-        which a line that has no other says, each block once where the model went round in what it read, and in as many
+        which a line that has no other says, less the rounds of a model that repeats what it wrote, and in as many
         notes of `most` characters as it takes, each going on from the one before. One that cites nothing says what
         those chunks do not hold, and has them as its scope. Where the session has no room for another, the oldest such
         note that no answer used gives way."""
         parts, most = [""], min(max(most, 1000), NOTE)
-        once = "\n\n".join(dict.fromkeys(text.split("\n\n")))
-        for line_of in bracketed(once, ledger.fault).split("\n"):
+        for line_of in bracketed(unrepeated(text), ledger.fault).split("\n"):
             found = ledger.checked(line_of)
             lost = " (no source holds)" if found.failed and not found.cited else ""
             row = f"{clipped(found.text, most - 1 - len(lost))}{lost}"
@@ -365,12 +374,13 @@ class Workspace:
                 parts.append("")
             parts[-1] += f"{row}\n"
         free = (path for n in count(1) if (path := f"{READ}{n}.md") not in self.notes)
-        asked = " ".join("".join(ch if ch >= " " else " " for ch in question).split())
+        asked = re.sub(r"[\x00-\x20]+", " ", question).strip()
         given = {"command": "create", "title": clipped(f"Read for: {asked}", 100)}
         before = dict[str, Any]()
         for part, path in zip(filter(str.strip, parts), free, strict=False):
-            own = [one for one in self.notes.values() if one.path.startswith(READ) and one.status == "draft"]
-            if len(self.notes) >= MOST and (spare := [one for one in own if one.path not in self.wrote]):
+            own = [one for one in self.notes.values() if one.path.startswith(READ) and one.path not in self.wrote]
+            spare = [one for one in own if one.status == "draft"]
+            if len(self.notes) >= MOST and spare:
                 yield {"command": "delete", "path": min(spare, key=lambda one: one.updated_at).path}
             within = {} if ledger.checked(part).cited or not read else {"scope": {"all": [{"in": read[:100]}]}}
             yield given | {"path": path, "content": part.strip("\n")} | within | before

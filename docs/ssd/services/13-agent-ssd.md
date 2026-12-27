@@ -473,9 +473,12 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   passages as plain text by document, of one that a search listed and nothing read the part that it showed, and the
   results of the other tools. It goes without tools, with a system text of its own and with `effort` `none` ([08
   §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)). Its text becomes `findings/read-N.md`, by calls of `notes`
-  that the loop makes and keeps as steps: cut at a line where a note is full and gone on with in the next, less the marks
-  that name nothing read, and with the passages looked through as its scope where it cites nothing. A `read` with a
-  scope passes over what was so noted; where the text did not come, or was cut, it does not. [Measured] Asked to call
+  that the loop makes and keeps as steps: cut at a line where a note holds a sixth of what a full step leaves of the
+  window (1,000 characters at the least, a full note at the most) and gone on with in the next; without the rounds of a
+  model that writes again what it wrote; less the marks that name nothing read, of which a line that has no other says
+  "(no source holds)"; and with the passages looked through as its scope where it cites nothing. Where the session holds
+  as many notes as it may, the oldest of these that no answer used and that is not of this turn gives way. A `read` with
+  a scope passes over what was so noted; where the text did not come, or was cut, it does not. [Measured] Asked to call
   `notes` for it, the open model of 26 billion parameters did so 7 times of 19
   ([report](../../reports/agent-service.md)).
 - **A turn begins with the passages nearest to its question**, whole, as many of the first 20 of a search as
