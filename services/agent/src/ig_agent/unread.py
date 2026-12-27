@@ -58,8 +58,7 @@ def unread(
                 result = catalogue.run(graph, "read", given, corpus, reader, LEAST, had=had)
                 if result.error and result.error["code"] != "not_found":
                     return
-                counts = result.counts
-                count = 0 if "already_read" in counts else counts.get("chunks", 0) + counts.get("left", 0)
+                count = result.counts.get("chunks", 0) + result.counts.get("left", 0)  # none of what is all read
                 if 0 < count <= WHOLE:
                     yield ref, (name, count)
 
