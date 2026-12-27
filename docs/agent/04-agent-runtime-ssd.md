@@ -618,13 +618,15 @@ Four things keep the rest small, in this order:
    `context.chars_per_token`. When the estimate passes `context.handoff_tokens`, the results of that step are the last
    of this context, and the loop itself writes down what it read, in a context of its own. The request holds the
    question, the earlier turns, every passage of the context by document, of one that a search listed and nothing read
-   the part that it showed, what the other tools gave, and the words that ask for a line for each thing found, with its reference. It has no tools and a system text
-   of its own, and asks for no reasoning ([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts)).
+   the part that it showed, what the other tools gave, and the words that ask for a line for each thing found, with its
+   reference. It has no tools and a system text of its own, and asks for no reasoning
+   ([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts)).
    The text is kept by calls of `notes` that the loop makes, as `findings/read-N.md`, in as many notes as it takes,
    each held to the rules of any note and of such a size that a context which goes on can show it: a sixth of what a
    full step leaves there. Marks that name nothing the session read are taken out first, a line that is left without a
-   source says so, and a text that cites nothing has the passages it looked through as its scope. Where the session
-   holds as many notes as it may, the oldest of these that no answer used gives way. The loop then starts a new
+   source says so, a block that the text repeats is kept once, and a text that cites nothing has the passages it looked
+   through as its scope. Where the session holds as many notes as it may, the oldest of these that no answer used gives
+   way. The loop then starts a new
    history: the same prefix, and an opening with the question, the corpus card, the current index, the plan, the
    earlier turns, the log's tail (of the last ten calls, the last one first, as many as 1,000 characters hold) and the
    notes themselves, whole, in half of the room that a full step leaves; those that find no room are named, to be

@@ -243,6 +243,12 @@ def test_a_text_longer_than_a_note_is_kept_in_several_that_go_on_from_each_other
     assert len(whole["content"]) < NOTE
 
 
+def test_a_block_that_a_text_repeats_is_kept_once() -> None:
+    round_of = "\n\n".join(f"## T, {n}\nNothing of it." for n in range(9))  # a line may stand again, in another block
+    [one] = gathered("\n\n".join(["## T\nA [chunk:1].", *[round_of] * 200]), ["chunk:1"])
+    assert one["content"] == f"## T\nA [chunk:1].\n\n{round_of}"
+
+
 def test_that_nothing_was_found_is_kept_with_what_was_looked_through() -> None:
     [one] = gathered("No passage tells of it.", ["chunk:1", "chunk:2"])
     assert one["scope"] == {"all": [{"in": ["chunk:1", "chunk:2"]}]}

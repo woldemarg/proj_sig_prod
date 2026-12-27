@@ -351,11 +351,13 @@ class Workspace:
         self, question: str, text: str, read: list[str], ledger: Ledger, most: int
     ) -> Iterator[dict[str, Any]]:
         """The calls that keep a `text` of findings, written from the chunks `read`: without the marks that do not hold,
-        which a line that has no other says, and in as many notes of `most` characters as it takes, each going on from
-        the one before. One that cites nothing says what those chunks do not hold, and has them as its scope. Where the
-        session has no room for another, the oldest such note that no answer used gives way."""
+        which a line that has no other says, each block once where the model went round in what it read, and in as many
+        notes of `most` characters as it takes, each going on from the one before. One that cites nothing says what
+        those chunks do not hold, and has them as its scope. Where the session has no room for another, the oldest such
+        note that no answer used gives way."""
         parts, most = [""], min(max(most, 1000), NOTE)
-        for line_of in bracketed(text, ledger.fault).split("\n"):
+        once = "\n\n".join(dict.fromkeys(text.split("\n\n")))
+        for line_of in bracketed(once, ledger.fault).split("\n"):
             found = ledger.checked(line_of)
             lost = " (no source holds)" if found.failed and not found.cited else ""
             row = f"{clipped(found.text, most - 1 - len(lost))}{lost}"

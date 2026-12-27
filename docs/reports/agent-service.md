@@ -1352,3 +1352,57 @@ chains left out, that stood in what the tools had shown those contexts, the note
 109, 0.31. A chain's item is a pair, a part and its maker, that stands in two passages; a note keeps each in a line of
 its own, and the measure asks for both in one, so no note is counted as stating one. The rules read two more passes, of
 this build, and stand as they were, chains included.
+
+### The second reading: three of the four rules hold (2026-12-27)
+
+16 turns, two passes of the four questions under each profile; 0.65 USD. No turn failed, and every answer is stored as
+grounded.
+
+| # | Read over 16 turns | Holds |
+|---|---|---|
+| 1 | each of the 31 contexts left with something read has its note | yes |
+| 2 | the notes state 170 of the 290 items read only before the last restart, 0.59 | yes |
+| 3 | under 64k the answers state 49 of 122 of them, 0.40, where 0.42 is asked | no, by three items |
+| 4 | mean recall 0.25 under 64k and 0.21 under 32k | yes |
+
+| Four wide questions, a pass | 64k before | 64k now | 32k before | 32k now |
+|---|---|---|---|---|
+| calls of the model | 102 | 79 | 142 | 135 |
+| planted items read, of 391 | 175 | 167 | 116 | 118 |
+| of them read only before the last restart | 107 | 61 | 102 | 84 |
+| … stated by a note at the end | 10 | 30 | 25 | 55 |
+| … stated by the answer | 0 | 25 | 29 | 50 |
+| stated, of all 391 | 45 | 86 | 35 | 71 |
+| mean recall | 0.12 | 0.25 | 0.09 | 0.21 |
+
+"Before" is one pass and "now" the mean of two.
+
+**What was read is mostly kept.** A 32k window now answers about as roomy did before the change, 0.21 beside 0.23. The
+answers state 144 of the 170 items that their notes hold. By kind the notes state 43 of 52 items of profiles, 108 of 153
+of rosters, 12 of 14 of sweeps, and none of the 71 of chains, for the reason given above; without chains 0.78 of all.
+
+**Rule 3 fails on the chains.** They are 45 of the 122 items that it counts, and no answer under 64k states one; of the
+other 77 the answers state 49, 0.64. What a restart still loses is what one passage says of another, not what each says.
+
+**What a restart leaves room for.** Under 32k a context after a restart has 8 calls in the middle case. Those of fewer
+than 6 are the last of a turn, that its budget ended.
+
+**One request for the notes went round.** Under 64k it named the same passages again and again, that they do not bear on
+the question, until the cap cut it, and the loop kept 52,000 characters of that as ten notes, where 5,600 say the same.
+A block that a text repeats is now kept once. This was changed after the reading; it changes no other note of the 32
+turns of both readings.
+
+**The tools that were used**, calls in 8 turns:
+
+| | `search` | `find_entities` | `read` | `facet` | `notes` by the model | by the loop | refused |
+|---|---|---|---|---|---|---|---|
+| 64k | 63 | 63 | 57 | 2 | 4 | 18 | 46: 43 made before, 3 not found |
+| 32k | 104 | 25 | 110 | 0 | 6 | 29 | 30: 20 made before, 8 not run at a restart, 2 invalid |
+
+`map` opens each turn by the loop; `describe`, `neighbors` and `find_nodes` were called by none.
+
+**What stays open.** Five of the eight turns under 64k ended after 6 to 11 calls of 40, without a restart, and read 28
+to 69 % of what was planted: a turn that stops early is now what costs most (issue #455). One answer opens with 2,579
+lines of one word, by which the model marks its reasoning, before a good text: asked without reasoning, it fell into
+repeating the mark. In all the replies recorded so far the mark stands in about 1 of 600, and in 1 of 34 of those
+written without tools; it is counted, and not yet taken out.
