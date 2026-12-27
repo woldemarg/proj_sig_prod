@@ -9,7 +9,7 @@ host once the first run's walk has loaded its corpus, whose agent's model is the
   the map, the model's first call finds passages, and every call that began has ended.
 - Its answer cites a passage that a search gave it, and nothing was taken out of it.
 - Its answer comes in pieces before it is given whole. It is the draft: the stub cites nothing where it has no tools, so
-  what it writes in the last call does not take the draft's place.
+  what it writes in the calls after the draft does not take its place.
 - The turn read again holds the rows, the answer and the usage of the stream.
 - The same key gives the same turn and its events again.
 - A second question's turn is cancelled while it runs, and has no answer.
@@ -102,11 +102,11 @@ def main() -> int:
     assert stored["answer"]["grounded"] and stored["answer"]["removed"] == 0, stored["answer"]
     assert given[cited["ref"]]["read"] and cited["ref"] == f"chunk:{cited['chunk_id']}" and cited["title"], cited
     model = stored["usage"]["calls"]
-    draft, written = (
-        [data["text"] for name, data in every if name == "delta" and (data["call"], data["kind"]) == (number, "say")]
-        for number in (model - 1, model)
-    )
-    assert "".join(draft) == stored["answer"]["text"] and len(draft) > 1 and written, (draft, written)
+    said = dict[int, list[str]]()  # the pieces of what each call wrote
+    for data in (data for name, data in every if name == "delta" and data["kind"] == "say"):
+        said.setdefault(data["call"], []).append(data["text"])
+    [draft] = [number for number, pieces in said.items() if "".join(pieces) == stored["answer"]["text"]]
+    assert len(said[draft]) > 1 and draft < max(said) == model, said
     print(f"answered in {took:.1f} s: {model} model calls, {len(rows)} rows, {len(calls)} of them tool calls")
     print("calls: " + ", ".join(f"{row['tool']} {(row['error'] or {'code': 'ok'})['code']}" for row in calls))
 

@@ -112,7 +112,9 @@ def test_a_text_chat_goes_out_as_it_came_and_only_the_contract_s_fields_come_bac
 def test_a_route_that_thinks_says_how_much(ask: Ask, route: dict[str, str], sent: str | None) -> None:
     for body in (ASK, ASK | {"tools": TOOLS}):
         _, [request] = ask(body, **route)
-        assert request.get("reasoning_effort") == sent
+        assert request.get("reasoning_effort") == sent and "effort" not in request
+        _, [request] = ask(body | {"effort": "none"}, **route)  # to a server that is told of it at all
+        assert request.get("reasoning_effort") == (sent and "none")
 
 
 def test_two_rounds_of_tools_end_in_text_and_every_turn_goes_back_as_the_server_sent_it(ask: Ask) -> None:

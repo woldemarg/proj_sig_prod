@@ -19,8 +19,9 @@ BARE = ("via", "parent", "community", "domain", "became", "links", "passages")  
 class Result:
     """What a call came to: `content`, the JSON a model reads; its sizes by name; the references it gave, each with
     whether its text was given too; what it was computed from; the code and message of a failure; the texts that it
-    gave, an extract for each document; the room from which the same call would give more, which is 0 where it goes on
-    from what the context holds, and None where it gives the same; and what to do next."""
+    gave, an extract for each document, and in the same form the parts of texts that a list of it showed; the room from
+    which the same call would give more, which is 0 where it goes on from what the context holds, and None where it
+    gives the same; and what to do next."""
 
     content: str
     counts: dict[str, int] = field(default_factory=dict)
@@ -28,6 +29,7 @@ class Result:
     basis: dict[str, Any] | None = None
     error: dict[str, str] | None = None
     extracts: list[dict[str, Any]] = field(default_factory=list)
+    excerpts: list[dict[str, Any]] = field(default_factory=list)
     more_from: int | None = None
     then: str = ""
 

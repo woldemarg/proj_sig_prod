@@ -176,6 +176,7 @@ def test_a_scope_that_does_not_fit_says_how_it_is_read_on() -> None:
         graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=transport))
         result = catalogue.run(graph, "read", given, "c", READER, bound, had=had)
         assert len(result.message()) <= bound and not result.error
+        assert result.counts.get("left", 0) == (max(left, 0) if "refs" not in given else 0)  # of a scope alone
         return result.then, json.loads(sent[0].content)
 
     scope = {"all": [{"text": ["one"]}]}
@@ -460,6 +461,10 @@ def test_a_search_gives_references_ready_to_use_with_their_counts_first() -> Non
     assert "«" in result.content and str(BASIS["run_id"]) not in result.content  # the loop tells of a changed basis
     assert (result.basis, result.error) == (BASIS, None)
     assert result.counts == {"results": 3, "documents": 1, "scope_chunks": 214, "scope_documents": 9}
+    shown = {"chunk:12": hit(12)["snippet"], "chunk:40": hit(40)["snippet"], "chunk:13": hit(13)["snippet"]}
+    assert [(one["document"], one["text"]) for one in result.excerpts] == [
+        (DOCUMENT, {ref: text}) for ref, text in shown.items()
+    ]
     chunk = {"read": True, "title": DOCUMENT["title"], "document": DOCUMENT["ref"]}  # its snippet was
     node = {"read": False, "title": None, "document": None}
     assert result.refs == [
@@ -483,6 +488,7 @@ def test_a_result_past_its_bound_is_cut_at_an_item_and_says_so() -> None:
         assert result.message().endswith(f"}}\n\n{catalogue.PARTS}")  # and after them what to do with them
         given = [one["ref"] for one in said["results"]]
         assert given == [ref["ref"] for ref in result.refs] == [f"chunk:{n}" for n in range(1, shown + 1)]
+        assert given == [ref for one in result.excerpts for ref in one["text"]]
         assert said.get("cut", "").startswith(f"{shown} of 30 results fit") == (bound < size)
         assert bound - 500 < len(result.message()) <= bound  # as many as fit
 

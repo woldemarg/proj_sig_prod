@@ -1186,3 +1186,249 @@ The tools that the model called itself:
 - **A refused repeat is still sent again.** 16 of the 21 refusals are repeats, 9 of them in one profile, where the model
   asked for one name eight times more before it went on. That turn took 26 calls of the model, and its answer states as
   much as before. It is not mended here.
+
+## Long research: a context restarted from its notes, and conversations of 24 questions (issue #452)
+
+### Rules (2026-12-27, before the first paid run)
+
+No turn of the gates above outgrew the context of the model they were read on, and no conversation had more than two
+questions. This reads both, on the same model and route as the follow-up's gate, with a `timeouts.read` of 290 seconds.
+Nothing of the agent is changed for it. It may cost 2 USD, apart from what the follow-up was allowed.
+
+**Wide questions.** Four on `dev-cases`, two in each language. Each asks for five or six of that corpus's own questions
+at once, under a heading each: profiles, lists of one kind, chains, sweeps. They have 81, 94, 81 and 135 planted items.
+Each is asked once under three profiles:
+
+| | profile | window of the route | a new context from |
+|---|---|---|---|
+| roomy | `window-64k`, with `handoff_tokens` 140,000 | 200,000 | never, as is expected |
+| 64k | `window-64k` as shipped | 64,000 | 40,000 tokens |
+| 32k | `window-32k` as shipped | 32,000 | 19,700 tokens |
+
+The first two differ in nothing but the restart. All three have 1,800 seconds in place of 600, since this provider writes
+20 to 100 tokens a second and the steps, 40, are what is to be used up.
+
+**Conversations.** Two on `test-cases`, one in each language, under `window-200k` as shipped. 18 questions of that corpus,
+each of another thing, and then six about the conversation itself, which name nothing: the first thing asked about, the
+one right after it, two values from near the start, the parts of a machine, one table of every list so far, and a summary.
+What each of the 18 states is held against the three answers that the gate has to it asked alone.
+
+**What is counted.** For each planted item, whether a passage that gives it was read and in which context, whether the
+turn's notes state it at the end, and whether the answer does, all by the scorer of the gates.
+
+| # | Rule | Holds when |
+|---|---|---|
+| 1 | a turn lives through its restarts | of the 8 turns under 64k and 32k at least 7 have a restart and an answer that is stored as grounded |
+| 2 | what was read before a restart is in the answer | of the items read only before the last restart, under 64k, the share stated is no more than 0.15 below the share stated of all that was read under roomy |
+| 3 | a restart costs little | the mean recall under 64k is no more than 0.10 below roomy's |
+| 4 | a long conversation answers as a short one | the mean recall of the lists and profiles in both conversations is no more than 0.10 below the same questions asked alone |
+| 5 | a conversation remembers | of the first five questions about it, in each language, at least 4 give half or more of what the earlier answers stated |
+
+32k is read by the first rule alone and otherwise reported. Four questions and two conversations show whether a
+mechanism works; they give no rate.
+
+### Results (2026-12-27)
+
+12 wide turns and 48 questions in two conversations, on an open model of 26 billion parameters; 1.07 USD. No turn failed,
+and every answer is stored as grounded.
+
+| # | Rule | Read | Holds |
+|---|---|---|---|
+| 1 | a turn lives through its restarts | 6 of the 8 turns had one, all 8 answers grounded; the two others, both under 64k, ended their look before it was due | no, by one turn |
+| 2 | what was read before a restart is in the answer | under 64k 0 of 107 items, where roomy states 96 of the 168 that it read, 0.57 | **no** |
+| 3 | a restart costs little | mean recall 0.12 under 64k, 0.23 under roomy: 0.11 below | no, narrowly |
+| 4 | a long conversation answers as a short one | 0.58 over 18 lists and profiles, 0.66 for the same asked alone: 0.08 below; English 0.77 and 0.78, Ukrainian 0.40 and 0.54 | yes |
+| 5 | a conversation remembers | English 1 of 5, Ukrainian 3 of 5 | **no** |
+
+| Wide questions | roomy | 64k | 32k |
+|---|---|---|---|
+| calls of the model, four turns | 48 | 102 | 142 |
+| new contexts, turns that had one | 0 | 4, in 2 turns | 10, in 4 turns |
+| planted items read, of 391 | 168 | 175 | 116 |
+| of them read before the last restart alone | | 107 | 102 |
+| … stated by a note at the end | | 10 | 25 |
+| … stated by the answer | | 0 | 29 |
+| read in the last context, and stated | 96 of 168 | 45 of 68 | 6 of 14 |
+| stated, of all 391 | 96 | 45 | 35 |
+| mean recall | 0.23 | 0.12 | 0.09 |
+
+**A long turn runs, and forgets.** The agent works through forty steps and four restarts, keeps within its window, and
+answers. What it read before a restart is lost all the same: the loop asked the model 19 times to write its notes, and got
+a call of `notes` 7 times, a `read` 6 times, a `search` 5 times and an answer once. A restart from empty notes is a new
+turn, which reads the same again: under 64k the model read as many items as with all the room it wanted, in twice the
+calls, and stated half as many.
+
+**At a budget's end the answer is cut.** In all four turns that ended there the first writing of the answer was cut by
+`max_tokens`, most of it reasoning, and the second is short.
+
+**A model stops early.** With all the room there was, it read 43 % of what was planted and answered after 6 to 23 calls of
+40: a reading said how many passages were left in its scope, and the answer did not.
+
+**A conversation is answered as well as a question alone, and is not remembered as one.** Asked for the first thing of the
+conversation, the model took the last one, in both languages. Values and parts come back where a search finds them again;
+the lists of the conversation, put into one table, hold 22 of 51 rows told before in English and 10 of 16 in Ukrainian;
+the summary names none of the subjects. A turn is shown the last question with its answer and the others by a line each,
+and of answers further back it can open nothing: only 3 of the 48 turns wrote a note.
+
+**The tools that were used**, calls and those that were refused:
+
+| | `search` | `find_entities` | `read` | `facet` | `notes` | refused |
+|---|---|---|---|---|---|---|
+| roomy, 4 turns | 18 | 41 | 32 | 1 | 1 | 19, each a call made before |
+| 64k, 4 turns | 28 | 27 | 43 | 0 | 1 | 6: 4 not run at a restart, 1 made before, 1 invalid |
+| 32k, 4 turns | 55 | 12 | 58 | 0 | 10 | 15: 7 not run at a restart, 5 made before, 3 of `notes` |
+| English conversation, 24 turns | 32 | 16 | 29 | 1 | 2 | 1 invalid |
+| Ukrainian conversation, 24 turns | 42 | 46 | 21 | 1 | 1 | 13, each a call made before |
+
+`map` opens each turn by the loop; `describe`, `neighbors` and `find_nodes` were called by none.
+
+**What follows** is three changes, each asked by the same questions again: the loop writes down what a context read, by a
+request of its own, in place of asking the model to call a tool (issue #453); a turn does not end while the loop knows
+of passages left in a scope that the model began to read; and a conversation's earlier answers are kept in their order,
+where a turn can open them.
+
+## Long research: the loop writes down what a context read (issue #453)
+
+### Rules (2026-12-27, before the first paid run of the changed build)
+
+What was changed was found on the 19 requests for notes that the turns above had recorded, asked again apart from the
+agent; 375 planted items stood in the passages of their contexts. In the agent's own words a reply without tools states
+0.37 of them: the system text sends the model to plan its next search, and its reasoning fills the reply. With a system
+text of its own and no reasoning it states 0.59 to 0.61, at a fifth of the cost and a seventh of the time. Reasoning at
+the lowest effort does worse, 0.35, and the passages in portions, a request each, no better. What is still left out
+speaks of its subject without its name, which another passage of the document gives.
+
+The same four wide questions are asked again under 64k and under 32k, twice each, 16 turns, beside the one reading above.
+The conversations are not: the change does not touch a turn that never leaves its context. The owner allowed 10 USD more
+for this and the changes after it.
+
+| # | Rule | Holds when |
+|---|---|---|
+| 1 | what a context read is written down | of the contexts that were left with something read, at least 9 in 10 leave a note of the loop's |
+| 2 | the notes hold it | of the items read only before the last restart, the turn's notes state at least half, both profiles together; before, 35 of 209 |
+| 3 | the answer holds it | under 64k the answer states a share of them that is no more than 0.15 below what roomy states of all that it read, 0.57; before, none |
+| 4 | the turn gains by it | the mean recall is above the reading before the change, under each profile: 0.12 and 0.09 |
+
+Reported beside them: the items read, the calls, the restarts, and the steps that a 32k context has beside its notes.
+
+**Added the same day, after one pass of 8 turns and before the passes that the rules read.** In that pass every one of
+11 restarts left a note, and of 33 items that the notes held 31 came into the answer; but the notes held 33 of the 122
+items read only before the last restart, 0.27. So the build was changed before it was read, in three ways:
+
+- *The request for the notes.* The first one had asked for the name of each thing, and most of what was left out had
+  none: "the fuel comes from A" where another passage says of what. It now asks for the passages one by one, and for
+  such a line too. On the 19 recorded requests it states 0.67 and 0.68, twice asked, in place of 0.59.
+- *The writing of the answer.* The last requests of 17 recorded turns, of this pass and of the reading above, by which
+  their answers were written, were asked again. As they were, 13 were cut by `max_tokens` in the middle of the reasoning
+  and 2 came back as calls written in words; without reasoning all 17 gave an answer. A reply that is no answer, or cites
+  less than the draft, is now asked for once more without reasoning. The first request keeps it: taken from every
+  question it had cost the Ukrainian lists of the gate.
+- *What an independent review of the code found.* In a small window a long note was not shown to the context that went
+  on, though its passages passed for read; a request for notes that failed was not counted; and a context was told of
+  notes where there were none.
+
+The rules stand as they were. They read two passes of the build with these changes, and that first pass is not one.
+
+### The first reading: two of the four rules fail (2026-12-27)
+
+| # | Read over 16 turns | Holds |
+|---|---|---|
+| 1 | each of 24 contexts left with something read has its note | yes |
+| 2 | the notes state 85 of the 251 items read only before the last restart, 0.34 | no |
+| 3 | under 64k the answers state 32 of 97 of them, 0.33, where 0.42 is asked | no |
+| 4 | mean recall 0.22 under 64k and 0.12 under 32k | yes |
+
+One turn of the 16 failed: a step's reply was cut twice in the middle of its reasoning. What the notes left out was read
+one by one, and most of it had never been in the request. A model reads much from what a search shows of a passage and
+goes on without opening it; the request held the passages that were read, and of a search nothing, as of a list that says
+where to read. In one 32k turn six searches had shown 41 of the planted items, and the note held none. So the build was
+changed once more, in three places:
+
+- the request holds, of a passage that a search listed and nothing read, the part that it showed;
+- a passage that does not bear on the question is passed over without a word, where a line had said so of each;
+- a step's reply that was cut or empty is asked for again without reasoning, as a final one is.
+
+The 24 recorded requests were asked again apart from the agent with the first two changes: of the 355 items, those of
+chains left out, that stood in what the tools had shown those contexts, the notes state 194, 0.55, where they had stated
+109, 0.31. A chain's item is a pair, a part and its maker, that stands in two passages; a note keeps each in a line of
+its own, and the measure asks for both in one, so no note is counted as stating one. The rules read two more passes, of
+this build, and stand as they were, chains included.
+
+### The second reading: three of the four rules hold (2026-12-27)
+
+16 turns, two passes of the four questions under each profile; 0.65 USD. No turn failed, and every answer is stored as
+grounded.
+
+| # | Read over 16 turns | Holds |
+|---|---|---|
+| 1 | each of the 31 contexts left with something read has its note | yes |
+| 2 | the notes state 170 of the 290 items read only before the last restart, 0.59 | yes |
+| 3 | under 64k the answers state 49 of 122 of them, 0.40, where 0.42 is asked | no, by three items |
+| 4 | mean recall 0.25 under 64k and 0.21 under 32k | yes |
+
+| Four wide questions, a pass | 64k before | 64k now | 32k before | 32k now |
+|---|---|---|---|---|
+| calls of the model | 102 | 79 | 142 | 135 |
+| planted items read, of 391 | 175 | 167 | 116 | 118 |
+| of them read only before the last restart | 107 | 61 | 102 | 84 |
+| … stated by a note at the end | 10 | 30 | 25 | 55 |
+| … stated by the answer | 0 | 25 | 29 | 50 |
+| stated, of all 391 | 45 | 86 | 35 | 71 |
+| mean recall | 0.12 | 0.25 | 0.09 | 0.21 |
+
+"Before" is one pass and "now" the mean of two.
+
+| By language, both passes | English | Ukrainian |
+|---|---|---|
+| of the items read only before the last restart, the notes state | 87 of 192, 0.45 | 83 of 98, 0.85 |
+| … those of chains left out | 87 of 121, 0.72 | 83 of 98, 0.85 |
+| under 64k the answers state | 32 of 100, 0.32 | 17 of 22, 0.77 |
+| under 32k the answers state | 43 of 92, 0.47 | 57 of 76, 0.75 |
+
+The chains stand in the English questions alone, and are most of the difference. Written without reasoning, notes in
+Ukrainian keep no less than those in English.
+
+**What was read is mostly kept.** A 32k window now answers about as roomy did before the change, 0.21 beside 0.23. The
+answers state 144 of the 170 items that their notes hold. By kind the notes state 50 of 52 items of profiles, 108 of 153
+of rosters, 12 of 14 of sweeps, and none of the 71 of chains, for the reason given above; without chains 0.78 of all.
+
+**Rule 3 fails on the chains.** They are 45 of the 122 items that it counts, and no answer under 64k states one; of the
+other 77 the answers state 49, 0.64. What a restart still loses is what one passage says of another, not what each says.
+
+**What a restart leaves room for.** Under 32k a context after a restart has 8 calls in the middle case. Those of fewer
+than 6 are the last of a turn, that its budget ended.
+
+**One request for the notes went round.** Under 64k it named the same passages again and again, that they do not bear on
+the question, until the cap cut it, and the loop kept 52,000 characters of that as ten notes, where 5,800 say the same.
+The rounds are now left out; of the 70 texts recorded so far that changes this one alone.
+
+**What was changed after the reading.** Beside the rounds, two reviews of the code found more things, each mended with a
+test, and none read by the rules above:
+
+- of a passage that two searches had shown two parts of, the request for the notes held the longer alone; it holds both;
+- a context that had only searched, and wrote that nothing bears on the question, had its note refused for want of a
+  source; the passages that the searches listed are its scope;
+- where the second writing of an answer was refused by the gateway, what the first had taken was missing in the turn's
+  usage if the draft was repaired after it;
+- an answer given as a context began, before it read anything, was written from the last notes alone, those that its
+  opening shows whole; it is now written once more from all of them. None of the 16 turns ended so;
+- where the notes outgrow the room of an answer, the first of them were left out and the last stood there twice, as
+  notes and as passages; now the last give way. One turn of the 16 had notes that did not fit;
+- a server that does not know a request without reasoning refused it, and the turn failed; it is asked again as any
+  other;
+- a line written again and again, three times running or more, is kept once.
+
+**The tools that were used**, calls in 8 turns:
+
+| | `search` | `find_entities` | `read` | `facet` | `notes` by the model | by the loop | refused |
+|---|---|---|---|---|---|---|---|
+| 64k | 63 | 63 | 57 | 2 | 4 | 18 | 46: 43 made before, 3 not found |
+| 32k | 104 | 25 | 110 | 0 | 6 | 29 | 30: 20 made before, 8 beyond the four calls that a step holds, 2 invalid |
+
+`map` opens each turn by the loop; `describe`, `neighbors` and `find_nodes` were called by none.
+
+**What stays open.** Five of the eight turns under 64k ended after 6 to 11 calls of 40, without a restart, and read 28
+to 69 % of what was planted: a turn that stops early is now what costs most (issue #455). One answer opens with 2,579
+lines of one word, by which the model marks its reasoning, before a good text: asked without reasoning, it fell into
+repeating the mark. In all the replies recorded so far the mark stands in about 1 of 600, and in 1 of 34 of those
+written without tools. Of such a run one line now stays.

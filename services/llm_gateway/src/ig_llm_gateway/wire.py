@@ -100,6 +100,7 @@ class ChatRequest(Strict):
     stream: bool = False
     tools: list[Tool] = []
     tool_choice: Literal["auto", "none"] = "auto"  # read with `tools`
+    effort: Literal["none"] | None = None  # in the place of the route's: as little reasoning as its provider allows
 
     def refusal(self) -> str | None:
         """Why no provider would take these messages, or None: what a schema cannot say of them (08 §6)."""

@@ -27,6 +27,24 @@ def texts(had: list[Had]) -> dict[str, None]:
     return dict.fromkeys(ref for extract in extracts for ref in extract["text"])
 
 
+def glimpsed(had: list[Had]) -> dict[str, dict[str, Any]]:
+    """Of each chunk that a search of the context listed and nothing read, an extract of the parts that were shown."""
+    read, found = texts(had), dict[str, tuple[dict[str, Any], dict[str, None]]]()
+    for one in (one for each in had for one in each.result.excerpts):
+        for ref, text in one["text"].items():
+            if ref not in read:
+                found.setdefault(ref, (one["document"], {}))[1][text] = None
+    return {ref: {"document": of, "text": {ref: " ".join(parts)}} for ref, (of, parts) in found.items()}
+
+
+def material(had: list[Had]) -> str:
+    """What the tools gave a context, to be written down before it is left: the passages by document, and of one that
+    nothing read what was `glimpsed`; then each other result as it is."""
+    rest = [one for one in had if one.call and one.call[0] not in ("search", "read") and not one.result.error]
+    rows = catalogue.passages([*(one.result for one in had), Result("", extracts=[*glimpsed(had).values()])])
+    return "\n".join([*rows, *(f"## {' '.join(one.call or ())}\n{one.result.content}" for one in rest)])
+
+
 def meant(ref: Any, known: Collection[str]) -> Any:
     """The reference that a document's is, where its id was copied with a digit or two wrong: no other is so near. Any
     other reference is a number, and one with another digit, or a digit more, is another's."""

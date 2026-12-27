@@ -163,6 +163,13 @@ def test_a_completion_comes_from_one_messages_request_in_the_providers_terms(cha
     assert body["usage"] == {"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12, "cached_prompt_tokens": 0}
 
 
+@pytest.mark.parametrize("thinking", ["adaptive", "disabled"])
+def test_a_request_without_reasoning_goes_at_the_least_effort_that_every_model_takes(chat: Any, thinking: str) -> None:
+    response, [sent] = chat(ASK | {"effort": "none"}, thinking=thinking, effort="high")
+    assert (sent["thinking"], sent["output_config"]) == ({"type": thinking}, {"effort": "low"})
+    assert response.status_code == 200 and chat(ASK | {"effort": "low"})[0].status_code == 400
+
+
 def test_the_route_s_adaptive_thinking_is_sent_and_only_text_reaches_the_caller(chat: Any) -> None:
     response, [sent] = chat(model="think", thinking="adaptive", effort="medium")
     assert (sent["thinking"], sent["output_config"]) == ({"type": "adaptive"}, {"effort": "medium"})

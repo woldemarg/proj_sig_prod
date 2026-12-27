@@ -74,8 +74,11 @@ MANY = (
     "{left} passages of this scope are left, too many to read one after another. Narrow it with one more clause, or"
     " `search` in it for the leading ones."
 )
-READ_ALL = "Passages in this scope: {chunks}. You have read all of them: their text stands above."
-ABOVE = "the text of the others stands above too"
+READ_ALL = (
+    "Passages in this scope: {chunks}. You have read all of them: their text stands above, or what it says in your"
+    " notes."
+)
+ABOVE = "you have read the others too"
 PARTS = (
     "Only a part of each passage is shown. Next call: `read` with the `refs` of those that may speak of what you look"
     " for: each comes with what stands around it in its document, a short one whole."
@@ -301,7 +304,9 @@ def search(call: Call, asked: Search) -> Result:
         for one in found.values()
     ]
     left: dict[str, Any] = {"not_looked_for": things[SOUGHT:]} if things[SOUGHT:] else {}
-    return listing(call, answers[0], "results", results, then=way_on("chunk", results), **left)
+    told = listing(call, answers[0], "results", results, then=way_on("chunk", results), **left)
+    of = [{"document": one["document"], "text": {one["ref"]: one["snippet"]}} for one in results]
+    return replace(told, excerpts=of[: told.counts["results"]])
 
 
 def find_entities(call: Call, asked: FindEntities) -> Result:
@@ -448,6 +453,7 @@ def read(call: Call, asked: Read) -> Result:
         most = max(1, answer["chars"] * bound * part // (size * 10))
     refs = [listed(ref, one["document"], read=True) for one in parts for ref in one["chunks"]]
     counts |= {"documents": len(parts), "chunks": len(refs), "chars": answer["chars"]}
+    counts |= {"left": left} if alone and left else {}
     ahead = [listed(one["next"], one["document"]) for one in parts if one["next"]]
     ahead += [listed(ref) for ref in asked.refs or [] if ref.startswith("chunk:")]  # those that had no room
     refs = once(refs + ahead + successors)

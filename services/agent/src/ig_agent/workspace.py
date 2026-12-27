@@ -9,7 +9,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
-from itertools import accumulate
+from itertools import accumulate, count, islice
 from typing import Annotated, Any, Literal, get_args
 
 from ig_common.http import ApiError
@@ -45,6 +45,7 @@ MARKED = re.compile(rf"{INCLUDED.pattern}|{NAMED.pattern}", re.MULTILINE)
 SOURCES = re.compile(r"\[[^\[\]\n]*\]")
 WORDLESS = re.compile(r"(?:\d+[.)]\s)?(?:[^\w|]|_)*")  # a list's sign, emphasis, punctuation; a table's cell is not
 NO_NOTE = "no note to include"
+READ = "findings/read-"  # the notes that the loop writes, by their numbers
 Changed = dict[str, StoredNote | None]  # each path's note now, or None where there is none any more
 
 
@@ -238,7 +239,7 @@ def entry(step: ToolStep) -> str:
     given = {key: one for key, one in step.input.items() if step.tool != "notes" or key in ("command", "path")}
     came = ", ".join(f"{count} {name}" for name, count in step.counts.items())
     outcome = clipped(f"{step.error.code}, {step.error.message}", 200) if step.error else came or step.outcome
-    return f"- {step.at:%Y-%m-%d %H:%M:%S} {step.tool} {clipped(spelt(given), 160)}: {outcome}"
+    return f"- {step.at:%Y-%m-%d %H:%M:%S} {step.tool} {clipped(spelt(given), 400)}: {outcome}"  # a scope whole
 
 
 def begun(asked: Insert) -> Create:
@@ -289,11 +290,22 @@ def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
     return note.model_copy(update={"body": body, "sources": sources, "updated_at": dt.datetime.now(dt.UTC)} | says)
 
 
+def unrepeated(text: str) -> str:
+    """A `text` less the rounds of a model that writes again what it wrote. A title or a line may stand in it twice; a
+    block that stood before, after another that did, is of a round."""
+    blocks = text.split("\n\n")
+    again = [block in blocks[:n] for n, block in enumerate(blocks)]
+    return "\n\n".join(
+        block for block, one, last in zip(blocks, again, [False, *again], strict=False) if not (one and last)
+    )
+
+
 class Workspace:
     def __init__(self, kept: Iterable[StoredNote], by: str) -> None:
         self.notes = {note.path: note for note in kept}
         self.by = by  # who writes them now: `agent:` and its profile
         self.wrote, self.opened = dict[str, None](), dict[str, None]()  # in this turn, the last one last
+        self.read = dict[str, None]()  # the chunks that this turn's contexts read before they were left, noted down
         self.changed: Changed = {}
 
     def taken(self) -> Changed:
@@ -330,11 +342,11 @@ class Workspace:
             rows.append(f"Older: {', '.join(older)}.")
         return "\n".join(rows)
 
-    def at_hand(self, most: int) -> str:
-        """The notes that the turn wrote, the last one first, and after them those it opened: whole, as many as `most`
-        characters hold, and then the names of the others."""
+    def at_hand(self, most: int, oldest: bool = False) -> str:
+        """The notes that the turn wrote, the last one first or the `oldest`, and after them those it opened: whole, as
+        many as `most` characters hold, and then the names of the others."""
         rows, left, room = list[str](), list[str](), most - 500
-        for path in dict.fromkeys([*reversed(self.wrote), *reversed(self.opened)]):
+        for path in dict.fromkeys([*(self.wrote if oldest else reversed(self.wrote)), *reversed(self.opened)]):
             text = spelt(shown(self.notes[path], self.notes[path].body))
             if path == PLAN:
                 continue
@@ -344,6 +356,40 @@ class Workspace:
             else:
                 left.append(path)
         return clipped("\n".join([*rows, *([f"Not shown: {', '.join(left)}"] if left else [])]), most)
+
+    def gathered(
+        self, question: str, text: str, read: list[str], ledger: Ledger, most: int
+    ) -> Iterator[dict[str, Any]]:
+        """The calls that keep a `text` of findings, written from the chunks `read`: without the marks that do not hold,
+        which a line that has no other says, less the rounds of a model that repeats what it wrote, and in as many
+        notes of `most` characters as it takes, each going on from the one before. One that cites nothing says what
+        those chunks do not hold, and has them as its scope. Where the session has no room for all of them, as many such
+        notes that no answer used give way, the oldest first; where there are not so many, nothing is kept or lost."""
+        parts, most = [""], min(max(most, 1000), NOTE)
+        for line_of in bracketed(unrepeated(text), ledger.fault).split("\n"):
+            found = ledger.checked(line_of)
+            lost = " (no source holds)" if found.failed and not found.cited else ""
+            row = f"{clipped(found.text, most - 1 - len(lost))}{lost}"
+            if len(parts[-1]) + len(row) >= most:
+                parts.append("")
+            parts[-1] += f"{row}\n"
+        parts = [*filter(str.strip, parts)]
+        own = [one for one in self.notes.values() if one.path.startswith(READ) and one.path not in self.wrote]
+        spare = sorted((one for one in own if one.status == "draft"), key=lambda one: one.updated_at)
+        lack = max(0, len(self.notes) + len(parts) - MOST)
+        if lack > len(spare):
+            return
+        free = (path for n in count(1) if (path := f"{READ}{n}.md") not in self.notes)
+        paths = [*islice(free, len(parts))]
+        for one in spare[:lack]:
+            yield {"command": "delete", "path": one.path}
+        asked = re.sub(r"[\x00-\x20]+", " ", question).strip()
+        given = {"command": "create", "title": clipped(f"Read for: {asked}", 100)}
+        before = dict[str, Any]()
+        for part, path in zip(parts, paths, strict=True):
+            within = {} if ledger.checked(part).cited or not read else {"scope": {"all": [{"in": read[:100]}]}}
+            yield given | {"path": path, "content": part.strip("\n")} | within | before
+            before = {"continues": path}
 
     # What an answer has of them.
 

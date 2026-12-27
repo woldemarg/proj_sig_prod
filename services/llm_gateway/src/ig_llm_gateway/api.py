@@ -460,7 +460,7 @@ class Gateway:
         system, messages = chat.translated(body.messages)
         call = chat.Call(
             model=model,
-            effort=route.effort,
+            effort="low" if body.effort else route.effort,  # thinking cannot be off on every model
             thinking=route.thinking,
             timeouts=timeouts,
             system=system,

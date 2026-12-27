@@ -377,6 +377,12 @@ components:
           description: >
             Read with `tools`. No tool can be forced. With `none` the messages say so too, and ask for the answer: a
             model that still wants a tool may otherwise think until `max_tokens` cuts it.
+        effort:
+          type: string
+          const: none
+          description: >
+            In the place of the route's: the model is to answer with as little reasoning as its provider allows, for a
+            reply that copies out what stands before it. Without it the route's effort is sent.
     ChatUsage:
       type: object
       required: [prompt_tokens, completion_tokens, total_tokens]

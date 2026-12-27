@@ -48,7 +48,7 @@ from agenttest import (
 from ig_agent import catalogue, loop, navigation, prompt
 from ig_agent.opening import Earlier
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION, REPAIR, Profile
-from ig_agent.transcript import Answer, Basis, MarkStep, ToolStep, TurnDelta, WordsStep
+from ig_agent.transcript import Basis, MarkStep, ToolStep, TurnDelta, WordsStep
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
@@ -103,9 +103,9 @@ def test_a_reply_is_shown_as_it_is_written_and_then_what_came_of_it() -> None:
 
 
 def test_the_drafts_of_two_replies_with_nothing_between_them_are_told_apart_by_their_calls() -> None:
-    given, _ = turned(Model(LOOK, CUT, says("From the notes.")), profile(budget={"steps": 3}))
+    given, _ = turned(Model(READ_TWO, says(" \n"), says("What there is.")), profile(budget={"steps": 3}), of_two)
     [budget] = [n for n, one in enumerate(given) if isinstance(one, MarkStep)]
-    pieces = given[budget + 1 : -1]
+    pieces = given[budget + 1 : -1]  # of what was to be written down, and of the answer
     assert all(isinstance(one, TurnDelta) for one in pieces) and {one.call for one in pieces} == {2, 3}
 
 
@@ -120,11 +120,16 @@ def test_a_request_begins_with_the_one_before_it() -> None:  # criterion 4
 # A reply that is no answer (§6.3).
 
 
+def none_found(path: str, body: dict[str, Any]) -> dict[str, Any]:
+    return found(0)
+
+
 def test_a_cut_reply_at_a_step_is_left_out_and_asked_for_again_with_a_higher_cap() -> None:
     model = Model(LOOK, CUT, LOOK, says("An answer."))
     _, kept = turned(model)
     assert model.sent[2]["messages"] == [*model.sent[1]["messages"], {"role": "user", "content": prompt.CUT}]
     assert asked(model) == [("auto", 8000), ("auto", 8000), ("auto", MOST), ("auto", 8000)]
+    assert [one.get("effort") for one in model.sent] == [None, None, "none", None]  # what cut it may be its reasoning
     assert marks(kept) == [(2, "again", {"reason": "cut"})] and kept.usage.calls == 4
     assert not [step for step in kept.rows if isinstance(step, WordsStep)]  # its words are not kept
 
@@ -143,10 +148,10 @@ def test_the_higher_cap_leaves_the_window_room_for_what_comes_after(budget: dict
     ]
     assert ("Left for this question" in after[-1]["content"]) == bool(budget)
     assert model.sent[3]["max_tokens"] == 32_000 - size - round((6000 + REPAIR) / 2.2) - 2 * 3000 < MOST
-    model = Model(LOOK, EMPTY, CUT, says("From the notes."))  # after the answer comes its repair
-    turned(model, profile("window-32k", budget={"steps": 3}), window=32_000, most=32_000)
-    size = model(model.sent[2])["usage"]["prompt_tokens"]
-    assert model.sent[3]["max_tokens"] == 32_000 - size - round(REPAIR / 2.2) - 3000
+    model = Model(LOOK, CUT, says("What there is."))  # after the answer comes its repair
+    turned(model, profile("window-32k", budget={"steps": 3}), none_found, window=32_000, most=32_000)
+    size = model(model.sent[1])["usage"]["prompt_tokens"]
+    assert model.sent[2]["max_tokens"] == 32_000 - size - round(REPAIR / 2.2) - 3000
 
 
 def test_an_empty_reply_at_a_step_is_left_out_and_asked_for_again_after_a_line() -> None:
@@ -189,29 +194,30 @@ def test_a_second_in_a_row_fails_the_turn(second: Reply) -> None:
 @pytest.mark.parametrize(("first", "cap"), [(CUT, MOST), (EMPTY, 8000)])
 def test_an_answer_asked_for_without_tools_is_asked_for_once_more(first: Reply, cap: int) -> None:
     brief = profile(budget={"steps": 3})
-    model = Model(LOOK, EMPTY, first, says("From what was read."))  # the notes' reply, empty, is not asked for again
-    _, kept = turned(model, brief)
-    assert asked(model) == [("auto", 8000), ("auto", 8000), ("none", 8000), ("none", cap)]
-    for body in model.sent[2:]:
-        assert [m["role"] for m in body["messages"]] == ["system", "user", "assistant", "tool"]  # no note was written
+    model = Model(LOOK, first, says("From what was found."))
+    _, kept = turned(model, brief, none_found)
+    assert asked(model) == [("auto", 8000), ("none", 8000), ("none", cap)]
+    assert [body.get("effort") for body in model.sent] == [None, None, "none"]  # reasoning may have taken the cap
+    for body in model.sent[1:]:
+        assert [m["role"] for m in body["messages"]] == ["system", "user", "assistant", "tool"]  # no passage came
         assert body["messages"][-1]["content"].endswith(prompt.ANSWER) and body["tools"] == model.sent[0]["tools"]
     assert kept.answer and kept.answer.partial and [mark[1] for mark in marks(kept)] == ["budget", "again"]
-    model = Model(LOOK, EMPTY, first, first)
+    model = Model(LOOK, first, first)
     with pytest.raises(ApiError, match="no answer twice"):
-        turned(model, brief)
-    assert len(model.sent) == 4
+        turned(model, brief, none_found)
+    assert len(model.sent) == 3
 
 
-def test_an_answer_at_a_budget_s_end_is_written_from_what_was_read_where_no_note_was_and_the_window_holds_it() -> None:
-    write = ("notes", {"command": "create", "path": "findings/t.md", "title": "T", "content": "A [chunk:1]."})
+def test_an_answer_at_a_budget_s_end_is_written_from_what_was_found_where_no_note_was_and_the_window_holds_it() -> None:
     refused = ("notes", {"command": "create", "path": "findings/t.md", "title": "T"})
+    write = (refused[0], refused[1] | {"content": "Nothing is said.", "scope": {"all": [{"text": ["one"]}]}})
     for kept, window, roles in (
         (refused, 200_000, ["system", "user", "assistant", "tool", "assistant", "tool"]),
-        (refused, 18_000, ["system", "user"]),
+        (refused, 17_600, ["system", "user"]),
         (write, 200_000, ["system", "user"]),
     ):
         model = Model(LOOK, calls(kept), says("An answer."))
-        turned(model, profile(budget={"steps": 3}), window=window)
+        turned(model, profile(budget={"steps": 4}), none_found, window=window)
         last = model.sent[2]["messages"]
         assert [m["role"] for m in last] == roles and last[-1]["content"].endswith(prompt.ANSWER)
         assert ("content: Field required" in last[-1]["content"]) == (kept is refused)
@@ -239,7 +245,8 @@ def test_an_answer_is_written_once_more_from_every_passage_that_was_read() -> No
     title = f"## {DOCUMENT['title']} ({DOCUMENT['ref']}, {DOCUMENT['date']})"
     texts = f"{title}\n\n[chunk:1] Text of chunk:1.\n\n[chunk:2] Text of chunk:2."
     assert parts[-2].strip() == f"The passages that you have read\n\n{texts}"
-    asks = f"{prompt.WHOLE.format(keeping=', and keep what your draft has right')}\n\n{catalogue.DATED}"
+    whole_of = prompt.WHOLE.format(what="the passages", keeping=", and keep what your draft has right")
+    asks = f"{whole_of}\n\n{catalogue.DATED}"
     assert parts[-1] == f"Your draft of the answer\n\nA is so [chunk:1].\n\n{asks}"
     shown = [one.text for one in given if isinstance(one, TurnDelta) and one.call == 4]
     assert "".join(shown) == whole["message"]["content"]
@@ -267,7 +274,7 @@ def test_the_draft_gives_way_to_a_reply_that_cites_as_it_does(draft: str, then: 
     model = Model(LOOK, READ_TWO, write, says(draft), says(then))
     _, kept = turned(model, answer=of_two)
     assert kept.answer and kept.answer.text.startswith((then if taken else draft)[:12])
-    assert len(model.sent) == 5  # and is not taken first to be given up at its marks
+    assert len(model.sent) == (5 if taken else 6)  # and is not taken first to be given up at its marks
 
 
 def test_a_profile_without_the_second_writing_keeps_the_answer_that_the_look_ended_with() -> None:
@@ -277,17 +284,6 @@ def test_a_profile_without_the_second_writing_keeps_the_answer_that_the_look_end
     _, kept = turned(model, given, answer=of_two)
     assert (kept.answer and kept.answer.text, len(model.sent), marks(kept)) == ("A is so [chunk:1].", 3, [])
     assert all(Profile.model_validate(one).context.rewrite for one in SHIPPED.values())
-
-
-def test_an_answer_after_a_hand_off_keeps_what_the_notes_alone_hold() -> None:
-    long = lambda path, body: extract("word " * 3000, int(body["refs"][0][6:]))  # noqa: E731
-    keep = {"command": "create", "path": "findings/a.md", "title": "A", "content": "A [chunk:1]."}
-    then = calls(("read", {"refs": ["chunk:2"]}))
-    model = Model(*READS, calls(("notes", keep)), then, says("A [chunk:1], B [chunk:2]."), says("B [chunk:2]."))
-    given = profile(context={"handoff_tokens": 20_000})
-    _, kept = turned(model, given, long, question="What is said of A, and in chunk:2?")
-    assert [mark[1] for mark in marks(kept)] == ["handoff"] and len(model.sent) == 5
-    assert kept.answer and [one.ref for one in kept.answer.citations] == ["chunk:1", "chunk:2"]
 
 
 def test_a_reply_that_names_its_passages_by_their_numbers_alone_is_taken_where_its_marks_are_mended() -> None:
@@ -313,12 +309,13 @@ def test_an_answer_that_no_passage_was_read_for_stands_as_it_came() -> None:
     ("then", "window", "sent"),
     [
         ([BROKEN, BROKEN], 200_000, 5),
-        ([EMPTY], 200_000, 4),
-        ([CUT], 200_000, 4),
-        ([says("A is so [chunk:1], and so is", "length")], 200_000, 4),
-        ([says("", "declined")], 200_000, 4),
-        ([says("I will look for the rest.\n\nfacet(by='chunk')")], 200_000, 4),
-        ([says("A is so [chunk:9].")], 200_000, 4),  # which no tool gave
+        ([EMPTY], 200_000, 5),
+        ([CUT], 200_000, 5),
+        ([says("A is so [chunk:1], and so is", "length")], 200_000, 5),
+        ([says("", "declined")], 200_000, 5),
+        ([says("I will look for the rest.\n\nfacet(by='chunk')")], 200_000, 5),
+        ([says("A is so [chunk:9].")], 200_000, 5),  # which no tool gave
+        ([CUT, BROKEN, BROKEN], 200_000, 6),
         ([], 24_000, 3),  # the window has no room for the passages beside the draft
     ],
 )
@@ -326,20 +323,43 @@ def test_the_draft_is_the_answer_where_nothing_better_comes(then: list[Reply], w
     model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), *then)
     _, kept = turned(model, answer=of_two, window=window)
     assert kept.answer and kept.answer.text == "A is so [chunk:1]." and kept.answer.grounded and len(model.sent) == sent
-    model = Model(LOOK, READ_TWO, says("A is so [chunk:9]."), says("I will look."), says("A is so [chunk:1]."))
-    assert turned(model, answer=of_two)[1].usage.calls == 5  # the reply that was not taken is counted at the repair
+    looks = says("I will look.")
+    model = Model(LOOK, READ_TWO, says("A is so [chunk:9]."), looks, looks, says("A is so [chunk:1]."))
+    assert turned(model, answer=of_two)[1].usage.calls == 6  # the replies that were not taken are counted at the repair
+    model = Model(LOOK, READ_TWO, says("A is so [chunk:9]."), CUT, EMPTY, says("A is so [chunk:1]."))
+    assert turned(model, answer=of_two)[1].usage.calls == 5  # and the first, where the gateway refuses the second
+
+
+@pytest.mark.parametrize(
+    ("first", "reason", "cap"),
+    [(CUT, "cut", MOST), (EMPTY, "empty", 8000), (says("I will look for the rest."), "draft", 8000)],
+)
+def test_an_answer_that_did_not_come_of_the_passages_is_asked_for_once_more_without_reasoning(
+    first: Reply, reason: str, cap: int
+) -> None:
+    whole = says("A is so [chunk:1], and so is B [chunk:2].")
+    model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), first, whole)
+    _, kept = turned(model, answer=of_two)
+    assert kept.answer and kept.answer.text == whole["message"]["content"]
+    assert [mark[1:] for mark in marks(kept)] == [("again", {"reason": "draft"}), ("again", {"reason": reason})]
+    first_of, again = model.sent[3:]
+    assert again == first_of | {"effort": "none", "max_tokens": cap} and "effort" not in first_of
+    assert model.until[4] < model.until[2] - 300  # neither is waited for as long as the turn has time
+    model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), CUT, whole)
+    turned(model, answer=of_two, window=32_000, most=32_000)
+    size = model(model.sent[3])["usage"]["prompt_tokens"]
+    assert model.sent[4]["max_tokens"] == 32_000 - size - round(REPAIR / 2.2) - 8000  # its repair has room too
 
 
 def test_at_a_budget_s_end_as_many_passages_go_with_the_notes_as_fit() -> None:
     write = calls(("notes", {"command": "create", "path": "findings/t.md", "title": "T", "content": "A [chunk:1]."}))
-    model = Model(LOOK, READ_TWO, write, says("An answer."))
-    _, kept = turned(model, profile(budget={"steps": 4}), of_two)
-    [_, message] = model.sent[3]["messages"]
+    model = Model(LOOK, READ_TWO, write, says("- B [chunk:2]."), says("An answer."))
+    _, kept = turned(model, profile(budget={"steps": 5}), of_two)
+    [_, message] = model.sent[4]["messages"]
     said = message["content"]
-    assert "[chunk:2] Text of chunk:2." in said and "A [chunk:1]." in said and "Your draft" not in said
-    assert (
-        prompt.WHOLE.format(keeping=", and say what is missing in it") in said and kept.answer and kept.answer.partial
-    )
+    assert "[chunk:2] Text of chunk:2." in said and "A [chunk:1]." in said and "- B [chunk:2]." in said
+    assert "Your draft" not in said and kept.answer and kept.answer.partial
+    assert prompt.WHOLE.format(what="your notes and the passages", keeping=", and say what is missing in it") in said
 
 
 def test_an_answer_at_a_budget_s_end_that_holds_no_text_is_asked_for_once_more() -> None:
@@ -405,13 +425,11 @@ def test_who_writes_a_note_before_it_has_looked_is_told_once_more_where_to_look(
 
 
 def test_the_steps_are_never_passed_and_the_model_is_told_once_before_they_end() -> None:  # criterion 3
-    model = Model(lambda body: LOOK if body.get("tool_choice") == "auto" else says("What there is."))
-    _, kept = turned(model, profile(budget={"steps": 10}))
-    assert [body.get("tool_choice") for body in model.sent] == ["auto"] * 9 + ["none"]  # after what else it found
-    assert marks(kept) == [(8, "budget", {"budget": "steps"})]
-    told = [body["messages"][-1]["content"] for body in model.sent]
-    assert told[8].endswith(prompt.BUDGET) and not any(prompt.BUDGET in one for one in told[:8])
-    assert kept.answer and kept.answer.partial
+    for look, gives, end in ((READ_TWO, of_two, [None, None]), (LOOK, none_found, ["none"])):  # nothing to write down
+        model = Model(lambda body, look=look: look if body.get("tool_choice") == "auto" else says("What there is."))
+        _, kept = turned(model, profile(budget={"steps": 10}), gives)
+        assert [body.get("tool_choice") for body in model.sent] == ["auto"] * 8 + end
+        assert marks(kept) == [(8, "budget", {"budget": "steps"})] and kept.answer and kept.answer.partial
     model = Model(LOOK, LOOK, LOOK, LOOK, says("An answer."))
     _, kept = turned(model, profile(budget={"steps": 10, "notice": 0.2}))
     assert [mark[:2] for mark in marks(kept)] == [(2, "notice")]
@@ -429,18 +447,12 @@ def test_a_turn_whose_time_or_tokens_ended_writes_its_notes_and_answers(
     now = itertools.count(0.0, 10.0)
     if budget == "seconds":
         monkeypatch.setattr(loop, "clock", lambda: next(now))
-    model = Model(lambda body: LOOK if body.get("tool_choice") == "auto" else says("What there is."))
-    _, kept = turned(model, profile(budget={budget: 100 if budget == "seconds" else 6000}))
+    model = Model(lambda body: READ_TWO if body.get("tool_choice") == "auto" else says("What there is."))
+    _, kept = turned(model, profile(budget={budget: 100 if budget == "seconds" else 6000}), of_two)
     [last] = [mark for mark in marks(kept) if mark[1] == "budget"]
     assert last[2] == {"budget": budget} and len(model.sent) == last[0] + 2  # the notes and the answer
     assert (model.until[-1] > model.until[0]) == (budget == "seconds")  # past its time, a call has a minute more
     assert kept.answer and kept.answer.partial
-
-
-def test_an_answer_in_place_of_the_notes_is_the_answer() -> None:
-    model = Model(LOOK, says("An answer."))
-    _, kept = turned(model, profile(budget={"steps": 3}))
-    assert len(model.sent) == 2 and kept.answer == Answer(text="An answer.", partial=True)
 
 
 def test_a_call_is_not_begun_once_the_turn_s_time_is_over(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -449,14 +461,14 @@ def test_a_call_is_not_begun_once_the_turn_s_time_is_over(monkeypatch: pytest.Mo
 
     def slow(path: str, body: dict[str, Any]) -> dict[str, Any]:
         now[0] += 60.0
-        return found()
+        return found(0)
 
-    model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(5)]), EMPTY, says("What there is."))
+    model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(5)]), says("What there is."))
     _, kept = turned(model, profile(budget={"seconds": 100}, limits={"parallel": 1}), slow)
     steps = sorted((step for step in kept.rows if isinstance(step, ToolStep)), key=lambda step: step.seq)
     assert [step.error and step.error.code for step in steps] == [None, None, "not_run", "not_run", "not_run"]
     said = model.sent[1]["messages"][-1]["content"]
-    assert said.endswith(prompt.BUDGET) and prompt.CROWDED not in said
+    assert said.endswith(prompt.ANSWER) and prompt.CROWDED not in said
 
 
 @pytest.mark.parametrize(("seconds", "wait"), [(600, 30), (20, 20)])
@@ -492,38 +504,6 @@ def test_a_model_whose_server_counts_no_tokens_runs_no_turn() -> None:
     with pytest.raises(ApiError, match="counts no tokens") as failure:
         [*_] = loop.run(loop.Turn("q", "c", READER, "a@1", profile(), 200_000, MOST, uncounted, client, kept))
     assert (failure.value.code, failure.value.retryable, len(model.sent)) == ("upstream_error", False, 1)
-
-
-# The hand-off (§7.4).
-
-
-def test_a_context_past_its_size_is_left_after_the_reply_that_writes_the_notes() -> None:
-    long = lambda path, body: found() if path == "search" else extract("word " * 3000)  # noqa: E731
-    model = Model(*READS, LOOK, LOOK, says("An answer."))
-    _, kept = turned(model, profile(context={"handoff_tokens": 20_000}), long)
-    assert model.sent[2]["messages"][-1]["content"].endswith(prompt.HANDOFF)
-    system, opened = model.sent[3]["messages"]  # nothing of the first context but what it opened with, and its calls
-    said, log = opened["content"].split("\n\n# Your last calls\n\n")
-    assert [system, {"role": "user", "content": said}] == model.sent[0]["messages"]
-    assert [line.split(" ", 3)[3] for line in log.split("\n")] == [
-        'search {"query":"q"}: not_run, the call was not run',
-        *(f'read {{"refs":["chunk:1"],"around":{n}}}: 1 documents, 1 chunks, 15000 chars' for n in (2, 1)),
-        "map {}: 2 nodes, 14 documents, 210 chunks",
-    ]  # fmt: skip
-    [mark] = marks(kept)
-    assert mark[:2] == (3, "handoff") and mark[2]["tokens"] > 20_000
-    [dropped] = [step for step in kept.rows if isinstance(step, ToolStep) and step.call == 3]
-    assert (dropped.tool, dropped.outcome, dropped.error and dropped.error.code) == ("search", "error", "not_run")
-    assert [step.outcome for step in kept.rows if step.call == 4 and isinstance(step, ToolStep)] == ["ok"]
-    assert kept.answer and not kept.answer.partial
-
-
-def test_a_hand_off_that_leaves_two_calls_goes_straight_to_the_answer() -> None:
-    long = lambda path, body: extract("word " * 3000)  # noqa: E731
-    model = Model(*READS, LOOK, says("An answer."))
-    _, kept = turned(model, profile(context={"handoff_tokens": 20_000}, budget={"steps": 5, "notice": 1.0}), long)
-    assert [body.get("tool_choice") for body in model.sent] == ["auto", "auto", "auto", None]
-    assert [mark[1] for mark in marks(kept)] == ["budget"] and kept.answer and kept.answer.partial
 
 
 # A step's calls (§7.6).
@@ -583,8 +563,8 @@ def test_calls_past_the_room_of_a_step_are_not_run_and_the_model_is_told() -> No
 def test_the_size_of_a_context_counts_what_stands_around_each_result() -> None:
     """It is never under what the gateway counts for the next request, or a hand-off would come late."""
 
-    def second(handoff: int) -> tuple[int, str]:
-        """The tokens of the request after a step of many calls, and how it ends."""
+    def second(handoff: int) -> tuple[int, list[str]]:
+        """The tokens of the request after a step of many calls, and what the loop did."""
         script, counts = Model(calls(*[("search", {"query": "q"})] * 36), says("An answer.")), list[int]()
 
         def counted(body: dict[str, Any], until: float, piece: Any) -> dict[str, Any]:
@@ -594,12 +574,11 @@ def test_the_size_of_a_context_counts_what_stands_around_each_result() -> None:
             return answer | {"usage": answer["usage"] | {"completion_tokens": wrote}}
 
         given, client = profile("window-32k", context={"handoff_tokens": handoff}), navigation.Navigation(graph(small))
-        [*_] = loop.run(loop.Turn("q", "c", READER, "a@1", given, 32_000, MOST, counted, client, Kept()))
-        return counts[1], script.sent[1]["messages"][-1]["content"]
+        [*_] = loop.run(loop.Turn("q", "c", READER, "a@1", given, 32_000, MOST, counted, client, kept := Kept()))
+        return counts[1], [code for _, code, _ in marks(kept)]
 
-    size, said = second(20_000)
-    assert not said.endswith(prompt.HANDOFF)
-    assert second(size - 1)[1].endswith(prompt.HANDOFF)
+    size, told = second(20_000)
+    assert told == [] and second(size - 1)[1] == ["handoff"]
 
 
 def test_a_reply_with_more_calls_than_a_step_can_answer_is_left_out_and_asked_for_again() -> None:
@@ -794,10 +773,10 @@ def test_an_answer_is_not_lost_where_its_repair_breaks_off_twice() -> None:
 
 
 def test_an_answer_at_a_budget_s_end_is_repaired_in_its_own_context_and_the_calls_stay_bounded() -> None:  # criterion 3
-    script = [LOOK] * 4 + [CUT, UNREAD, EMPTY, UNREAD]  # of five steps two are kept: three replies, the notes, the end
-    model = Model(*script)
+    script = [LOOK, *READS]  # of five steps two are kept, for what was read written down and for the end
+    model = Model(*script, says("- B [chunk:1]."), CUT, UNREAD, EMPTY, UNREAD)
     _, kept = turned(model, profile(budget={"steps": 5}))
-    assert len(model.sent) == 5 + 3 and [choice for choice, _ in asked(model)[4:]] == ["none"] * 4
+    assert len(model.sent) == 5 + 3 and [choice for choice, _ in asked(model)[3:]] == [None] * 5
     _, first, again, last = model.sent[4:]
     assert again["messages"] == last["messages"] and again["messages"][: len(first["messages"])] == first["messages"]
     assert [m["role"] for m in again["messages"][len(first["messages"]) :]] == ["assistant", "user"]
@@ -859,11 +838,11 @@ def test_the_answer_at_a_budget_s_end_is_counted_with_the_request_of_its_repair(
     assert said and said["needs"] == round((fixed + asked + REPAIR) / 2.2 + 2 * given.limits.output_tokens)
 
 
-@pytest.mark.parametrize("early", [False, True])
+@pytest.mark.parametrize(("early", "notes"), [(False, 200), (True, 200), (False, 100)])
 @pytest.mark.parametrize("name", WINDOWS)
-def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, early: bool) -> None:  # criterion 6
-    """`early`: the model answers where it was to write its notes, when its context is at its largest. The session is at
-    every bound that it has."""
+def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, early: bool, notes: int) -> None:
+    """Criterion 6. `early`: the model answers when its context is near its largest. The session is at every bound that
+    it has, or has room for the `notes` that the loop writes."""
     given, window = Profile.model_validate(SHIPPED[name]), WINDOWS[name]
     rate = given.context.chars_per_token
     sizes = []
@@ -882,7 +861,8 @@ def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, ear
             read = ("notes", {"command": "view", "path": "findings/n-0.md"})
         each = len(json.dumps(calls(read)["message"]["tool_calls"][0]))
         many = [1, 4, 30, round(most // each)][turn % 4]  # as many as a step answers, and as a reply can hold
-        if body.get("tool_choice") != "auto" or (early and prompt.HANDOFF in body["messages"][-1]["content"]):
+        full_of = prompt_tokens > given.context.handoff_tokens - 1.2 * given.limits.step_chars / rate
+        if body.get("tool_choice") != "auto" or (early and full_of):
             reply = says("z" * round(most) + " [chunk:99]" * 30)
         else:
             reply = calls(*[read] * many, say="z" * round(most - many * each))
@@ -901,7 +881,7 @@ def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, ear
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
         return found(20) if path == "search" else extract("y" * body["max_chars"])
 
-    kept, client = full(), navigation.Navigation(graph(answer, card))
+    kept, client = full(notes), navigation.Navigation(graph(answer, card))
     heavy = {"sources": [{"id": f"s{n}", "resource": "chunk:1"} for n in range(80)]}
     heavy |= {"scope": {"all": [{"mentions": ["entity:7"] * 170}]}}
     kept.held["findings/n-0.md"] = note("findings/n-0.md", "\n".join(f"| {n}[^s{n}] |" for n in range(80)), **heavy)

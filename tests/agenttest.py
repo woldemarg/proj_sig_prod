@@ -284,10 +284,10 @@ def note(path: str, body: str, **more: Any) -> StoredNote:
     return StoredNote(path=path, body=body, **fields | more)
 
 
-def full() -> Kept:
-    """The store of a turn whose session is at every one of its bounds."""
+def full(notes: int = NOTES) -> Kept:
+    """The store of a turn whose session is at every one of its bounds, or has fewer `notes`."""
     long = {"title": "t" * 200, "description": "d" * 200}
-    paths = ["plan.md", *(f"findings/n-{n}.md" for n in range(NOTES - 1))]
+    paths = ["plan.md", *(f"findings/n-{n}.md" for n in range(notes - 1))]
     kept = Kept(earlier=[Earlier("q" * QUESTION, "answered", Answer(text="a" * 30_000))] * 100)
     kept.held = {path: note(path, "b" * NOTE, **long) for path in paths}
     return kept

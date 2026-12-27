@@ -25,7 +25,7 @@ class Prompt(BaseModel):
 
 
 class Budget(BaseModel):
-    steps: Annotated[int, Field(ge=3)]  # a step, the reply that writes the notes, the answer
+    steps: Annotated[int, Field(ge=3)]  # a step, the request that writes down what was read, the answer
     seconds: PositiveInt
     tokens: PositiveInt
     notice: Annotated[float, Field(gt=0, le=1)]  # the share of any of the three at which the model is told
