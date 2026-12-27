@@ -35,7 +35,7 @@ from agenttest import MOST as MOST_TOKENS
 from ig_agent import loop, navigation, prompt
 from ig_agent.profile import Profile
 from ig_agent.transcript import TurnDelta, WordsStep
-from ig_agent.unread import MOST, WHOLE, sought, telling, unread, untouched
+from ig_agent.unread import MOST, WHOLE, bounds, follows, places, sought, telling, unread, untouched
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
@@ -67,10 +67,11 @@ def having(
     sent: list[tuple[str, Any]] | None = None,
     match: str = "exact",
     words: dict[str, int] | None = None,
+    also: tuple[int, int] = (-1, 0),
 ) -> Answer:
     """Navigation that knows these names, each an entity by its place that so many passages mention, and passages that
     hold these beginnings of `words`. A passage's number begins with its entity's: `chunk:200` is the first that
-    mentions `entity:2`; those of the words go on from there."""
+    mentions `entity:2`; those of the words go on from there. One passage mentions an entity `also`."""
     names, many = [*known], [*known.items(), *(words or {}).items()]
 
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -88,7 +89,8 @@ def having(
         said = " ".join(one["text"][0] for one in body["scope"]["all"] if "text" in one)
         number = ids[0] if ids else next((n for n, (word, _) in enumerate(many, 1) if word == said), 0)
         count = many[number - 1][1] if number else 0
-        left = [n for n in range(100 * number, 100 * number + count) if f"chunk:{n}" not in gone]
+        numbers = [*range(100 * number, 100 * number + count), *([also[1]] if number == also[0] else [])]
+        left = [n for n in numbers if f"chunk:{n}" not in gone]
         size = {"chunks": len(left), "documents": len(left)}
         return part(*left[:1], left=len(left[1:])) | {"scope_size": size, "resolved": []}
 
@@ -123,29 +125,70 @@ def test_what_a_call_looks_for_is_its_names_and_the_entities_of_its_scope() -> N
 
 def test_the_passages_on_a_thing_that_the_turn_was_not_given_are_counted() -> None:
     graph = of(having({"A": 3, "B": 1, "C": WHOLE + 1, "D": WHOLE}))
-    left = unread(graph, "c", READER, ["A", "B", "C", "D", "Unknown", "entity:1"], ["chunk:100", "chunk:200"])
-    # of B there is no other, of C more than are read one by one; and a thing looked for twice is one
-    assert left == {"entity:4": ("D", WHOLE), "entity:1": ("A", 2)}
+    left = unread(graph, "c", READER, ["A", "B", "C", "D", "entity:1"], ["chunk:100", "chunk:200"])
+    # a thing looked for twice is one; of B there is no other, of C more than are read one by one
+    assert left == {"entity:1": ("A", 2), "entity:2": ("B", 0), "entity:3": ("C", WHOLE + 1), "entity:4": ("D", WHOLE)}
+    assert [*untouched(left, {})[0]] == ["entity:1", "entity:4"]
     assert unread(of(having({"A": 3}, match="prefix")), "c", READER, ["A"], []) == {}  # another name than was asked
     many = {f"N{n}": n + 1 for n in range(MOST + 3)}
     [told] = telling(unread(of(having(many)), "c", READER, many, []))
     assert [line.split(",")[0][2:] for line in told.split("\n") if line.startswith("- ")] == [*reversed(many)][:MOST]
 
 
-def test_a_thing_is_told_of_until_the_model_has_read_on_it() -> None:
-    left = {"entity:1": ("A", 9), "entity:2": ("B", 4)}
-    things, told = untouched(left, {})
-    assert things == left and told == {"entity:1": 9, "entity:2": 4}
-    assert untouched(left, told) == ({}, told)  # it read on none of them
-    some = left | {"entity:1": ("A", 5)}  # it began with one, and what it leaves of that is its own choice
-    things, told = untouched(some, told)
-    assert things == {"entity:2": ("B", 4)} and untouched(some, told) == ({}, told)
+def test_what_has_nothing_unread_is_not_counted_again() -> None:
+    sent, known = list[tuple[str, Any]](), dict[str, dict[str, str]]()
+    graph = of(having({"A": 2, "B": 1}, sent, words={"periodic": 1}))
+    things, had = ["A", "B", "periodicals", "nowhere"], ["chunk:200", "chunk:300"]
+    first = unread(graph, "c", READER, things, had, known)
+    assert [count for _, count in first.values()] == [2, 0, 0, 0]
+    sent.clear()
+    assert unread(graph, "c", READER, things, had, known) == {"entity:1": ("A", 2)} and len(sent) == 1
+
+
+@pytest.mark.parametrize("thing", ["flow in m³/s", "x" * 160])
+def test_a_text_that_no_scope_takes_stands_in_the_way_of_no_other(thing: str) -> None:
+    sent = list[tuple[str, Any]]()
+    assert unread(of(having({"A": 3}, sent)), "c", READER, [thing, "A"], []) == {"entity:1": ("A", 3)}
+    assert [path for path, _ in sent] == ["entities:search", "entities:search", "chunks:read"]
+
+
+def test_a_thing_is_told_of_until_a_read_has_asked_for_it() -> None:
+    a, b = {"entity:1": ("A", 9)}, {"entity:2": ("B", 4)}
+    things, told = untouched(a | b, {})
+    assert things == a | b and told == {"entity:1": 9, "entity:2": 4}
+    assert untouched(a | b, told) == ({}, told)  # nothing was read since
+    less = {"entity:1": ("A", 5)}
+    things, now = untouched(less | b, told, {"entity:1"})  # what a reading of it leaves is the model's own choice
+    assert things == b and now == {"entity:1": 0, "entity:2": 4} and untouched(less | b, now) == ({}, now)
+    # what fell by another reading, or by a passage that a search listed, is told of still
+    fewer = {"entity:2": ("B", 3)}
+    assert untouched(less | fewer, told, {"entity:1"}) == (fewer, {"entity:1": 0, "entity:2": 3})
+    assert untouched(a | fewer, told) == (a | fewer, {"entity:1": 9, "entity:2": 3})
+    # what was not counted was not read
+    assert untouched(b, told) == ({}, told) and untouched(b, told, {"entity:2"}) == ({}, told | {"entity:2": 0})
+    assert untouched(less, told, {"entity:1"})[1] == {"entity:1": 0, "entity:2": 4}
     new = {"entity:3": ("C", 1)}
-    assert untouched(some | new, told)[0] == {"entity:2": ("B", 4)} | new
-    assert untouched(new, told | {"entity:3": 1})[0] == new  # B is read whole
+    assert untouched(less | b | new, now)[0] == b | new
+    none = {"entity:1": ("A", 0)}
+    assert untouched(none | b, told) == (b, {"entity:1": 0, "entity:2": 4})  # A is read whole
+    assert untouched({"entity:1": ("A", 2)}, {"entity:1": 0}) == ({}, {"entity:1": 0})
+
+
+def test_a_read_follows_what_its_scope_asks_for() -> None:
+    [words] = places(of(having({})), "c", READER, "annual report")
+    [scope, both] = bounds(words), {"mentions": ["entity:1", "entity:2"], "link": "any"}
+    assert follows({"scope": {"all": [both, {"in": ["community:7"]}]}}, "entity:2")
+    assert not follows({"scope": {"all": [both]}}, "entity:3") and not follows({"scope": {"all": [both]}}, words)
+    assert follows({"scope": scope}, words) and follows({"scope": json.dumps(scope)}, words)
+    assert not follows({"scope": {"all": scope["all"][:1]}}, words)
+    assert not follows({"refs": ["chunk:1"]}, "entity:1") and not follows({"scope": 1}, "entity:1")
+    assert not follows({"scope": {"all": [{"not": {"mentions": ["entity:1"]}}, {"in": ["chunk:1"]}]}}, "entity:1")
+
+
+def test_the_second_thing_is_told_of_again_where_a_passage_of_the_first_mentions_it_too() -> None:
     script = [NAMED, DRAFT, ALL, calls(("read", {"scope": {"all": [{"mentions": ["entity:1"]}]}})), DRAFT, ALL, DRAFT]
-    turned(model := Model(*script), on(), having({"A": 1, "B": 2}))
-    assert "- B, entity:2: 2\n- A, entity:1: 1\n" in last(model, 3)
+    turned(model := Model(*script), on(), having({"A": 1, "B": 2}, also=(2, 100)))
+    assert "- B, entity:2: 3\n- A, entity:1: 1\n" in last(model, 3)
     assert "\n- B, entity:2: 2\nNext call" in last(model, 6) and len(model.sent) == 7
 
 
@@ -155,14 +198,19 @@ def test_a_thing_is_told_of_until_the_model_has_read_on_it() -> None:
         ("periodicals", ["periodic"]),
         ("щорічне видання", ["щоріч", "видан"]),  # each word, in whichever form
         ("fair", ["fair"]),
+        ("maps of river towns near", ["maps", "rive", "town", "near"]),
         ('"AB-14.02/C"', ["AB-14.02/C"]),  # a designation as it stands
-        ("oil of it", []),
+        ("price of oil", ["pric", "oil"]),  # but for what no scope asks for
+        ("U.S.A.", ["U.S.A"]),
+        ("об’єднання", ["об’єдна"]),
+        ("of it", []),
         ("who prints each paper and who writes for them", []),  # a sentence is no thing
     ],
 )
 def test_what_the_graph_knows_by_no_name_is_counted_by_its_words(thing: str, clauses: list[str]) -> None:
+    place = json.dumps({"all": [{"text": [one]} for one in clauses]}, ensure_ascii=False)
+    assert places(of(having({})), "c", READER, thing) == ({place: thing} if clauses else {})
     graph = of(having({"A": 3}, words={" ".join(clauses): 4}))
-    place = json.dumps([{"text": [one]} for one in clauses], ensure_ascii=False)
     left = unread(graph, "c", READER, ["A", thing], ["chunk:200"])
     assert left == ({place: (thing, 3)} if clauses else {}) | {"entity:1": ("A", 3)}
     turned(
@@ -170,8 +218,24 @@ def test_what_the_graph_knows_by_no_name_is_counted_by_its_words(thing: str, cla
         on(),
         having({}, words={" ".join(clauses): 4}),
     )
-    told = prompt.MENTIONED.format(things=f"- {thing}, {place}: 4", scope=f'{{"all": {place}}}')
+    told = prompt.MENTIONED.format(things=f"- {thing}, {place}: 4", scope=place)
     assert (told in last(model, 3)) if clauses else len(model.sent) == 3
+
+
+def test_the_words_of_a_thing_are_counted_where_no_entity_has_that_name() -> None:
+    known = having({"Annals": 3}, words={"Anna": 9})
+    assert unread(of(known), "c", READER, ["Annals"], []) == {"entity:1": ("Annals", 3)}
+    # the call that the model is told is of the first thing, words or an entity
+    both = unread(of(having({"A": 3}, words={"Anna": 9})), "c", READER, ["A", "Annals"], [])
+    assert telling(both)[0].endswith("""{"all": [{"text": ["Anna"]}]}.""")
+
+    class Refuses(navigation.Navigation):
+        def ask(self, *args: Any, **more: Any) -> dict[str, Any]:
+            if args[2] == "entities:search":
+                raise ApiError("invalid_request", "no name")
+            return super().ask(*args, **more)
+
+    assert [*unread(Refuses(graph(known)), "c", READER, ["Annals"], []).values()] == [("Annals", 9)]
 
 
 def test_a_name_is_looked_up_once_in_a_turn_and_the_newest_first() -> None:

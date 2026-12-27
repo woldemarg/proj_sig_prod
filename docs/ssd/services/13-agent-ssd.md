@@ -297,7 +297,7 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 |---|---|---|
 | `opened` | begins a history: the first of a turn from the question, the top of the map, the index of the notes and the passages nearest to the question; the one after a hand-off from the notes themselves in the place of those passages (section 7.5) | `model` |
 | `model` | one request with `tool_choice: auto` | `complete` with an answer; `tools` with calls; `again` with neither |
-| `complete` | holds an answer against what is left, where the profile's `context.look_on` is on (below) | `model`, or `findings` where the context is full, with something left; else `rewrite`, or `check` where the context read no passage |
+| `complete` | holds an answer against what is left, where the profile's `context.look_on` is on (below) | `model`, or `findings` where the context is full, with something left; else `rewrite`, or `check` where the context read no passage and did not begin with the last of several notes |
 | `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more, without reasoning | `model`, or `findings` as after `tools` and after a second in a row, from which the turn answers with what it has |
 | `tools` | runs the reply's calls and appends their results | `model`; `findings` where the context is full or a budget has ended |
 | `findings` | writes down what the context read, by a request of its own and calls of `notes` that the loop makes (section 7.5); without a request where the tools gave nothing | `opened` for a fresh context, `answer` at a budget's end |
@@ -311,17 +311,18 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   have no answer; one that is cut or fails names none. And `ig_agent.unread` counts, for each thing that the turn looked
   for in `search`, in `find_entities` or in a scope, the passages on it that nothing gave the session, by the reading
   that `read` makes of a scope: those that mention the entities of that very name, or, where there are none, those that
-  hold each word of it, without the last third of a word that has five letters or more and is no designation; of a text
-  with five such words or more there are none. A thing with more than 100 is passed over, and of the others the twelve
-  with the most are told. The model gets its draft back with that and the call that reads it on (`again`, `reason`
-  `unfinished`). A thing is told of until the turn reads on it, and none where it was told of all and read on none
-  since; the parts are told of as long as they become fewer. A line of which neither the whole nor a word of four
-  letters stands in the question is no part of it, so that "none" ends the look in any language. The request for the
-  parts is one of the turn's calls, though it fails, and is not made where no call would be left after it. The last
-  thing that the turn looked for is counted first, each name looked up once in a turn, and the count ends with the
-  turn's time, with its cancel, and with a call that navigation does not answer. [Measured] Asked only whether that was
-  all, the open model of 26 billion parameters went on from 25 of 25 answers to wide questions and from 67 of 75 to
-  single ones, which were done ([report](../../reports/agent-service.md)).
+  hold each word of it that has three letters or digits. A word of five letters or more is asked for without its last
+  third, and a designation, which has other signs, as it stands. A text with more than four such words is a sentence and
+  has none. A thing with more than 100 passages is passed over, and of the others the twelve with the most are told. The
+  model gets its draft back with that and the call that reads it on (`again`, `reason` `unfinished`). A thing is told of
+  until a `read` asks for it by its scope (`followed`), and none where all were told of and no count fell since; the
+  parts are told of as long as they become fewer. A line of which neither the whole nor a word of four letters stands in
+  the question is no part of it, so that "none" ends the look in any language. The request for the parts is one of the
+  turn's calls, though it fails, and is not made where no call would be left after it. The last thing that the turn
+  looked for is counted first, each name looked up once in a turn and a place with nothing unread counted once, and the
+  count ends with the turn's time, with its cancel, and with a call that navigation does not answer. [Measured] Asked
+  only whether that was all, the open model of 26 billion parameters went on from 25 of 25 answers to wide questions and
+  from 67 of 75 to single ones, which were done ([report](../../reports/agent-service.md)).
 - **An answer that was sent back is kept** (`draft`) until the turn ends, through a hand-off too, and is the answer
   where the gateway fails after it (`partial`). One that cites nothing and leaves parts out is not kept. A later one
   takes its place where it keeps half of its sources, as in section 7.5; where it has other sources only, the two stand
@@ -330,7 +331,7 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   out without it.
 - **A context after a hand-off opens with what is unread** besides the notes: the same count, of all that the turn
   looked for, where `context.look_on` is on. The notes take that much less. An answer that comes there still goes back
-  for a thing for which none went back before.
+  for what no `read` has asked for yet.
 - **What the model is sent** begins with the tools and the system text, the same bytes in every request, and after them
   grows and is never edited, so that a provider's cache holds it. A reply goes back as it came, with its `replay` and
   without its `reasoning`, which is a reader's. Of a reply's text a line that stands three times or more running is

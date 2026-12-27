@@ -45,7 +45,7 @@ from ig_agent.transcript import (
     Usage,
     WordsStep,
 )
-from ig_agent.unread import Left, parts_in, sought, telling, unread, untouched
+from ig_agent.unread import Left, follows, parts_in, sought, telling, unread, untouched
 
 Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
@@ -100,7 +100,8 @@ class State(TypedDict):
     missed: bool  # the reply before the last was no answer
     sought: Annotated[dict[str, None], operator.or_]  # what the turn looked for, by its names or their entities
     offered: bool  # the last answer was sent back, and no tool is called after it
-    told: dict[str, int]  # by its place each thing the model was told of, how many of its passages were unread then
+    told: dict[str, int]  # by its place each thing at the last telling, its passages unread; 0: not told of again
+    followed: frozenset[str]  # of those the ones that a `read` has asked for since
     lacking: int  # the parts of the question that it was last told are without an answer; none where it was not told
     last: Literal["", "handoff", "budget"]  # why the context is left
     card: Result  # the top of the map, which each context opens with
@@ -585,7 +586,7 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
         onward = prompt.RESUMED if {*turn.notes.wrote} - {workspace.PLAN} else prompt.UNNOTED
-        left = telling(mentioned(turn, state["sought"]))
+        left = telling(untouched(mentioned(turn, state["sought"]), {})[0])
         lines = [*([prompt.MOVED] if newest([card], basis) != basis else []), onward, *left]
         room = turn.room - len("".join(left))
         said = reopening(turn.question, card.content, turn.notes, earlier, turn.store.log(LAST), context, room)
@@ -654,7 +655,12 @@ def tools(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     change = onward(state | {"basis": basis}, runtime, more, lines) | {"basis": basis, "had": had, "offered": False}
     ran = [call for call, result in zip(calls, found, strict=True) if not result.error]
     looks = [sought(call["function"]["name"], parsed(call) or {}) for call in ran if not of_notes(call)]
-    return change | {"sought": {name: None for look in looks for name in look}}
+    reads = [parsed(call) or {} for call in ran if call["function"]["name"] == "read"]
+    followed = {place for place in state["told"] if any(follows(given, place) for given in reads)}
+    return change | {
+        "sought": {name: None for look in looks for name in look},
+        "followed": state["followed"] | followed,
+    }
 
 
 def findings(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
@@ -864,7 +870,7 @@ def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     turn, given = runtime.context, state["reply"]["content"]
     text = joined(turn, state["draft"], given)
     parts, left, usage = remaining(state, runtime, text)
-    things, told = untouched(left, state["told"])
+    things, told = untouched(left, state["told"], state["followed"])
     if not parts and not things:
         ends = {"offered": False, "usage": usage, "draft": state["draft"] and text}
         if text == given:
@@ -882,7 +888,8 @@ def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     change |= {"draft": text if not parts or sources(turn, text) else ""}
     if "last" in change:  # the next context has not been told
         return change
-    return change | {"offered": True, "told": told, "lacking": len(parts) or state["lacking"]}
+    lacking = len(parts) or state["lacking"]
+    return change | {"offered": True, "told": told, "followed": frozenset(), "lacking": lacking}
 
 
 def after_model(state: State) -> str:
@@ -947,6 +954,7 @@ def run(turn: Turn) -> Iterator[Step | TurnDelta | Answer]:
         "sought": {},
         "offered": False,
         "told": {},
+        "followed": frozenset(),
         "lacking": 0,
     }
     start |= {"last": "", "card": Result(""), "failed": None, "noticed": frozenset(), "usage": Usage(), "basis": None}
