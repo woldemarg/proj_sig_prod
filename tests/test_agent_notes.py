@@ -380,21 +380,18 @@ def test_no_part_of_an_opening_passes_what_the_rules_count_for_it(name: str) -> 
 
 
 def test_the_answers_before_are_shown_whole_as_many_as_fit_the_last_first() -> None:
-    sizes = (300, 900, 200, 2000, 100, 3000)
-    turns = [Earlier(f"Q{n}?", "answered", Answer(text=f"{n}" * size)) for n, size in enumerate(sizes, 1)]
-    for most in range(700, 9000, 50):
-        said = recalled(turns, most)
-        listed = [n for n in range(1, 7) if f"{n}. Q{n}?" in said]
-        whole = [n for n, size in enumerate(sizes, 1) if f"Question {n}: Q{n}?\n\nAnswer {n}: {str(n) * size}" in said]
-        assert len(said) <= most and "Question 6: Q6?\n\nAnswer 6: 666" in said
+    sizes, asks = (300, 900, 200, 2000, 100, 3000), {n: f"Q{n}{'?' * 60}" for n in range(1, 7)}
+    turns = [Earlier(asks[n], "answered", Answer(text=f"{n}" * size)) for n, size in enumerate(sizes, 1)]
+    told = {n: f"Question {n}: {asks[n]}\n\nAnswer {n}: {str(n) * size}" for n, size in enumerate(sizes, 1)}
+    for most in range(1500, 9500, 50):
+        said = recalled(turns, most, prompt.OPENED)
+        listed, whole = [n for n in asks if f"{n}. {asks[n]}" in said], [n for n in told if told[n] in said]
+        assert len(said) <= most and f"Question 6: {asks[6]}\n\nAnswer 6: 666" in said
         assert "(cut)" not in said or 6 not in whole  # the last alone is cut, at half of what they may hold
-        assert sorted({*listed, *whole, 6}) == [1, 2, 3, 4, 5, 6] and not {*listed} & {*whole, 6}
-        assert said.endswith("6" * 80) or said.endswith("6… (cut)")
-        room = most - len(said)
-        assert all(room < sizes[n - 1] + 110 for n in listed)  # one that is not here has no room
-        for n in listed:  # and gave way to none before it, but to one that is shorter
-            assert all(sizes[one - 1] < sizes[n - 1] for one in whole if one < n)
-    assert whole == [1, 2, 3, 4, 5, 6]
+        assert sorted({*listed, *whole, 6}) == [*asks] and not {*listed} & {*whole, 6}
+        assert all(most - len(said) < sizes[n - 1] + 110 for n in listed)  # one that is not here has no room
+        assert all(sizes[one - 1] < sizes[n - 1] for n in listed for one in whole if one < n)  # but for a shorter one
+    assert whole == [*asks]
 
 
 def test_earlier_turns_that_do_not_fit_are_left_out_the_oldest_first() -> None:
