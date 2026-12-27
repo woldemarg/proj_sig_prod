@@ -1482,6 +1482,217 @@ mended with a test before the reading, and one thing that was missing:
   one thing, read five, was restarted, and never came back to the others. The opening after a restart now ends with what
   the turn looked for and has not read.
 
+### The first reading (2026-12-27)
+
+16 turns, two passes of the four questions under each profile; 1.00 USD. No turn failed, and every answer is stored as
+grounded.
+
+| Two passes of the four questions | 64k before | 64k now | 32k before | 32k now |
+|---|---|---|---|---|
+| planted items given to the turn, of 782 | 333, 0.43 | 440, 0.56 | 235, 0.30 | 332, 0.42 |
+| stated by the answer | 172, 0.22 | 293, 0.37 | 142, 0.18 | 184, 0.24 |
+| mean recall | 0.25 | 0.43 | 0.21 | 0.28 |
+| calls of the model | 158 | 242 | 269 | 319 |
+| USD | 0.33 | 0.58 | 0.32 | 0.42 |
+
+"Before" is the second reading of issue #453. Over all 16 turns the mean recall is 0.36, where it was 0.23.
+
+Under 64k each of the 8 turns had its answer sent back, twice in two of them. When it first came those turns had been
+given 310 of the items, after 93 calls; at their end 440, after 242. Of the 10 messages 8 named things with unread
+passages, one parts of the question, and one both. Under 32k an answer was sent back in 4 turns: the others spent their
+40 steps before they gave one. A look at the parts costs 0.0002 USD.
+
+### What was changed after it
+
+A second independent review of the code, while that reading ran, found that an answer which had been sent back could
+still be lost or spoiled at the turn's end. Each has its test:
+
+- where the gateway failed after an answer was sent back, the turn failed with it; it now ends with that answer;
+- where the repair of an answer put together of two gave nothing, the first of the two alone was stored;
+- an answer without a source took the place of one that had left nothing out, and a plan without a source stood in the
+  way of an answer that honestly found nothing;
+- a request for a repair could pass the window after several answers were put together;
+- a name was looked up again at every look, and what a call had looked for was read from its words and not as its tool
+  reads them: the entities under a `not` counted as looked for;
+- a part of the question without a word of four letters was not taken for one.
+
+So the build was read once more, with the same questions, and the single questions of it alone.
+
+### The second reading (2026-12-27)
+
+The same 16 turns on that build; 0.97 USD. No turn failed, every answer is grounded.
+
+| Two passes of the four questions | 64k first | 64k second | 32k first | 32k second |
+|---|---|---|---|---|
+| planted items given to the turn, of 782 | 440, 0.56 | 458, 0.59 | 332, 0.42 | 354, 0.45 |
+| stated by the answer | 293, 0.37 | 282, 0.36 | 184, 0.24 | 237, 0.30 |
+| mean recall | 0.43 | 0.42 | 0.28 | 0.36 |
+| calls of the model | 242 | 214 | 319 | 323 |
+| USD | 0.58 | 0.54 | 0.42 | 0.43 |
+
+Over the 16 turns the mean recall is 0.39. The records say what the look still missed:
+
+- **A list of one kind.** A question for all records of a kind was searched for once by the kind's name, in each of the
+  passes. The search gave ten passages, and 84 of the 96 planted items of such parts stayed unread. The kind is no
+  entity, so the count by names said nothing of them, while one word of the search, without its ending, stood in 44 to
+  46 unread passages, which held 40 to 42 of the missing items of one list.
+- **The second thing and the ones after it.** Of the passages that a turn was told of, a third stayed unread under 64k.
+  A thing was told of once: a turn told of five read the first to its end, answered, and heard no more of the others.
+
+So a text that is no entity's name is counted by its words, and a thing is told of until a `read` has asked for it
+([13 §7.2](../ssd/services/13-agent-ssd.md#72-the-loop)); by the rules above it was told of once. Neither knows anything
+of the kind of question. A third independent review found two faults in the first form of this, both mended before the
+next reading: a text that no scope takes ended the count of everything looked for before it, and a passage that mentions
+two things counted as a reading of both, so that the second was forgotten again.
+
+### A pass of the build so mended (2026-12-27)
+
+One pass of the eight turns, 0.48 USD, was asked of that build. Over the eight the mean recall is 0.37, 0.45 under 64k
+and 0.29 under 32k. A turn that asked for all things of one kind still ended early, and its record says why: the kind's
+name was an entity of three mentions, so that its words were not counted. Counted over all the recorded long turns, on
+the things that are an entity's name:
+
+| Unread at the turn's end, by the link that is counted | passages | planted items the turn had missed, in them |
+|---|---|---|
+| `mention`, what the extractor found | 2,059 | 390 |
+| `any`, and where a known name stands | 2,979 | 851 |
+
+Over the 76 single questions the wider count sends 25 turns back in place of 18, for 673 unread passages in place of
+573, and these hold 103 of the 175 planted items that the turns had missed in place of 55; of the questions for one fact
+it sends none back, and of the comparisons no more than before. On a real corpus most of what the wider link adds to a
+name of one word is the common word ([Descriptions
+§11.1](../agent/02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)), so where a name leaves more than 100
+passages by it, its mentions alone are counted. How it serves a real corpus is not measured.
+
+### The build as it is: rules 1, 2 and 3 hold, 4 does not, and 5 misses by one answer of 92 (2026-12-27)
+
+The same 16 turns on the build of this change, 1.05 USD. No turn failed, and every answer is stored as grounded.
+
+| Two passes of the four questions | 64k before | 64k now | 32k before | 32k now |
+|---|---|---|---|---|
+| planted items of which a passage was given, of 782 | 333, 0.43 | 523, 0.67 | 235, 0.30 | 356, 0.46 |
+| planted items given by their name | 249, 0.32 | 411, 0.53 | 179, 0.23 | 266, 0.34 |
+| stated by the answer | 172, 0.22 | 354, 0.45 | 142, 0.18 | 222, 0.28 |
+| of those given by name, stated | 0.69 | 0.76 | 0.75 | 0.80 |
+| mean recall | 0.25 | 0.48 | 0.21 | 0.33 |
+| calls of the model | 158 | 264 | 269 | 328 |
+| USD | 0.33 | 0.62 | 0.32 | 0.43 |
+
+Over the 16 turns the mean recall is 0.40, where it was 0.23.
+
+**The first row counts more than was read**, here and in every table above that speaks of items given or read. It takes
+an item as given once any passage of it was, and a passage as given once a search showed 200 characters of it, whichever
+they were. The second row counts an item only where its name stood in what a tool returned. The order of the builds is
+the same by either; the distance to what the corpus holds is larger by the second.
+
+**The loop made the same mistake in the build that was read here**, as a review of the pull request found: a passage of
+which a search had shown a part was not told of as unread. It counts whole texts now. Counted anew where the recorded
+turns ended, without a model, 4 more of the 76 single ones had something unread, and none of the wide ones that had
+nothing before. So much, at the most, would have gone on; the build as it is was not asked again for this issue:
+
+| | turns | that ended with unread passages, as counted then | as counted now | those passages, then | now |
+|---|---|---|---|---|---|
+| wide | 16 | 15 | 15 | 1,346 | 1,487 |
+| single | 76 | 6 | 10 | 167 | 226 |
+
+**What sent a turn on.** Under 64k an answer was sent back 14 times, in 7 of the 8 turns: 9 times for things with unread
+passages, 4 times for things and parts, once for parts. When it first came those turns had been given a passage of 149
+items after 42 calls, and at their end of 449 after 223. Under 32k an answer was sent back 6 times in 5 turns, and items
+went from 223 to 256. The 24 looks at the parts cost 0.004 USD together.
+
+**The tools that were used**, calls in 8 turns:
+
+| | `read` | `find_entities` | `search` | `notes` | `facet` | refused, all made before | `map`, by the loop |
+|---|---|---|---|---|---|---|---|
+| 64k | 106 | 77 | 45 | 25 | 6 | 38 | 8 |
+| 32k | 151 | 23 | 86 | 46 | 0 | 13 | 8 |
+
+`describe`, `neighbors` and `find_nodes` were called by none. Before the change it was 51 readings that gave a text
+under 64k and 100 under 32k, and it is 100 and 148 now. A reading under 32k gives 5 passages in the mean, one under 64k
+11.
+
+**Where the rest is lost.** Of the items that no tool gave by name:
+
+| | 64k | 32k |
+|---|---|---|
+| in a document of which nothing was given | 209 | 374 |
+| in the passage beside one that was given | 65 | 59 |
+| in a passage of which a search had shown another part | 66 | 41 |
+| elsewhere in a document given in part | 31 | 42 |
+
+**The writing of the answer is not what loses them.** The final request of 8 of the turns was asked again in three ways,
+0.10 USD: as it is; once for each part of the question; and once more for what the answer had left out. Of the items a
+passage of which stood in the request the answers state 0.64 and 0.68 under 32k and 64k as it is, 0.64 and 0.69 by
+parts, 0.66 and 0.69 with the second request. So it stays as it is.
+
+**By the kind of question**, items that were given by name and items that the answers state, of all that are planted:
+
+| | planted | 64k before | 64k now | 32k before | 32k now |
+|---|---|---|---|---|---|
+| profiles | 240 | 56, 45 | 119, 120 | 38, 40 | 97, 96 |
+| lists of one kind | 270 | 127, 111 | 178, 149 | 104, 87 | 120, 102 |
+| sweeps | 192 | 20, 16 | 56, 70 | 12, 12 | 20, 24 |
+| chains | 80 | 46, 0 | 58, 15 | 25, 3 | 29, 0 |
+
+A sweep asks for documents, which an answer may give by a reference alone, so that it can state more than the names that
+it was given. On profiles and lists an answer gives nearly all that it was given. The chains are the exception: what one
+passage says of another is put together under 64k for a quarter of what was given, and under 32k not at all.
+
+**How long a turn takes.** Of the long turns recorded so far two of twenty took more than the 600 seconds that a turn
+had, 854 the longest, so a turn of the shipped profiles has 1,800 now.
+
+**Rule 3 holds and rule 4 does not: single questions gain a little and cost twice as much.** The 76 questions of
+dev-cases, once of each build, both on this day:
+
+| | before | now |
+|---|---|---|
+| mean recall over the 56 that have one | 0.748 | 0.796 |
+| sweeps, profiles, lists of one kind | 0.58, 0.83, 0.62 | 0.75, 0.90, 0.56 |
+| one fact, chains, overviews, follow-ups | 1.00, 0.54, 0.84, 0.83 | 1.00, 0.54, 0.81, 1.00 |
+| calls of the model | 442 | 813 |
+| USD | 0.99 | 2.27 |
+
+Rule 3 asks for no less than 0.708. Rule 4 allows 663 calls and 1.49 USD; it is 1.8 times the calls and 2.3 times the
+price. The owner does not hold this rule critical for the change to be taken (2026-12-27).
+
+What the calls bring: 31 turns had their answer sent back. Over the 28 of them that have a recall it is 0.52 for the
+first draft, after 7 calls, and 0.73 for the answer, after 18. The questions for one fact cost what they did, 4.5 calls.
+The lists that fell were not sent back but for one, so that is chance and not the change. The count is wider than in the
+first form of this, which is where the most of the price comes from.
+
+What they waste: 14 of these turns were sent back more than once, one of them six times for the same answer. Told of
+several things the model reads one, answers, is told of the others, and reads the next, four or five calls each time: of
+the 218 things that it was told of two or more at once it read 43 in its next step, and 2 of those 53 steps held more
+than one reading. A rule that ends the look where an answer came back without a new source was tried on the records: of
+the 668 calls of the questions that have a recall it would save 97, and cost 0.013 of that recall, and 0.010 of the long
+turns'. It is not taken.
+
+**Rule 5.** Of the 16 wide turns each has a grounded answer. Of the 76 single ones each was answered, and one is stored
+as ungrounded, an overview that gave the map's own numbers without a source; it was not sent back.
+
+| Tools, calls by the model in 76 turns | `search` | `read` | `find_entities` | `facet` | `notes` | others | refused |
+|---|---|---|---|---|---|---|---|
+| before | 119 | 85 | 56 | 9 | 7 | 8 | 11, 8 of them made before |
+| now | 150 | 155 | 85 | 31 | 18 | 2 | 42, 34 of them made before |
+
+The loop itself opens each with `map`, a `search` and a `read`.
+
+**What a fourth review changed after it.** A thing that the model had read as it was told could come back under its
+other link; several entities of one name were told of one by one with much the same passages; and a reading by the wider
+link was not taken for one of the mentions. Each is mended with a test. None of it occurs in what was read here: of the
+148 names of entities that the recorded turns looked for none is that of several, and 3 have more than 100 passages.
+
+
+**What stays open.**
+
+- *A thing at a time.* A step may hold four calls, and what is told is mostly read by one.
+- *Forty steps under 32k.* All 8 turns ended on them; a reading gives 5 passages there.
+- *What stands beside a passage.* 96 of the 371 missing items under 64k stand next to a passage that was read, or in the
+  same document.
+- *Chains*, as above.
+- *A model that is not small.* This was read on one model. The two of the gate are to be asked with the look on and off
+  before a corpus of theirs is given it.
+
 ## Long research: a conversation keeps its answers (issue #456)
 
 ### Rules (2026-12-27, before the first paid run of the changed build)

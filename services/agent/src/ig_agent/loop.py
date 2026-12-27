@@ -555,10 +555,10 @@ def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
 
 
 def mentioned(turn: Turn, state: State) -> Left:
-    """By its scope each thing that the turn looked for and how many passages speak of it that it was not given; none
-    where the profile does not ask for it. The last that it looked for is counted first, while the turn has time, and a
-    name before a reference, since a name may be that of several entities; of a turn that no longer runs the store
-    tells."""
+    """By its scope each thing that the turn looked for and how many passages speak of it that a `read` of that scope
+    would give: a snippet of a search is no reading. None where the profile does not ask for it. The last that it looked
+    for is counted first, while the turn has time, and a name before a reference, since a name may be that of several
+    entities; of a turn that no longer runs the store tells."""
     if not turn.profile.context.look_on:
         return {}
 
@@ -569,10 +569,9 @@ def mentioned(turn: Turn, state: State) -> Left:
                 return
             yield thing
 
-    refs = turn.store.refs()
-    had = dict.fromkeys(one.ref for one in reversed(refs) if one.read and one.ref.startswith("chunk:"))
+    had = {**turn.notes.read, **texts(state["had"])}
     left = unread(turn.navigation, turn.corpus, turn.reader, things(), had, turn.known, state["told"])
-    names = {one.ref: one.title for one in refs if one.title}  # a scope has the reference alone
+    names = {one.ref: one.title for one in turn.store.refs() if one.title}  # a scope has the reference alone
     return {scope: (names.get(name, name), count) for scope, (name, count) in left.items()}
 
 
@@ -587,7 +586,7 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
         onward = prompt.RESUMED if {*turn.notes.wrote} - {workspace.PLAN} else prompt.UNNOTED
-        left = telling(untouched(mentioned(turn, state), {})[0])
+        left = telling(untouched(mentioned(turn, state | {"had": []}), {})[0])  # which this context does not have
         lines = [*([prompt.MOVED] if newest([card], basis) != basis else []), onward, *left]
         room = turn.room - len("".join(left))
         said = reopening(turn.question, card.content, turn.notes, earlier, turn.store.log(LAST), context, room)
@@ -686,6 +685,8 @@ def findings(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
         ]
         if made and all(made) and reply["finish_reason"] == "stop":
             turn.notes.read |= read
+        else:
+            turn.known.clear()  # a thing that was read to its end is to be counted again
     over = turn.over(usage) if state["last"] == "handoff" else None  # a fresh context would have no step left
     if over:
         keep(runtime, usage, basis, turn.mark(usage, "budget", {"budget": over}))
