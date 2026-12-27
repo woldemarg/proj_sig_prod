@@ -244,10 +244,15 @@ a node is called is its title or, without one, its three leading terms.
   `scope` is read as it is.
 - **A scope is read on by the same call.** `read` with a `scope` and no `refs` leaves out the chunks whose text the
   context holds, and where some are left its end says how many and that the same call gives those that follow. Where
-  more than four times as many are left as it gave, it says to narrow the scope or to search in it, and where none is,
-  that all stand above. A chunk that was cut for its room is not yet read. One that is retired since no scope takes:
-  navigation gives it in its error's `details`, and the reading is asked for without it. ponytail: they are left out by
-  the clauses that a scope has room for, 200 chunks each; where a context holds more, the end says to narrow the scope, since the same call would
+  more than four times as many are left as it gave, it says to narrow the scope or to search in it. Where none is left,
+  the scope is asked for once more as it was written, and the result gives its size and, under `already_read`, its
+  passages by document without their text a second time, as many as the call's room holds; its end says how many there
+  are and that all of them were read and stand above. [Measured] Told that only in a last line, beside a size of 0, the
+  model of 26 billion parameters took the thing for one that is nowhere and searched for it again
+  ([report](../../reports/agent-service.md)). A scope that holds nothing says so by its size. A chunk that was cut for
+  its room is not yet read. One that is retired since no scope takes: navigation gives it in its error's `details`, and
+  the reading is asked for without it. ponytail: they are left out by the clauses that a scope has room for, 200 chunks
+  each; where a context holds more, the end says to narrow the scope, since the same call would
   give the same again.
 - **The bound.** A result, a failure among them, is one line of JSON, and that line after it, of at most the characters
   it is called with, which are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many
@@ -472,10 +477,14 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   the document's order, and the draft are sent once more, and that reply is the answer. [Measured] At the end of a long
   context the model of 26 billion parameters left out what stood far above, whatever it was told there; the draft keeps
   what it had right, the order of dated values first. The draft stays where the passages do not fit beside it, where the
-  gateway fails or is silent for longer than its client waits, where the reply is no answer, or where it cites nothing that holds or less than half of what the draft
-  and its included notes cite: the same model sometimes wrote a call out as text there, or what it would look for next.
-  After a hand-off the draft is the answer too: what the contexts before it read is in the notes alone, and a text that
-  goes by the passages at hand could leave it out.
+  gateway fails or is silent for longer than its client waits, where the reply is no answer, or where it cites nothing
+  that holds or keeps less than half of what the draft and its included notes cite: the same model sometimes wrote a
+  call out as text there, or what it would look for next. A passage and its document are one source in that count,
+  whichever of them a text names, and a passage named by its number alone, `[88]`, is that passage where the session
+  read it: such a mark fails the check of section 7.4, which has it written out. (A number that can be a year is text
+  there and here.) Where the repair does not mend them and the text is left with less than half of the draft's sources,
+  the draft is the answer after all. After a hand-off it is the answer too: what the contexts before it read is in the
+  notes alone, and a text that goes by the passages at hand could leave it out.
   A line of a passage that begins as a title or a reference does there is quoted (`> `), so that no text of a corpus
   stands as another document's.
 - **An answer at a budget's end** is written so too, without a draft, and from as many of the passages as fit. The

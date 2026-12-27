@@ -98,6 +98,25 @@ def test_a_scope_is_read_on_by_the_same_call_until_nothing_of_it_is_left(given: 
     assert "Not finished" not in told[2] and prompt.REPEATED in told[3]
 
 
+def test_a_scope_that_stands_above_whole_is_told_with_its_passages_and_once() -> None:
+    def given(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        sent.append(body)
+        less = len(body["scope"]["all"]) > 1
+        return part(*([] if less else [1, 2]), left=0) | {"scope_size": dict.fromkeys(("chunks", "documents"), 2)}
+
+    sent, other = list[dict[str, Any]](), calls(("read", {"scope": SCOPE, "max_chars": 9000}))
+    model = Model(calls(("read", {"scope": SCOPE})), other, other, says("An answer."))
+    turned(model, None, given)
+    assert [len(body["scope"]["all"]) for body in sent] == [1, 2, 1]
+    first, again = (model.sent[n]["messages"][-1] for n in (2, 3))
+    assert [one["chunks"] for one in json.loads(first["content"].split("\n\n")[0])["already_read"]] == [
+        ["chunk:1"],
+        ["chunk:2"],
+    ]
+    assert catalogue.READ_ALL.format(chunks=2) in first["content"] and not first["is_error"]
+    assert again["is_error"] and prompt.REPEATED in again["content"]
+
+
 def test_a_scope_too_wide_to_be_read_to_its_end_is_read_on_too() -> None:
     sent, pages = list[dict[str, Any]](), iter([part(1, left=900), part(2, left=899)])
     model = Model(*[calls(("read", {"scope": SCOPE}))] * 2, says("An answer."))

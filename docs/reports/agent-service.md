@@ -848,10 +848,11 @@ them Ukrainian. Both passed `tools/agent/ready.py` before any model was asked:
 | names whose cases share no lemma, linked as one (nothing is asked of it) | 0 of 3 | 0 of 3 |
 | questions on which the scorer is wrong | 0 of 76 | 0 of 76 |
 
-**The model** is the open one of 26 billion parameters that the agent was tuned on, behind an `openai` backend. The two
-of the gate above were out of reach when this was read. What is said here is said of this model alone:
-`claude-haiku-5-5` and `claude-sonnet-5-5` are asked by the same rules once they can be, build B with the opening's
-passages and without them, before it is bound for them.
+**The model** is the open one of 26 billion parameters that the agent was tuned on, behind an `openai` backend. Its name
+and its provider's are left out on purpose, as PL-162 has it: the result is of one deployment, and what it rests on is
+below, under [Time and cost](#time-and-cost). The two of the gate above were out of reach when this was read. What is
+said here is said of this model alone: `claude-haiku-5-5` and `claude-sonnet-5-5` are asked by the same rules once they
+can be, build B with the opening's passages and without them, before it is bound for them.
 
 **The builds**, on one database, asked in turn so that no build has the better hour:
 
@@ -861,8 +862,9 @@ passages and without them, before it is bound for them.
 | B | the head of the follow-up, `49b9f57`: the previews around a match, version 2, the tools and the loop of issue #444 | three passes |
 | baselines | `first` and `second` as above, of build B | once |
 
-The order is A, B, A, B, A, B, then the baselines. The route, its effort and its caps are those of the gate above. The
-cap on the spend is 30 USD for the follow-up, tuning included, as the owner allowed; 19 are spent.
+The order is A, B, A, B, A, B, then the baselines. The route has the effort and the thinking of the gate above, and
+settings of its own behind another backend, given under [Time and cost](#time-and-cost). The cap on the spend is 30 USD
+for the follow-up, tuning included, as the owner allowed; 19 are spent.
 
 **Three passes are one result**: what is so or not of a question by the majority; its recall by the median; a list's
 precision by the mean; support and the items missed after a preview by the counts of the three added up; grounding in
@@ -1016,9 +1018,11 @@ B (`map`, a search and a reading).
 
 Of the model's calls 7 % were refused in B and 19 % in A, for different reasons. In A 413 of the 447 are for their
 arguments, in B three. 51 of B's 65 repeat a call to the letter, which A answers once more: so were 1,129 of A's 2,570
-calls, and 59 of B's 1,564. Eight are of one turn that went on writing what its note held already, and three are others.
-`describe` and `find_nodes` are used on overviews alone, and `neighbors` by neither build. The topics of this corpus have
-no written description either, so **what `describe` adds where there is one is still not read**.
+calls, and 59 of B's 1,564. (A's are the 2,340 of its row, two of `map` that the model asked for itself, which has no
+column, and the loop's own `map` in each of the 228 turns.) Eight are of one turn that went on writing what its note
+held already, and three are others. `describe` and `find_nodes` are used on overviews alone, and `neighbors` by neither
+build. The topics of this corpus have no written description either, so **what `describe` adds where there is one is
+still not read**.
 
 #### What the answers rest on
 
@@ -1030,6 +1034,13 @@ no written description either, so **what `describe` adds where there is one is s
 | two things of one name mixed up | none | **none** |
 
 #### Time and cost
+
+What the numbers rest on, since the model is not named: the prices of `open-26b` in `tools/agent/design.json`, 0.10 USD
+a million tokens sent, 0.36 written and 0.05 read from a cache, with nothing more for writing one, so that an agent's
+turn and a baseline's are counted alike. The provider caches: 6 to 31 % of a pass's tokens sent came from there. The
+route: `effort` `medium`, sent as `reasoning_effort`; `thinking` `adaptive`; `max_tokens` 16,384; `context_tokens`
+200,000; `max_concurrency` 4; `timeouts.read` 180 seconds. Four of B's calls outlasted that, were sent again and were
+answered; none of A's did.
 
 | | baseline `first` | A | **B** |
 |---|---|---|---|
@@ -1059,7 +1070,7 @@ baseline, and were answered at the second and the third time; no rule reads this
 - **A name that was read to its end looks like a name that is nowhere.** `read` with a scope leaves out what the turn has
   read already. Where nothing is left it gives no passage and a scope of 0 chunks, and says only in its last line that
   all of it stands above. 51 of the 95 scoped readings of B ended so, in 43 turns; the next call was a search after 26 of
-  them. The log that the answer is written with shows the same zero.
+  them. The log that the answer is written with shows the same zero. Mended after the gate, below.
 - **An answer that is a plan.** Three stored answers of B say what the model will look for next, where build A has 21 by
   a search for such words. All three follow such an empty reading. The scorer has no word for it: one of them counts
   nowhere, and two, of the one dated question that rule 1 misses, still count as told with both sources and both dates.
@@ -1067,7 +1078,7 @@ baseline, and were answered at the second and the third time; no rule reads this
 - **The loop keeps the draft where the text written after it cites less than half of what the draft does.** Of the 20
   drafts it kept, 15 stood against a plan or nothing, rightly. Five stood against a whole answer, and three of those
   were the better text: twice the draft was a plan that named more sources, a document and its passage among them as
-  two; once the better text had written its marks without the word `chunk`.
+  two; once the better text had written its marks without the word `chunk`. Mended after the gate, below.
 - **The line on dates is taken where no one asked for it**: an overview opened with two dated counts, in the words of
   the line's own example.
 - **Two chains of nine in Ukrainian** told nothing of what they ask for and said that a number which is planted is not
@@ -1075,8 +1086,47 @@ baseline, and were answered at the second and the third time; no rule reads this
 - **The two models of the gate above have not been asked** with version 2, nor with the opening's passages. The profiles
   that the service registers carry version 2 whatever the model, so to bind one for these two is to go before the
   measurement. The two smaller windows were not asked on any model.
+- **Long research was not read.** No turn of either build came to a hand-off, so the largest window never overflowed and
+  nothing says how well this model goes on from its notes; 5 of B's 304 turns here and in the last pass on dev made 20
+  calls of the model or more. The only hand-offs of a model on record are the five of the gate above, at windows of
+  64,000 and 32,000, one a turn: all five answers held, and two of them cite what only the context before had read. Of
+  the 19 turns of A that met a budget's end, 17 answered without a source; B's one has nine. A session of more than two
+  questions was asked of no model.
 
 **What follows.** Version 2 may be bound for this model, with the profile `window-200k`. For `claude-haiku-5-5` and
 `claude-sonnet-5-5` nothing is said here: the result of the gate above stands for the build that it was read on. The
 empty reading, the kept draft and the list that is not whole are faults of the tools, the loop and the instruction, and
-general ones. They are not mended here, since the gate would then speak of another build than the one it asked.
+general ones. The first two are mended after the gate and outside it, below, and so are what the review of the loop
+found: a key for the second writing, no such writing after a hand-off, ids matched by document alone. So the gate still
+speaks of the build that it asked, and the build that ships is that one with these changes. The list that is not whole
+stays.
+
+#### After the gate: the empty reading and the kept draft, mended (2026-12-27)
+
+The owner asked that the two faults of the tools and the loop be mended in the same change. **The gate above is of
+build B as it was asked, and none of its rules was read again.** What follows is of the mended build alone.
+
+**The empty reading.** `read` with a scope alone still leaves out what the context holds, so that the same call reads
+on. Where that leaves nothing, the scope is now asked for once more as it was written: the result gives its size and,
+under `already_read`, its passages by document without their text a second time, and its last line says how many they
+are and that all of them were read. A scope that holds nothing says so by its size, and no longer that all of it stands
+above.
+
+- Of the 51 readings that gave nothing at the gate, 50 asked for a scope alone. The mended tool was asked each of them
+  again on the same corpus, with what its turn had read before it. 48 name the passages that the turn held: one passage
+  in 35 of them, two or three in 11, five in one and 25 in one, of which the call's room listed 16. Two hold nothing,
+  each two clauses that no passage meets together, and say so.
+
+**The kept draft.** The rule stands: the text that is written after the draft is the answer unless it is no answer,
+cites nothing that holds, or keeps less than half of the draft's sources. Two things that it counted wrongly are set
+right. A passage and its document are one source, whichever of them a text names. And a passage that a text names by
+its number alone, `[88]`, is that passage where the session read it; the mark itself still fails the answer's check,
+which has it written out. Where that does not come, and the text without its failed marks no longer keeps half of the
+draft's sources, the draft is the answer after all.
+
+- Counted again by the loop's own function over every writing step on record, 226 of the gate and 271 of the four last
+  passes on the corpus of tuning, the written text is taken in 6 more turns, 2 and 4. In three of them it states more of
+  the planted items (0.29 to 0.46, 0.75 to 0.92, 0.58 to 0.83) and in none fewer; in one more it stands where the draft
+  was a plan.
+- Of the three better texts that the gate's drafts stood against, two are taken now. The third is not: its draft, a
+  plan, names five passages and the answer two of them. That draft followed an empty reading.

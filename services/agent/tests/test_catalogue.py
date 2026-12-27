@@ -168,6 +168,7 @@ def test_a_scope_that_does_not_fit_says_how_it_is_read_on() -> None:
             one = {"document": DOCUMENT, "complete": True, "next": None, "starts": [0]}
             parts = [one | {"chunks": [f"chunk:{n}"], "text": text} for n, text in enumerate(texts, 1)]
             found = {"extracts": parts, "chars": sum(map(len, texts)), "truncated": left > 0, "basis": BASIS}
+            found |= {"scope_size": {"chunks": len(parts) + max(left, 0), "documents": 1}, "resolved": []}
             return httpx.Response(200, json=found | {"left": {"documents": max(left, 0), "chunks": max(left, 0)}})
 
         sent = list[httpx.Request]()
@@ -182,8 +183,7 @@ def test_a_scope_that_does_not_fit_says_how_it_is_read_on() -> None:
     assert said(8, [], {"scope": scope})[0] == catalogue.ONWARD.format(left=8)
     assert said(8, [], {"scope": scope}, 1000)[0] == catalogue.ONWARD.format(left=8)
     assert said(9, [], {"scope": scope})[0] == catalogue.MANY.format(left=9)  # more than four times what it gave
-    assert said(-1, ["chunk:1"], {"scope": scope})[0] == f"{catalogue.READ_ALL} {catalogue.DATED}"
-    assert said(-1, ["chunk:1"], {"scope": scope}, 1000)[0] == catalogue.READ_ALL
+    assert said(-1, ["chunk:1"], {"scope": scope})[0] == ""  # a scope that holds nothing has nothing above either
     assert said(-1, [], {"scope": scope})[0] == ""
     end, sent = said(8, ["chunk:1"], {"refs": ["chunk:1"], "scope": scope})
     assert end == catalogue.DATED and sent["scope"] == {"all": [{"text": ["one"]}]} and sent["max_chars"] == 10800
@@ -196,7 +196,7 @@ def test_a_scope_that_does_not_fit_says_how_it_is_read_on() -> None:
 
 
 def read_with(
-    answer: Callable[[dict[str, Any]], httpx.Response], had: list[str], **given: Any
+    answer: Callable[[dict[str, Any]], httpx.Response], had: list[str], bound: int = 12000, **given: Any
 ) -> tuple[Result, list[dict[str, Any]]]:
     """A reading beside what a context `had`, and the bodies that navigation was sent."""
     sent = list[dict[str, Any]]()
@@ -206,7 +206,7 @@ def read_with(
         return answer(sent[-1])
 
     graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
-    return catalogue.run(graph, "read", given, "c", READER, 12000, had=had), sent
+    return catalogue.run(graph, "read", given, "c", READER, bound, had=had), sent
 
 
 def test_a_scope_is_read_on_past_what_was_retired_since_it_was_read() -> None:
@@ -224,6 +224,69 @@ def test_a_scope_is_read_on_past_what_was_retired_since_it_was_read() -> None:
     assert not result.error and [len(body["scope"]["all"]) for body in sent] == [2, 1]
     result, sent = read_with(retired, ["chunk:8"], scope={"all": [{"in": ["chunk:9"]}]})
     assert result.error and result.error["code"] == "not_found" and len(sent) == 1  # of the scope itself
+
+
+def all_read(body: dict[str, Any], documents: int = 2, **of: Any) -> httpx.Response:
+    """Navigation's reading of a scope of `documents` passages, each of a document of its own, all of which the context
+    holds: as it is asked they come, and less them nothing does."""
+    if not documents or any("not" in clause for clause in body["scope"]["all"]):
+        nothing = {"extracts": [], "chars": 0, "truncated": False, "left": {"documents": 0, "chunks": 0}}
+        return httpx.Response(200, json=nothing | {"scope_size": {"chunks": 0, "documents": 0}, "basis": BASIS})
+    answer = json.loads(texts(body, documents, 60).text)
+    for n, one in enumerate(answer["extracts"], 1):
+        one["document"] = DOCUMENT | {"ref": f"document:{uuid.UUID(int=n)}"} | of
+    return httpx.Response(200, json=answer | {"scope_size": {"chunks": documents, "documents": documents}})
+
+
+def test_a_scope_whose_passages_all_stand_above_says_its_size_and_names_them() -> None:
+    result, sent = read_with(all_read, ["chunk:1", "chunk:2", "chunk:7"], scope=SCOPE)
+    assert [len(body["scope"]["all"]) for body in sent] == [3, 2]  # less what stands above, then as it was asked
+    assert sent[1]["scope"] == SCOPE and sent[1]["max_chars"] == sent[0]["max_chars"] == 10800
+    first, second = (DOCUMENT | {"ref": f"document:{uuid.UUID(int=n)}"} for n in (1, 2))
+    assert found(result) == {
+        "scope_size": {"chunks": 2, "documents": 2},
+        "already_read": [{"document": first, "chunks": ["chunk:1"]}, {"document": second, "chunks": ["chunk:2"]}],
+    }
+    assert result.then == f"{catalogue.READ_ALL.format(chunks=2)} {catalogue.DATED}"
+    # and no zero among its counts, which reads as nothing
+    assert result.counts == {"scope_chunks": 2, "scope_documents": 2, "already_read": 2}
+    assert [(one["ref"], one["read"]) for one in result.refs] == [("chunk:1", False), ("chunk:2", False)]
+    assert not result.extracts and result.more_from is None and not result.error  # no text a second time
+    for above, requests in ((["chunk:1"], 2), ([], 1)):  # a scope that holds nothing, and a context that does
+        nothing, sent = read_with(lambda body: all_read(body, 0), above, scope=SCOPE)
+        assert len(sent) == requests and found(nothing)["scope_size"]["chunks"] == 0
+        assert "already_read" not in found(nothing) and not nothing.then
+    undated, _ = read_with(lambda body: all_read(body, date=None), ["chunk:1", "chunk:2"], scope=SCOPE)
+    assert undated.then == catalogue.READ_ALL.format(chunks=2)  # nothing of which is the newer
+    _, sent = read_with(all_read, ["chunk:1", "chunk:2"], scope=SCOPE, around=2)
+    assert [body["around"] for body in sent] == [2, 0]  # what stands around them may not have been read
+
+
+def test_what_stands_above_of_a_scope_keeps_to_its_room_and_says_what_it_does_not_list() -> None:
+    above = [f"chunk:{n}" for n in range(1, 101)]
+    whole, _ = read_with(lambda body: all_read(body, 30), above, scope=SCOPE)
+    assert len(found(whole)["already_read"]) == 30 and whole.counts["already_read"] == 30
+    long, _ = read_with(lambda body: all_read(body, 1, title="T" * 300), above, scope=SCOPE)
+    assert found(long)["already_read"][0]["document"]["title"] == "T" * 199 + "…"
+    small, _ = read_with(lambda body: all_read(body, 100), above, 2000, scope=SCOPE)
+    said = found(small)  # navigation gave what a reading of this room holds, and not all of that fits beside its frame
+    assert len(small.message()) <= 2000 and said["scope_size"]["chunks"] == small.counts["already_read"] == 100
+    assert "left" not in said  # none of them is
+    assert 0 < len(said["already_read"]) == len(small.refs) < 30
+    assert said["cut"].endswith(f"of 30 already_read fit: {catalogue.ABOVE}")
+    assert small.then == catalogue.READ_ALL.format(chunks=100)
+
+
+def test_the_passages_of_a_document_that_stand_above_are_listed_under_it() -> None:
+    def of_one(body: dict[str, Any]) -> httpx.Response:
+        answer = json.loads(all_read(body).text)
+        if answer["extracts"]:
+            answer["extracts"] = [answer["extracts"][0] | {"chunks": ["chunk:1", "chunk:2"]}]
+        return httpx.Response(200, json=answer)
+
+    result, _ = read_with(of_one, ["chunk:1", "chunk:2"], scope=SCOPE)
+    assert [one["chunks"] for one in found(result)["already_read"]] == [["chunk:1", "chunk:2"]]
+    assert [one["ref"] for one in result.refs] == ["chunk:1", "chunk:2"]
 
 
 def test_a_passage_that_has_no_room_beside_what_stands_before_it_is_read_alone() -> None:
