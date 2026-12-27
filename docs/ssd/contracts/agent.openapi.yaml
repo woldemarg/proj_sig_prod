@@ -648,7 +648,8 @@ components:
           description: >
             The mark's numbers, such as `steps_left` of a notice or `failed` of a repair; of `again`, the `reason`: the
             reply was `cut` by its cap, `empty` or `crowded` with calls, the gateway's stream was `broken` off, or it was
-            the `draft` of an answer that is now written from the passages that were read.
+            the `draft` of an answer, or a writing of it that kept less than the draft does, and the answer is now written
+            from the passages that were read.
     Answer:
       type: object
       description: >

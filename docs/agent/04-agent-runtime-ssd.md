@@ -358,14 +358,14 @@ Rules:
   one, it answered 20 times of 20 ([report](../reports/scope-and-tool-calling.md)). The owner closed A4's gate on
   2026-12-25 on this condition: no request with `none` is sent without the message, and an answer that comes without a
   text is asked for once more.
-- **One repeat for each request with `none`.** A reply to it is no answer when it holds no text, or when the cap cut it:
-  in each empty one that the gate saw the model had thought until the cap. Either way the reply is left out and the same
-  request goes once more, its message still last, for a cut one with the higher cap of the rule above, which a repair
-  has from its start, since the answer it writes again may have needed it. There is no other repeat beside this one. It
-  is not counted in `budget.steps`, as the repair is not (section 7.3). When the second reply is no answer either, an
-  answer and a repair differ. Without an answer there is nothing to store: the turn fails (section 7.1), and the notes it
-  wrote stay. Without a repair the first answer is there: that is the second miss of section 7.5, and it is stored
-  ungrounded.
+- **One repeat for each request with `none`.** A reply to it is no answer when it holds no text, or when the cap cut
+  it: in each empty one that the gate saw the model had thought until the cap. Either way the reply is left out and the
+  same request goes once more, its message still last and without reasoning, for a cut one with the higher cap of the
+  rule above, which a repair has from its start, since the answer it writes again may have needed it. There is no other
+  repeat beside this one. It is not counted in `budget.steps`, as the repair is not (section 7.3). When the second
+  reply is no answer either, an answer and a repair differ. Without an answer there is nothing to store: the turn fails
+  (section 7.1), and the notes it wrote stay. Without a repair the first answer is there: that is the second miss of
+  section 7.5, and it is stored ungrounded.
 - **A reply that breaks off is the gateway's failure, not the model's.** The gateway's client sends a streamed request
   again only until something of its reply was shown (section 7.6). A stream that fails after that, for a cause that may
   pass, leaves a draft that nothing finishes: a `mark` `again` takes it back, and the same request goes once more,
@@ -485,7 +485,8 @@ turn(question):
           if context.rewrite, passages were read in this context, and they fit beside the reply:
               reply := gateway.chat(prefix + [question, plan.md, the index, the earlier turns, the notes, every passage
                                     read, by document, the reply as a draft, "write the answer now"], no tools),
-                       once; or the draft, where that brings no answer or less than half of the draft's sources
+                       and once more without reasoning, where that brings no answer or less than half of the draft's
+                       sources; or the draft, where that does not either
           break
       if void:
           the second in a row fails the turn, retryable; the next step asks again: with a line of the loop's own,
@@ -546,14 +547,14 @@ it asks of the model:
 
 | Budget | Counted as | At the notice share | When spent |
 |---|---|---|---|
-| `budget.steps` | model calls of the turn, a repeat at a step among them; not counted are the one repair of an answer and the writing of an answer from its draft (section 7.5), and the one repeat of each request with `none` that brought no answer (section 6.3) | the next results carry a line: how many steps are left | two calls are kept back. When they are all that is left, one writes down what the context read (section 7.4) and the last answers, without tools. A hand-off that ends with no more than two calls left goes straight to the answer |
+| `budget.steps` | model calls of the turn, a repeat at a step among them; counted too is the request for the notes, though it fails; not counted are the one repair of an answer and the writing of an answer from its draft (section 7.5), and the one repeat of each request with `none` that brought no answer (section 6.3) | the next results carry a line: how many steps are left | two calls are kept back. When they are all that is left, one writes down what the context read (section 7.4) and the last answers, without tools. A hand-off that ends with no more than two calls left goes straight to the answer |
 | `budget.seconds` | time since the turn began | the same, with the time left | the same two calls follow; a call in flight is waited for within the route's timeout |
 | `budget.tokens` | the sum of the gateway's reported usage | the same | the same two calls follow |
 
 A turn that ends on a budget is `answered` with `partial: true`, and the answer says what was not covered, from
 `plan.md`. The steps budget, counted so, is never passed. Time and tokens may be passed by five calls at the most: the
 two kept back, the repair, and a repeat of the answer and of the repair. An answer that has a draft is written past
-a budget too: that call, the repair and its repeat are three. What a context read is asked for once: where no text
+a budget too: that call, the repair and a repeat of each are four. What a context read is asked for once: where no text
 comes, or the cap cuts it, the answer is written, or the fresh context opened, from the notes there are. A repeat at a
 step is a step like any other: the budgets are read before it. A budget is never extended inside a turn; the reader asks
 a follow-up, which starts from the workspace.
@@ -616,16 +617,20 @@ Four things keep the rest small, in this order:
    reply of the last call, as the gateway reported them, and the characters appended since, at
    `context.chars_per_token`. When the estimate passes `context.handoff_tokens`, the results of that step are the last
    of this context, and the loop itself writes down what it read, in a context of its own. The request holds the
-   question, the earlier turns, every passage of the context by document, what the other tools gave but a search's list,
-   and the words that ask for a line for each thing found, with its reference. It has no tools and a system text of its
-   own, and asks for no reasoning ([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts)). The text
-   is kept by calls of `notes` that the loop makes, as `findings/read-N.md`, in as many notes as it takes, each held to
-   the rules of any note; marks that name nothing the session read are taken out first, and a text that cites nothing
-   has the passages it looked through as its scope. The loop then starts a new history: the same prefix, and an opening
-   with the question, the corpus card, the current index, the plan, the earlier turns, the log's tail (of the last ten
-   calls, the last one first, as many as 1,000 characters hold) and the notes themselves, whole, in half of the room
-   that a full step leaves. The earlier history is dropped whole, never edited. A `read` of a scope goes on after what
-   the turn has noted down: those passages count as read. Where no text came, or the cap cut it, they do not.
+   question, the earlier turns, every passage of the context by document, what the other tools gave but a search's
+   list, and the words that ask for a line for each thing found, with its reference. It has no tools and a system text
+   of its own, and asks for no reasoning ([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts)).
+   The text is kept by calls of `notes` that the loop makes, as `findings/read-N.md`, in as many notes as it takes,
+   each held to the rules of any note and of such a size that a context which goes on can show it: a sixth of what a
+   full step leaves there. Marks that name nothing the session read are taken out first, a line that is left without a
+   source says so, and a text that cites nothing has the passages it looked through as its scope. Where the session
+   holds as many notes as it may, the oldest of these that no answer used gives way. The loop then starts a new
+   history: the same prefix, and an opening with the question, the corpus card, the current index, the plan, the
+   earlier turns, the log's tail (of the last ten calls, the last one first, as many as 1,000 characters hold) and the
+   notes themselves, whole, in half of the room that a full step leaves; those that find no room are named, to be
+   opened by `view`. A context that has none is told so, and goes on from its last calls. The earlier history is
+   dropped whole, never edited. A `read` of a scope goes on after what the turn has noted down: those passages count as
+   read. Where no text came, or the cap cut it, they do not, and the log says why.
 
 [Measured] The model was asked for this first, by a line at the end of the results that told it to call `notes` in its
 next reply. An open model of 26 billion parameters did so 7 times of 19; in the others it asked for the next search or
@@ -651,10 +656,11 @@ for on the history itself, which holds what else the turn found, where the windo
 which is why it is measured for the corpus's scripts. A call is therefore made with no hand-off pending only when its
 prompt is at most `handoff_tokens`. The step it opens adds a reply and the results of a step, so the next prompt is at
 most `handoff_tokens + O + S` and is not sent: what the tools gave of it goes into the request that writes it down,
-whose reply, the notes, adds `O`. If the model answers instead, the answer and its one repair add `2·O`, and the request
-for the repair `R`. Rule 1 of section 3.2 holds both; rule 3 is the same count for the context of a budget's end. A
-context that goes on from the notes takes of them what leaves room for a full step. A repeat adds nothing, since the
-reply it replaces is left out (section 6.3). None of it depends on what the model chooses to ask for.
+whose reply, the notes, has what the window leaves beside it, up to the route's `max_tokens`. If the model answers
+instead, the answer and its one repair add `2·O`, and the request for the repair `R`. Rule 1 of section 3.2 holds both;
+rule 3 is the same count for the context of a budget's end. A context that goes on from the notes takes of them what
+leaves room for a full step. A repeat adds nothing, since the reply it replaces is left out (section 6.3). None of it
+depends on what the model chooses to ask for.
 
 [Reference] A provider can clear old tool results or summarise earlier turns on its side. Neither is used: the
 gateway keeps the agent provider-neutral, and a hand-off through the workspace is the same mechanism a follow-up
@@ -663,19 +669,20 @@ question already uses.
 ### 7.5 The answer and its grounding
 
 **The answer is written apart from the work**, where the profile says so (`context.rewrite`). What the model ends a
-turn with is then a draft, where the turn read passages.
-The answer is then asked for on a new history without tools: the question, the notes, every passage of the context as
-plain text, each under its reference and those of one document together, and the draft. [Measured] At the end of a long
-context a model of modest size left out much of what it had read, and no reminder there changed that; a context that
-holds the material alone did ([report](../reports/agent-service.md)). The draft is kept to for what it has right, since
-without it the newest of several values no longer came first. It is itself the answer where the passages have no room
-beside it, where the gateway fails, where no answer comes, or where what comes cites nothing that holds, or less than
-half of the draft's sources, those of its included notes among them, as a model does that writes what it would look for
-next. A passage and its document are one source there, and a passage named by its number alone is that passage: the
-check below has such a mark written out, and where that does not come and the text is left with less than half of the
-draft's sources, the draft is the answer after all. So this step adds to an answer and never loses one, and it is asked
-once: the repeat of section 6.3 is for a request that has no draft behind it. An answer after a hand-off is written so
-too, from the notes, which hold what the contexts before it read, and the passages of its own.
+turn with is then a draft, where the turn read passages. The answer is then asked for on a new history without tools:
+the question, the notes, every passage of the context as plain text, each under its reference and those of one document
+together, and the draft. [Measured] At the end of a long context a model of modest size left out much of what it had
+read, and no reminder there changed that; a context that holds the material alone did
+([report](../reports/agent-service.md)). The draft is kept to for what it has right, since without it the newest of
+several values no longer came first. It is itself the answer where the passages have no room beside it, where the
+gateway fails, where no answer comes, or where what comes cites nothing that holds, or less than half of the draft's
+sources, those of its included notes among them, as a model does that writes what it would look for next. A passage and
+its document are one source there, and a passage named by its number alone is that passage: the check below has such a
+mark written out, and where that does not come and the text is left with less than half of the draft's sources, the
+draft is the answer after all. So this step adds to an answer and never loses one. Its repeat is that of section 6.3,
+without reasoning, and a text that keeps less than the draft is repeated as no answer is: [measured] in a long turn the
+reasoning often took the whole reply. An answer after a hand-off is written so too, from the notes, which hold what the
+contexts before it read, and the passages of its own.
 
 1. The model's final text cites inline, by reference in navigation's forms: `[chunk:1203]`, `[document:<uuid>]`,
    `[community:7]`. A bracket holds one reference, or several separated by commas or semicolons, each a citation of its
