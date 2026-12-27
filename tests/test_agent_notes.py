@@ -373,7 +373,8 @@ def test_no_part_of_an_opening_passes_what_the_rules_count_for_it(name: str) -> 
     ]  # fmt: skip
     assert "Not shown: findings/n-" in parts[-1] and "(cut)" not in parts[-1]  # each note that is shown is whole
     before = parts[3]
-    assert "… (cut)\n\nAnswer 100: aaa" in before and before.count("… (cut)") >= 2
+    asks = "q" * QUESTION if context.recall_chars // 4 >= QUESTION else "… (cut)"
+    assert f"{asks}\n\nAnswer 100: aaa" in before and "Question 99: " not in before  # which would not be whole
     answer = before.split("Answer 100: ")[1]
     assert context.recall_chars // 2 - 100 < answer.count("a") <= context.recall_chars // 2
 

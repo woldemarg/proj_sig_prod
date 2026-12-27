@@ -1267,7 +1267,9 @@ calls, and stated half as many.
 **A conversation is answered as well as a question alone, and is not remembered as one.** Asked for the first thing of the
 conversation, the model took the last one, in both languages. Values and parts come back where a search finds them again;
 the lists of the conversation, put into one table, hold 22 of 51 rows told before in English and 10 of 16 in Ukrainian;
-the summary names none of the subjects. A turn is shown the last question with its answer and the others by a line each,
+the summary names the 14 subjects that have a name in English, and 9 of 14 in Ukrainian. (Until 2026-12-28 it stood here
+that it names none: that was a fault of the count, which held names in small letters against the text as it stood.) A
+turn is shown the last question with its answer and the others by a line each,
 and of answers further back it can open nothing: only 3 of the 48 turns wrote a note.
 
 **The tools that were used**, calls and those that were refused:
@@ -1762,3 +1764,50 @@ so what is read of the 18 ordinary questions is read of all three.
 
 Reported beside them: whether the summary names the subjects of the conversation, how often an earlier answer was opened
 and by which questions, the calls and the price beside the first reading's, and the tools that were used.
+
+### The first reading: a conversation is not remembered yet (2026-12-28)
+
+48 turns, 1.17 USD, of the build before the last corrections of issue #455. No turn failed, and every answer is stored as
+grounded.
+
+| # | Read over both conversations | Holds |
+|---|---|---|
+| 1 | of the five questions about it, half or more is given back in 3 in English and in 4 in Ukrainian; it was 1 and 3 | in Ukrainian; in English no, by one |
+| 2 | mean recall of the ten lists and profiles 0.78 in English and 0.62 in Ukrainian, asked alone 0.79 and 0.53 | yes |
+| 3 | each of the 48 turns ends in a grounded answer | yes |
+
+| Of what the conversation had told | English before | English now | Ukrainian before | Ukrainian now |
+|---|---|---|---|---|
+| the first thing asked, with what is tied to it | 0 of 12 | 4 of 12 | 0 of 6 | 12 of 12 |
+| the second thing, a list | 0 of 10 | 10 of 10 | 0 of 2 | 1 of 2 |
+| two values from near the start | 3 of 3 | 3 of 3 | 2 of 3 | 2 of 3 |
+| the parts of a machine | 2 of 16 | 16 of 18 | 13 of 14 | 13 of 13 |
+| one table of every list | 22 of 51 | 12 of 53 | 10 of 16 | 0 of 18 |
+| the subjects that the summary names | 14 of 14 | 14 of 14 | 9 of 14 | 14 of 14 |
+
+**The order is known now, and the answers are not used.** Each of the turns that ask for the first or the second thing
+names the right question, where it named the last one before. But of the 46 turns that had an earlier answer one opened
+any: the Ukrainian summary viewed eight. The others looked for the thing in the graph anew, though they had told of it.
+Two values that stood in the third and the fourth answer took 29 calls and 0.13 USD that way, and the table of every
+list was written from what the turn happened to be shown.
+
+| Tools, calls by the model in 24 turns | `search` | `read` | `find_entities` | `facet` | `notes` | others | refused |
+|---|---|---|---|---|---|---|---|
+| English before | 32 | 29 | 16 | 1 | 2 | 0 | 1 |
+| English now | 32 | 35 | 9 | 5 | 0 | 2 | 1, made before |
+| Ukrainian before | 42 | 21 | 46 | 1 | 1 | 0 | 13, made before |
+| Ukrainian now | 56 | 68 | 60 | 2 | 10 | 0 | 14, made before |
+
+An answer was sent back 9 times in the English conversation and 26 times in the Ukrainian one (issue #455): the 48 turns
+take 498 calls where they took 285, and cost 1.17 USD where they cost 0.56.
+
+### What was changed after it
+
+It is what issue #453 had found of the notes: this model works with what stands before it, and passes over a line that
+says where something is. The 24 answers of the English conversation are 17,800 characters together, 8,100 tokens, and a
+large window has room for them. So a turn is shown the answers themselves, each under its question, as many as fit whole,
+the last first; of those that do not fit it has the line, and they are opened as before. The bound is
+`context.recall_chars`, 40,000 characters now under a large window where it was 6,000. The two small windows keep
+theirs, of 3,000 and 2,000, which hold the last answer and few more.
+
+Both conversations are asked again on that build, and the rules stand as they are.
