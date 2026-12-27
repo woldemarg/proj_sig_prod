@@ -535,22 +535,23 @@ looks for reasons, of two kinds:
   question and the draft alone, has no tools and asks for no reasoning, and nothing of it is streamed or kept as a row.
   A reply that is cut, or that fails, names none, and neither does a line that is not in the question's words. It is a
   call as any other, and is not made where none would be left after it.
-- **The passages that the graph has and the session was not given**, on each thing that the turn looked for, by a name
-  or a word in a search or in `find_entities`, or by an entity in a scope. Where the name is an entity's own they are
-  those that mention it. Where the graph knows none, they are those that hold each of its words, which a scope finds by
-  their beginning: [measured] a question for all things of one kind was searched for once by the kind's name, which gave
-  ten passages of the fifty that hold the word, and the turn ended there. A sentence of five such words or more is no
-  thing to look for. Navigation counts them, as `read` tells of a scope what is left of it, those of the last thing
-  looked for first; a name is looked up once in a turn. A thing of more than 100 is passed over, since no question asks
-  to have each one read, and of the others the twelve with the most are told. The count ends with the turn's time, and
-  with a call that navigation does not answer.
+- **The passages that the graph has and the session was not given**, on each thing that the turn looked for: a name or a
+  phrase in a search or in `find_entities`, or an entity in a scope. Where the name is an entity's own they are those
+  that mention it. Where the graph knows none, they are those that hold each of its words, by their beginning, as a
+  scope finds them: [measured] a question for all things of one kind was searched for once by the kind's name, which
+  gave ten passages of the fifty that hold the word, and the turn ended there. A word of one or two letters is left out,
+  and a text of five words or more is a sentence and no thing to look for. Navigation counts them, as `read` tells of a
+  scope what is left of it, those of the last thing looked for first; a name is looked up once in a turn. A thing of
+  more than 100 is passed over, since no question asks to have each one read, and of the others the twelve with the most
+  are told. The count ends with the turn's time, and with a call that navigation does not answer.
 
-Where there is something, the draft goes back with it and with the call that reads it on. A thing is told of until the
-model has read on it, and what it leaves unread of it then is its own choice: [measured] told of five things a turn read
-the first to its end and forgot the four others. Where it was told of all that is left and has read on none, the look
-ends, as it does where the parts become no fewer. The budget bounds this as it does any step. A context that opens after
-a hand-off is told of all that is unread, and an answer that comes there goes back for a thing that no draft was held
-against yet.
+Where there is something, the draft goes back with it and with the call that reads it on. A thing is told of until a
+`read` has asked for it by its scope, and what that leaves unread is then the model's own choice: [measured] told of
+five things a turn read the first to its end and forgot the four others. A passage that mentions two of them, or that a
+search lists, does not count as a reading of either. Where the model was told of all that is left and was given nothing
+of it since, the look ends, as it does where the parts become no fewer, and where it was just told and called no tool.
+The budget bounds this as it does any step. A context that opens after a hand-off is told of all that is unread, and an
+answer that comes there goes back for what no `read` has asked for yet.
 
 **A draft that was sent back is kept to the turn's end**, through a hand-off too, since the model may come back with
 less, or not at all: the gateway may fail, or the budget end. A text that cites nothing and leaves parts of the question
