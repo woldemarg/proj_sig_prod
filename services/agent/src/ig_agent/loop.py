@@ -11,7 +11,7 @@ import logging
 import operator
 import re
 import time
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -45,7 +45,7 @@ from ig_agent.transcript import (
     Usage,
     WordsStep,
 )
-from ig_agent.unread import Left, follows, parts_in, sought, telling, unread, untouched
+from ig_agent.unread import ENTITY, Left, Place, follows, parts_in, sought, telling, unread, untouched
 
 Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
@@ -135,7 +135,7 @@ class Turn:
     ask: Chat
     navigation: Navigation
     store: Store
-    known: dict[str, dict[str, str]] = field(default_factory=dict)  # by what was looked for where it is spoken of
+    known: dict[str, Place] = field(default_factory=dict)  # by what was looked for where it is spoken of
     began: float = field(default_factory=lambda: clock())
     seq: Iterator[int] = field(default_factory=count)
 
@@ -554,15 +554,16 @@ def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
     return result if result.extracts else None
 
 
-def mentioned(turn: Turn, sought: Iterable[str]) -> Left:
-    """By its scope each thing that the turn `sought` and how many passages speak of it that it was not given; none
-    where the profile does not ask for it. The last that it looked for is counted first, while the turn has time; of a
-    turn that no longer runs the store tells."""
+def mentioned(turn: Turn, state: State) -> Left:
+    """By its scope each thing that the turn looked for and how many passages speak of it that it was not given; none
+    where the profile does not ask for it. The last that it looked for is counted first, while the turn has time, and a
+    name before a reference, since a name may be that of several entities; of a turn that no longer runs the store
+    tells."""
     if not turn.profile.context.look_on:
         return {}
 
     def things() -> Iterator[str]:
-        for thing in reversed([*sought]):
+        for thing in sorted(reversed([*state["sought"]]), key=lambda one: bool(ENTITY.fullmatch(one))):
             turn.store.look()
             if clock() >= turn.ends:
                 return
@@ -570,8 +571,8 @@ def mentioned(turn: Turn, sought: Iterable[str]) -> Left:
 
     refs = turn.store.refs()
     had = dict.fromkeys(one.ref for one in reversed(refs) if one.read and one.ref.startswith("chunk:"))
-    left = unread(turn.navigation, turn.corpus, turn.reader, things(), had, turn.known)
-    names = {place: name for found in turn.known.values() for place, name in found.items() if name != place}
+    left = unread(turn.navigation, turn.corpus, turn.reader, things(), had, turn.known, state["told"])
+    names = {ref: name for name, at in turn.known.values() for ref in at if name != ref}
     names |= {one.ref: one.title for one in refs if one.title}  # a scope has the reference alone
     return {scope: (names.get(name, name), count) for scope, (name, count) in left.items()}
 
@@ -587,7 +588,7 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
         onward = prompt.RESUMED if {*turn.notes.wrote} - {workspace.PLAN} else prompt.UNNOTED
-        left = telling(untouched(mentioned(turn, state["sought"]), {})[0])
+        left = telling(untouched(mentioned(turn, state), {})[0])
         lines = [*([prompt.MOVED] if newest([card], basis) != basis else []), onward, *left]
         room = turn.room - len("".join(left))
         said = reopening(turn.question, card.content, turn.notes, earlier, turn.store.log(LAST), context, room)
@@ -858,7 +859,7 @@ def remaining(state: State, runtime: Runtime[Turn], draft: str) -> tuple[list[st
     parts, usage = lacking(state, runtime, draft)
     if turn.over(usage):
         return [], {}, usage
-    things = mentioned(turn, state["sought"])
+    things = mentioned(turn, state)
     return [] if 0 < state["lacking"] <= len(parts) else parts, things, usage
 
 

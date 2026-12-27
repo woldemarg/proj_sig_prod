@@ -171,7 +171,9 @@ What makes it work:
   misses is limit L2.
 - **The link is chosen per name.** For a name of several words the model may read `link: any`, which adds the chunks
   where the form stands and the extractor marked nothing; for a one-word name it keeps `mention`
-  ([Toolset §5.4](01-toolset-ssd.md#54-find_entities)).
+  ([Toolset §5.4](01-toolset-ssd.md#54-find_entities)). That is for the first reading. Before a turn ends, the loop
+  tells the model of the passages that are left by either link, where they are no more than 100, for it to judge which
+  hold the name ([Runtime §7.2](04-agent-runtime-ssd.md#72-the-loop)).
 - **Step 2 checks the entity against the text.** An extractor overlooks mentions, and a form it never marked has no
   entity at all. The third call counts the chunks that hold N's words and are linked to none of the candidates. If
   they are few beside the links, the entity holds the passages. If they are not, `{taken}` in the later steps

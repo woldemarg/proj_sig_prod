@@ -310,8 +310,8 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   the question and the draft alone, without tools or reasoning and not streamed, asks for the parts of the question that
   have no answer; one that is cut or fails names none. And `ig_agent.unread` counts, for each thing that the turn looked
   for in `search`, in `find_entities` or in a scope, the passages on it that nothing gave the session, by the reading
-  that `read` makes of a scope: those linked to the entities of that very name, by `link: any`, or by `mention` where
-  any leaves more than 100, or, where there are none, those that hold each word of it that has three letters or digits.
+  that `read` makes of a scope: those linked to the entities of that very name together, by `link: any`, or by
+  `mention` where any leaves more than 100 or where the model was told of those, or, where there are none, those that hold each word of it that has three letters or digits.
   A word of five letters or more is asked for without its last third, and a designation, which has other signs, as it
   stands. A text with more than four such words is a sentence and has none. A thing with more than 100 passages is
   passed over, and of the others the twelve with the most are told. The model gets its draft back with them, each by its
@@ -320,7 +320,8 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   the parts are told of as long as they become fewer. A line of which neither the whole nor a word of four letters
   stands in the question is no part of it, so that "none" ends the look in any language. The request for the parts is
   one of the turn's calls, though it fails, and is not made where no call would be left after it. The last thing that
-  the turn looked for is counted first, each name looked up once in a turn and a place with nothing unread counted once,
+  the turn looked for is counted first, the names before the entities that a scope asked for, since a name may be that
+  of several; each name is looked up once in a turn and a place with nothing unread counted once,
   and the count ends with the turn's time, with its cancel, and with a call that navigation does not answer. [Measured]
   Asked only whether that was all, the open model of 26 billion parameters went on from 25 of 25 answers to wide
   questions and from 67 of 75 to single ones, which were done ([report](../../reports/agent-service.md)).
