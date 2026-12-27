@@ -96,7 +96,7 @@ def last(model: Model, sent: int) -> str:
 
 
 def test_what_a_call_looks_for_is_its_names_and_the_entities_of_its_scope() -> None:
-    scope = {"all": [{"mentions": ["entity:5", "entity:6"]}, {"not": {"in": ["chunk:1"]}}]}
+    scope = {"all": [{"mentions": ["entity:5", "entity:6"]}, {"in": ["community:7"]}, {"not": {"in": ["chunk:1"]}}]}
     assert [*sought("search", {"query": " A  OR B OR A", "scope": scope})] == ["A", "B", "entity:5", "entity:6"]
     assert [*sought("find_entities", {"name": "A"})] == ["A"]
     assert [*sought("read", {"scope": scope})] == ["entity:5", "entity:6"]
