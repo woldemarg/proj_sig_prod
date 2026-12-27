@@ -13,9 +13,18 @@ from typing import Any
 import httpx
 import yaml
 from ig_agent import loop, navigation
-from ig_agent.opening import Earlier
 from ig_agent.profile import NOTE, QUESTION, Profile
-from ig_agent.transcript import Answer, Basis, Generated, MarkStep, StepRef, StoredNote, ToolStep, Usage
+from ig_agent.transcript import (
+    Answer,
+    Basis,
+    Earlier,
+    Generated,
+    MarkStep,
+    StepRef,
+    StoredNote,
+    ToolStep,
+    Usage,
+)
 from ig_agent.workspace import FOLDERS, Changed
 from ig_agent.workspace import MOST as NOTES
 from ig_common.worker import JobFailed

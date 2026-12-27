@@ -147,6 +147,7 @@ def system(version: int, tools: list[str]) -> str:
 
 
 QUESTION = "The question:\n\n{question}"
+EARLIER = "In the order they were asked. `notes` opens an answer by its number, `answers/1.md`; `index.md` lists all."
 BEYOND = (
     "More passages may speak of the same. Next call: about something that has a name, `find_entities` with it; for all"
     " of a kind, `facet` by `entity` with its type in `labels`; for every passage that tells of something, `search`"

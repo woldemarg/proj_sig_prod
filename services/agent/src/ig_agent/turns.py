@@ -27,11 +27,11 @@ from pydantic import ValidationError
 
 from ig_agent import loop
 from ig_agent.navigation import Navigation, Reader
-from ig_agent.opening import Earlier
 from ig_agent.profile import Profile
 from ig_agent.transcript import (
     Answer,
     Basis,
+    Earlier,
     StepRef,
     StoredNote,
     ToolStep,
@@ -46,7 +46,6 @@ from ig_agent.workspace import Changed
 log = logging.getLogger("ig_agent.turns")
 CALL = 300.0  # seconds that the gateway may be silent in a call of the model: more than it gives its provider
 CALLS_AFTER = 6  # a turn's time over, the call in flight and the five that may follow it (docs/agent/04 §7.3)
-RECALLED = 100  # turns before this one that an opening may name
 ROUTES = 5.0  # seconds to read the gateway's routes in, before a turn starts
 FAILURES = ("dependency_unavailable", "upstream_error", "upstream_timeout", "rate_limited", "content_rejected")
 LOOK, POLL = 0.05, 2.0  # seconds between a stream's looks at a turn of this process, and at one in the database
@@ -93,10 +92,8 @@ SELECT s.step FROM agent.turns t JOIN agent.steps s USING (turn_id)
 WHERE t.session_id = %s AND s.step ->> 'kind' = 'tool' ORDER BY t.started_at DESC, s.seq DESC LIMIT %s
 """
 EARLIER = """
-SELECT question, state,
-       CASE WHEN started_at = max(started_at) FILTER (WHERE state = 'answered') OVER () THEN answer END AS answer
-FROM agent.turns WHERE session_id = %s AND turn_id <> %s ORDER BY started_at DESC LIMIT %s
-"""  # an answer may hold copies of long tables, and of the last one alone more than a line is recalled
+SELECT question, state, answer FROM agent.turns WHERE session_id = %s AND turn_id <> %s ORDER BY started_at
+"""
 STATE = "SELECT turn_id, state FROM agent.turns WHERE (session_id, turn_id) = (%s, %s)"
 CANCELLED = """
 UPDATE agent.turns SET state = 'cancelled', finished_at = now()
@@ -177,7 +174,7 @@ class Kept:
 
     def earlier(self) -> list[Earlier]:
         with self.pool.connection() as conn:
-            rows = conn.execute(EARLIER, (self.session, self.turn_id, RECALLED)).fetchall()
+            rows = conn.execute(EARLIER, (self.session, self.turn_id)).fetchall()
         answers = [row["answer"] and Answer.model_validate(row["answer"]) for row in rows]
         return [Earlier(row["question"], row["state"], one) for row, one in zip(rows, answers, strict=True)]
 

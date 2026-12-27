@@ -66,6 +66,7 @@ plan.md                        the question, what is covered, what is left
 findings/<slug>.md             a statement with its sources
 entities/<slug>.md             what was learned about one entity
 nodes/<slug>.md                what was learned about one domain, community or topic
+answers/<n>.md                 generated: what the session's turn <n> answered
 ```
 
 - **`index.md`** is rendered from the notes on every read: a heading per folder, then one list line for each note,
@@ -76,6 +77,9 @@ nodes/<slug>.md                what was learned about one domain, community or t
 - **`log.md`** is rendered from the turn's steps ([Runtime §5](04-agent-runtime-ssd.md#5-data-model-and-persistence)): a
   dated entry per tool call with the tool, the shape of its input and the counts of its result. No corpus text. It is
   what a fresh context reads to learn what was already done.
+- **`answers/<n>.md`** is the answer to the session's question `<n>`, counted from the first, under its question as the
+  title. It is opened, searched and, in the whole index, listed as a note is, and no command changes it. A question
+  without an answer has no such note. What a conversation told is so as near as what its turns wrote down.
 - **`plan.md`** is the one note every session has. The loop creates it with the question; the model keeps in it the
   sub-questions it raised, what it covered and what is left. For a sweep over forty domains it is the list of domains
   with a mark on each: found; looked and found nothing; not visited. The answer reports the three apart
@@ -192,7 +196,7 @@ is `content` in every argument and every result, and `body` in the store and the
 
 | Command | Input | Does |
 |---|---|---|
-| `view` | `path?`, `line?` | without a path: the index. With one: the note's path, title, status, `resource`, `scope` and `continues`, its body after so many lines, as many as fit, with the line to go on from, and what the footnotes of those lines stand for. `log.md`: the last 200 calls. |
+| `view` | `path?`, `line?` | without a path: the index. With one: the note's path, title, status, `resource`, `scope` and `continues`, its body after so many lines, as many as fit, with the line to go on from, and what the footnotes of those lines stand for. `log.md`: the last 200 calls. `answers/<n>.md`: an earlier answer (section 4). |
 | `create` | `path`, `title`, `content`, `resource?`, `tags?`, `sources?`, `scope?`, `continues?` | writes a new note, whose `type` is that of its folder; refused when the path exists, but for `plan.md`, which is there from the start: its text is replaced, and without `content` it is shown |
 | `str_replace` | `path`, `old`, `new`, `sources?` | replaces text of the body; `old` must occur exactly once |
 | `insert` | `path`, `content`, `line?`, `sources?`, `title?`, `resource?` | inserts text into the body after a line: at the end where none is named, at the start for 0, so a row is added without reading the note first. A note that is not there is begun with the text, under `title` or a title made from the path, and with `resource`. A text that the note holds already, as whole lines, is refused |
@@ -224,7 +228,7 @@ Validation, on every write:
 
 | Rule | Value |
 |---|---|
-| a path's form | `plan.md`, or `findings/`, `entities/`, `nodes/` and a slug of small letters and digits of any alphabet with hyphens between them, `.md`; `index.md` and `log.md` are reserved. A path is brought to that form and not refused for its capitals, spaces or signs, or for a missing `.md` |
+| a path's form | `plan.md`, or `findings/`, `entities/`, `nodes/` and a slug of small letters and digits of any alphabet with hyphens between them, `.md`; `index.md`, `log.md` and `answers/` are reserved. A path is brought to that form and not refused for its capitals, spaces or signs, or for a missing `.md` |
 | sizes | a title and a tag at most 200 characters, a line each; a body from 1 to 8,000; a scope at most 2,000, since every view of the note shows it; at most 20 tags, and 200 sources in one call; a workspace at most 200 notes (starting values). A write that would pass a body's bound is refused, and the refusal says to go on in a note created with `continues` |
 | `continues` | names a note of the same folder that no other note continues |
 | type rules | the table of section 4 |
@@ -246,7 +250,7 @@ In the `agent` schema ([Runtime §5](04-agent-runtime-ssd.md#5-data-model-and-pe
   workspace, and a session's deletion is one statement.
 - A turn reads its session's notes once and keeps them in memory, since one process alone runs a session's turn. What a
   call changed is written in the transaction of its step.
-- `index.md` and `log.md` are never stored: they are rendered from `notes` and `steps`.
+- `index.md`, `log.md` and `answers/` are never stored: they are rendered from `notes`, `steps` and `turns`.
 - A note's history is the steps that wrote it: each write is a step with its input. No version table.
 
 ---
@@ -268,8 +272,8 @@ flowchart LR
 
 - **A turn starts from the index.** A follow-up question does not replay the earlier turn's messages: it starts with the
   question, the index, the plan and the session's earlier questions and answers within a bound of the profile
-  (`context.recall_chars`), and opens the notes it needs. A short answer writes no note, and a question about "the
-  second of those" must still mean something.
+  (`context.recall_chars`), and opens the notes and the earlier answers it needs. A short answer writes no note, and a
+  question about "the second of those", or about the first thing asked, must still mean something.
 - **What a context read is in the notes before it is left.** Within a long turn, and at a budget's end, the loop writes
   it down itself, as `findings/read-N.md`, whether or not the model has kept notes ([Runtime
   §7.4](04-agent-runtime-ssd.md#74-context)), and opens the notes itself: the next context, or the answer, has before it,

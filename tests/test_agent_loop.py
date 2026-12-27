@@ -46,9 +46,8 @@ from agenttest import (
     valid,
 )
 from ig_agent import catalogue, loop, navigation, prompt
-from ig_agent.opening import Earlier
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION, REPAIR, Profile
-from ig_agent.transcript import Basis, MarkStep, ToolStep, TurnDelta, WordsStep
+from ig_agent.transcript import Basis, Earlier, MarkStep, ToolStep, TurnDelta, WordsStep
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
@@ -632,7 +631,7 @@ def test_a_turn_opens_with_the_passages_nearest_to_its_question_and_to_the_one_b
         return found(2) if path == "search" else part(1, 2, left=0) if "refs" in body else part(3, left=0)
 
     before = f"What is A{'?' * 1_990}"
-    kept = Kept(earlier=[Earlier(before, "answered", None), Earlier("Before it?", "answered", None)])
+    kept = Kept(earlier=[Earlier("Before it?", "answered", None), Earlier(before, "answered", None)])
     model = Model(calls(("read", {"scope": SCOPE})), says("It is so [chunk:2]."))
     turned(model, profile(context=NEAREST), answer, kept, question="And who, OR what, made it?")
     asked = f"{before}\nAnd who, or what, made it?"[

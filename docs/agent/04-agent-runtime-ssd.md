@@ -628,11 +628,15 @@ opens with the same one, where it fits beside the notes, and, where the graph ha
 says so. The index comes as its newest lines within `context.index_chars`, with a count of the older notes by folder;
 `notes` shows it whole and searches it.
 
-**A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`: the newest that was
-answered first, its question cut at a quarter of the bound and its answer at half; the others a line each, the newest
-first, as many as fit. A cut says so. An answer is given as it is stored, so a table it included stays its mark, with
-the note's title beside it: the note is in the workspace to open. The citations of an earlier answer are valid in this
-one, since the ledger is the session's.
+**A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`, by their numbers and in the
+order they were asked: a line each, as many of the last as fit, with the number of those left out; then the last that
+was answered, its question cut at a quarter of the bound and its answer at half. A cut says so. An answer is given as it
+is stored, so a table it included stays its mark, with the note's title beside it: the note is in the workspace to open.
+So is every earlier answer, as `answers/<n>.md` ([Memory §4](03-working-memory-ssd.md#4-the-workspace)): one that a turn
+opened stands with its notes after a restart and where its answer is written. [Measured] Without that a conversation of
+24 questions was answered as well as single ones and could not tell its first question
+([report](../reports/agent-service.md)). The citations of an earlier answer are valid in this one, since the ledger is
+the session's.
 
 **A turn begins where plain retrieval would end.** Its opening holds the passages nearest to the question, whole, within
 `context.nearest_chars`, which the loop searches for and reads before the model is asked. [Measured] Left to begin by

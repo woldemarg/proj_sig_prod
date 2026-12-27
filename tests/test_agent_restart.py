@@ -30,10 +30,10 @@ from agenttest import (
 )
 from ig_agent import catalogue, held, loop, prompt
 from ig_agent.ledger import Ledger
-from ig_agent.opening import Earlier, noting, reopening
+from ig_agent.opening import noting, reopening
 from ig_agent.profile import NOTE, Profile
 from ig_agent.results import Result
-from ig_agent.transcript import Answer, Basis, StepRef, ToolStep
+from ig_agent.transcript import Answer, Basis, Earlier, StepRef, ToolStep
 from ig_agent.workspace import Workspace
 
 SMALL = {  # two readings of `long` pass it
@@ -347,4 +347,4 @@ def test_a_context_that_goes_on_holds_the_notes_and_a_step_beside_them(name: str
 def test_the_notes_of_a_question_that_follows_another_are_written_with_it() -> None:
     before = [Earlier("Which are there?", "answered", Answer(text="A and B."))]
     text = noting("And the second?", before, "[chunk:1] One.", profile().context)
-    assert "Asked: Which are there?" in text and "[chunk:1] One." in text
+    assert "Question 1: Which are there?" in text and "[chunk:1] One." in text

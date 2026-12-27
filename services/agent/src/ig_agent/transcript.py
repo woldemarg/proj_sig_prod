@@ -5,7 +5,7 @@ turn shows what a live one showed."""
 import datetime as dt
 import math
 import uuid
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NamedTuple
 
 from ig_common import http
 from ig_common.scope import DocumentRef, Ref
@@ -110,6 +110,14 @@ class Answer(Shape):
     grounded: bool = True
     removed: int = Field(default=0, ge=0)
     partial: bool = False
+
+
+class Earlier(NamedTuple):
+    """A turn of the session before the one that runs."""
+
+    question: str
+    state: State
+    answer: Answer | None
 
 
 class Bounds(Shape):

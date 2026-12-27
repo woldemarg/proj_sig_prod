@@ -277,9 +277,9 @@ def test_a_session_knows_its_own_notes_turns_and_calls_alone(url: str, session: 
         told = [ended(client, of, begun(client, of, question)) for of, question in asked]
         one, _, _, _, _, another, _, _, four = (sent["messages"][1]["content"] for sent in model.sent)
         assert all("Earlier in this" not in said and "findings/" not in said for said in (one, another))
-        assert f"Asked: Two?\n\nAnswered: The second.\n\nAsked too:\n- Three? (failed)\n- {IN_ONE} (answered)" in four
-        before = rows(url, turns.EARLIER, session, told[-1]["turn_id"], 10)  # the last answer alone is read
-        assert [(row[0], bool(row[2])) for row in before] == [("Three?", False), ("Two?", True), (IN_ONE, False)]
+        assert f"1. {IN_ONE}\n3. Three? (failed)\n\nQuestion 2: Two?\n\nAnswer 2: The second." in four
+        before = rows(url, turns.EARLIER, session, told[-1]["turn_id"])
+        assert [(row[0], bool(row[2])) for row in before] == [(IN_ONE, True), ("Two?", True), ("Three?", False)]
         packed = client.get(f"{SESSIONS}/{other}/workspace", headers={"Accept": "application/zip"})
     files = zipfile.ZipFile(io.BytesIO(packed.content))
     assert sorted(files.namelist()) == ["index.md", "log.md", "plan.md"]

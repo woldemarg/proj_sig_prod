@@ -3,24 +3,15 @@ within the characters that the profile's rules count for it (§3.2), its title a
 
 from collections.abc import Iterable, Sequence
 from itertools import accumulate
-from typing import NamedTuple
 
 from ig_agent import prompt
 from ig_agent.catalogue import DATED
 from ig_agent.profile import LOG_TAIL, NOTE, Context
-from ig_agent.transcript import Answer, State, ToolStep
-from ig_agent.workspace import INCLUDED, PLAN, Workspace, entry
+from ig_agent.transcript import Earlier, ToolStep
+from ig_agent.workspace import PLAN, Workspace, entry, told
 
 LAST = 10  # calls of the log that a fresh context is shown, as many of them as fit
 TITLED = 40  # characters of a part that its title takes
-
-
-class Earlier(NamedTuple):
-    """A turn of the session before this one."""
-
-    question: str
-    state: State
-    answer: Answer | None
 
 
 def cut(text: str, most: int) -> str:
@@ -37,24 +28,30 @@ def first(rows: Sequence[str], most: int) -> str:
     return "\n".join(row for row, end in zip(rows, ends, strict=True) if end <= most)
 
 
-def recalled(earlier: Iterable[Earlier], most: int) -> str:
-    """The session's turns before this one, the last first: of the last that was answered the question and the answer,
-    cut at half of `most`, and of the others a line each, as many as fit."""
-    turns = [*earlier]
-    last = next((turn for turn in turns if turn.answer), None)
-    rows = []
-    if last and last.answer:
-        titles = {one.path: one.title for one in last.answer.inclusions}
-        text = INCLUDED.sub(lambda mark: f"{mark[0]} ({titles.get(mark[1], 'a note')})", last.answer.text)
-        rows += [f"Asked: {cut(last.question, most // 4)}", f"Answered: {cut(text, most // 2)}"]
-    left = most - sum(len(row) + 2 for row in rows) - 60  # the titles of the two parts
-    lines = [f"- {cut(' '.join(turn.question.split()), 160)} ({turn.state})" for turn in turns if turn is not last]
-    others = first(lines, left)
-    return "\n\n".join([*rows, *([f"Asked too:\n{others}"] if others else [])])
+def recalled(earlier: Sequence[Earlier], most: int) -> str:
+    """The session's turns before this one, by their numbers: a line for each, as many of the last ones as fit, and of
+    the last that was answered the question and the answer, cut at half of `most`."""
+    if not earlier:
+        return ""
+    last, rows, lines = 0, list[str](), list[str]()
+    for n, turn in enumerate(earlier, 1):
+        state = "" if turn.answer else f" ({turn.state})"
+        lines.append(f"{n}. {cut(' '.join(turn.question.split()), 160)}{state}")
+        if turn.answer:
+            last = n
+            rows = [
+                f"Question {n}: {cut(turn.question, most // 4)}",
+                f"Answer {n}: {cut(told(turn.answer), most // 2)}",
+            ]
+    others = lines[: max(last - 1, 0)] + lines[last:]
+    left = most - sum(len(row) + 2 for row in rows) - len(prompt.EARLIER) - 80  # the title, and the line of the rest
+    fit = [*filter(None, first(others[::-1], left).split("\n")[::-1])]
+    out = [f"(the first {len(others) - len(fit)} are left out here)"] if len(fit) < len(others) else []
+    return "\n\n".join(filter(None, [prompt.EARLIER, "\n".join([*out, *fit]), *rows]))
 
 
 def kept(
-    question: str, notes: Workspace, earlier: Iterable[Earlier], log: Iterable[ToolStep], context: Context
+    question: str, notes: Workspace, earlier: Sequence[Earlier], log: Iterable[ToolStep], context: Context
 ) -> list[str]:
     """What every context has; `log` is the calls before it, where a turn goes on or ends in a fresh one."""
     return [
@@ -71,7 +68,7 @@ def opening(
     card: str,
     nearest: str,
     notes: Workspace,
-    earlier: Iterable[Earlier],
+    earlier: Sequence[Earlier],
     context: Context,
 ) -> str:
     """The first message of a turn; `card` is the top of the map, and `nearest` the passages read before it."""
@@ -85,7 +82,7 @@ def reopening(
     question: str,
     card: str,
     notes: Workspace,
-    earlier: Iterable[Earlier],
+    earlier: Sequence[Earlier],
     log: Iterable[ToolStep],
     context: Context,
     most: int,
@@ -100,7 +97,7 @@ def reopening(
     return "\n\n".join(filter(None, [asked, top, *others, at_hand]))
 
 
-def noting(question: str, earlier: Iterable[Earlier], given: str, context: Context) -> str:
+def noting(question: str, earlier: Sequence[Earlier], given: str, context: Context) -> str:
     """The message that a context's notes are written from: what the tools gave it, and nothing else of it."""
     before = part("Earlier in this conversation", recalled(earlier, context.recall_chars), context.recall_chars)
     asked = prompt.QUESTION.format(question=question)
@@ -110,7 +107,7 @@ def noting(question: str, earlier: Iterable[Earlier], given: str, context: Conte
 def closing(
     question: str,
     notes: Workspace,
-    earlier: Iterable[Earlier],
+    earlier: Sequence[Earlier],
     log: Iterable[ToolStep],
     context: Context,
     passages: str = "",

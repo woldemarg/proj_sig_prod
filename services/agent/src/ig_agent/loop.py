@@ -28,12 +28,13 @@ from ig_agent import catalogue, prompt, workspace
 from ig_agent.held import Had, answered, glimpsed, grounded, material, repeated, texts
 from ig_agent.ledger import Checked, Ledger, bracketed
 from ig_agent.navigation import Navigation, Reader
-from ig_agent.opening import LAST, TITLED, Earlier, closing, first, noting, opening, reopening
+from ig_agent.opening import LAST, TITLED, closing, first, noting, opening, reopening
 from ig_agent.profile import QUESTION, REPAIR, Limits, Profile
 from ig_agent.results import LEAST, Result, clipped, failed
 from ig_agent.transcript import (
     Answer,
     Basis,
+    Earlier,
     Inclusion,
     MarkStep,
     StepRef,
@@ -86,7 +87,7 @@ class Store(Protocol):
 
     def log(self, most: int) -> list[ToolStep]: ...  # the last calls, the last one first
 
-    def earlier(self) -> list[Earlier]: ...  # the turns before this one, the last one first
+    def earlier(self) -> list[Earlier]: ...  # the turns before this one, in the order they were asked
 
 
 class State(TypedDict):
@@ -141,7 +142,11 @@ class Turn:
     @cached_property
     def notes(self) -> workspace.Workspace:
         """The session's, read once: no other turn of the session runs, and nobody else writes them."""
-        return workspace.Workspace(self.store.notes(), f"agent:{self.name}")
+        return workspace.Workspace(self.store.notes(), f"agent:{self.name}", self.earlier)
+
+    @cached_property
+    def earlier(self) -> list[Earlier]:
+        return self.store.earlier()
 
     def tokens(self, characters: int) -> int:
         """What so many characters are estimated at: not fewer than they take (§7.4)."""
@@ -530,7 +535,7 @@ def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
     room = turn.profile.context.nearest_chars - TITLED - len(prompt.BEYOND)
     if room < LEAST:
         return None
-    before = [one.question for one in turn.store.earlier()[:1]]
+    before = [one.question for one in turn.earlier[-1:]]
     query = catalogue.one_thing("\n".join([*before, turn.question])[-QUESTION:])
     found = of_itself(runtime, usage, "search", {"query": query, "k": NEAREST}, turn.profile.limits.result_chars)
     if not (refs := found.chunks()):
@@ -571,7 +576,7 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """A context of its own: the turn's first, or the one that goes on from what those before it wrote down."""
     turn, usage, basis, context = runtime.context, state["usage"], state["basis"], runtime.context.profile.context
     turn.notes.planned(turn.question)
-    card, read, earlier = state["card"], None, turn.store.earlier()
+    card, read, earlier = state["card"], None, turn.earlier
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
         onward = prompt.RESUMED if {*turn.notes.wrote} - {workspace.PLAN} else prompt.UNNOTED
@@ -647,7 +652,7 @@ def findings(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     Where no text comes, or the cap cut it, what was read counts as unread."""
     turn, usage, basis, read = runtime.context, state["usage"], state["basis"], texts(state["had"])
     if given := material(state["had"]):
-        said = noting(turn.question, turn.store.earlier(), given, turn.profile.context)
+        said = noting(turn.question, turn.earlier, given, turn.profile.context)
         cap = longer(turn, turn.tokens(len(prompt.NOTING) + len(said) + 2 * FRAME), 0)
         try:
             history = [{"role": "user", "content": said}]
@@ -673,7 +678,7 @@ def findings(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
 def apart(turn: Turn, read: list[str], draft: str = "") -> tuple[list[Message], bool]:
     """The context of its own that an answer is written in, with the `draft` where it has room and as many of the
     passages `read` as leave room for the answer and its repair, and whether that is all of them."""
-    told = turn.question, turn.notes, [*turn.store.earlier()], turn.store.log(LAST), turn.profile.context
+    told = turn.question, turn.notes, turn.earlier, turn.store.log(LAST), turn.profile.context
     left = turn.window - 2 * turn.profile.limits.output_tokens - turn.tokens(REPAIR)
     around = fixed(turn.profile) + len(closing(*told, " ", draft))
     room = int(left * turn.profile.context.chars_per_token) - around

@@ -481,11 +481,12 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   turns, each within what the window's rules count for it (section 3.1). The top is what the tool `map` gives without a
   `parent`, read once in a turn and kept as its first step, so that an answer may cite what it named; where it could not
   be read, its place says why and the turn goes on. Of the index the newest lines that fit, and the number of the older
-  notes by folder. Of the earlier turns the last one answered, its question cut at a quarter of the bound and its answer
-  at half, and a line for each other, the newest first. After a hand-off come the last calls, ten at the most and as
-  many as 1,000 characters hold, a line each: what was asked, and what it came to or why it was refused. Then come the
-  notes that the turn wrote and those it opened, whole, as many as half of the room beside a full step holds, and the
-  names of the rest. The top of the map gives way where it does not fit beside them.
+  notes by folder. Of the earlier turns a line each, numbered in the order they were asked, as many of the last
+  as fit, and the last one answered, its question cut at a quarter of the bound and its answer at half. After a hand-off
+  come the last calls, ten at the most and as many as 1,000 characters hold, a line each: what was asked, and what it
+  came to or why it was refused. Then come the notes that the turn wrote and those it opened, whole, as many as half of
+  the room beside a full step holds, and the names of the rest. The top of the map gives way where it does not fit
+  beside them.
 - **What a context read is written down before it is left** (`findings`), at a hand-off and at a budget's end, whatever
   the model asks for at that moment. The request holds the question, the earlier turns and what the tools gave: the
   passages as plain text by document, of one that a search listed and nothing read the part that it showed, and the
@@ -533,6 +534,9 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   left to stand for, fails as a source's does. A mark that shares its line is given one of its own where the line says
   nothing else, but for a list's sign, emphasis, punctuation and sources, which go to the next line. Beside words, or in
   a table's cell, it names the note and includes nothing: it is left as its path, which the page's list of notes has.
+- **An earlier answer is a note to read alone**, `answers/<n>.md`, by the number of its question in the session. A turn
+  makes them from the stored turns as it begins; `view`, `search` and the whole index have them, an opened one is among
+  the notes that a new context and the writing of an answer hold, and a command that would change one is refused.
 - **A note that an answer used is `stable`**: one it included, and one that its turn wrote or opened and that rests on a
   source the answer cites. The answer names them in `notes`.
 - **As files** ([the Open Knowledge Format's](../../agent/03-working-memory-ssd.md) layout): a note is Markdown under
