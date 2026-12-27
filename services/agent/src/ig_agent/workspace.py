@@ -191,14 +191,14 @@ def refused(message: str, code: str = "invalid_arguments") -> ApiError:
     return ApiError(code, message)
 
 
-def references(part: Any) -> Iterator[str]:
-    """Those in a scope, whichever of its clauses hold them."""
+def references(part: Any, but: str = "") -> Iterator[str]:
+    """Those in a scope, whichever of its clauses hold them, `but` for one."""
     if isinstance(part, dict):
         yield from (ref for key in ("in", "mentions") for ref in part.get(key, []))
-        part = part.values()
+        part = [of for key, of in part.items() if key != but]
     for one in part:
         if isinstance(one, dict | list):
-            yield from references(one)
+            yield from references(one, but)
 
 
 def line(note: StoredNote) -> str:

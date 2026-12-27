@@ -531,20 +531,24 @@ each thing. Asked only whether that is all it goes on from any answer, a complet
 looks for reasons, of two kinds:
 
 - **The parts of the question that the draft leaves without an answer.** A request of its own names them: it holds the
-  question and the draft alone, has no tools and asks for no reasoning, and nothing of it is streamed. A reply that is
-  cut, or that fails, names none, and neither does a line that has no word of the question. It is not asked where no
-  call would be left after it.
-- **The passages that the graph has and the session was not given**, on each thing that the turn looked for: by a name, in a
-  search or in `find_entities`, that is an entity's own, or by an entity in a scope. Navigation counts them, as `read`
-  tells of a scope what is left of it. A thing of more than 100 is passed over, since no question asks to have each one
-  read, and of the others the twelve with the most are told. The count ends with the turn's time, and with a call that
-  navigation does not answer.
+  question and the draft alone, has no tools and asks for no reasoning, and nothing of it is streamed or kept as a row.
+  A reply that is cut, or that fails, names none, and neither does a line that is not in the question's words. It is a
+  call as any other, and is not made where none would be left after it.
+- **The passages that the graph has and the session was not given**, on each thing that the turn looked for: by a name,
+  in a search or in `find_entities`, that is an entity's own, or by an entity in a scope. Navigation counts them, as
+  `read` tells of a scope what is left of it, those of the last thing looked for first; a name is looked up once in a
+  turn. A thing of more than 100 is passed over, since no question asks to have each one read, and of the others the
+  twelve with the most are told. The count ends with the turn's time, and with a call that navigation does not answer.
 
-Where there is something, the draft goes back with it and with the call that reads it on. Each thing is told of once,
-and the parts as long as they become fewer, so the look ends. The budget bounds this as it does any step.
+Where there is something, the draft goes back with it and with the call that reads it on. A draft is held against each
+thing once and against the parts as long as they become fewer, so the look ends. The budget bounds this as it does any
+step. A context that opens after a hand-off is told of all that is unread, and an answer that comes there goes back for
+a thing that no draft was held against yet.
 
 **A draft that was sent back is kept to the turn's end**, through a hand-off too, since the model may come back with
-less, or not at all. What comes later takes its place where it keeps the draft's sources, by the rule of section 7.5;
+less, or not at all: the gateway may fail, or the budget end. A text that cites nothing and leaves parts of the question
+out is no draft: a plan of what to look for next is worth less than an answer that found nothing. What comes later takes
+its place where it keeps the draft's sources, by the rule of section 7.5;
 where it tells only of what was missing, the two stand together; where it adds no source, the draft stands alone. At a
 budget's end the answer is written over it, and it is the answer where nothing better comes.
 
