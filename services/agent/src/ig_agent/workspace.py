@@ -9,7 +9,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
-from itertools import accumulate, count
+from itertools import accumulate, count, islice
 from typing import Annotated, Any, Literal, get_args
 
 from ig_common.http import ApiError
@@ -363,8 +363,8 @@ class Workspace:
         """The calls that keep a `text` of findings, written from the chunks `read`: without the marks that do not hold,
         which a line that has no other says, less the rounds of a model that repeats what it wrote, and in as many
         notes of `most` characters as it takes, each going on from the one before. One that cites nothing says what
-        those chunks do not hold, and has them as its scope. Where the session has no room for another, the oldest such
-        note that no answer used gives way."""
+        those chunks do not hold, and has them as its scope. Where the session has no room for all of them, as many such
+        notes that no answer used give way, the oldest first; where there are not so many, nothing is kept or lost."""
         parts, most = [""], min(max(most, 1000), NOTE)
         for line_of in bracketed(unrepeated(text), ledger.fault).split("\n"):
             found = ledger.checked(line_of)
@@ -373,15 +373,20 @@ class Workspace:
             if len(parts[-1]) + len(row) >= most:
                 parts.append("")
             parts[-1] += f"{row}\n"
+        parts = [*filter(str.strip, parts)]
+        own = [one for one in self.notes.values() if one.path.startswith(READ) and one.path not in self.wrote]
+        spare = sorted((one for one in own if one.status == "draft"), key=lambda one: one.updated_at)
+        lack = max(0, len(self.notes) + len(parts) - MOST)
+        if lack > len(spare):
+            return
         free = (path for n in count(1) if (path := f"{READ}{n}.md") not in self.notes)
+        paths = [*islice(free, len(parts))]
+        for one in spare[:lack]:
+            yield {"command": "delete", "path": one.path}
         asked = re.sub(r"[\x00-\x20]+", " ", question).strip()
         given = {"command": "create", "title": clipped(f"Read for: {asked}", 100)}
         before = dict[str, Any]()
-        for part, path in zip(filter(str.strip, parts), free, strict=False):
-            own = [one for one in self.notes.values() if one.path.startswith(READ) and one.path not in self.wrote]
-            spare = [one for one in own if one.status == "draft"]
-            if len(self.notes) >= MOST and spare:
-                yield {"command": "delete", "path": min(spare, key=lambda one: one.updated_at).path}
+        for part, path in zip(parts, paths, strict=True):
             within = {} if ledger.checked(part).cited or not read else {"scope": {"all": [{"in": read[:100]}]}}
             yield given | {"path": path, "content": part.strip("\n")} | within | before
             before = {"continues": path}

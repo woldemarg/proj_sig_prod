@@ -280,13 +280,27 @@ def test_the_oldest_note_of_the_loop_gives_way_where_a_session_has_as_many_as_it
     [gone, made] = gathered("B [chunk:1].", ["chunk:1"], *held)  # with the plan they are 200
     assert gone == {"command": "delete", "path": "findings/read-3.md"} and made["path"] == "findings/read-4.md"
     last = [old[1], *(note(f"findings/n-{n}.md", "A [chunk:1].") for n in range(198))]  # an answer used that one
-    assert [one["command"] for one in gathered("B [chunk:1].", ["chunk:1"], *last, fits=False)] == ["create"]
-    rows = "\n".join([f"- {'a' * 90} [chunk:1]"] * 200)  # of three notes, and there is one to give way
-    held = [old[0], *(note(f"findings/n-{n}.md", "A [chunk:1].") for n in range(197))]
-    gone = [one["path"] for one in gathered(rows, ["chunk:1"], *held, fits=False) if one["command"] == "delete"]
-    assert gone == ["findings/read-3.md"]  # and none that this turn wrote
+    assert gathered("B [chunk:1].", ["chunk:1"], *last) == []
+    full = Workspace([note("plan.md", "P"), old[0], *last[1:]], "agent:a@1")
+    full.wrote = {old[0].path: None}  # nor does one of this turn give way
+    assert [*full.gathered("q", "B [chunk:1].", ["chunk:1"], Ledger([]), NOTE)] == []
     held = [note(f"findings/n-{n}.md", "A [chunk:1].") for n in range(198)]
     assert [one["command"] for one in gathered("B [chunk:1].", ["chunk:1"], *held)] == ["create"]
+
+
+@pytest.mark.parametrize(
+    ("spare", "others", "gone"), [(3, 196, 3), (3, 194, 1), (3, 193, 0), (2, 197, None), (1, 198, None)]
+)
+def test_old_notes_give_way_only_where_the_whole_text_is_kept(spare: int, others: int, gone: int | None) -> None:
+    rows = "\n".join([f"- {'a' * 90} [chunk:1]"] * 200)  # of three notes
+    old = [note(f"findings/read-{n}.md", "A [chunk:1].") for n in range(1, spare + 1)]
+    held = [*old, *(note(f"findings/n-{n}.md", "A [chunk:1].") for n in range(others))]  # and the plan
+    made = [(one["command"], one["path"]) for one in gathered(rows, ["chunk:1"], *held)]
+    if gone is None:
+        assert made == []
+    else:
+        lost = [("delete", one.path) for one in sorted(old, key=lambda one: one.updated_at)][:gone]
+        assert made == [*lost, *(("create", f"findings/read-{n}.md") for n in (4, 5, 6))]
 
 
 def test_what_the_loop_writes_is_kept_as_the_database_takes_it() -> None:

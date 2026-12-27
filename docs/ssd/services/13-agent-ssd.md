@@ -476,10 +476,10 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   that the loop makes and keeps as steps: cut at a line where a note holds a sixth of what a full step leaves of the
   window (1,000 characters at the least, a full note at the most) and gone on with in the next; without the rounds of a
   model that writes again what it wrote; less the marks that name nothing read, of which a line that has no other says
-  "(no source holds)"; and with the passages looked through as its scope where it cites nothing. Where the session holds
-  as many notes as it may, the oldest of these that no answer used and that is not of this turn gives way. A `read` with
-  a scope passes over what was so noted; where the text did not come, or was cut, it does not. [Measured] Asked to call
-  `notes` for it, the open model of 26 billion parameters did so 7 times of 19
+  "(no source holds)"; and with the passages looked through as its scope where it cites nothing. Where the session has
+  no room for all of them, as many of these as it takes give way, the oldest first, none that an answer used or that is
+  of this turn; where that is not enough, nothing is kept or lost. A `read` with a scope passes over what was so noted;
+  where the text did not come, was cut or was not kept, it does not. [Measured] Asked to call `notes` for it, the open model of 26 billion parameters did so 7 times of 19
   ([report](../../reports/agent-service.md)).
 - **A turn begins with the passages nearest to its question**, whole, as many of the first 20 of a search as
   `context.nearest_chars` hold; 0 leaves them out. The loop makes the search and the reading itself and keeps both as

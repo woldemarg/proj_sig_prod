@@ -626,8 +626,9 @@ Four things keep the rest small, in this order:
    each held to the rules of any note and of such a size that a context which goes on can show it: a sixth of what a
    full step leaves there. The rounds of a model that writes again what it wrote are left out, marks that name nothing
    the session read are taken out, a line that is left without a source says so, and a text that cites nothing has the
-   passages it looked through as its scope. Where the session holds as many notes as it may, the oldest of these that no
-   answer used gives way. The loop then starts a new history: the same prefix, and an opening with the question, the
+   passages it looked through as its scope. Where the session has no room for all of the text, as many of these notes
+   as it takes give way, the oldest first and none that an answer used; where that is not enough, the text is not kept
+   and no note is lost. The loop then starts a new history: the same prefix, and an opening with the question, the
    corpus card, the current index, the plan, the earlier turns, the log's tail (of the last ten calls, the last one
    first, as many as 1,000 characters hold) and the notes themselves, whole, in half of the room that a full step
    leaves; those that find no room are named, to be opened by `view`. A context that has none is told so, and goes on
