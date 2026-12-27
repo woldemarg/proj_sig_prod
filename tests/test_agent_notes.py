@@ -99,6 +99,7 @@ def test_what_was_answered_before_is_a_note_to_read_alone() -> None:
         says("An answer."),
     )
     _, kept = turned(model, kept=earlier(before=before))
+    assert "## answers" not in str(model.sent[0]["messages"])  # a context lists them apart
     one, three, two, index = results(model, 1)
     assert one == {
         "path": "answers/1.md", "title": "Which are there?", "status": "stable",
