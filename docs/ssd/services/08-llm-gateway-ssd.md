@@ -268,7 +268,9 @@ and the route's timeouts. What it sends and refuses:
 - The route's `effort` and `thinking` are sent. Without tools, thinking blocks are not passed on: only text reaches the
   caller. [Proposed, PL-166] With tools an `adaptive` route asks to have the thinking shown (`display: summarized`): the
   provider otherwise returns it empty, and bills it the same. The turn's `reasoning` is the text of its thinking blocks,
-  those that hold any, a blank line between two.
+  those that hold any, a blank line between two. [Proposed, PL-183] A request that asks for no reasoning
+  (`effort: none`) goes at effort `low` in the route's thinking mode: the newer models refuse a mode that is off, and at
+  that level they think where they must.
 - [Proposed, PL-161] With tools: each tool as a strict one, so that the provider holds the arguments to its schema,
   unless the caller says otherwise. [Reference] The provider bounds what the strict tools of a request hold together: 24
   optional parameters and 16 that are a union in its models up to version 5.5, a limit without a number in later ones;
@@ -310,8 +312,9 @@ Chat on an `openai` backend. [Proposed, PL-162] The contract is in that API's sh
 - [Proposed, PL-166] a turn's `reasoning` is the field a server has for it, `reasoning` or `reasoning_content`, where it
   holds text: the API itself names none;
 - the route's `effort` as `reasoning_effort`, where its `thinking` is `adaptive`; `xhigh` and `max` go as `high`, since
-  the levels above it are not every server's. A route whose thinking is off says nothing of either: servers differ in
-  how they are told so, and some think unasked;
+  the levels above it are not every server's. [Proposed, PL-183] A request with `effort: none` has `none` sent in its
+  place. A route whose thinking is off says nothing of either: servers differ in how they are told so, and some think
+  unasked;
 - not sent: a `reasoning` in a turn sent back, a tool result's `is_error`, whose text says it, and any mark that a tool
   is strict, since which servers enforce a schema differs and the caller checks the arguments;
 - beside the key, the headers of the caller's correlation id and trace context (GW-12);

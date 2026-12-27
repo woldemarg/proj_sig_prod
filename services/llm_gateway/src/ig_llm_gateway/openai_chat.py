@@ -2,11 +2,11 @@
 speaks the OpenAI chat API, whole, streamed or with tools, over the gateway's own HTTP client.
 
 The contract is in that API's shape, so a request goes out field for field, `temperature` included. A route whose
-`thinking` is on has its `effort` sent as `reasoning_effort`; one with it off sends nothing of either, since servers
-differ in how they are told so. A tool result's `is_error` has no place in the shape, and its content says it. A turn
-goes back as the message object the server sent, every field of it, so a server's own field, such as its reasoning,
-returns to it; that one is also the turn's `reasoning`, for a reader. A tool is not marked strict: which servers enforce
-a schema differs, and the caller checks the arguments.
+`thinking` is on has its `effort` sent as `reasoning_effort`, or `none` where the request says so; one with it off
+sends nothing of either, since servers differ in how they are told so. A tool result's `is_error` has no place in the
+shape, and its content says it. A turn goes back as the message object the server sent, every field of it, so a server's
+own field, such as its reasoning, returns to it; that one is also the turn's `reasoning`, for a reader. A tool is not
+marked strict: which servers enforce a schema differs, and the caller checks the arguments.
 ponytail: a turn with tools is one plain request, so the route's read timeout bounds the whole turn; read as a stream,
 its calls put together from their parts, when a server's turns outlast it.
 """
@@ -58,7 +58,7 @@ def translated(model: str, request: ChatRequest, effort: str | None = None) -> d
     if request.temperature is not None:
         body["temperature"] = request.temperature
     if effort:  # the levels above `high` are not every server's
-        body["reasoning_effort"] = "high" if effort in ("xhigh", "max") else effort
+        body["reasoning_effort"] = request.effort or ("high" if effort in ("xhigh", "max") else effort)
     if request.tools:
         tools = [tool.model_dump(exclude={"function": {"strict"}}) for tool in request.tools]
         body |= {"tools": tools, "tool_choice": request.tool_choice}
