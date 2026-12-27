@@ -1583,8 +1583,17 @@ Over the 16 turns the mean recall is 0.40, where it was 0.23.
 **The first row counts more than was read**, here and in every table above that speaks of items given or read. It takes
 an item as given once any passage of it was, and a passage as given once a search showed 200 characters of it, whichever
 they were. The second row counts an item only where its name stood in what a tool returned. The order of the builds is
-the same by either; the distance to what the corpus holds is larger by the second. The loop itself never took a snippet
-for a passage that was read.
+the same by either; the distance to what the corpus holds is larger by the second.
+
+**The loop made the same mistake in the build that was read here**, as a review of the pull request found: a passage of
+which a search had shown a part was not told of as unread. It counts whole texts now. Counted anew where the recorded
+turns ended, without a model, 4 more of the 76 single ones had something unread, and none of the wide ones that had
+nothing before. So much, at the most, would have gone on; the build as it is was not asked again for this issue:
+
+| | turns | that ended with unread passages, as counted then | as counted now | those passages, then | now |
+|---|---|---|---|---|---|
+| wide | 16 | 15 | 15 | 1,346 | 1,487 |
+| single | 76 | 6 | 10 | 167 | 226 |
 
 **What sent a turn on.** Under 64k an answer was sent back 14 times, in 7 of the 8 turns: 9 times for things with unread
 passages, 4 times for things and parts, once for parts. When it first came those turns had been given a passage of 149

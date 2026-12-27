@@ -25,6 +25,7 @@ from agenttest import (
     extract,
     found,
     graph,
+    hit,
     marks,
     part,
     profile,
@@ -202,6 +203,33 @@ def test_what_a_read_leaves_is_told_of_no_more_and_a_search_is_no_read() -> None
     assert len(model.sent) == 10  # and as nothing was read since, the look ends
 
 
+def test_a_passage_of_which_only_a_part_was_given_is_unread() -> None:
+    listed, known = found() | {"results": [hit(n) for n in (100, 101, 102)]}, having({"A": 3})
+
+    def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        if path != "chunks:read" or "scope" in body:
+            return listed if path == "search" else known(path, body)
+        whole = extract("t" * body["max_chars"], 100)
+        whole["extracts"][0]["complete"] = False  # cut for its room
+        return whole | {"truncated": True}
+
+    cut = calls(("read", {"refs": ["chunk:100"], "around": 0}))
+    for looks in ([NAMED_A], [NAMED_A, cut]):
+        turned(model := Model(*looks, DRAFT, ALL, DRAFT), on(), answer)
+        assert f"\n- A, {A}: 3\n" in last(model, len(looks) + 2)
+
+
+def test_what_a_context_read_is_unread_in_the_next_one_where_it_was_not_noted_down() -> None:
+    reads = calls(("read", {"scope": A}))
+    for noted, left in ((says("- A [chunk:100]"), False), (EMPTY, True)):
+        script = (NAMED_A, reads, noted, DRAFT, ALL, DRAFT)
+        turned(probe := Model(*script), on(), having({"A": 1}))
+        tight = {"handoff_tokens": probe(probe.sent[1])["usage"]["prompt_tokens"] + 60}  # which the reading passes
+        _, kept = turned(model := Model(*script), on(context=tight), having({"A": 1}))
+        assert "handoff" in [code for _, code, _ in marks(kept)]
+        assert (f"\n- A, {A}: 1\n" in last(model, 3)) == left
+
+
 def test_a_read_follows_what_its_scope_asks_for() -> None:
     _, [words] = placed(of(having({})), "c", READER, "annual report")
     both = {"mentions": ["entity:1", "entity:2"], "link": "any"}
@@ -278,7 +306,7 @@ def test_a_name_is_looked_up_once_in_a_turn_and_the_newest_first() -> None:
     turned(model, on(), having({"A": 3, "B": 2}, sent))
     assert [body["name"] for path, body in sent if path == "entities:search"] == ["A", "B", "Unknown"]
     counted = [str(body["scope"]["all"][0]) for path, body in sent if path == "chunks:read" and "scope" in body]
-    assert [*dict.fromkeys(counted[-4:])] == [
+    assert counted[-3:] == [
         "{'text': ['Unkno']}",
         "{'mentions': ['entity:2'], 'link': 'any'}",
         "{'mentions': ['entity:1'], 'link': 'any'}",

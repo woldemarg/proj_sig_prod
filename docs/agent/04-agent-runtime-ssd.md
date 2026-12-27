@@ -535,27 +535,31 @@ looks for reasons, of two kinds:
   question and the draft alone, has no tools and asks for no reasoning, and nothing of it is streamed or kept as a row.
   A reply that is cut, or that fails, names none, and neither does a line that is not in the question's words. It is a
   call as any other, and is not made where none would be left after it.
-- **The passages that the graph has and the session was not given**, on each thing that the turn looked for: a name or a
-  phrase in a search or in `find_entities`, or an entity in a scope. Where the name is an entity's own they are those
-  linked to it by either link ([Toolset §4.2](01-toolset-ssd.md#42-belonging)), its mentions and the places where a
-  known name of it stands, and where several entities have that name, those of any of them: [measured] over the recorded long turns the passages unread by mention held 390 of the
-  planted items that the turns had missed, and those by either link, half as many again, 851. A name that is a common
-  word too stands in many more, so where that leaves more than 100 the mentions alone are counted, and are for the rest
-  of the turn once the model was told of them. Where the graph knows none, they are those that hold each of its words, by their beginning, as a scope finds them: [measured] a question for
-  all things of one kind was searched for once by the kind's name, which gave ten passages of the fifty that hold the
-  word, and the turn ended there. A word of one or two letters is left out, and a text of five words or more is a
-  sentence and no thing to look for. Navigation counts them, as `read` tells of a scope what is left of it, those of the
-  last thing looked for first; a name is looked up once in a turn. A thing of more than 100 is passed over, since no
-  question asks to have each one read, and of the others the twelve with the most are told. The count ends with the
-  turn's time, and with a call that navigation does not answer.
+- **The passages that the graph has and the turn did not read**, on each thing that it looked for: those that `read`
+  would give, which leaves out what the context holds whole and what was noted down of a context before it. A snippet
+  of a search is no reading, nor is a passage that was cut for its room, though either may be cited. A thing is a name
+  or a phrase in a search or in `find_entities`, or an entity in a scope. Where the name is an entity's own they are
+  those linked to it by either link ([Toolset §4.2](01-toolset-ssd.md#42-belonging)), its mentions and the places where
+  a known name of it stands, and where several entities have that name, those of any of them: [measured] over the
+  recorded long turns the passages unread by mention held 390 of the planted items that the turns had missed, and those
+  by either link, half as many again, 851. A name that is a common word too stands in many more, so where that leaves
+  more than 100 the mentions alone are counted, and are for the rest of the turn once the model was told of them. Where
+  the graph knows none, they are those that hold each of its words, by their beginning, as a scope finds them:
+  [measured] a question for all things of one kind was searched for once by the kind's name, which gave ten passages of
+  the fifty that hold the word, and the turn ended there. A word of one or two letters is left out, and a text of five
+  words or more is a sentence and no thing to look for. Navigation counts them, as `read` tells of a scope what is left
+  of it, those of the last thing looked for first; a name is looked up once in a turn. A thing of more than 100 is
+  passed over, since no question asks to have each one read, and of the others the twelve with the most are told. The
+  count ends with the turn's time, and with a call that navigation does not answer.
 
 Where there is something, the draft goes back with it and with the call that reads it on. A thing is told of until a
 `read` has asked for it by its scope, and what that leaves unread is then the model's own choice: [measured] told of
 five things a turn read the first to its end and forgot the four others. A passage that mentions two of them, or that a
 search lists, does not count as a reading of either. Where the model was told of all that is left and was given nothing
 of it since, the look ends, as it does where the parts become no fewer, and where it was just told and called no tool.
-The budget bounds this as it does any step. A context that opens after a hand-off is told of all that is unread, and an
-answer that comes there goes back for what no `read` has asked for yet.
+The budget bounds this as it does any step. A context that opens after a hand-off is told of all that is unread, what
+the one before it read and did not come to note down among it, and an answer that comes there goes back for what no
+`read` has asked for yet.
 
 **A draft that was sent back is kept to the turn's end**, through a hand-off too, since the model may come back with
 less, or not at all: the gateway may fail, or the budget end. A text that cites nothing and leaves parts of the question
