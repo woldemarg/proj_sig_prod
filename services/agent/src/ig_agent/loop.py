@@ -544,8 +544,9 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
 
 
 def model(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
-    """One call of the model. A reply that is nothing is left out, as if it had not been asked for."""
-    change = asked(runtime, state, state["history"], "auto", state["cap"])
+    """One call of the model. A reply that is nothing is left out, as if it had not been asked for, and what is asked
+    after it is asked without reasoning, which may be what filled it."""
+    change = asked(runtime, state, state["history"], "auto", state["cap"], bare=state["missed"])
     if nothing(change["reply"]):
         return change
     output = runtime.context.profile.limits.output_tokens

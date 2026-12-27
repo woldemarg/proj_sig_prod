@@ -297,9 +297,9 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 |---|---|---|
 | `opened` | begins a history: the first of a turn from the question, the top of the map, the index of the notes and the passages nearest to the question; the one after a hand-off from the notes themselves in the place of those passages (section 7.5) | `model` |
 | `model` | one request with `tool_choice: auto` | `rewrite` with an answer, or `check` where the context read no passage; `tools` with calls; `again` with neither |
-| `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model`, or `findings` as after `tools` |
+| `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more, without reasoning; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model`, or `findings` as after `tools` |
 | `tools` | runs the reply's calls and appends their results | `model`; `findings` where the context is full or a budget has ended |
-| `findings` | writes down what the context read, by a request of its own and calls of `notes` that the loop makes (section 7.5); without a request where it read nothing | `opened` for a fresh context, `answer` at a budget's end |
+| `findings` | writes down what the context read, by a request of its own and calls of `notes` that the loop makes (section 7.5); without a request where the tools gave nothing | `opened` for a fresh context, `answer` at a budget's end |
 | `rewrite` | where the profile's `context.rewrite` is on: writes the answer in a context of its own, a request without tools, from the passages that were read, the notes and the draft that the model ended with (section 7.5). Where the reply is no answer, or keeps less than the draft, it asks once more, without reasoning; the draft is the answer where nothing better comes | `check` |
 | `answer` | the same at a budget's end, where there is no draft and as many of the passages go as fit; it asks once more after a reply that is no answer, without reasoning, and a second one fails the turn: as it does in `again`, or with the gateway's `content_rejected`, which without tools stands for an empty text and for a refusal | `check` |
 | `check` | checks the answer's sources (section 7.4) and stores it | `repair`, once, where a mark fails; else the end |
@@ -470,8 +470,8 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   names of the rest. The top of the map gives way where it does not fit beside them.
 - **What a context read is written down before it is left** (`findings`), at a hand-off and at a budget's end, whatever
   the model asks for at that moment. The request holds the question, the earlier turns and what the tools gave: the
-  passages as plain text by document, and the results of the other tools but `search`, which says where to read. It
-  goes without tools, with a system text of its own and with `effort` `none` ([08
+  passages as plain text by document, of one that a search listed and nothing read the part that it showed, and the
+  results of the other tools. It goes without tools, with a system text of its own and with `effort` `none` ([08
   §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)). Its text becomes `findings/read-N.md`, by calls of `notes`
   that the loop makes and keeps as steps: cut at a line where a note is full and gone on with in the next, less the marks
   that name nothing read, and with the passages looked through as its scope where it cites nothing. A `read` with a

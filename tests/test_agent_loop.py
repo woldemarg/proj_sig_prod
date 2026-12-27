@@ -120,11 +120,16 @@ def test_a_request_begins_with_the_one_before_it() -> None:  # criterion 4
 # A reply that is no answer (§6.3).
 
 
+def none_found(path: str, body: dict[str, Any]) -> dict[str, Any]:
+    return found(0)
+
+
 def test_a_cut_reply_at_a_step_is_left_out_and_asked_for_again_with_a_higher_cap() -> None:
     model = Model(LOOK, CUT, LOOK, says("An answer."))
     _, kept = turned(model)
     assert model.sent[2]["messages"] == [*model.sent[1]["messages"], {"role": "user", "content": prompt.CUT}]
     assert asked(model) == [("auto", 8000), ("auto", 8000), ("auto", MOST), ("auto", 8000)]
+    assert [one.get("effort") for one in model.sent] == [None, None, "none", None]  # what cut it may be its reasoning
     assert marks(kept) == [(2, "again", {"reason": "cut"})] and kept.usage.calls == 4
     assert not [step for step in kept.rows if isinstance(step, WordsStep)]  # its words are not kept
 
@@ -144,7 +149,7 @@ def test_the_higher_cap_leaves_the_window_room_for_what_comes_after(budget: dict
     assert ("Left for this question" in after[-1]["content"]) == bool(budget)
     assert model.sent[3]["max_tokens"] == 32_000 - size - round((6000 + REPAIR) / 2.2) - 2 * 3000 < MOST
     model = Model(LOOK, CUT, says("What there is."))  # after the answer comes its repair
-    turned(model, profile("window-32k", budget={"steps": 3}), window=32_000, most=32_000)
+    turned(model, profile("window-32k", budget={"steps": 3}), none_found, window=32_000, most=32_000)
     size = model(model.sent[1])["usage"]["prompt_tokens"]
     assert model.sent[2]["max_tokens"] == 32_000 - size - round(REPAIR / 2.2) - 3000
 
@@ -190,29 +195,29 @@ def test_a_second_in_a_row_fails_the_turn(second: Reply) -> None:
 def test_an_answer_asked_for_without_tools_is_asked_for_once_more(first: Reply, cap: int) -> None:
     brief = profile(budget={"steps": 3})
     model = Model(LOOK, first, says("From what was found."))
-    _, kept = turned(model, brief)
+    _, kept = turned(model, brief, none_found)
     assert asked(model) == [("auto", 8000), ("none", 8000), ("none", cap)]
     assert [body.get("effort") for body in model.sent] == [None, None, "none"]  # reasoning may have taken the cap
     for body in model.sent[1:]:
-        assert [m["role"] for m in body["messages"]] == ["system", "user", "assistant", "tool"]  # no passage was read
+        assert [m["role"] for m in body["messages"]] == ["system", "user", "assistant", "tool"]  # no passage came
         assert body["messages"][-1]["content"].endswith(prompt.ANSWER) and body["tools"] == model.sent[0]["tools"]
     assert kept.answer and kept.answer.partial and [mark[1] for mark in marks(kept)] == ["budget", "again"]
     model = Model(LOOK, first, first)
     with pytest.raises(ApiError, match="no answer twice"):
-        turned(model, brief)
+        turned(model, brief, none_found)
     assert len(model.sent) == 3
 
 
 def test_an_answer_at_a_budget_s_end_is_written_from_what_was_found_where_no_note_was_and_the_window_holds_it() -> None:
-    write = ("notes", {"command": "create", "path": "findings/t.md", "title": "T", "content": "A [chunk:1]."})
     refused = ("notes", {"command": "create", "path": "findings/t.md", "title": "T"})
+    write = (refused[0], refused[1] | {"content": "Nothing is said.", "scope": {"all": [{"text": ["one"]}]}})
     for kept, window, roles in (
         (refused, 200_000, ["system", "user", "assistant", "tool", "assistant", "tool"]),
-        (refused, 18_000, ["system", "user"]),
+        (refused, 17_600, ["system", "user"]),
         (write, 200_000, ["system", "user"]),
     ):
         model = Model(LOOK, calls(kept), says("An answer."))
-        turned(model, profile(budget={"steps": 4}), window=window)
+        turned(model, profile(budget={"steps": 4}), none_found, window=window)
         last = model.sent[2]["messages"]
         assert [m["role"] for m in last] == roles and last[-1]["content"].endswith(prompt.ANSWER)
         assert ("content: Field required" in last[-1]["content"]) == (kept is refused)
@@ -338,6 +343,10 @@ def test_an_answer_that_did_not_come_of_the_passages_is_asked_for_once_more_with
     first_of, again = model.sent[3:]
     assert again == first_of | {"effort": "none", "max_tokens": cap} and "effort" not in first_of
     assert model.until[4] < model.until[2] - 300  # neither is waited for as long as the turn has time
+    model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), CUT, whole)
+    turned(model, answer=of_two, window=32_000, most=32_000)
+    size = model(model.sent[3])["usage"]["prompt_tokens"]
+    assert model.sent[4]["max_tokens"] == 32_000 - size - round(REPAIR / 2.2) - 8000  # its repair has room too
 
 
 def test_at_a_budget_s_end_as_many_passages_go_with_the_notes_as_fit() -> None:
@@ -414,9 +423,9 @@ def test_who_writes_a_note_before_it_has_looked_is_told_once_more_where_to_look(
 
 
 def test_the_steps_are_never_passed_and_the_model_is_told_once_before_they_end() -> None:  # criterion 3
-    for look, end in ((READ_TWO, [None, None]), (LOOK, ["none"])):  # where nothing was read, nothing is written down
+    for look, gives, end in ((READ_TWO, of_two, [None, None]), (LOOK, none_found, ["none"])):  # nothing to write down
         model = Model(lambda body, look=look: look if body.get("tool_choice") == "auto" else says("What there is."))
-        _, kept = turned(model, profile(budget={"steps": 10}), of_two)
+        _, kept = turned(model, profile(budget={"steps": 10}), gives)
         assert [body.get("tool_choice") for body in model.sent] == ["auto"] * 8 + end
         assert marks(kept) == [(8, "budget", {"budget": "steps"})] and kept.answer and kept.answer.partial
     model = Model(LOOK, LOOK, LOOK, LOOK, says("An answer."))
@@ -450,7 +459,7 @@ def test_a_call_is_not_begun_once_the_turn_s_time_is_over(monkeypatch: pytest.Mo
 
     def slow(path: str, body: dict[str, Any]) -> dict[str, Any]:
         now[0] += 60.0
-        return found()
+        return found(0)
 
     model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(5)]), says("What there is."))
     _, kept = turned(model, profile(budget={"seconds": 100}, limits={"parallel": 1}), slow)

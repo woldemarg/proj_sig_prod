@@ -345,8 +345,8 @@ Rules:
   up to the route's `max_tokens`, as far as the window still leaves the room that section 3.2 keeps for the replies
   after it, and at a step after a line that asks for a shorter one: what a model repeats without end it repeats under
   any cap. A finished turn may be empty, with no text and no call: the loop leaves it out and asks on with a message of
-  its own. At a step with `auto` such a repeat, of a cut turn or of an empty one, is a step of `budget.steps`; a second
-  reply in a row that is no answer fails the turn, retryable, and the notes it wrote stay. [Reference] Current models
+  its own. At a step with `auto` such a repeat, of a cut turn or of an empty one, asks for no reasoning, which may be
+  what filled the reply, and is a step of `budget.steps`; a second reply in a row that is no answer fails the turn, retryable, and the notes it wrote stay. [Reference] Current models
   check that a replayed history was not edited, and a thinking block is valid only in the conversation that produced it;
   this is why the loop is append-only (AR-9) and why a turn stays on one route (AR-12).
 - **No forced tool.** `tool_choice` takes `auto` and `none` only. [Reference] Current models of the chat provider
@@ -617,8 +617,8 @@ Four things keep the rest small, in this order:
    reply of the last call, as the gateway reported them, and the characters appended since, at
    `context.chars_per_token`. When the estimate passes `context.handoff_tokens`, the results of that step are the last
    of this context, and the loop itself writes down what it read, in a context of its own. The request holds the
-   question, the earlier turns, every passage of the context by document, what the other tools gave but a search's
-   list, and the words that ask for a line for each thing found, with its reference. It has no tools and a system text
+   question, the earlier turns, every passage of the context by document, of one that a search listed and nothing read
+   the part that it showed, what the other tools gave, and the words that ask for a line for each thing found, with its reference. It has no tools and a system text
    of its own, and asks for no reasoning ([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts)).
    The text is kept by calls of `notes` that the loop makes, as `findings/read-N.md`, in as many notes as it takes,
    each held to the rules of any note and of such a size that a context which goes on can show it: a sixth of what a

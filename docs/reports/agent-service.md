@@ -1327,3 +1327,28 @@ items read only before the last restart, 0.27. So the build was changed before i
   notes where there were none.
 
 The rules stand as they were. They read two passes of the build with these changes, and that first pass is not one.
+
+### The first reading: two of the four rules fail (2026-12-27)
+
+| # | Read over 16 turns | Holds |
+|---|---|---|
+| 1 | each of 24 contexts left with something read has its note | yes |
+| 2 | the notes state 85 of the 251 items read only before the last restart, 0.34 | no |
+| 3 | under 64k the answers state 32 of 97 of them, 0.33, where 0.42 is asked | no |
+| 4 | mean recall 0.22 under 64k and 0.12 under 32k | yes |
+
+One turn of the 16 failed: a step's reply was cut twice in the middle of its reasoning. What the notes left out was read
+one by one, and most of it had never been in the request. A model reads much from what a search shows of a passage and
+goes on without opening it; the request held the passages that were read, and of a search nothing, as of a list that says
+where to read. In one 32k turn six searches had shown 41 of the planted items, and the note held none. So the build was
+changed once more, in three places:
+
+- the request holds, of a passage that a search listed and nothing read, the part that it showed;
+- a passage that does not bear on the question is passed over without a word, where a line had said so of each;
+- a step's reply that was cut or empty is asked for again without reasoning, as a final one is.
+
+The 24 recorded requests were asked again apart from the agent with the first two changes: of the 355 items, those of
+chains left out, that stood in what the tools had shown those contexts, the notes state 194, 0.55, where they had stated
+109, 0.31. A chain's item is a pair, a part and its maker, that stands in two passages; a note keeps each in a line of
+its own, and the measure asks for both in one, so no note is counted as stating one. The rules read two more passes, of
+this build, and stand as they were, chains included.

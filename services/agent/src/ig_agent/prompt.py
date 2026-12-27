@@ -164,8 +164,9 @@ NOTE_DOWN = (
     " [chunk:1203], or that a result gives an entity or a topic, [entity:5512]. A passage may speak of a thing"
     " without its name, as `it` or `the one described here`: where another passage of the document or its title says"
     " which it is, give the name and cite both; where none does, write the line all the same, since what is read"
-    " later may name it. Leave out nothing that the answer may need, and add nothing that no passage says. Where"
-    " nothing bears on the question, say so in a line. Write in the language of the question."
+    " later may name it. Leave out nothing that the answer may need, and add nothing that no passage says. Pass over"
+    " what does not bear on the question without a word; only where nothing at all does, say so in one line. Write"
+    " in the language of the question."
 )
 RESUMED = (
     "You have read for this question before: what you found stands above, in your notes, each thing with its source. Do"

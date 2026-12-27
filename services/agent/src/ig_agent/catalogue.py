@@ -304,7 +304,9 @@ def search(call: Call, asked: Search) -> Result:
         for one in found.values()
     ]
     left: dict[str, Any] = {"not_looked_for": things[SOUGHT:]} if things[SOUGHT:] else {}
-    return listing(call, answers[0], "results", results, then=way_on("chunk", results), **left)
+    told = listing(call, answers[0], "results", results, then=way_on("chunk", results), **left)
+    of = [{"document": one["document"], "text": {one["ref"]: one["snippet"]}} for one in results]
+    return replace(told, excerpts=of[: told.counts["results"]])
 
 
 def find_entities(call: Call, asked: FindEntities) -> Result:

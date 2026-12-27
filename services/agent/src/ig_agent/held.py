@@ -3,6 +3,7 @@ names what the session was given, and no call is run whose result stands above."
 
 import re
 from collections.abc import Collection
+from dataclasses import replace
 from difflib import get_close_matches
 from typing import Any, NamedTuple
 
@@ -28,10 +29,10 @@ def texts(had: list[Had]) -> dict[str, None]:
 
 
 def material(had: list[Had]) -> str:
-    """What the tools gave a context, to be written down before it is left: the passages by document, and each result
-    that says something by itself, as a search does not, which says where to read."""
+    """What the tools gave a context, to be written down before it is left: the passages by document, and of one that a
+    search listed and nothing read the part that it showed; then each other result as it is."""
     rest = [one for one in had if one.call and one.call[0] not in ("search", "read") and not one.result.error]
-    rows = catalogue.passages(one.result for one in had)
+    rows = catalogue.passages(replace(one.result, extracts=one.result.extracts + one.result.excerpts) for one in had)
     return "\n".join([*rows, *(f"## {' '.join(one.call or ())}\n{one.result.content}" for one in rest)])
 
 

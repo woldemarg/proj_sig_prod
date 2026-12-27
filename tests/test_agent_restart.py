@@ -184,19 +184,27 @@ def test_what_is_written_down_is_what_the_tools_gave_and_not_where_they_found_it
     text = extract("One.", 1)["extracts"]
     read = Result("{}", extracts=[catalogue.by_chunk(one) for one in text])
     refused = had("facet", '{"error":1}', error={"code": "x", "message": ""})
-    given = held.material([held.Had(None, read), had("search", '{"results":1}'), had("facet", '{"counts":2}'), refused])
-    assert "[chunk:1] One." in given and given.endswith('## facet {}\n{"counts":2}') and "results" not in given
+    of = text[0]["document"]
+    shown = [{"document": of, "text": {"chunk:1": "O…"}}, {"document": of, "text": {"chunk:2": "T…"}}]
+    searched = had("search", '{"results":1}', excerpts=shown)
+    given = held.material([held.Had(None, read), searched, had("facet", '{"counts":2}'), refused])
+    assert "\n[chunk:1] One.\n[chunk:2] T…\n" in given and "O…" not in given  # of one that was read, the whole
+    assert given.endswith('## facet {}\n{"counts":2}') and "results" not in given
     assert held.material([had("search", "{}")]) == ""
 
 
-def test_nothing_is_asked_for_where_nothing_was_read() -> None:
+def test_what_a_search_showed_is_written_down_too_and_nothing_is_asked_for_where_nothing_came() -> None:
+    model = Model(LOOK, LOOK, says("- A: what it is [chunk:2]"), says("An answer."))
+    _, kept = turned(model, profile(budget={"steps": 4}))
+    assert "[chunk:2] Snippet 2." in said(model, 2) and '"snippet"' not in said(model, 2)
+    assert kept.held["findings/read-1.md"].body == "- A: what it is [chunk:2]"  # it may be cited
     model = Model(LOOK, LOOK, says("An answer."))
-    turned(model, profile(budget={"steps": 4}))
-    assert not any(one.get("effort") for one in model.sent)
+    turned(model, profile(budget={"steps": 4}), lambda path, body: found(0))
+    assert len(model.sent) == 3 and not any(one.get("effort") for one in model.sent)
 
 
 def test_a_turn_that_never_writes_down_what_it_read_or_found_ends_by_its_budget() -> None:
-    def looks(body: dict[str, Any]) -> Any:
+    def looks(body: dict[str, Any], found_alone: bool) -> Any:
         if body.get("tool_choice") != "auto":
             return EMPTY if "effort" in body else says("Nothing.")
         n = len(model.sent)
@@ -207,19 +215,19 @@ def test_a_turn_that_never_writes_down_what_it_read_or_found_ends_by_its_budget(
         return found(20) if path == "search" else long(path, body)
 
     for found_alone in (False, True):  # a context is left at each look
-        model = Model(looks)
+        model = Model(lambda body, alone=found_alone: looks(body, alone))
         _, kept = turned(model, profile(context={"handoff_tokens": 12_000}, budget={"steps": 20}), much)
         assert len(model.sent) == kept.usage.calls <= 20 and kept.answer and kept.answer.text == "Nothing."
         assert [code for _, code, _ in marks(kept)].count("handoff") >= 8
-        assert said(model, 1 if found_alone else 2).endswith(prompt.UNNOTED)  # which no note stands above
+        assert said(model, 2).endswith(prompt.UNNOTED)  # which no note stands above
 
 
-def gathered(text: str, read: list[str], *notes: Any, most: int = NOTE) -> list[dict[str, Any]]:
+def gathered(text: str, read: list[str], *notes: Any, most: int = NOTE, fits: bool = True) -> list[dict[str, Any]]:
     ledger = Ledger(StepRef(ref=ref, read=True, title="T", document=None) for ref in read)
     space = Workspace([note("plan.md", "P"), *notes], "agent:a@1")
     made = []
     for one in space.gathered("Which\n\x02 are there?", text, read, ledger, most):
-        assert space.run(one, ledger, None, list, 1000).error is None
+        assert space.run(one, ledger, None, list, 1000).error is None or not fits
         made.append(one)
     return made
 
@@ -230,6 +238,7 @@ def test_a_text_longer_than_a_note_is_kept_in_several_that_go_on_from_each_other
     assert [one["path"] for one in made] == [f"findings/read-{n}.md" for n in (2, 3, 4)]
     assert [one.get("continues") for one in made] == [None, "findings/read-2.md", "findings/read-3.md"]
     assert sum(one["content"].count(row) for one in made) == 200 and all(len(one["content"]) <= NOTE for one in made)
+    assert all(len(one["content"]) <= 1000 for one in gathered("\n".join([row] * 50), ["chunk:1"], most=900))
     [whole] = gathered(f"{'b' * 9000} [chunk:1]", ["chunk:1"])  # a line that no note holds is cut
     assert len(whole["content"]) < NOTE
 
@@ -238,6 +247,8 @@ def test_that_nothing_was_found_is_kept_with_what_was_looked_through() -> None:
     [one] = gathered("No passage tells of it.", ["chunk:1", "chunk:2"])
     assert one["scope"] == {"all": [{"in": ["chunk:1", "chunk:2"]}]}
     assert "scope" not in gathered("A [chunk:2].", ["chunk:1", "chunk:2"])[0] and gathered(" \n", ["chunk:1"]) == []
+    [one] = gathered("A [chunk:2] and [chunk:9].\nB [chunk:9].", ["chunk:2"])
+    assert one["content"] == "A [chunk:2] and.\nB. (no source holds)"  # which a line says that has no other
     [one] = gathered("Nothing is said of it.", [f"chunk:{10**7 + n}" for n in range(300)])
     assert len(one["scope"]["all"][0]["in"]) == 100  # as many as the scope that a note may keep has room for
 
@@ -248,6 +259,12 @@ def test_the_oldest_note_of_the_loop_gives_way_where_a_session_has_as_many_as_it
     held = [*old, *(note(f"findings/n-{n}.md", "A [chunk:1].") for n in range(196))]
     [gone, made] = gathered("B [chunk:1].", ["chunk:1"], *held)  # with the plan they are 200
     assert gone == {"command": "delete", "path": "findings/read-3.md"} and made["path"] == "findings/read-4.md"
+    last = [old[1], *(note(f"findings/n-{n}.md", "A [chunk:1].") for n in range(198))]  # an answer used that one
+    assert [one["command"] for one in gathered("B [chunk:1].", ["chunk:1"], *last, fits=False)] == ["create"]
+    rows = "\n".join([f"- {'a' * 90} [chunk:1]"] * 200)  # of three notes, and there is one to give way
+    held = [old[0], *(note(f"findings/n-{n}.md", "A [chunk:1].") for n in range(197))]
+    gone = [one["path"] for one in gathered(rows, ["chunk:1"], *held, fits=False) if one["command"] == "delete"]
+    assert gone == ["findings/read-3.md"]  # and none that this turn wrote
     held = [note(f"findings/n-{n}.md", "A [chunk:1].") for n in range(198)]
     assert [one["command"] for one in gathered("B [chunk:1].", ["chunk:1"], *held)] == ["create"]
 

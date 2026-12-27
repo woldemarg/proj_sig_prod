@@ -212,9 +212,9 @@ def test_an_answer_is_kept_whose_mark_of_a_missing_note_stood_beside_a_failed_so
 
 def test_a_write_that_was_refused_at_the_turn_s_end_is_told_to_its_answer() -> None:
     unread = ("notes", WRITE[1] | {"path": "findings/u.md", "content": "| a [chunk:9] |"})
-    model = Model(LOOK, calls(WRITE, unread), says("Nothing was read."))
+    model = Model(LOOK, calls(WRITE, unread), says("- a [chunk:1]"), says("Nothing was read."))
     turned(model, profile(budget={"steps": 4}))
-    said = first(model, 2)
+    said = first(model, 3)
     assert "# Your last calls\n\n- 20" in said and "unread, not read: chunk:9" in said and '"query":"q"' in said
 
 
@@ -253,6 +253,9 @@ def test_no_part_of_an_opening_passes_what_the_rules_count_for_it(name: str) -> 
     space.wrote = dict.fromkeys(space.notes)
     log = [ToolStep(seq=n, call=1, tool="search", input={"query": "q" * 900}, outcome="ok") for n in range(10)]
     assert reopening("q", "", space, [], log, context, 40_000).count("search {") == 2  # each a whole line
+    scope = {"all": [{"mentions": [f"entity:{n}" for n in range(20)]}, {"text": ["the end of it"]}]}
+    asks = [ToolStep(seq=1, call=1, tool="read", input={"scope": scope}, outcome="ok")]
+    assert "the end of it" in reopening("q", "", space, [], asks, context, 40_000)  # to be asked for again as it was
     asked, near = QUESTION + NOTE + context.index_chars + context.recall_chars, 1500  # `near`: a line that did not fit
     said = opening("q" * QUESTION, "c" * (context.card_chars - TITLED), "", space, before, context)
     assert asked + context.card_chars < len(said) + near + LOG_TAIL
