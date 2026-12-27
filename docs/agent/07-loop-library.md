@@ -31,13 +31,14 @@ The loop as a graph, one node per state of the loop in Runtime §7.2:
 flowchart LR
     ST(["question<br/>(the profile fits)"]) --> OP["opened<br/>prefix, opening, step 0"]
     OP --> MD["model<br/>one call to the gateway"]
-    MD -->|"tool calls"| TL["tools<br/>the calls, the step's bound,<br/>the ledger, notices and requests"]
+    MD -->|"tool calls"| TL["tools<br/>the calls, the step's bound,<br/>the ledger, notices"]
     TL --> MD
     MD -->|"no answer"| AG["again<br/>once: a higher cap,<br/>or a line of the loop's own"]
     AG --> MD
-    MD -->|"any other reply, after a<br/>request to write the notes"| NT["notes<br/>their calls only"]
-    NT -->|"hand-off"| OP
-    NT -->|"a budget's end,<br/>or two calls left"| AN["answer<br/>from the notes, no tools"]
+    TL -->|"the context is full,<br/>or a budget ends"| FD["findings<br/>what it read, written down"]
+    AG -->|"the same"| FD
+    FD -->|"hand-off"| OP
+    FD -->|"a budget's end,<br/>or two calls left"| AN["answer<br/>from the notes, no tools"]
     MD -->|"text that finished,<br/>no tool calls"| CK["check<br/>the sources, against the ledger"]
     AN --> CK
     CK -->|"a mark fails, once"| RP["repair<br/>the answer again, no tools"]
@@ -73,7 +74,7 @@ Left out, and why:
 
 | Of the library, and of what is built on it | Why |
 |---|---|
-| the ready agent loop and its middleware (summarising, clearing old results, limits on calls, a to-do list) | The loop's own rules are this design: a hand-off in two steps through the notes, one bound on a step, a budget's end that answers from the notes. Summarising and clearing edit a history that AR-9 keeps as it was sent. [Reference, S6] Run once: the ready loop puts no text of its own before the model, so building beside it costs nothing in window, and a middleware can still be taken singly later |
+| the ready agent loop and its middleware (summarising, clearing old results, limits on calls, a to-do list) | The loop's own rules are this design: a hand-off through notes that the loop writes, one bound on a step, a budget's end that answers from the notes. Summarising and clearing edit a history that AR-9 keeps as it was sent. [Reference, S6] Run once: the ready loop puts no text of its own before the model, so building beside it costs nothing in window, and a middleware can still be taken singly later |
 | `deepagents` | It brings a workspace of files, sub-agents and tools for both. The workspace here is rows with sources and a format (AG-6), and the profile's nine tools already weigh on a small window (AG-12). [Reference, S6] Run once with one tool given: it offered the model eight more of its own, about 10,600 characters of definitions |
 | the library's long-term store | Notes are rows of the `agent` schema, with their own keys and search ([Memory §7](03-working-memory-ssd.md#7-data-model-and-persistence)) |
 | the saver, in the first version | It stores the state after every step, the history with it: corpus text in a second place, against Runtime §5 |

@@ -64,7 +64,7 @@ binds) and no other service's schema, and nothing reads its own.
 | AGT-10 | A reader cancels a turn of theirs; it makes no call of the model or of a tool after that |
 | AGT-11 | A turn whose process stopped reads as `failed`, retryable, once its lease has passed, and its session takes the next question |
 | AGT-12 | An answer cites only what the tools of its session gave: a passage or a document whose text was read, or a node. A mark that cites anything else is repaired once and then taken out, and the answer says so (`grounded`, `removed`) |
-| AGT-13 | A session has notes that the model writes as it works, bounded in number and size, each with the sources of what it says. A fresh context, an answer at a bound and the next question go on from them |
+| AGT-13 | A session has notes that the model writes as it works, bounded in number and size, each with the sources of what it says; what a context read is among them before it is left. A fresh context, an answer at a bound and the next question go on from them |
 | AGT-14 | An answer may include a table that the notes hold. It keeps the copy it was given with, whatever becomes of the note |
 | AGT-15 | A reader reads their session's notes, as fields or as an archive of files that needs nothing of this service to be read |
 
@@ -295,12 +295,12 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 
 | Node | Does | Goes on to |
 |---|---|---|
-| `opened` | begins a history, the first of a turn or the one after a hand-off, from the question, the top of the map, the notes and, in a turn's first, the passages nearest to the question (section 7.5) | `model` |
-| `model` | one request with `tool_choice: auto` | `rewrite` with an answer, or `check` where the context read no passage; `notes` where the reply was to write them; `tools` with calls; `again` with neither |
-| `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model` |
-| `tools` | runs the reply's calls and appends their results | `model` |
-| `notes` | runs the calls of `notes` in the reply that was to write them; any other is `not_run` | `opened` after a hand-off, `answer` at a budget's end |
-| `rewrite` | where the profile's `context.rewrite` is on and no hand-off opened the context: writes the answer in a context of its own, a request without tools, from the passages that were read, the notes and the draft that the model ended with (section 7.5). It asks once, and the draft is the answer where nothing better comes | `check` |
+| `opened` | begins a history: the first of a turn from the question, the top of the map, the index of the notes and the passages nearest to the question; the one after a hand-off from the notes themselves in the place of those passages (section 7.5) | `model` |
+| `model` | one request with `tool_choice: auto` | `rewrite` with an answer, or `check` where the context read no passage; `tools` with calls; `again` with neither |
+| `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model`, or `findings` as after `tools` |
+| `tools` | runs the reply's calls and appends their results | `model`; `findings` where the context is full or a budget has ended |
+| `findings` | writes down what the context read, by a request of its own and calls of `notes` that the loop makes (section 7.5); without a request where it read nothing | `opened` for a fresh context, `answer` at a budget's end |
+| `rewrite` | where the profile's `context.rewrite` is on: writes the answer in a context of its own, a request without tools, from the passages that were read, the notes and the draft that the model ended with (section 7.5). It asks once, and the draft is the answer where nothing better comes | `check` |
 | `answer` | the same at a budget's end, where there is no draft and as many of the passages go as fit; it asks once more after a reply that is no answer, and a second one fails the turn: as it does in `again`, or with the gateway's `content_rejected`, which without tools stands for an empty text and for a refusal | `check` |
 | `check` | checks the answer's sources (section 7.4) and stores it | `repair`, once, where a mark fails; else the end |
 | `repair` | asks for the answer again with `tool_choice: none`, telling which marks failed, repeated once as `answer` is; with no answer the first one stays | `check` |
@@ -311,15 +311,14 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 - **A request after the first of a context is measured before it is sent**: the last one as the gateway counted it, its
   reply, and what was appended since at the profile's `chars_per_token`; the first is within the window by the profile's
   rules (section 3.1). A server that counts no tokens cannot serve a turn (`upstream_error`). Past
-  `context.handoff_tokens` the next reply is to write the notes, and a fresh context follows.
+  `context.handoff_tokens` it is not sent: what the context read is written down, and a fresh context follows.
 - **The loop's own lines** (`ig_agent.prompt`) stand at the end of the last result of a step, never in a message of
   their own after it, and are a message where a reply was left out and there is no result ([08
   §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)): what is left of the budgets once the notice share of any is
   spent, that a reply was cut, that calls were not run, that the graph moved on, that a second reading ended with no
-  note written but the plan, where else to look while the model has looked for nothing itself, and the request to write
-  the notes.
-- **The budgets** are read before each request with `auto`. Of the steps two are kept, for the reply that writes the
-  notes and for the answer, so a turn makes `budget.steps` calls and three more at the most: a repeat of the answer's
+  note written but the plan, and where else to look while the model has looked for nothing itself.
+- **The budgets** are read before each request with `auto`. Of the steps two are kept, to write down what was read and
+  for the answer, so a turn makes `budget.steps` calls and three more at the most: a repeat of the answer's
   request, the repair, and its repeat. A call begun before the turn's time ended is waited for, and of a step's calls
   none is begun after it; a request begun after it, as the answer's may be, may still be tried again for a minute.
 - **The calls of a reply** run together, `limits.parallel` at once, and share `limits.step_chars` in equal parts, less
@@ -464,7 +463,19 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   be read, its place says why and the turn goes on. Of the index the newest lines that fit, and the number of the older
   notes by folder. Of the earlier turns the last one answered, its question cut at a quarter of the bound and its answer
   at half, and a line for each other, the newest first. After a hand-off come the last calls, ten at the most and as
-  many as 1,000 characters hold, a line each: what was asked, and what it came to or why it was refused.
+  many as 1,000 characters hold, a line each: what was asked, and what it came to or why it was refused. Then come the
+  notes that the turn wrote and those it opened, whole, as many as half of the room beside a full step holds, and the
+  names of the rest. The top of the map gives way where it does not fit beside them.
+- **What a context read is written down before it is left** (`findings`), at a hand-off and at a budget's end, whatever
+  the model asks for at that moment. The request holds the question, the earlier turns and what the tools gave: the
+  passages as plain text by document, and the results of the other tools but `search`, which says where to read. It
+  goes without tools, with a system text of its own and with `effort` `none` ([08
+  §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)). Its text becomes `findings/read-N.md`, by calls of `notes`
+  that the loop makes and keeps as steps: cut at a line where a note is full and gone on with in the next, less the marks
+  that name nothing read, and with the passages looked through as its scope where it cites nothing. A `read` with a
+  scope passes over what was so noted; where the text did not come, or was cut, it does not. [Measured] Asked to call
+  `notes` for it, the open model of 26 billion parameters did so 7 times of 19
+  ([report](../../reports/agent-service.md)).
 - **A turn begins with the passages nearest to its question**, whole, as many of the first 20 of a search as
   `context.nearest_chars` hold; 0 leaves them out. The loop makes the search and the reading itself and keeps both as
   steps, so an answer may cite them. A follow-up is searched with the question before it, since by its own words it
@@ -483,8 +494,8 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   whichever of them a text names, and a passage named by its number alone, `[88]`, is that passage where the session
   read it: such a mark fails the check of section 7.4, which has it written out. (A number that can be a year is text
   there and here.) Where the repair does not mend them and the text is left with less than half of the draft's sources,
-  the draft is the answer after all. After a hand-off it is the answer too: what the contexts before it read is in the
-  notes alone, and a text that goes by the passages at hand could leave it out.
+  the draft is the answer after all. After a hand-off the notes hold what the contexts before it read, and the answer
+  is written from them and the passages at hand.
   A line of a passage that begins as a title or a reference does there is quoted (`> `), so that no text of a corpus
   stands as another document's.
 - **An answer at a budget's end** is written so too, without a draft, and from as many of the passages as fit. The

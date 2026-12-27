@@ -269,10 +269,11 @@ flowchart LR
 - **A turn starts from the index.** A follow-up question does not replay the earlier turn's messages: it starts with the
   question, the index, the plan and the session's earlier questions and answers within a bound of the profile
   (`context.recall_chars`), and opens the notes it needs. A short answer writes no note, and a question about "the
-  second of those" must still mean something. This is also the hand-off within a long turn ([Runtime
-  §7.4](04-agent-runtime-ssd.md#74-context)). At a budget's end the loop opens the notes itself: the answer is written
-  from a context that holds, whole, the notes the turn wrote or changed, the most recently changed first, and after them
-  those it opened.
+  second of those" must still mean something.
+- **What a context read is in the notes before it is left.** Within a long turn, and at a budget's end, the loop writes
+  it down itself, as `findings/read-N.md`, whether or not the model has kept notes ([Runtime
+  §7.4](04-agent-runtime-ssd.md#74-context)), and opens the notes itself: the next context, or the answer, has before it,
+  whole, those the turn wrote or changed, the most recently changed first, and after them those it opened.
 - **The answer cites what was read**, through a note or directly: a question that one reading answers needs no note. The
   notes an answer used become `stable`: those it included, and those its turn wrote or opened that rest on a source it
   cites. A table note is included in the answer by its path and not written again ([Runtime
