@@ -206,6 +206,7 @@ def test_a_thing_that_a_scope_named_is_told_of_by_the_name_that_a_result_gave_it
         ("甲由谁来保管？乙由谁来保管？", "* 乙由谁来保管？", "- 乙由谁来保管？"),  # nor a space between words
         ("Who keeps A, and since when?", "- since which year", "- since which year"),
         ("Who keeps A?", "- no\n- the keeper", None),  # nothing that the question asks
+        ("Who knows A?", "- no", None),  # letters that stand in a word of it
     ],
 )
 def test_a_part_of_the_question_is_a_line_in_its_words(question: str, said: str, part: str | None) -> None:
@@ -302,13 +303,15 @@ def test_a_document_of_which_a_passage_was_named_is_no_new_source() -> None:
         some["results"] = [one | {"document": documents[one["chunk_id"]]} for one in some["results"]]
         return some if path == "search" else having({"A": 3})(path, body)
 
+    one, two = (f"[{documents[n]['ref']}]" for n in (1, 2))
     draft = "Of A [chunk:1], [chunk:2] and [chunk:3]."
-    for second, stands in (
-        (f"I will look on in [{documents[1]['ref']}].", draft),
-        (f"Of [{documents[1]['ref']}] and [{documents[2]['ref']}].", f"Of [{documents[1]['ref']}] and"),  # it keeps two
+    for first, second, stands in (
+        (draft, f"I will look on in {one}.", draft),
+        (whole := f"Of A {one}, [chunk:2] and [chunk:3].", "I will look on in [chunk:1].", whole),
+        (draft, f"Of {one} and {two}.", f"Of {one} and {two}."),  # it keeps two
     ):
-        _, kept = turned(Model(NAMED, says(draft), ALL, says(second)), on(), answer)
-        assert kept.answer and kept.answer.text.startswith(stands)
+        _, kept = turned(Model(NAMED, says(first), ALL, says(second)), on(), answer)
+        assert kept.answer and kept.answer.text == stands
 
 
 def test_what_is_repaired_is_the_answer_that_stands() -> None:
@@ -318,6 +321,9 @@ def test_what_is_repaired_is_the_answer_that_stands() -> None:
     [*_, answered, told] = model.sent[4]["messages"]
     assert answered == {"role": "assistant", "content": "Of A [chunk:1] [chunk:77]."} and "chunk:77" in told["content"]
     assert kept.answer and (kept.answer.text, kept.answer.grounded) == ("Of A [chunk:1].", True)
+    model = Model(NAMED, says("Of A [chunk:77]."), ALL, says("Nothing is said of A."))  # one that was not sent back
+    _, kept = turned(model, on(), having({}))
+    assert kept.answer and (kept.answer.text, kept.answer.grounded) == ("Nothing is said of A.", True)
 
 
 def test_an_answer_without_a_source_gives_way_to_another_only_where_it_leaves_parts_out() -> None:
@@ -337,10 +343,12 @@ def test_an_answer_that_was_sent_back_outlives_a_gateway_that_fails_after_it() -
     def refused(body: dict[str, Any]) -> Any:
         raise JobFailed("spend_limit_reached", "no more", retryable=False)
 
-    _, kept = turned(Model(NAMED, DRAFT, ALL, refused), on(), having({"A": 3}))
+    _, kept = turned(model := Model(NAMED, DRAFT, ALL, refused), on(), having({"A": 3}))
     assert kept.answer and (kept.answer.text, kept.answer.partial) == ("Of A [chunk:1].", True)
+    assert sum(body.get("tool_choice") == "auto" for body in model.sent) == 3  # the step is not asked again
     with pytest.raises(JobFailed):  # a turn that has none ends as before
-        turned(Model(NAMED, refused), on(), having({"A": 3}))
+        turned(model := Model(NAMED, refused), on(), having({"A": 3}))
+    assert len(model.sent) == 2
 
 
 MORE = calls(("search", {"query": "B"}))
@@ -378,14 +386,15 @@ def test_a_repair_of_what_was_put_together_stays_in_the_window(rewrite: bool) ->
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
         return found(3) if path == "search" else having({"A": 3, "C": 2})(path, body)
 
-    for window in (24_000, 60_000):
+    for window in (*range(20_000, 36_000, 2_000), 60_000):
         model.sent.clear()
         _, kept = turned(model, on(context=context, limits=limits), answer, window=window, most=16_000)
         for body in model.sent:
             sent = len(json.dumps([body["messages"], body.get("tools")], ensure_ascii=False)) / 2.2
             assert sent + body["max_tokens"] <= window
         assert kept.answer and [one.ref for one in kept.answer.citations] == ["chunk:1", "chunk:2", "chunk:3"]
-        assert ("do not hold" in last(model, -1)) == (window == 60_000)  # where there is no room it is not asked for
+        if window in (20_000, 60_000):
+            assert ("do not hold" in last(model, -1)) == (window == 60_000)  # it is not asked for without the room
 
 
 @pytest.mark.parametrize("name", WINDOWS)

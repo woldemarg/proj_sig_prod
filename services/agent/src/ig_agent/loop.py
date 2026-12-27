@@ -690,7 +690,7 @@ def apart(turn: Turn, read: list[str], draft: str = "") -> tuple[list[Message], 
     passages `read` as leave room for the answer and its repair, and whether that is all of them."""
     told = turn.question, turn.notes, [*turn.store.earlier()], turn.store.log(LAST), turn.profile.context
     output = turn.profile.limits.output_tokens
-    left = turn.window - output - max(output, turn.tokens(len(draft))) - turn.tokens(REPAIR)  # either may be repaired
+    left = turn.window - 2 * output - turn.tokens(REPAIR)
     around = fixed(turn.profile) + len(closing(*told, " ", draft))
     room = int(left * turn.profile.context.chars_per_token) - around
     if draft and room < 0:
