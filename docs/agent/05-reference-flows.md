@@ -556,12 +556,10 @@ focused question gains one answer of ten for up to twice the price; the owner le
 called them a disagreement, none a revision.
 
 [Measured] On 2026-12-27 the follow-up's gate was read on an open model of 26 billion parameters, the two others being
-out of reach: 76 questions on a new corpus, half of them in Ukrainian, three passes of the build before the follow-up
-and three of the build after it ([report](../reports/agent-service.md#results-2026-12-27)). Its five rules hold. The
-newest of two dated values opens 7 of 8 answers, none before; on sweeps, profiles and rosters the agent states 0.205
-more than the better baseline, where the build before stated 0.236 less. Focused questions and dated differences are
-answered no better than by plain retrieval. In Ukrainian the agent reads what it needs and leaves more of it out. Three
-of 228 answers are a plan of what to look for and no answer, and the scorer does not see it.
+out of reach, on a new corpus with half of the questions in Ukrainian: its five rules hold, and focused questions and
+comparisons are answered as well by plain retrieval ([report](../reports/agent-service.md#results-2026-12-27)). What the
+rules do not see: a list that is not whole and does not say so, and an answer that is a plan of what to look for.
+
 
 ---
 

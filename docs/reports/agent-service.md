@@ -892,13 +892,14 @@ calls of each tool, by family and language, `describe` and `find_nodes` apart; w
 
 ### Results (2026-12-27)
 
-**All five rules hold**, two of them with nothing to spare: the newest value first in seven of eight answers and in
-three of the four Ukrainian ones. 456 turns of the agent and 106 answers of the baselines were stored.
+**All five rules hold**, rule 2 as the agent that ran the gate has read it (below). Two hold with nothing to spare: rule
+1 in both its halves, and the states of rule 5.5. 456 turns of the agent and 106 answers of the baselines were stored.
+Of B's three profiles the largest alone was asked, `window-200k`.
 
 | # | Rule | Read | Holds |
 |---|---|---|---|
-| 1 | newest first, at least 7 of 8 and 3 of 4 in Ukrainian | **7 of 8, 3 of 4**; build A none | yes |
-| 2 | no false update, at most 1 of 8 | **0 of 8**, and none of the 24 single answers | yes |
+| 1 | newest first, at least 7 of 8 and 3 of 4 in Ukrainian | **7 of 8, 3 of 4**; build A none of 8 | yes |
+| 2 | no false update, at most 1 of 8 | **0 of 8**, and none of the 24 single answers | yes, a person's reading is open |
 | 3 | missed after a preview, fall by half in each language | English **197 to 14**, Ukrainian **141 to 22** | yes |
 | 4 | recall of sweep and profile, no loss past 0.03, 0.05 in a language | **+0.507**; English +0.594, Ukrainian +0.420 | yes |
 | 5.1 | gain over the better baseline at least 0.15, sign test, support | **+0.205**, ahead on 21 of the 23 that differ, p < 0.001; support 0.993, theirs 0.961 | yes |
@@ -908,16 +909,25 @@ three of the four Ukrainian ones. 456 turns of the agent and 106 answers of the 
 | 5.5 | both sources, at least 14 of 16; the newest state, at least 3 of 4 | 16 of 16; 3 of 4 | yes |
 | 5.6 | without both dates, at most 2 of 8 | none | yes |
 
-Build A read by rule 5 fails it on this model: gain −0.236, ahead on 5 of 30, 4 of 16 differences with both sources, 6
-of 8 without both dates, 1 of 4 states.
+Build A read by rule 5 fails it on this model: gain −0.236, ahead on 5 of 30, focused −0.300, 4 of 16 differences with
+both sources, 6 of 8 without both dates, 1 of 4 states.
 
 **The three passes are not alike.** The gain of B was 0.117, 0.234 and 0.202. The first of them, had it been the only
 one, would have failed the margin of rule 5.1.
 
-**What the rules do not tell.** On dated differences B is no better than plain retrieval with one call of the same
-model, which opens with the newest value in 7 of 8 too, 4 of 4 in Ukrainian, and gives both sources in 15 of 16: what B
-mends is what build A had lost. Rule 3 does not part the previews from the rest either: B misses less after a preview
-mostly since it reads what it lists. What the previews do by themselves is read without a model above (issue #442).
+**What the rules do not tell.**
+
+- **Comparisons need no agent on this model.** Plain retrieval opens with the newest value in 7 of 8 too, 4 of 4 in
+  Ukrainian, gives both sources in 15 of 16 and 3 of the 4 states. It was given the same paragraph on dates as version 2
+  has, so this is what one search does with the new instruction, and not what it did before.
+- **Rule 2 asks nothing of the four questions on a present state**, and one of them is answered wrongly. Asked for the
+  value now, with three dated ones planted, B gives the second as of its date in all three passes, in Ukrainian. The
+  document with the third was never listed, and no answer says that anything was left unread. The baseline does the
+  same.
+- **Rule 3 does not part the previews from the rest.** B misses less after a preview mostly since it reads what it lists.
+  What the previews do by themselves is read without a model above (issue #442).
+- **The questions are not all new.** The ten of sweeps, the six follow-ups and one overview name nothing, so they are in
+  the same words as on dev, over other documents.
 
 #### Recall
 
@@ -938,12 +948,19 @@ Mean over the questions, English / Ukrainian; for A and B the median of three pa
 | English | +0.235 | 9 of 9 | 0.002 |
 | Ukrainian | +0.175 | 12 of 14 | 0.006 |
 
-Three of the five Ukrainian focused questions ask of a name whose cases share no lemma; B answers all of them. Chains are
-the one family where plain retrieval finds nothing at all. In Ukrainian they gave 0.00 on dev and 0.60 here, on three
-questions each, so neither number says much alone.
+| Rule 5.1 by family, on B | gain | ahead, of those that differ | p |
+|---|---|---|---|
+| sweep | +0.235 | 7 of 8 | 0.035 |
+| profile | +0.283 | 9 of 9 | 0.002 |
+| roster | +0.095; English +0.040 | 5 of 6 | 0.109 |
 
-**Ukrainian stays behind**, and in writing rather than in looking. Of the planted items of sweeps, profiles and rosters,
-over the three passes:
+So the gain is in sweeps and profiles, and in lists of one kind it is small. Ukrainian overviews stand below build A, on
+two questions. Three of the five Ukrainian focused questions ask of a name whose cases share no lemma; B answers all of
+them. Chains are the one family where plain retrieval finds nothing at all. In Ukrainian they gave 0.00 on dev and 0.60
+here, on three questions each, so neither number says much alone.
+
+**Ukrainian stays behind, in looking and in writing.** Of the planted items of sweeps, profiles and rosters, over the
+three passes:
 
 | | stated | seen only in a preview | read and not stated | never shown |
 |---|---|---|---|---|
@@ -952,11 +969,16 @@ over the three passes:
 | A, Ukrainian (1,074) | 146 | 141 | 30 | 757 |
 | **B, Ukrainian** | 376 | 22 | 261 | 415 |
 
+B states 65 % of them in English and 35 % in Ukrainian; it never sees 27 % and 39 %, and reads without stating 7 % and
+24 %. In sweeps the difference is in looking (never shown 41 % and 57 %), in rosters in writing (read and not stated 23 %
+and 48 %). One Ukrainian list of 102 items holds 141 of the 261; without it 16 % are read and not stated.
+
 #### Rule 2: the 24 answers
 
 `none`: the answer calls no value current and says of none that it was replaced. `*`: none too, but in words that a
-stricter reader may take otherwise: "as of" a date (18 and 20), or two dated values side by side without what tells the
-two apart (19). All of `*` counted against B, one question of the eight fails, and the rule still holds.
+stricter reader may take otherwise: "as of" a date (18 and 20), which is the wording of the tools' own example, or two
+dated values side by side without what tells the two apart (19). All of `*` counted against B, one question of the eight
+fails, and the rule still holds.
 
 | Question | Kind | Language | pass 1 | pass 2 | pass 3 |
 |---|---|---|---|---|---|
@@ -969,8 +991,8 @@ two apart (19). All of `*` counted against B, one question of the eight fails, a
 | comparison-19 | variant | en | none | none * | none |
 | comparison-20 | variant | uk | none * | none | none * |
 
-**They were read by the coding agent that ran this gate and not by a person**, as the rule asks. The answers are kept
-outside the repository for the owner to read.
+**The rule asks for a person, and these were read by the coding agent that ran this gate**, and by a second one with the
+same result, which had the first one's table at hand. The answers are kept outside the repository for the owner.
 
 #### The tools that were used
 
@@ -992,12 +1014,20 @@ B (`map`, a search and a reading).
 | **all** (228) | 319 | 298 | 196 | 31 | 25 | 6 | 5 | 3.9 | **65** |
 | **Build A, all** (228) | 1,498 | 208 | 195 | 112 | 306 | 6 | 15 | 10.3 | **447** |
 
-Of the model's calls 7 % were refused in B and 19 % in A. The 65 of B are 51 repeats of a call already answered, 8 notes
-changed by an older version, 2 references that nothing had given, and 4 others; one is for its arguments, where build A
-has 413.
+Of the model's calls 7 % were refused in B and 19 % in A, for different reasons. In A 413 of the 447 are for their
+arguments, in B three. 51 of B's 65 repeat a call to the letter, which A answers once more: so were 1,129 of A's 2,570
+calls, and 59 of B's 1,564. Eight are of one turn that went on writing what its note held already, and three are others.
 `describe` and `find_nodes` are used on overviews alone, and `neighbors` by neither build. The topics of this corpus have
-a passport each and no written description, so `describe` gives no text here, and **what it adds where there is one is
-still not read**.
+no written description either, so **what `describe` adds where there is one is still not read**.
+
+#### What the answers rest on
+
+| over three passes | A | **B** |
+|---|---|---|
+| citations of a passage, of them of one that no `read` had opened | 529, 147 in 55 answers | **1,597, 28 in 4 answers** |
+| stated items, of them from a preview alone | 266, 31 | **942, 35**, all in sweeps |
+| answers with a mark taken out, stored as not grounded | 0 | **1**, an overview with 21 |
+| two things of one name mixed up | none | **none** |
 
 #### Time and cost
 
@@ -1007,10 +1037,12 @@ still not read**.
 | calls of the model a turn | 1.1 | 11.3 | **5.9** |
 | tokens sent and written a turn | 6,800 and 4,300 | 247,000 and 740 | **124,000 and 6,800** |
 | USD a turn | 0.002 | 0.022 | **0.014** |
+| the same, English and Ukrainian | | 0.021 and 0.023 | **0.009 and 0.020** |
+| seconds, median, English and Ukrainian | | 17 and 20 | **35 and 48** |
 
-B costs a third less than A and takes twice as long, since it writes nine times as much, at this provider's speed. Its
-longest turn, a chain in Ukrainian, took 634 seconds and cost 0.22 USD, the most of all; eight requests went past
-100,000 tokens. The gate cost 8.5 USD and the follow-up 27.6 in all, of the 30 that were allowed.
+B costs a third less than A, nearly all of it in English, and takes twice as long, since it writes nine times as much, at
+this provider's speed. Its longest turn, a chain in Ukrainian, took 634 seconds and cost 0.22 USD, the most of all, with
+eight requests past 100,000 tokens. The gate cost 8.5 USD and the follow-up 27.6 in all, of the 30 that were allowed.
 
 #### Turns that failed
 
@@ -1021,21 +1053,30 @@ baseline, and were answered at the second and the third time; no rule reads this
 
 #### What stays open
 
-- **A name that was read to its end looks like a name that is nowhere.** `read` with a scope alone leaves out what the
-  turn has read already. Where nothing is left it gives no passage and a scope of 0 chunks, and says only in its last
-  line that all of it stands above. 51 of the 94 such readings of B ended so, in 43 turns; the next call was a search in
-  26 of the 51. The log that the answer is written with shows the same zero.
+- **A list that is not whole does not say so.** Of B's 89 answers to sweeps, profiles and rosters 81 leave out planted
+  items, and by a search for such words none says that something was not reached, though the instruction asks for it. One
+  opens with a total of 21 where 24 are planted.
+- **A name that was read to its end looks like a name that is nowhere.** `read` with a scope leaves out what the turn has
+  read already. Where nothing is left it gives no passage and a scope of 0 chunks, and says only in its last line that
+  all of it stands above. 51 of the 95 scoped readings of B ended so, in 43 turns; the next call was a search after 26 of
+  them. The log that the answer is written with shows the same zero.
 - **An answer that is a plan.** Three stored answers of B say what the model will look for next, where build A has 21 by
-  a search for such words. All three follow such an empty reading. Two of them still count as told with both
-  sources and both dates, since these stand in the text: the scorer does not see that nothing is answered. Three
-  answers of B to Ukrainian questions are in English, 14 of A.
-- **The loop keeps the first text where the second cites less than half of what it does**, and counts a document and a
-  passage of it as two sources. It kept the first text in 20 turns, mostly rightly: the second was a plan or empty. In
-  two, both of one question, the second was the right answer and the first a plan.
-- **Ukrainian writing**, as above: 261 of 1,074 items were read and not stated.
-- **The two models of the gate above have not been asked** with version 2, nor with the opening's passages.
+  a search for such words. All three follow such an empty reading. The scorer has no word for it: one of them counts
+  nowhere, and two, of the one dated question that rule 1 misses, still count as told with both sources and both dates.
+  Three answers of B to Ukrainian questions are in English, 14 of A.
+- **The loop keeps the draft where the text written after it cites less than half of what the draft does.** Of the 20
+  drafts it kept, 15 stood against a plan or nothing, rightly. Five stood against a whole answer, and three of those
+  were the better text: twice the draft was a plan that named more sources, a document and its passage among them as
+  two; once the better text had written its marks without the word `chunk`.
+- **The line on dates is taken where no one asked for it**: an overview opened with two dated counts, in the words of
+  the line's own example.
+- **Two chains of nine in Ukrainian** told nothing of what they ask for and said that a number which is planted is not
+  given, as on dev.
+- **The two models of the gate above have not been asked** with version 2, nor with the opening's passages. The profiles
+  that the service registers carry version 2 whatever the model, so to bind one for these two is to go before the
+  measurement. The two smaller windows were not asked on any model.
 
-**What follows.** Version 2 of the instruction may be bound for this model. For `claude-haiku-5-5` and
+**What follows.** Version 2 may be bound for this model, with the profile `window-200k`. For `claude-haiku-5-5` and
 `claude-sonnet-5-5` nothing is said here: the result of the gate above stands for the build that it was read on. The
-first and the third point are faults of the tools and the loop, small and general. They are not mended here, since the
-gate would then speak of another build than the one it asked.
+empty reading, the kept draft and the list that is not whole are faults of the tools, the loop and the instruction, and
+general ones. They are not mended here, since the gate would then speak of another build than the one it asked.

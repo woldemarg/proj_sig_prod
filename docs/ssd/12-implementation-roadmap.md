@@ -207,10 +207,10 @@ All three hold. On the questions of sweeps, profiles and rosters over a syntheti
 states more of what was planted than plain retrieval with one call of the same model, by 0.233 on the configured chat
 model and 0.257 on `claude-sonnet-5-5`, and it cites nothing whose text it was not given
 ([report](../reports/agent-service.md)). The A5 follow-up adds no stage; its gate was read on 2026-12-27 on an open model
-of 26 billion parameters, the two of A5 being out of reach, and its five rules hold: the newest of two dated values
-opens 7 answers of 8, 3 of 4 in Ukrainian, and the agent states 0.205 more than plain retrieval, where the build before
-stated 0.236 less on that model ([report](../reports/agent-service.md)). The two others are still to
-be asked.
+of 26 billion parameters, the two of A5 being out of reach, and its five rules hold. The newest of two dated values opens
+7 answers of 8, none before, and on sweeps, profiles and rosters the agent states 0.205 more than plain retrieval, which
+answers focused questions and comparisons as well ([report](../reports/agent-service.md)). The two others are still to be
+asked.
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the
