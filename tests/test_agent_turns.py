@@ -163,7 +163,7 @@ def test_a_turn_streams_the_rows_that_are_stored_and_a_repeated_key_gives_them_a
         assert names == ["turn", "step", "step", "think", "say", "step", "step", "step", "step", "answer", "done"]
         opened, end = told[0][1], told[-1][1]
         assert (opened["state"], opened["steps"], opened["answer"]) == ("running", [], None)
-        assert opened["budget"] == {"steps": 40, "seconds": 600, "tokens": 2_000_000}
+        assert opened["budget"] == {"steps": 40, "seconds": 1800, "tokens": 2_000_000}
 
         stored = ended(client, session, opened["turn_id"])
         rows_ = [data for name, data in told if name in schemas and name != "turn" and data.get("outcome") != "started"]

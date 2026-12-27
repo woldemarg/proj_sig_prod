@@ -202,6 +202,7 @@ def test_the_second_thing_is_told_of_again_where_a_passage_of_the_first_mentions
         ('"AB-14.02/C"', ["AB-14.02/C"]),  # a designation as it stands
         ("price of oil", ["pric", "oil"]),  # but for what no scope asks for
         ("U.S.A.", ["U.S.A"]),
+        ("gap 5'-3' of it", ["gap"]),
         ("об’єднання", ["об’єдна"]),
         ("of it", []),
         ("who prints each paper and who writes for them", []),  # a sentence is no thing
