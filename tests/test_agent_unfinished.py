@@ -96,7 +96,7 @@ def test_the_passages_on_a_thing_that_the_turn_was_not_given_are_counted() -> No
     graph = of(having({"A": 3, "B": 1, "C": WHOLE + 1, "D": WHOLE}))
     left = unread(graph, "c", READER, ["A", "B", "C", "D", "Unknown", "entity:1"], ["chunk:100", "chunk:200"])
     # of B there is no other, of C more than are read one by one; and a thing looked for twice is one
-    assert left == {"entity:4": ("D", WHOLE), "entity:1": ("entity:1", 2)}
+    assert left == {"entity:4": ("D", WHOLE), "entity:1": ("A", 2)}
     assert unread(graph, "c", READER, ["A", "D"], [], told=["entity:4"]) == {"entity:1": ("A", 3)}
     assert unread(of(having({"A": 3}, match="prefix")), "c", READER, ["A"], []) == {}  # another name than was asked
     many = {f"N{n}": n + 1 for n in range(MOST + 3)}
@@ -131,6 +131,22 @@ def test_an_answer_that_leaves_something_out_goes_back_with_what_is_left() -> No
     assert back["messages"][:-1] == [*before["messages"], {"role": "assistant", "content": "Of A [chunk:1]."}]
     assert marks(kept) == [(3, "again", {"reason": "unfinished"})] and kept.usage.calls == 4
     assert kept.answer and kept.answer.text.startswith("Of A and of B")
+
+
+def test_a_thing_that_a_scope_named_is_told_of_by_the_name_that_a_result_gave_it() -> None:
+    lists = calls(("facet", {"by": "entity"}))
+    model = Model(lists, calls(("read", {"scope": {"all": [{"mentions": ["entity:1"]}]}})), DRAFT, ALL, DRAFT)
+    known = having({"A": 3})
+
+    def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        if path != "chunks:facet":
+            return known(path, body)
+        item = {"ref": "entity:1", "name": "A", "label": "place", "chunks": 3, "of_item": 3}
+        size = {"scope_size": {"chunks": 3, "documents": 3}, "resolved": []}
+        return {"by": "entity", "items": [item], "total": 1, "truncated": False, "basis": BASIS} | size
+
+    turned(model, on(), answer)
+    assert "- A, entity:1: 2" in last(model, 4)
 
 
 def test_an_answer_that_leaves_nothing_out_stands() -> None:

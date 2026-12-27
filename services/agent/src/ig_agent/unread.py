@@ -38,7 +38,7 @@ def unread(
     ask, found = partial(graph.ask, corpus, reader), dict[str, tuple[str, int]]()
     for thing in things:
         for ref, name in _named(ask, thing).items():
-            if ref in told:
+            if ref in told or ref in found:
                 continue
             given = {"scope": {"all": [{"mentions": [ref]}]}, "max_chars": 1}
             counts = catalogue.run(graph, "read", given, corpus, reader, LEAST, had=had).counts

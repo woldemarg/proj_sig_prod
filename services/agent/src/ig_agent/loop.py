@@ -771,13 +771,15 @@ def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     parts, usage = lacking(state, runtime)
     if len(parts) >= state["lacking"]:
         parts = []
-    given = [one.ref for one in turn.store.refs() if one.read and one.ref.startswith("chunk:")]
+    refs = turn.store.refs()
+    given = [one.ref for one in refs if one.read and one.ref.startswith("chunk:")]
     things = unread(turn.navigation, turn.corpus, turn.reader, state["sought"], given, state["told"])
     if turn.over(usage) or not (parts or things):
         return {"usage": usage}
     left = [prompt.LACKING.format(parts="\n".join(f"- {one}" for one in parts))] if parts else []
     if things:
-        rows = "\n".join(f"- {name}, {ref}: {count}" for ref, (name, count) in things.items())
+        titles = {one.ref: one.title for one in refs if one.title}  # a scope has the reference alone
+        rows = "\n".join(f"- {titles.get(ref, name)}, {ref}: {count}" for ref, (name, count) in things.items())
         left.append(prompt.MENTIONED.format(things=rows, ref=next(iter(things))))
     keep(runtime, usage, state["basis"], turn.mark(usage, "again", {"reason": "unfinished"}))
     said = prompt.UNFINISHED.format(left="\n\n".join(left))
