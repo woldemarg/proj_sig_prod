@@ -100,6 +100,7 @@ const NONE = { cut: "was cut short", empty: "was empty", crowded: "made too many
 const MORE = {
   draft: "the answer is written once more, from the passages that were read",
   unfinished: "that is not all yet: it looks for what is left",
+  nothing: "nothing came of it: it answers with what it has",
 };
 const DID = {
   notice: (left) => {

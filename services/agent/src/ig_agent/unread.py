@@ -6,6 +6,7 @@ import re
 from collections.abc import Collection, Iterable
 from typing import Any
 
+from ig_common.forms import CYRILLIC
 from ig_common.http import ApiError
 
 from ig_agent import catalogue, prompt
@@ -19,6 +20,7 @@ WORD = re.compile(r"\w{4,}")  # which names a part of a question
 TOKEN = re.compile(r"\w(?:[\w./'’-]*\w)?")  # a word, or a designation with its signs
 WHOLE = 100  # passages on one thing: where there are more, a search of them serves, and not a reading of each
 MOST = 12  # things that the model is told of at once, those with the most unread
+COUNTED = 3 * MOST  # things that a look counts, a request or two each: the newest that the turn looked for
 PHRASE = 4  # words of a thing that is no name: a text with more is a sentence, and no thing to look for
 Left = dict[str, tuple[str, int]]  # by the scope that has its passages, a thing's name and how many are unread
 Place = tuple[str, list[str]]  # a thing's name and where it is spoken of: at the entities of it, or in a scope
@@ -43,8 +45,8 @@ def sought(tool: str, given: dict[str, Any]) -> dict[str, None]:
 
 def stem(word: str) -> str:
     """What a `word` begins with in most of its forms: it less its last third, where the endings are, but for a short
-    one and a designation, which has other signs than letters."""
-    plain = len(word) > 4 and re.sub("['’-]", "", word).isalpha()
+    one, of which a Cyrillic word changes its last letter, and a designation, which has other signs than letters."""
+    plain = len(word) > (3 if CYRILLIC.search(word) else 4) and re.sub("['’-]", "", word).isalpha()
     return word[: len(word) - len(word) // 3] if plain else word
 
 
@@ -106,12 +108,13 @@ def unread(
             count = result.counts.get("chunks", 0) + result.counts.get("left", 0)  # none of what is all read
             if count <= WHOLE:
                 break
+        failed = result.error and result.error["code"]
+        if failed and failed not in ("not_found", "invalid_arguments"):
+            return left
         if not count:
             known[thing] = name, []
-        if not result.error:
+        if not failed:
             left[scope] = name, count
-        elif result.error["code"] not in ("not_found", "invalid_arguments"):
-            return left
     return left
 
 

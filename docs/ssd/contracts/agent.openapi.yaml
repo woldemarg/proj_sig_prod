@@ -477,8 +477,8 @@ components:
       description: >
         A question and what became of it. `steps` is the turn's transcript in order; a stored turn and a stream hold
         the same rows. `answer` stands with the state `answered`, `error` with `failed`: its `details.reason` tells
-        apart what one code covers, `no_answer` (two replies in a row that were none) and `interrupted` (the process
-        that ran the turn stopped).
+        apart what one code covers, `no_answer` (the request for the answer and its repeat brought none, and no answer
+        had been sent back before) and `interrupted` (the process that ran the turn stopped).
       required: [turn_id, session_id, question, state, agent_profile, budget, basis, steps, answer, usage, error,
         started_at, finished_at]
       properties:
@@ -650,7 +650,8 @@ components:
             reply was `cut` by its cap, `empty` or `crowded` with calls, the gateway's stream was `broken` off, or it was
             the `draft` of an answer, or a writing of it that kept less than the draft does, and the answer is now written
             from the passages that were read, or it was an answer that left something of the question or of what was
-            looked for (`unfinished`), and the look goes on.
+            looked for (`unfinished`), and the look goes on, or `nothing` came of it: a second reply in a row was none,
+            or the gateway failed after an answer was sent back, and the turn ends with what it has.
     Answer:
       type: object
       description: >

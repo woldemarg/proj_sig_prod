@@ -272,6 +272,7 @@ def test_the_draft_gives_way_to_a_reply_that_cites_as_it_does(draft: str, then: 
     model = Model(LOOK, READ_TWO, write, says(draft), says(then))
     _, kept = turned(model, answer=of_two)
     assert kept.answer and kept.answer.text.startswith((then if taken else draft)[:12])
+    assert f"\n\n{then[:8]}" not in kept.answer.text  # one of the two: both had the same passages before them
     assert len(model.sent) == (5 if taken else 6)  # and is not taken first to be given up at its marks
 
 
