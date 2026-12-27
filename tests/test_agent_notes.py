@@ -104,7 +104,7 @@ def test_what_was_answered_before_is_a_note_to_read_alone() -> None:
         "path": "answers/1.md", "title": "Which are there?", "status": "stable",
         "content": "# Them\n\nA and B [chunk:1].",
     }  # fmt: skip
-    assert three["title"] == "And the third?" and three["content"].endswith("[[findings/t.md]] (Of rows)")
+    assert three["title"] == "And the third?" and three["content"].endswith("Here it is:\n\n\n\n| a |\n\n")
     assert two["error"]["code"] == "not_found"  # it has no answer
     assert index["content"].endswith(
         "## answers\n- [Which are there?](answers/1.md): Which are there?\n"
@@ -131,6 +131,20 @@ def test_an_answer_may_include_an_earlier_one_and_a_search_gives_the_notes_befor
     [copy] = answer.inclusions
     assert (copy.path, copy.title, copy.body) == ("answers/1.md", "Which are there?", "A and B [chunk:1].")
     assert [one.ref for one in answer.citations] == ["chunk:1"] and "answers/1.md" not in answer.notes
+
+
+def test_an_earlier_answer_has_the_tables_that_it_included() -> None:
+    cites = [Citation(n=1, ref="chunk:1", title="T", document=None, chunk_id=1)]
+    table = Inclusion(path="findings/t.md", under="findings/t.md", title="Of rows", body="| A | [chunk:1] |")
+    text = "They are:\n\n[[findings/t.md]]\n\nNo more."
+    before = [Earlier("Which are there?", "answered", Answer(text=text, citations=cites, inclusions=[table]))]
+    views = calls(("notes", {"command": "view", "path": "answers/1.md"}))
+    reads = calls(("read", {"refs": ["chunk:1"]}))
+    _, kept = turned(model := Model(reads, views, says("[[answers/1.md]]")), kept=earlier(before=before))
+    whole = "They are:\n\n\n\n| A | [chunk:1] |\n\n\n\nNo more."
+    assert results(model, 2)[0]["content"] == whole and kept.answer
+    assert [one.body for one in kept.answer.inclusions] == [whole]
+    assert [one.ref for one in kept.answer.citations] == ["chunk:1"]
 
 
 def test_a_request_without_tools_is_not_told_of_one() -> None:

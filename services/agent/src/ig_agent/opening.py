@@ -45,9 +45,8 @@ def recalled(earlier: Sequence[Earlier], most: int, opened: str = "") -> str:
                 f"Answer {n}: {cut(told(turn.answer), most // 2)}",
             ]
     others = lines[: max(last - 1, 0)] + lines[last:]
-    left = (
-        most - sum(len(row) + 2 for row in rows) - len(prompt.EARLIER + opened) - 80
-    )  # the title, and the line of the rest
+    around = len(prompt.EARLIER + opened) + 80  # the title, and the line of the rest
+    left = most - around - sum(len(row) + 2 for row in rows)
     fit = [*filter(None, first(others[::-1], left).split("\n")[::-1])]
     out = [f"(the first {len(others) - len(fit)} are left out here)"] if len(fit) < len(others) else []
     return "\n\n".join(filter(None, [prompt.EARLIER + opened, "\n".join([*out, *fit]), *rows]))

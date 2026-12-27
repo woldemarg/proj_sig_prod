@@ -78,8 +78,9 @@ answers/<n>.md                 generated: what the session's turn <n> answered
   dated entry per tool call with the tool, the shape of its input and the counts of its result. No corpus text. It is
   what a fresh context reads to learn what was already done.
 - **`answers/<n>.md`** is the answer to the session's question `<n>`, counted from the first, under its question as the
-  title. It is opened, searched after the notes and, in the whole index, listed as a note is; an answer includes it by
-  its path as it does a note, and no command changes it. A question without an answer has no such note. What a conversation told is so as near as what its turns wrote down.
+  title, with the tables that it included in their places. It is opened, searched after the notes and, in the whole
+  index, listed as a note is; an answer includes it by its path as it does a note, and no command changes it. A question
+  without an answer has no such note. What a conversation told is so as near as what its turns wrote down.
 - **`plan.md`** is the one note every session has. The loop creates it with the question; the model keeps in it the
   sub-questions it raised, what it covered and what is left. For a sweep over forty domains it is the list of domains
   with a mark on each: found; looked and found nothing; not visited. The answer reports the three apart

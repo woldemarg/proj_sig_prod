@@ -327,11 +327,16 @@ class Workspace:
             if turn.answer:
                 asked, path = clipped(" ".join(turn.question.split()), 200), f"answers/{n}.md"
                 of = [Source(id=one.ref, resource=one.ref, title=one.title) for one in turn.answer.citations]
-                note = self._new(path, "finding", title=asked, description="", body=told(turn.answer), sources=of)
+                body = whole(turn.answer.text, turn.answer.inclusions)
+                note = self._new(path, "finding", title=asked, description="", body=body, sources=of)
                 self.answers[path] = note.model_copy(update={"description": gist(note), "status": "stable"})
         self.wrote, self.opened = dict[str, None](), dict[str, None]()  # in this turn, the last one last
         self.read = dict[str, None]()  # the chunks that this turn's contexts read before they were left, noted down
         self.changed: Changed = {}
+
+    def at(self, path: str) -> StoredNote | None:
+        """The note or the earlier answer of that path."""
+        return self.notes.get(path) or self.answers.get(path)
 
     def taken(self) -> Changed:
         """What changed since the last call."""
@@ -374,9 +379,8 @@ class Workspace:
         many as `most` characters hold, and then the names of the others."""
         rows, left, room = list[str](), list[str](), most - 500
         for path in dict.fromkeys([*(self.wrote if oldest else reversed(self.wrote)), *reversed(self.opened)]):
-            if path == PLAN:
+            if path == PLAN or not (note := self.at(path)):
                 continue
-            note = self.answers.get(path) or self.notes[path]
             text = spelt(shown(note, note.body))
             if len(text) < room:
                 room -= len(text) + 1
@@ -423,7 +427,7 @@ class Workspace:
 
     def _included(self, path: str) -> list[StoredNote]:
         """The note that a mark stands for, and after it those that continue it; none where the mark fails."""
-        note = self.notes.get(path) or self.answers.get(path)
+        note = self.at(path)
         after = {one.continues: one for one in self.notes.values() if one.continues}
         if note is None or note.type == "plan":
             return []
@@ -448,7 +452,7 @@ class Workspace:
 
         def kept(mark: re.Match[str]) -> str:
             if path := mark[2]:
-                return path if path in self.notes or path in self.answers else mark[0]
+                return path if self.at(path) else mark[0]
             notes = self._included(path := mark[1])
             if not notes:
                 missing.append((path, NO_NOTE))
@@ -609,7 +613,7 @@ class Workspace:
 
     def _view(self, asked: View, log: Callable[[], Iterable[ToolStep]], bound: int) -> Result:
         """A file after so many of its lines, as many whole ones as fit; one that alone is too long is cut."""
-        if note := self.answers.get(asked.path) or (None if asked.path in (INDEX, LOG) else self._note(asked.path)):
+        if note := None if asked.path in (INDEX, LOG) else self.at(asked.path) or self._note(asked.path):
             text = note.body
         else:
             text = self.index() if asked.path == INDEX else "\n".join(map(entry, log()))

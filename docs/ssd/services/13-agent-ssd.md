@@ -547,7 +547,7 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   nothing else, but for a list's sign, emphasis, punctuation and sources, which go to the next line. Beside words, or in
   a table's cell, it names the note and includes nothing: it is left as its path, which the page's list of notes has.
 - **An earlier answer is a note to read alone**, `answers/<n>.md`, by the number of its question in the session. A turn
-  makes them from the stored turns as it begins; `view`, `search`, after the notes, and the whole index have them, an
+  makes them from the stored turns as it begins, the notes that one included in their places; `view`, `search`, after the notes, and the whole index have them, an
   opened one is among the notes that a new context and the writing of an answer hold, and a command that would change
   one is refused. An answer includes one as it does a note, and does not name it in `notes`, since the session keeps
   none of that path.
