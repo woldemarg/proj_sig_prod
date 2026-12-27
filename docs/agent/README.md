@@ -5,13 +5,14 @@ the map: it looks at how documents are grouped, how entities are spread over the
 writes down what it found, and moves on. It also keeps the design of the node descriptions, which the agent and the map
 share.
 
-**Status on 2026-12-26.** Increments A1 to A5 are built: the node descriptions ([plan](../plans/node-descriptions.md),
+**Status on 2026-12-27.** Increments A1 to A5 and the follow-up to A5 are built: the node descriptions ([plan](../plans/node-descriptions.md),
 [gates](../reports/node-descriptions.md)), the read operations of a scope and the gateway's tool calling
 ([plan](../plans/scope-and-tool-calling.md); the gates of [A3](../reports/scope-operations.md) and
 [A4](../reports/scope-and-tool-calling.md)), and the agent as a service with its chat on the map's page
 ([plan](../plans/agent-service.md), [gates](../reports/agent-service.md)). The gate held on both models that were asked;
-the route takes the configured one (AG-9). In work is the [follow-up to A5](../plans/agent-followup.md): the newest
-value first, and previews cut around the match. What is left is in the [Roadmap, A6](06-roadmap.md#a6-later). The
+the route takes the configured one (AG-9). The [follow-up to A5](../plans/agent-followup.md), the newest value first,
+previews cut around the match and tools that a model of modest size can use, held its gate on such a model; the two
+others are still to be asked. What is left is in the [Roadmap, A6](06-roadmap.md#a6-later). The
 set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph the agent reads and everything that is built,
 the agent in [13](../ssd/services/13-agent-ssd.md), and follows its conventions.
 
@@ -26,6 +27,7 @@ the agent in [13](../ssd/services/13-agent-ssd.md), and follows its conventions.
 | 2026-12-25 | the agent accepted ([ADR 0012](../ssd/adr/0012-question-answering-agent.md)): the set brought to [the plan of A5](../plans/agent-service.md) and to the gateway and navigation as built. The model's own lines are shown and stored, the answer is streamed once the loop works, and a follow-up sees the earlier turns. The loop's library and the trace have a document of their own, [Loop](07-loop-library.md) |
 | 2026-12-26 | A5 built: what is built is specified in [13](../ssd/services/13-agent-ssd.md), and the measurements of its three gates stand beside the questions they answer: AG-9, RQ-6, RQ-7, FQ-1, TQ-11 ([Roadmap §3](06-roadmap.md#3-the-increments)) |
 | 2026-12-26 | the owner's decisions on A5's measurements: the route's model is `claude-haiku-5-5` (AG-9), and focused questions stay with the agent; the follow-up to A5 begun ([plan](../plans/agent-followup.md)) |
+| 2026-12-27 | the follow-up to A5 built: its gate stands beside that of A5 ([Flows §7.4](05-reference-flows.md#74-the-gate), [Roadmap §3](06-roadmap.md#3-the-increments)) |
 
 ---
 

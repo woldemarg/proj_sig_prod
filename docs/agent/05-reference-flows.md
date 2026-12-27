@@ -555,6 +555,14 @@ focused question gains one answer of ten for up to twice the price; the owner le
 (2026-12-26). Rule 5 sees dates and not words: all four dated differences were given with both dates, and every answer
 called them a disagreement, none a revision.
 
+[Measured] On 2026-12-27 the follow-up's gate was read on an open model of 26 billion parameters, the two others being
+out of reach: 76 questions on a new corpus, half of them in Ukrainian, three passes of the build before the follow-up
+and three of the build after it ([report](../reports/agent-service.md#results-2026-12-27)). Its five rules hold. The
+newest of two dated values opens 7 of 8 answers, none before; on sweeps, profiles and rosters the agent states 0.205
+more than the better baseline, where the build before stated 0.236 less. Focused questions and dated differences are
+answered no better than by plain retrieval. In Ukrainian the agent reads what it needs and leaves more of it out. Three
+of 228 answers are a plan of what to look for and no answer, and the scorer does not see it.
+
 ---
 
 ## 8. Open questions
