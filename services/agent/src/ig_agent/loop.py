@@ -49,6 +49,7 @@ Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
 KEPT = 2  # of `budget.steps`, the calls that a turn keeps for its end: what it read written down, and the answer
 log = logging.getLogger("ig_agent.loop")
+RUN = re.compile(r"(?m)^(?=.*\S)(.*+)(?:\n\1){2,}+$")  # a line that a model at a loss writes again and again
 NONE = re.compile(r"\W*none\b", re.IGNORECASE)  # how the model says that no part of a question is without an answer
 WORD = re.compile(r"\w{4,}")  # of a question: what names a part of it has one
 NAMES = 1000  # tokens in which the parts of a question are named that a draft leaves out
@@ -271,18 +272,26 @@ def asked(
     stands beside its calls. Those of a reply that is nothing are not, and one whose calls cannot each have a result is
     nothing. What may pass is tried again while the turn has time, or before `until`. The `system` text is the turn's
     where none is given; a `bare` request is answered without reasoning, where a model may reason past the cap before it
-    writes a line, and a `hidden` one is not shown as it comes."""
+    writes a line, and goes as any other to a server that refuses that; a `hidden` one is not shown as it comes."""
     turn, usage = runtime.context, state["usage"]
     messages = [{"role": "system", "content": system or turn.system}, *history]
     body = {"model": turn.profile.route, "messages": messages, "max_tokens": cap}
     body |= {"effort": "none"} if bare else {}
     if choice == "auto" or any(one.get("tool_calls") for one in history):  # a history of calls needs its tools
         body |= {"tools": turn.tools, "tool_choice": choice}
-    told = shown(runtime, state, body, until or max(turn.ends, clock() + LATE), hidden)
+    until = until or max(turn.ends, clock() + LATE)
+    try:
+        told = shown(runtime, state, body, until, hidden)
+    except JobFailed as failure:
+        if not bare or failure.code != "invalid_request":
+            raise
+        body.pop("effort")
+        told = shown(runtime, state, body, until, hidden)
     [first], took = told["choices"], told["usage"]
     if not took["prompt_tokens"]:  # a turn is bounded by what the gateway counts
         raise ApiError("upstream_error", "the server of the route's model counts no tokens", retryable=False)
     reply = first["message"] | {"finish_reason": first["finish_reason"]}
+    reply["content"] = RUN.sub(r"\1", reply["content"])
     if turn.held(len(reply.get("tool_calls") or [])) < 0:
         reply = {"role": "assistant", "content": "", "finish_reason": "crowded"}
     usage = counted(usage, told)
@@ -852,10 +861,13 @@ def after_model(state: State) -> str:
 
 
 def after_complete(state: State, runtime: Runtime[Turn]) -> str:
-    """An answer is written once more where the profile says so and the context read a passage."""
+    """An answer is written once more where the profile says so and its context read a passage, or began with the last
+    of several notes alone."""
     if state["last"] or state["offered"]:
         return onto(state)
-    return "rewrite" if runtime.context.profile.context.rewrite and texts(state["had"]) else "check"
+    turn = runtime.context
+    more = texts(state["had"]) or (turn.notes.read and len({*turn.notes.wrote} - {workspace.PLAN}) > 1)
+    return "rewrite" if turn.profile.context.rewrite and more else "check"
 
 
 def onto(state: State) -> str:

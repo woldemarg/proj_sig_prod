@@ -685,10 +685,12 @@ keeps notes by itself loses nothing: its own stand beside the loop's.
 budget is spent, and when `budget.steps` leaves two calls (section 7.3). The answer is then asked for, without tools, on
 a new history: the prefix, the question, the plan, the index, the session's earlier
 turns, the log's tail, which says what the last writes came to, and the notes this turn wrote or changed, whole, the
-most recently changed first, then those it opened, as many as fit `context.notes_chars`: a follow-up may answer from a
+first of them first, then those it opened, as many as fit `context.notes_chars`: a follow-up may answer from a
 note of an earlier turn that it only read; after them the passages of the context left, as many as the window has room
 for beside the answer and its repair; and last a line that no tool can be called and the answer is wanted now, with
-what is missing (section 6.3). A note that did not fit is named. So an answer at a bound is written with its notes in
+what is missing (section 6.3). `context.notes_chars` is the bound of
+what a turn may answer from, and a note that did not fit is named. The last ones give way, since the context they were
+written from stands beside them in its passages. So an answer at a bound is written with its notes in
 front of the model, their sources included, and not from their index lines; and what the last step returned is noted
 before it is dropped. A turn with no passage and no note but its plan has nothing to write the answer from: it is asked
 for on the history itself, which holds what else the turn found, where the window has room for it.
@@ -907,8 +909,9 @@ Acceptance criteria:
 2. No request of the agent's database role or service token changes a row outside the `agent` schema; the one exception
    is the registration of the service's own profiles at its start.
 3. A turn never makes more model calls than `budget.steps` and three: the repair of an answer, and one repeat of the
-   answer's request and of the repair's. It passes its time or token budget by at most five calls: the reply that writes
-   the notes, the answer, and those three.
+   answer's request and of the repair's; or four, where a draft is written again: that request and its repeat, and the
+   same two. It passes its time or token budget by at most five calls: the request for the notes, the answer's and the
+   first three, or those four.
 4. Within a turn, every request to the gateway begins with the bytes of the request before it, up to a hand-off.
 5. With no `agent` profile bound, no request of a corpus's text reaches the gateway's `agent` route.
 6. On each starting profile of section 3.2, against a scripted model that asks for the most in every reply (calls,
