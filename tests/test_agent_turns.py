@@ -239,7 +239,7 @@ def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: st
 
         ended(second, session, begun(second, session, "And of B?"))  # another replica of the service
         said = model.sent[3]["messages"][1]["content"]
-        assert "- [Rows](findings/t.md): Rows" in said and f"Asked: {IN_ONE}" in said
+        assert "- [Rows](findings/t.md): Rows" in said and f"Question 1: {IN_ONE}" in said
         assert "[[findings/t.md]] (Rows)" in said and "Your last calls" not in said
 
         told = client.get(path)
