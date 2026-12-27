@@ -1811,3 +1811,55 @@ the last first; of those that do not fit it has the line, and they are opened as
 theirs, of 3,000 and 2,000, which hold the last answer and few more.
 
 Both conversations are asked again on that build, and the rules stand as they are.
+
+### The second reading: in English it is remembered whole, in Ukrainian rule 1 misses by one (2026-12-28)
+
+The same 48 turns on that build, 0.80 USD. No turn failed, and every answer is stored as grounded.
+
+| # | Read over both conversations | Holds |
+|---|---|---|
+| 1 | of the five questions about it, half or more is given back in 5 in English and in 3 in Ukrainian | in English; in Ukrainian no, by one |
+| 2 | mean recall of the ten lists and profiles 0.80 in English and 0.57 in Ukrainian, asked alone 0.79 and 0.53 | yes |
+| 3 | each of the 48 turns ends in a grounded answer | yes |
+
+| Of what the conversation had told | English first | English second | Ukrainian first | Ukrainian second |
+|---|---|---|---|---|
+| the first thing asked, with what is tied to it | 4 of 12 | 12 of 12 | 12 of 12 | 6 of 6 |
+| the second thing, a list | 10 of 10 | 10 of 10 | 1 of 2 | 1 of 9 |
+| two values from near the start | 3 of 3 | 3 of 3 | 2 of 3 | 3 of 3 |
+| the parts of a machine | 16 of 18 | 16 of 16 | 13 of 13 | 12 of 12 |
+| one table of every list | 12 of 53 | 55 of 55 | 0 of 18 | 8 of 23 |
+| the subjects that the summary names | 14 of 14 | 14 of 14 | 14 of 14 | 13 of 14 |
+| calls for these six questions | 60 | 27 | 89 | 48 |
+| USD for them | 0.16 | 0.06 | 0.30 | 0.12 |
+
+**In English all that was told comes back**, 96 of 96 things, where it was 45 of 96 in the first reading and 27 of 92 before
+the change. The table of every list, of which most was left out before, is written from the answers in 4 calls.
+
+**In Ukrainian the two lists come back as they were told, and that is less than the rule counts.** The texts of that
+corpus give many organizations by a bare name. The answer to the second question named two "unions" and put eight names
+more under "other persons and their part"; asked for the organizations again, the turn gives the two, one of them
+planted, and the rule counts nine. The table holds all six that two other answers had called organizations, and leaves
+out 15: eight of the persons above, and seven from an answer that asks itself whether its names are organizations at all.
+So the conversation is remembered, and what a name is was judged wrongly before it. The rule stands as it was written,
+and is missed.
+
+**One answer of the 48 is no answer to a reader.** The Ukrainian turn that holds those seven stored the model's own
+reasoning, with a call written as text at its end. Its marks are valid, so it counts as grounded. Of 332 answers kept
+from seven readings and two passes of single questions, two are of this kind. The loop does not see it; that is a fault
+of its own and not of this change.
+
+**What it costs.** The turn's opening grows with the conversation, by 5,000 to 8,000 tokens at its end, and the turns take
+fewer calls: 377 in both conversations where they took 498, for 0.80 USD in place of 1.17. An answer was sent back 26
+times where it was 35 (issue #455).
+
+| Tools, calls by the model in 24 turns | `search` | `read` | `find_entities` | `facet` | others | refused |
+|---|---|---|---|---|---|---|
+| English | 23 | 31 | 11 | 1 | 0 | 0 |
+| Ukrainian | 27 | 46 | 47 | 5 | 1 | 3, made before |
+
+No earlier answer was opened as a note: there was no need, since all of them fitted.
+
+**What stays open.** Under a small window the last answer stands there and few more, so a conversation there is
+remembered by the notes and by what `notes` opens, which this model does not use. That was not read. And a conversation of
+more than 40,000 characters, some forty answers of this length, has the older ones by a line again.
