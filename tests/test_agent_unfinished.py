@@ -4,7 +4,7 @@ question and by what the graph has of the things that the turn looked for, and t
 import json
 import uuid
 from collections.abc import Callable
-from itertools import count
+from itertools import batched, count
 from typing import Any
 
 import pytest
@@ -36,7 +36,7 @@ from agenttest import MOST as MOST_TOKENS
 from ig_agent import loop, navigation, prompt
 from ig_agent.profile import Profile
 from ig_agent.transcript import TurnDelta, WordsStep
-from ig_agent.unread import MOST, WHOLE, Place, follows, placed, sought, telling, unread, untouched
+from ig_agent.unread import COUNTED, MOST, WHOLE, Place, follows, placed, sought, telling, unread, untouched
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
@@ -257,6 +257,7 @@ def test_the_second_thing_is_told_of_again_where_a_passage_of_the_first_mentions
     [
         ("periodicals", ["periodic"]),
         ("щорічне видання", ["щоріч", "видан"]),  # each word, in whichever form
+        ("ціна нафти", ["цін", "нафт"]),  # a short one too, where the case is in its last letter
         ("fair", ["fair"]),
         ("maps of river towns near", ["maps", "rive", "town", "near"]),
         ('"AB-14.02/C"', ["AB-14.02/C"]),  # a designation as it stands
@@ -313,6 +314,14 @@ def test_a_name_is_looked_up_once_in_a_turn_and_the_newest_first() -> None:
     ]  # of what is no name the words are looked for
 
 
+def test_a_look_counts_no_more_than_the_newest_things() -> None:
+    names, sent = [f"N{n}" for n in range(COUNTED + 12)], list[tuple[str, Any]]()
+    looks = [calls(("search", {"query": " OR ".join(some)})) for some in batched(names, 12, strict=False)]
+    turned(Model(*looks, DRAFT, ALL, DRAFT), on(), having(dict.fromkeys(names, 1), sent))
+    assert [body["name"] for path, body in sent if path == "entities:search"] == names[: -COUNTED - 1 : -1]
+    assert sum(path == "chunks:read" and "scope" in body for path, body in sent) == COUNTED
+
+
 def test_the_entities_of_one_name_are_one_thing_to_look_for() -> None:
     sent = list[tuple[str, Any]]()
     known = having({"A": 3, "B": 2}, sent)
@@ -362,7 +371,11 @@ def test_what_navigation_does_not_answer_for_is_left_out(at: str, of_b: str) -> 
                     raise ApiError(code, "no", retryable=retryable)
                 return super().ask(*args, **more)
 
-        return unread(Fails(graph(known)), "c", READER, ["A", "B"], []), sent
+        left = unread(Fails(graph(known)), "c", READER, ["A", "B"], [], places := dict[str, Place]())
+        if retryable:  # the next look counts them all the same
+            assert unread(of(known), "c", READER, ["A", "B"], [], places) == {A: ("A", 3), B: ("B", 2)}
+            del sent[-2:]
+        return left, sent
 
     # a name that is none, or an entity that is gone, stands in nobody's way
     left, _ = fails("invalid_request" if at == "entities:search" else "not_found", False)
@@ -544,13 +557,14 @@ def test_an_answer_without_a_source_gives_way_to_another_only_where_it_leaves_pa
     assert "# Your draft" not in last(ends, 6) and kept.answer and kept.answer.text.startswith("The collection")
 
 
-def test_an_answer_that_was_sent_back_outlives_a_gateway_that_fails_after_it() -> None:
+def test_an_answer_that_was_sent_back_outlives_a_gateway_that_fails_after_it(caplog: pytest.LogCaptureFixture) -> None:
     def refused(body: dict[str, Any]) -> Any:
         raise JobFailed("spend_limit_reached", "no more", retryable=False)
 
     _, kept = turned(model := Model(NAMED, DRAFT, ALL, refused), on(), having({"A": 3}))
     assert kept.answer and (kept.answer.text, kept.answer.partial) == ("Of A [chunk:1].", True)
     assert sum(body.get("tool_choice") == "auto" for body in model.sent) == 3  # the step is not asked again
+    assert marks(kept)[1] == (3, "again", {"reason": "nothing"}) and "sent back: spend_limit_reached" in caplog.text
     with pytest.raises(JobFailed):  # a turn that has none ends as before
         turned(model := Model(NAMED, refused), on(), having({"A": 3}))
     assert len(model.sent) == 2
@@ -570,6 +584,14 @@ def test_what_was_sent_back_stands_beside_what_is_found_after_it() -> None:
     assert BOTH in last(model, 6) and kept.answer and kept.answer.text == BOTH
 
 
+@pytest.mark.parametrize(("last", "stored"), [(OF_B, BOTH), (says("Of B [chunk:2], and", "length"), "Of A [chunk:1].")])
+def test_what_a_budget_s_end_finds_beside_it_stands_with_it_too(last: Any, stored: str) -> None:
+    script = (NAMED, DRAFT, ALL, MORE, says("- B [chunk:2]"), last, last)  # which does not keep what was sent back
+    _, kept = turned(Model(*script), on(budget={"steps": 6}), having({"A": 3}))
+    assert "budget" in [code for _, code, _ in marks(kept)]
+    assert kept.answer and (kept.answer.text, kept.answer.partial) == (stored, True)  # a cut one is no answer
+
+
 def test_what_is_put_together_is_what_a_repair_falls_back_to() -> None:
     failing = says("Of B [chunk:2] [chunk:77].")
     model = Model(NAMED, DRAFT, ALL, MORE, failing, ALL, says("I will look for it."))
@@ -581,7 +603,7 @@ def test_what_is_put_together_is_what_a_repair_falls_back_to() -> None:
 @pytest.mark.parametrize("rewrite", [True, False])
 def test_a_repair_of_what_was_put_together_stays_in_the_window(rewrite: bool) -> None:
     def long(n: int, more: str = "") -> Any:
-        return says(f"{'It is so. ' * 400}Of {n} [chunk:{n}]{more}.")
+        return says(f"{'It is so. ' * 200}Of {n} [chunk:{n}]{more}.")
 
     of_c, of_d = (calls(("search", {"query": name})) for name in "CD")
     script = (NAMED, READS[0], long(1), ALL, of_c, long(2), ALL, of_d, long(3, " [chunk:77]"), ALL)
@@ -592,7 +614,7 @@ def test_a_repair_of_what_was_put_together_stays_in_the_window(rewrite: bool) ->
         return found(3) if path == "search" else having({"A": 3, "C": 2})(path, body)
 
     seen = list[bool]()
-    for window in (*range(20_000, 36_000, 2_000), 60_000):
+    for window in (*range(18_000, 36_000, 2_000), 60_000):
         model.sent.clear()
         _, kept = turned(model, on(context=context, limits=limits), answer, window=window, most=16_000)
         for body in model.sent:
@@ -600,7 +622,7 @@ def test_a_repair_of_what_was_put_together_stays_in_the_window(rewrite: bool) ->
             assert sent + body["max_tokens"] <= window
         seen.append("draft" in [details.get("reason") for _, _, details in marks(kept)])
         assert kept.answer and [one.ref for one in kept.answer.citations] == ["chunk:1", "chunk:2", "chunk:3"]
-        if window in (20_000, 60_000):
+        if window in (18_000, 60_000):
             assert ("do not hold" in last(model, -1)) == (window == 60_000)  # it is not asked for without the room
     assert any(seen) == rewrite
 
@@ -641,6 +663,7 @@ def test_no_request_passes_the_window_however_many_answers_are_put_together(name
     kept, client = Kept(), navigation.Navigation(graph(answer))
     [*_] = loop.run(loop.Turn("q", "c", READER, "a@1", given, WINDOWS[name], MOST_TOKENS, greedy, client, kept))
     assert max(sizes) <= WINDOWS[name] and kept.answer and len(kept.answer.citations) > 1
+    assert len(kept.answer.text) <= 2 * output * rate  # none goes back that no reply would write whole again
 
 
 def test_what_was_sent_back_is_not_lost_where_the_turn_ends_without_an_answer() -> None:
@@ -683,9 +706,9 @@ def test_a_context_that_goes_on_begins_with_what_the_turn_looked_for_and_has_not
 
 
 def test_a_draft_that_has_no_room_beside_what_the_answer_needs_is_the_answer_still() -> None:
-    long = says(f"Of A [chunk:1]. {'It is so. ' * 3000}")
+    long = says(f"Of A [chunk:1]. {'It is so. ' * 880}")
     model = Model(NAMED, long, ALL, EMPTY, EMPTY, says("- A [chunk:1]"), says("Not known."))
-    _, kept = turned(model, on(limits={"output_tokens": 4096}), having({"A": 3}), window=24_000)
+    _, kept = turned(model, on(limits={"output_tokens": 4096}), having({"A": 3}), window=20_000)
     assert "It is so" not in last(model, 6) and kept.answer and kept.answer.text.startswith("Of A [chunk:1]. It is so.")
 
 

@@ -1638,6 +1638,19 @@ A sweep asks for documents, which an answer may give by a reference alone, so th
 it was given. On profiles and lists an answer gives nearly all that it was given. The chains are the exception: what one
 passage says of another is put together under 64k for a quarter of what was given, and under 32k not at all.
 
+**What a restart keeps.** A turn that looks on is restarted more often, and more of what it reads lies before a restart;
+the answers state more of it than they did, not less. Eight turns under each profile; the context that a budget's end is
+answered from counts as a restart too:
+
+| | 64k before | 64k now | 32k before | 32k now |
+|---|---|---|---|---|
+| hand-offs, in how many of the turns | 4, in 2 | 11, in 6 | 20, in 8 | 27, in 8 |
+| planted items read only before the last restart | 122 | 340 | 168 | 356 |
+| … stated by a note at the end | 60, 0.49 | 232, 0.68 | 110, 0.65 | 244, 0.69 |
+| … stated by the answer | 49, 0.40 | 224, 0.66 | 100, 0.60 | 222, 0.62 |
+
+So the third rule of issue #453, which missed its 0.42 under 64k by three items, would hold now.
+
 **How long a turn takes.** Of the long turns recorded so far two of twenty took more than the 600 seconds that a turn
 had, 854 the longest, so a turn of the shipped profiles has 1,800 now.
 
@@ -1667,6 +1680,27 @@ than one reading. A rule that ends the look where an answer came back without a 
 the 668 calls of the questions that have a recall it would save 97, and cost 0.013 of that recall, and 0.010 of the long
 turns'. It is not taken.
 
+**By language.** The look helps both. Ukrainian gains less on the wide questions and most on the single ones, where it
+pays the most for it as well: 20 of the 31 turns that were sent back are in Ukrainian, and two of its calls in five
+come after that.
+
+| | English before | English now | Ukrainian before | Ukrainian now |
+|---|---|---|---|---|
+| mean recall, wide under 64k, 4 turns each | 0.27 | 0.54 | 0.22 | 0.41 |
+| … under 32k | 0.19 | 0.36 | 0.23 | 0.29 |
+| … single, 28 questions each | 0.86 | 0.83 | 0.63 | 0.76 |
+| calls, 38 single questions | 201 | 307 | 241 | 506 |
+| USD, the same | 0.41 | 0.61 | 0.58 | 1.67 |
+
+| Answers sent back now | for things | for things and parts | for parts |
+|---|---|---|---|
+| wide, 64k, English | 1 | 3 | 1 |
+| wide, 64k, Ukrainian | 8 | 1 | 0 |
+| wide, 32k, English | 3 | 0 | 0 |
+| wide, 32k, Ukrainian | 3 | 0 | 0 |
+| single, English, 11 turns | 20 | 0 | 1 |
+| single, Ukrainian, 20 turns | 36 | 2 | 1 |
+
 **Rule 5.** Of the 16 wide turns each has a grounded answer. Of the 76 single ones each was answered, and one is stored
 as ungrounded, an overview that gave the map's own numbers without a source; it was not sent back.
 
@@ -1682,6 +1716,21 @@ other link; several entities of one name were told of one by one with much the s
 link was not taken for one of the mentions. Each is mended with a test. None of it occurs in what was read here: of the
 148 names of entities that the recorded turns looked for none is that of several, and 3 have more than 100 passages.
 
+
+**What a fifth review changed after it.** Beside the count of what a search had shown in part, which is said above:
+
+- at a budget's end an answer that had other sources than the one sent back gave way to it, and what was found since was
+  lost; both stand now, as where the look ends by itself. In the turns read here 9 ended so, and in each the later
+  writing kept the sources and stood;
+- an answer put together of several had no bound but the steps: a scripted model brought it to 193,000 characters. None
+  that is longer than a reply is sent back now. The longest that was stored here has 7,058;
+- a look counts the 36 things that the turn looked for last, and not all of them; 1 of the 92 turns looked for more, 49;
+- a Ukrainian word of four letters was counted with the ending of its case; 3 of the 92 turns looked for one;
+- a thing whose count failed once was not counted again in the turn, and a gateway that failed over a kept answer was
+  shown as an empty reply.
+
+Each has its test. By the first three no turn read here would have gone otherwise but the one of 49 things. The build so
+mended was not asked again for this issue; that of issue #458 holds it.
 
 **What stays open.**
 

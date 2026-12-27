@@ -5,6 +5,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Literal
 
 from ig_common.scope import REFERENCE, UUID
 
@@ -27,6 +28,7 @@ TOKEN = re.compile(r"(?P<gap>\n[ \t]*\n)|[\[\]\n]|[^\[\]\n]+")
 BRACKETS = str.maketrans("", "", "[]")
 SAID = re.compile(r" \((?:[^()]|\([^()]*\))*\)")  # what a checked mark says of its sources
 UNREAD, UNKNOWN, UNFORMED = "not read", "given by no tool", "no reference"  # why a mark fails
+Sources = dict[str, str | None]  # what a text cites, each with its document
 
 
 def parts(inside: str) -> list[str]:
@@ -67,6 +69,19 @@ def marks(text: str) -> list[tuple[int, int]]:
         elif opened:
             opened[-1][1].append(token[0])
     return found
+
+
+def stands(had: Sources, has: Sources) -> Literal["later", "both", "first"]:
+    """Which of two answers of a turn stands, the first of which `had` these sources and the later one `has` those: the
+    later, where it cites something and half of the first one's sources at the least; both, where it tells only of what
+    was missing; the first, where it adds no source, as where a model writes what it will look for next. A passage and
+    its document are one source, whichever of them either names."""
+    beside = {of for ref, of in had.items() if of != ref}  # the documents that it names a passage of
+    kept = [ref in has or of in has or ref in has.values() for ref, of in had.items() if ref not in beside]
+    if has and 2 * sum(kept) >= len(kept):
+        return "later"
+    new = any(ref not in {*had, *had.values()} and of not in had for ref, of in has.items())
+    return "both" if new else "first"
 
 
 def bracketed(text: str, fault: Callable[[str], str | None] = lambda _: None) -> str:
