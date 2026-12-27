@@ -103,7 +103,7 @@ def map_(call: Call, asked: Map) -> Result:
     borders = [{"between": [one["source"], one["target"]], "weight": round(one["weight"], 3)} for one in found["edges"]]
     for form, without in FORMS:
         items, head = [form(node) for node in nodes], head | held({"left_out": without})
-        content, _ = fitted(head | {"nodes": items}, "borders", borders, call.bound, "the strongest")
+        content, drawn = fitted(head | {"nodes": items}, "borders", borders, call.bound, "the strongest")
         shown = len(nodes)
         if len(content) <= call.bound:
             break
@@ -111,7 +111,8 @@ def map_(call: Call, asked: Map) -> Result:
         head |= {"left_out": f"{without}, borders"} if borders else {}
         content, shown = fitted(head, "nodes", items, call.bound, "the largest")
     refs = [listed(one["ref"], read="lead" in one, title=one.get("title")) for one in items[:shown]]
-    return Result(content, {"nodes": shown} | counts, refs, found["basis"])
+    more_from = call.bound + 1 if "left_out" in head or drawn < len(borders) or shown < len(items) else None
+    return Result(content, {"nodes": shown} | counts, refs, found["basis"], more_from=more_from)
 
 
 def source(n: int, one: dict[str, Any]) -> dict[str, Any]:

@@ -684,3 +684,144 @@ would see the same name at another place. So the rule was changed and not the co
 **What it leaves open.** An entity's key is made of the same lemmas that the preview compares, so every link that this
 corpus holds is one that lemmas join, and the shared beginning is not tried here at all. What there is for it is the 43
 case forms it was chosen on, the tests and the corpora of the follow-up's gate, which write three names so.
+
+## The follow-up: the same agent on a model of modest size (issue #444)
+
+The gate above was read on two models of one provider. While both were out of reach, the same questions went to an open
+model of 26 billion parameters behind an `openai` backend, which enforces no schema of a tool. The owner asked that the
+agent serve such a model as well as a strong one, with nothing taken from what it may do.
+
+### How it was read (2026-12-26 and 27)
+
+The corpus and the 76 questions are those of the dev set, all synthetic; **no question of the test set was asked**. The
+measures and the first rule are the gate's: the mean, over the 30 questions of sweep, profile and roster, of the
+agent's recall less the better baseline's, and the sign test over those that differ. The baselines were asked of the
+same model. These are readings for tuning, one pass for a build, and no gate: the rules of that one are written before
+it. The second version of the instruction was frozen with this section, on 2026-12-27.
+
+### Before and after
+
+Mean recall, questions in English / in Ukrainian:
+
+| | plain retrieval, 20 passages | the agent before | **the agent now** |
+|---|---|---|---|
+| sweep (10) | 0.20 / 0.30 | 0.17 / 0.11 | 0.58 / 0.61 |
+| profile (10) | 0.42 / 0.23 | 0.17 / 0.28 | 0.92 / 0.68 |
+| roster (10) | 0.67 / 0.31 | 0.44 / 0.49 | 0.73 / 0.41 |
+| focused (10) | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 |
+| chain (6) | 0.00 / 0.00 | 0.00 / 0.00 | 0.80 / 0.00 |
+| overview (4) | 0.75 / 0.62 | 0.88 / 0.88 | 0.69 / 1.00 |
+| follow-up (6) | 1.00 / 1.00 | 1.00 / 0.33 | 1.00 / 0.67 |
+
+| The first rule of the gate, on dev | gain | ahead, of those that differ | p |
+|---|---|---|---|
+| the agent before | −0.154 | 8 of 28 | 0.994 |
+| **the agent now** | +0.224 | 23 of 24 | below 0.001 |
+| of it, questions in English | +0.288 | | |
+| of it, questions in Ukrainian | +0.159 | | |
+
+**What the gate above says of the agent holds for the models that it was read on.** Its gain of 0.233 and 0.257 was
+measured on `claude-haiku-5-5` and `claude-sonnet-5-5`, with the first version of the system text and the previews of
+that time. On the smaller model that build told less than plain retrieval did. Whether the two models gain or lose by
+what follows is not known: they are asked again, with a turn's opening and without it, and with the second writing of the
+answer and without it. Each has a key of the profile (`context.nearest_chars`, `context.rewrite`), and a corpus that
+stays on a profile of version 1 has neither.
+
+The rest of the last pass:
+
+| | plain retrieval, 20 passages | the agent before | **the agent now** |
+|---|---|---|---|
+| the newest value comes first, of 8 | 4 | 1 | **8** |
+| differences told with both sources, of 16 | 14 | 14 | **16** |
+| list precision | 0.991 | 0.986 | **1.000** |
+| turns without an answer, of 76 | 0 | 1 | **0** |
+| seconds a turn, median and mean | 4 and 5 | 12 and 41 | **42 and 75** |
+| USD a turn | 0.0007 | 0.0132 | **0.0132** |
+
+It is not better everywhere. Rosters in Ukrainian lost 0.08 against the build before, and overviews in English 0.19, on
+five and two questions. Of the two overviews one gave 7 of its 8 items in each of the last three passes that asked it,
+and the other 3, 3 and 2 of its 4: the difference is an item or two of one question. A turn is slower, since the answer
+is written in a request of its own and written longer.
+
+### What was in the way, and what was changed
+
+Each cause was found in stored turns, and most changes were first tried on recorded requests, sent again with one thing
+changed. The counts are of such trials.
+
+| Seen | Changed | Trial, before and after |
+|---|---|---|
+| 178 of 182 calls of `notes` and 53 of 55 of `facet` by entity were refused: a field of another command, a clause wrapped twice, a list written as a text | a call whose meaning is plain is taken whatever its shape; `create` asks for a note's text alone; `facet` shows a whole call | right calls of `facet`: 11 of 22, 20 of 22 |
+| advice in the system text or before the items of a result was passed over | it is the last line of the result | a reading after a search: 0 of 24, 23 of 24 |
+| a call refused as a repeat was sent again | the refusal names what was listed and not read | another call after it: 0 of 21, 19 of 21 |
+| the newest of several values did not come first | the line at the end of a reading with dates | 12 of 32, 33 of 36 |
+| the model did not begin with what plain retrieval would have read | a turn begins with the twenty passages nearest to its question, found and read by the loop as steps of its own | whole passes: sweep 0.29, 0.46 |
+| several things were looked for with one search, which finds what is near to none | `a OR b` is a search for each | makers and numbers within reach: 0 of 20, 12 of 20 |
+| what a text says of a thing stood beside the passage that names it, unread | a passage is read with three before and after it | 12 of 20, 18 of 20 |
+| what stood far above in a long context was left out, whatever was said at its end | the answer is written in a context of its own: every passage read, by document, and the draft | the first rule: +0.136, +0.177 |
+| the request to write told what one document of such a corpus is like | it says nothing of the corpus: each passage is gone through, and what it does not tell is said | planted facts told: 415, 455 of 768 |
+| a reading ended at 20,000 characters, navigation's cap, where the profile had room for 36,000, and said that fewer calls would leave more: 15 of 83 readings, 9 of them in chains | navigation gives 36,000, and the line says what is true of one call too | whole passes, this and the row before it: the first rule +0.183, +0.224 |
+| a document's id was copied with one digit wrong, and refused three times in a turn | an id that is a digit or two off is the one that was given | after the last pass, by its tests alone |
+| the writing step now and then gave a call written out as text, or nothing | it has no tools, and the draft stays where nothing it cites, or less than half of it, comes back | answers lost: 4 of 69, none of 69 |
+
+Between the opening and the writing the model has all its tools and its whole budget, and no line tells it what to do
+for a kind of question. Two trials did not help and are not built: reminders at the end of a long context, and the
+answer written without the draft, which lost the newest value first (8 of 8 to 2 of 8).
+
+### The tools that were used
+
+Calls that the model made itself, in the last pass. The loop makes three more at a turn's start: `map`, a search and a
+reading.
+
+| family (questions) | `search` | `read` | `find_entities` | `describe` | `neighbors` | `facet` | `notes` | calls a turn | refused |
+|---|---|---|---|---|---|---|---|---|---|
+| sweep (10) | 21 | 9 | 1 | 0 | 0 | 3 | 0 | 3.4 | 2 |
+| profile (10) | 4 | 15 | 17 | 0 | 0 | 3 | 0 | 3.9 | 1 |
+| roster (10) | 19 | 16 | 21 | 0 | 1 | 1 | 3 | 6.1 | 5 |
+| focused (10) | 7 | 3 | 5 | 0 | 0 | 0 | 0 | 1.5 | 0 |
+| comparison (20) | 31 | 22 | 20 | 0 | 0 | 6 | 1 | 4.0 | 1 |
+| chain (6) | 26 | 19 | 3 | 0 | 0 | 0 | 1 | 8.2 | 7 |
+| overview (4) | 2 | 1 | 1 | 1 | 0 | 0 | 2 | 1.8 | 0 |
+| follow-up (6) | 2 | 1 | 0 | 0 | 0 | 0 | 0 | 0.5 | 0 |
+| **all** (76) | 112 | 86 | 68 | 1 | 1 | 13 | 7 | 3.8 | 16 |
+
+The model asked 288 times, 3.8 a turn, and 16 calls were refused: 8 repeats, 5 readings of what nothing had given, 2
+calls at a budget's end and one with wrong arguments. The build before had asked 663 times with 256 refused, 244 of
+them for their arguments. `find_nodes` was not used and `describe` once, for an overview. **This says nothing of
+descriptions on a corpus that has them.** No model has written any for this one: its 81 topics have a passport each,
+and `describe` gave that and no text. The other families ask of names, which `find_entities` and a reading of what
+mentions them answer in two calls.
+
+### What stays open
+
+- **Chains in Ukrainian.** None of what they ask for came back in the last pass, and 0.30 in the one before it, most of
+  that from one question of the three; over recorded requests sent again the mean was 0.02. In English it was 0.80. The
+  parts, their documents and the sentences are found and read in both languages. In Ukrainian the model takes the
+  sentence that names a part for all that is told of it, and does not join the document's own sentences on its maker
+  and its yearly number. Neither other wordings nor a context without the draft changed that. Asked about one part with
+  that part's document alone it named the maker for 13 of 30 and the number for 25 of 30; in English for 28 and 30.
+- **A request for each document that was read** before the answer, of what it tells of the question, was tried on the
+  recorded turns: the mean recall of rosters in Ukrainian went from 0.41 to between 0.40 and 0.55, of profiles from
+  0.78 to 0.82–0.84, of chains in Ukrainian from 0.02 to 0.05–0.10. It takes 28 more requests a turn at the mean. It is
+  not built.
+- **The two smaller windows** have no room for the opening passages beside the card and a full step, and were not read
+  here.
+- **The writing step thinks as the route does.** One pass was read with the thinking of that request left out: the gain
+  was the same (0.178 with it, 0.183 without), a turn took fewer tokens, and the lists in Ukrainian lost (profiles 0.77
+  to 0.70, rosters 0.49 to 0.34) where those in English gained. One pass each cannot tell more, so the route's setting
+  stands for every request of it.
+- **A follow-up that names nothing** was answered wrongly in one case of six, by the build before and by this one, from
+  another thing's passage: the passage of its own subject stood just past the twenty that the turn opens with, and the
+  model looked on by general words and not by the name in the question before.
+- **What `describe` adds** where topics have written descriptions was not read: this corpus has none.
+- **A question that the corpus does not answer** was in no set. Eight were asked once each of this build, before what its
+  review changed: of a colour, of a name that nothing holds, of an event and of the year of an end, in both languages.
+  Every answer said that the collection does not tell it, and none made anything up. Two of the drafts said so without a
+  source, and the texts that took their place say it too, with what was looked through. It is dear: 8 to 32 calls and
+  0.06 USD a question at the mean, since the model goes on looking, twice to a budget's end.
+- **One provider served the model**, at speeds between 20 and 100 tokens a second, so the seconds of a turn are its
+  own. An `openai` backend gives a turn with tools whole, not as it is written (08 §6), so the route's `timeouts.read`
+  bounds a whole reply. The route here had 180 seconds, `max_tokens` 16,384, `effort` `medium` and `thinking`
+  `adaptive`. Of the 440 calls of the last pass three were longer, at the step's cap of 8,000 tokens each: the gateway
+  gave them up, the agent's client asked again, and each second reply came in time. A **Stop** is seen only when such a
+  reply ends. A route with the 60 seconds of the shipped files would have given up about 15 of them. A stream for a turn
+  with tools on this backend is what would mend it, and is not built.

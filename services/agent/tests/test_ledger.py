@@ -50,6 +50,13 @@ def test_a_run_of_chunks_is_each_of_them() -> None:
     assert len(long.checked("One [chunk:3-12].").cited) == 10
 
 
+def test_a_reference_in_another_spelling_is_the_one_it_names() -> None:
+    found = LEDGER.checked(f"One [Chunk: 3]. Two [chunk: 4, Entity:7]. Three [{A.replace('document', 'chunk')}].")
+    assert (found.text, found.failed) == (f"One [chunk:3]. Two [chunk:4, entity:7]. Three [{A}].", [])
+    text = "Its kind: entity: a thing [see entity: of a kind]."
+    assert LEDGER.checked(text).text == text  # a word before a colon names nothing
+
+
 def test_a_reference_outside_a_mark_is_given_its_brackets_and_a_mark_stays_as_it_is() -> None:
     text = f"Most (community:2, 90 passages) name entity:7. So does {A}; see [chunk:3, chunk:4] and [see chunk:3]."
     assert bracketed(text) == (
@@ -88,8 +95,7 @@ def test_a_reference_outside_a_mark_is_given_its_brackets_and_a_mark_stays_as_it
         ("[see chunk:3]", "see chunk:3", "no reference"),
         ("[chunk:3 and chunk:4]", "chunk:3 and chunk:4", "no reference"),
         ("[chunk 3]", "chunk 3", "no reference"),
-        ("[Chunk: 3]", "Chunk: 3", "no reference"),
-        ("[see Chunk:3]", "see Chunk:3", "no reference"),
+        ("[see Chunk:3]", "see chunk:3", "no reference"),
         ("[document:88]", "document:88", "no reference"),
         ("[chunk:999 [chunk:3]]", "chunk:999 [chunk:3]", "no reference"),
         ("[chunk:999 [sic [sic]]]", "chunk:999", "not read"),

@@ -1,9 +1,10 @@
 """The chat adapter of the `openai` backend type (08 §6): a chat request of the gateway's contract sent to a server that
 speaks the OpenAI chat API, whole, streamed or with tools, over the gateway's own HTTP client.
 
-The contract is in that API's shape, so a request goes out field for field, `temperature` included. What the shape has
-no place for is not sent: a route's `effort` and `thinking`, and a tool result's `is_error`, whose content says it. A
-turn goes back as the message object the server sent, every field of it, so a server's own field, such as its reasoning,
+The contract is in that API's shape, so a request goes out field for field, `temperature` included. A route whose
+`thinking` is on has its `effort` sent as `reasoning_effort`; one with it off sends nothing of either, since servers
+differ in how they are told so. A tool result's `is_error` has no place in the shape, and its content says it. A turn
+goes back as the message object the server sent, every field of it, so a server's own field, such as its reasoning,
 returns to it; that one is also the turn's `reasoning`, for a reader. A tool is not marked strict: which servers enforce
 a schema differs, and the caller checks the arguments.
 ponytail: a turn with tools is one plain request, so the route's read timeout bounds the whole turn; read as a stream,
@@ -44,9 +45,9 @@ class Server:
         }
 
 
-def translated(model: str, request: ChatRequest) -> dict[str, Any]:
+def translated(model: str, request: ChatRequest, effort: str | None = None) -> dict[str, Any]:
     """The body for `request`, which `ChatRequest.refusal` lets pass, on the server's `model`: a turn of calls has its
-    `replay` to go as."""
+    `replay` to go as. `effort` is that of a route whose thinking is on."""
     messages = [
         message.replay
         if message.role == "assistant" and message.replay
@@ -56,6 +57,8 @@ def translated(model: str, request: ChatRequest) -> dict[str, Any]:
     body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": request.max_tokens}
     if request.temperature is not None:
         body["temperature"] = request.temperature
+    if effort:  # the levels above `high` are not every server's
+        body["reasoning_effort"] = "high" if effort in ("xhigh", "max") else effort
     if request.tools:
         tools = [tool.model_dump(exclude={"function": {"strict"}}) for tool in request.tools]
         body |= {"tools": tools, "tool_choice": request.tool_choice}
@@ -92,12 +95,13 @@ def reasoned(message: dict[str, Any]) -> str:
     return shown if isinstance(shown, str) else ""
 
 
-def answered(answer: dict[str, Any], model: str, backend: str, tools: bool) -> Answer:
-    """The server's whole `answer` in the gateway's terms, to a request with `tools` or without."""
+def answered(answer: dict[str, Any], body: dict[str, Any], backend: str) -> Answer:
+    """The server's whole `answer` in the gateway's terms, to the request `body`, with tools or without. Some servers
+    end a turn with `tool_calls` where the cap cut it inside a call, which the count of its tokens tells."""
     [choice] = answer["choices"]
     message, stop, usage = choice["message"], choice.get("finish_reason"), counted(answer.get("usage"))
-    said = Piece(*headed(answer, model), spoken(message, backend), reasoning=reasoned(message))
-    if not tools:
+    said = Piece(*headed(answer, body["model"]), spoken(message, backend), reasoning=reasoned(message))
+    if "tools" not in body:
         return Answer(said.id, said.model, said.text, finished(stop, bool(said.text), backend), usage)
     calls = (
         ToolCall(
@@ -107,7 +111,8 @@ def answered(answer: dict[str, Any], model: str, backend: str, tools: bool) -> A
         )
         for call in message.get("tool_calls") or []
     )
-    return turned(said, stop, usage, calls, message, backend)
+    cut = stop == "tool_calls" and usage["completion_tokens"] >= body["max_tokens"]
+    return turned(said, "length" if cut else stop, usage, calls, message, backend)
 
 
 async def complete(server: Server, body: dict[str, Any]) -> Answer:
@@ -116,7 +121,7 @@ async def complete(server: Server, body: dict[str, Any]) -> Answer:
         response = await server.client.request(**server.request(body))
         if not response.is_success:
             raise failure(response, server.name)
-        return answered(response.json(), body["model"], server.name, "tools" in body)
+        return answered(response.json(), body, server.name)
     except httpx.RequestError as error:
         raise unreached(error, server.name) from None
     except ValueError, KeyError, TypeError, AttributeError:  # no JSON, or JSON of another shape

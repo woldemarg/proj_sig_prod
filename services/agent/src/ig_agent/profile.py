@@ -3,7 +3,7 @@ not fit starts no turn, so that nothing a tool returns can pass the window later
 
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, PositiveInt
+from pydantic import AfterValidator, BaseModel, Field, NonNegativeInt, PositiveInt
 
 from ig_agent.catalogue import TOOLS
 from ig_agent.results import LEAST
@@ -21,7 +21,7 @@ def offered(tools: list[str]) -> list[str]:
 
 
 class Prompt(BaseModel):
-    version: Literal[1]  # of `ig_agent.prompt.SYSTEM`
+    version: Literal[1, 2]  # of `ig_agent.prompt.SYSTEM`
 
 
 class Budget(BaseModel):
@@ -47,6 +47,8 @@ class Context(BaseModel):
     index_chars: PositiveInt
     notes_chars: PositiveInt
     recall_chars: PositiveInt
+    nearest_chars: NonNegativeInt = 0  # of the passages nearest to the question, which a turn opens with
+    rewrite: bool = False  # an answer is written once more, from the passages that its context read
 
 
 class Profile(BaseModel):
@@ -66,7 +68,10 @@ class Profile(BaseModel):
         repair = REPAIR / rate
         rules = (
             (context.handoff_tokens + step + 3 * reply + repair, window),
-            (first + (asked + context.card_chars + LOG_TAIL) / rate + step + reply, context.handoff_tokens),
+            (
+                first + (asked + context.card_chars + context.nearest_chars + LOG_TAIL) / rate + step + reply,
+                context.handoff_tokens,
+            ),
             (first + (asked + context.notes_chars + LOG_TAIL) / rate + 2 * reply + repair, window),
             (reply, most),
         )

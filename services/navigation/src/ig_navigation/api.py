@@ -789,7 +789,7 @@ def create(
     embedder: httpx.Client | None = None,
     candidates: int = 200,
     description: httpx.AsyncClient | None = None,
-    max_chars: int = 20000,
+    max_chars: int = 36000,
 ) -> FastAPI:
     """The navigation API on the database at `url`, connected as role `navigation_reader`: at most `max_nodes`
     nodes and `max_edges` edges an answer, `max_chars` characters of a reading, each statement at most

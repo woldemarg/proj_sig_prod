@@ -6,6 +6,7 @@ from itertools import accumulate
 from typing import NamedTuple
 
 from ig_agent import prompt
+from ig_agent.catalogue import DATED
 from ig_agent.profile import LOG_TAIL, NOTE, Context
 from ig_agent.transcript import Answer, State, ToolStep
 from ig_agent.workspace import INCLUDED, PLAN, Workspace, entry
@@ -66,16 +67,36 @@ def kept(
 
 
 def opening(
-    question: str, card: str, notes: Workspace, earlier: Iterable[Earlier], log: Iterable[ToolStep], context: Context
+    question: str,
+    card: str,
+    nearest: str,
+    notes: Workspace,
+    earlier: Iterable[Earlier],
+    log: Iterable[ToolStep],
+    context: Context,
 ) -> str:
-    """The first message of a context; `card` is the top of the map."""
+    """The first message of a context; `card` is the top of the map, and `nearest` the passages read before it."""
     asked, *others = kept(question, notes, earlier, log, context)
-    return "\n\n".join(filter(None, [asked, part("The top of the map", card, context.card_chars), *others]))
+    top = part("The top of the map", card, context.card_chars)
+    read = part("The passages nearest to the question", nearest, context.nearest_chars)
+    return "\n\n".join(filter(None, [asked, top, *others, read]))
 
 
 def closing(
-    question: str, notes: Workspace, earlier: Iterable[Earlier], log: Iterable[ToolStep], context: Context
+    question: str,
+    notes: Workspace,
+    earlier: Iterable[Earlier],
+    log: Iterable[ToolStep],
+    context: Context,
+    passages: str = "",
+    draft: str = "",
 ) -> str:
-    """The message that the answer at a budget's end is written from."""
+    """The message that an answer is written from: the notes, and the `passages` that the turn read, by document; the
+    `draft` is what the model wrote with all of it far above."""
     at_hand = part("Your notes", notes.at_hand(context.notes_chars - TITLED), context.notes_chars)
-    return "\n\n".join(filter(None, [*kept(question, notes, earlier, log, context), at_hand, prompt.ANSWER]))
+    parts = [*kept(question, notes, earlier, log, context), at_hand]
+    if not passages:
+        return "\n\n".join(filter(None, [*parts, prompt.ANSWER]))
+    keeping = ", and keep what your draft has right" if draft else ", and say what is missing in it"
+    read = [f"# The passages that you have read\n\n{passages}", draft and f"# Your draft of the answer\n\n{draft}"]
+    return "\n\n".join(filter(None, [*parts, *read, prompt.WHOLE.format(keeping=keeping), DATED]))

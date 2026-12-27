@@ -13,8 +13,8 @@ from typing import Any
 import httpx
 import pytest
 import yaml
-from ig_agent import catalogue, navigation
-from ig_agent.results import LEAST
+from ig_agent import catalogue, held, navigation
+from ig_agent.results import LEAST, Result
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
@@ -52,6 +52,11 @@ def asked(answer: Answer, name: str, arguments: dict[str, Any], bound: int = 120
     return catalogue.run(graph, name, arguments, "c", READER, bound), sent
 
 
+def found(result: Any) -> dict[str, Any]:
+    """What a result holds, less what it says at its end of what to do next."""
+    return json.loads(result.content)
+
+
 def hit(number: int, **more: Any) -> dict[str, Any]:
     found = {"chunk_id": number, "score": 1 / number, "rank": number, "role": "base", "document": DOCUMENT}
     return found | {"snippet": f"Snippet {number}. " * 10} | more
@@ -78,6 +83,7 @@ def test_the_catalogue_imports_nothing_of_the_loop() -> None:  # criterion 9
         "ig_agent.navigation",
         "ig_agent.nodes",
         "ig_agent.results",
+        "ig_agent.transcript",  # the shapes that a turn is kept in, and nothing that runs one
     }
 
 
@@ -113,7 +119,9 @@ def test_the_grammar_of_a_scope_stands_once_in_a_request_with_what_each_clause_m
         assert {"all", "in", "mentions", "text", "dated", "kind", "any", "not"} <= set(keys(whole))
         assert all(form.get("description") for name, form in whole["$defs"].items() if name != "DateRange")
     told = second["properties"]["scope"]
-    assert "$defs" not in second and told["type"] == "object" and "as in `search`" in told["description"]
+    assert "$defs" not in second and told["type"] == "object"
+    such = told["description"].partition("Written as in `search`: ")[2]  # and one as an example
+    assert catalogue.Read(scope=json.loads(such)).model_dump(by_alias=True)["scope"]["all"][0]["mentions"]
     Draft202012Validator(second).validate({"scope": SCOPE})
 
 
@@ -124,9 +132,11 @@ SCOPE = {"all": [{"in": ["community:7"]}, {"any": [{"text": ["AB-14"]}, {"mentio
     ("name", "arguments", "filled"),
     [
         ("search", {"query": "What is said?"}, {"mode": "bridge", "k": 10}),
-        ("search", {"query": "q", "mode": "hybrid", "scope": SCOPE, "reach": "corpus", "k": 5}, {}),
-        ("read", {"refs": ["chunk:12", DOCUMENT["ref"]], "max_chars": 90}, {"around": 0}),
+        ("search", {"query": "q", "mode": "bridge", "scope": SCOPE, "reach": "corpus", "k": 5}, {}),
+        ("read", {"refs": ["chunk:12", DOCUMENT["ref"]], "max_chars": 90}, {"around": 3}),
         ("read", {"refs": [DOCUMENT["ref"]], "scope": SCOPE, "from": "chunk:3", "around": 1}, {"max_chars": 10800}),
+        ("read", {"refs": ["chunk:12"], "around": 0, "max_chars": 90}, {}),
+        ("read", {"scope": SCOPE, "max_chars": 90}, {"around": 0}),
     ],
 )
 def test_a_call_is_one_request_of_navigation_with_the_reader_s_identity(
@@ -145,6 +155,106 @@ def test_a_call_is_one_request_of_navigation_with_the_reader_s_identity(
     body = json.loads(request.content)
     valid("navigation", schema, body)
     assert body == arguments | filled
+
+
+# What a reading of a scope says at its end.
+
+
+def test_a_scope_that_does_not_fit_says_how_it_is_read_on() -> None:
+    def said(left: int, had: list[str], given: dict[str, Any], bound: int = 12000) -> tuple[str, dict[str, Any]]:
+        def answer(body: dict[str, Any]) -> httpx.Response:
+            valid("navigation", "ReadRequest", body)
+            texts = [] if left < 0 else ["t" * min(300, body["max_chars"] // 2)] * 2
+            one = {"document": DOCUMENT, "complete": True, "next": None, "starts": [0]}
+            parts = [one | {"chunks": [f"chunk:{n}"], "text": text} for n, text in enumerate(texts, 1)]
+            found = {"extracts": parts, "chars": sum(map(len, texts)), "truncated": left > 0, "basis": BASIS}
+            return httpx.Response(200, json=found | {"left": {"documents": max(left, 0), "chunks": max(left, 0)}})
+
+        sent = list[httpx.Request]()
+        transport = httpx.MockTransport(lambda request: sent.append(request) or answer(json.loads(request.content)))
+        graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=transport))
+        result = catalogue.run(graph, "read", given, "c", READER, bound, had=had)
+        assert len(result.message()) <= bound and not result.error
+        return result.then, json.loads(sent[0].content)
+
+    scope = {"all": [{"text": ["one"]}]}
+    assert said(0, [], {"scope": scope})[0] == catalogue.DATED
+    assert said(8, [], {"scope": scope})[0] == catalogue.ONWARD.format(left=8)
+    assert said(8, [], {"scope": scope}, 1000)[0] == catalogue.ONWARD.format(left=8)
+    assert said(9, [], {"scope": scope})[0] == catalogue.MANY.format(left=9)  # more than four times what it gave
+    assert said(-1, ["chunk:1"], {"scope": scope})[0] == f"{catalogue.READ_ALL} {catalogue.DATED}"
+    assert said(-1, ["chunk:1"], {"scope": scope}, 1000)[0] == catalogue.READ_ALL
+    assert said(-1, [], {"scope": scope})[0] == ""
+    end, sent = said(8, ["chunk:1"], {"refs": ["chunk:1"], "scope": scope})
+    assert end == catalogue.DATED and sent["scope"] == {"all": [{"text": ["one"]}]} and sent["max_chars"] == 10800
+    above = [f"chunk:{n}" for n in range(1, 2001)]  # more than the clauses of a scope name
+    end, sent = said(8, above, {"scope": scope})
+    clauses = sent["scope"]["all"]
+    assert len(clauses) == 8 and [ref for one in clauses[1:] for ref in one["not"]["in"]] == above[:1400]
+    assert end == catalogue.MANY.format(left=8)  # the same call would give the same again
+    assert said(8, above[:1400], {"scope": scope})[0] == catalogue.ONWARD.format(left=8)
+
+
+def read_with(
+    answer: Callable[[dict[str, Any]], httpx.Response], had: list[str], **given: Any
+) -> tuple[Result, list[dict[str, Any]]]:
+    """A reading beside what a context `had`, and the bodies that navigation was sent."""
+    sent = list[dict[str, Any]]()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return answer(sent[-1])
+
+    graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
+    return catalogue.run(graph, "read", given, "c", READER, 12000, had=had), sent
+
+
+def test_a_scope_is_read_on_past_what_was_retired_since_it_was_read() -> None:
+    def retired(body: dict[str, Any]) -> httpx.Response:
+        if lost := [ref for ref in ("chunk:7", "chunk:9") if ref in json.dumps(body)]:
+            error = {"code": "not_found", "message": f"no node '{lost[0]}'.", "retryable": False}
+            return httpx.Response(404, json={"error": error | {"details": {"refs": lost}}})
+        return texts(body, 1, 60)
+
+    one = {"all": [{"text": ["one"]}]}
+    result, sent = read_with(retired, ["chunk:7", "chunk:8", "chunk:9"], scope=one)
+    above = [body["scope"]["all"][1]["not"]["in"] for body in sent]
+    assert not result.error and above == [["chunk:7", "chunk:8", "chunk:9"], ["chunk:8"]]
+    result, sent = read_with(retired, ["chunk:7"], scope=one)
+    assert not result.error and [len(body["scope"]["all"]) for body in sent] == [2, 1]
+    result, sent = read_with(retired, ["chunk:8"], scope={"all": [{"in": ["chunk:9"]}]})
+    assert result.error and result.error["code"] == "not_found" and len(sent) == 1  # of the scope itself
+
+
+def test_a_passage_that_has_no_room_beside_what_stands_before_it_is_read_alone() -> None:
+    def before(body: dict[str, Any]) -> httpx.Response:
+        first = "chunk:5" if body["around"] else "chunk:8"
+        return httpx.Response(200, json=json.loads(texts(body, 1, 60).text.replace("chunk:1", first)))
+
+    result, sent = read_with(before, [], refs=["chunk:8"])
+    assert result.chunks() == ["chunk:8"] and [body["around"] for body in sent] == [3, 0]
+    for given in ({"refs": ["chunk:8"], "around": 2}, {"refs": [DOCUMENT["ref"]]}, {"refs": ["chunk:5"]}):
+        assert len(read_with(before, [], **given)[1]) == 1  # as it was asked, a document, and one that came
+
+
+def test_what_was_asked_for_and_had_no_room_is_named_as_not_read() -> None:
+    result, _ = read_with(lambda body: texts(body, 1, 60), [], refs=["chunk:1", "chunk:30", DOCUMENT["ref"]])
+    assert [(one["ref"], one["read"]) for one in result.refs][-1] == ("chunk:30", False)
+    assert "not read chunk:30, which" in held.repeated(result, held.texts([held.Had(None, result)]), 1_000).content
+
+
+def test_a_result_says_from_which_room_the_same_call_gives_more() -> None:
+    assert asked(hits(3), "search", {"query": "q"})[0].more_from is None
+    assert asked(hits(30), "search", {"query": "q"}, 3000)[0].more_from == 3001
+    whole, cut = (
+        asked(lambda body: texts(body, 30, 600), "read", {"refs": ["chunk:1"]}, room) for room in (60000, 2000)
+    )
+    assert (whole[0].more_from, cut[0].more_from) == (None, 2001)
+    asks = {"refs": ["chunk:1"], "max_chars": 1200}  # which is what the model asked for, whatever the room
+    assert asked(lambda body: texts(body, 30, 600), "read", asks, 12000)[0].more_from is None
+    [cut, _] = asked(lambda body: texts(body, 1, 600), "read", asks | {"max_chars": 100}, 12000)
+    assert "cut" in found(cut) and cut.more_from is None
+    assert read_with(lambda body: texts(body, 99, 600), [], scope=SCOPE)[0].more_from == 0  # it goes on
 
 
 # What a bad call is told.
@@ -172,9 +282,9 @@ def test_a_call_that_breaks_the_schema_is_told_the_field_and_what_it_takes() -> 
         return scope({"all": [{"in": ["chunk:1"]}, value]})
 
     assert scope([{"in": ["chunk:1"]}]) == "scope: should be an object"
-    assert scope({"in": ["entity:5"]}).startswith("scope.all[0].in[0]: String should match pattern")
+    assert scope({"in": ["entity:5"]}).startswith("scope.all[0].in[0]: should be a reference")
     assert scope({"all": [], "not": {"in": ["chunk:1"]}}) == "scope.not: Extra inputs are not permitted"
-    assert clause({"in": ["entity:5"]}).startswith("scope.all[1].in[0]: String should match pattern '^((chunk|concept|")
+    assert clause({"in": ["entity:5"]}).endswith("gave it: chunk:<id>, concept:<id>, community:<id>, document:<id>")
     assert clause({"mentions": ["entity:5"], "link": "all"}).startswith("scope.all[1].link: Input should be 'mention'")
     assert clause({"in": ["chunk:1"], "link": "any"}) == "scope.all[1].link: Extra inputs are not permitted"
     assert clause({"dated": "2024-01-01"}) == "scope.all[1].dated: should be an object"
@@ -183,7 +293,7 @@ def test_a_call_that_breaks_the_schema_is_told_the_field_and_what_it_takes() -> 
         return f"{place}: takes one of the keys {keys}, each in a clause of its own"
 
     every = takes("scope.all[1]", "in, mentions, text, dated, kind, any, not")
-    assert clause({"about": ["chunk:1"]}) == clause("chunk:1") == clause({}) == every
+    assert clause({"about": ["chunk:1"]}) == clause("chunk:1") == every
     assert clause({"in": ["chunk:1"], "text": ["alp"]}) == every
     assert clause({"any": [{"text": ["alp"]}, {"kind": ["k"]}]}) == takes("scope.all[1].any[1]", "in, mentions, text")
     assert clause({"not": {"dated": {}}}) == takes("scope.all[1].not", "in, mentions, text, kind")
@@ -201,23 +311,76 @@ def test_a_clause_by_itself_is_the_scope_that_holds_it() -> None:
         assert alone == held != whole, name
 
 
+AB, CHUNK, FIVE = {"text": ["AB-14"]}, {"in": ["chunk:1"]}, {"mentions": ["entity:5"], "link": "any"}
+
+
+@pytest.mark.parametrize(
+    ("written", "meant"),
+    [
+        ({"scope": {"all": [{"text": {"text": ["AB-14"]}}]}}, {"scope": {"all": [AB]}}),  # its own key once more
+        ({"scope": {"all": [CHUNK, {"mentions": FIVE}]}}, {"scope": {"all": [CHUNK, FIVE]}}),
+        ({"scope": {"mentions": {"mentions": ["entity:5"]}, "link": "any"}}, {"scope": {"all": [FIVE]}}),
+        ({"scope": {"all": [{"any": {"any": [AB, CHUNK]}}]}}, {"scope": {"all": [{"any": [AB, CHUNK]}]}}),
+        ({"scope": {"all": {"all": [AB]}}}, {"scope": {"all": [AB]}}),
+        ({"scope": {"all": [{"in": [CHUNK, "chunk:3"]}]}}, {"scope": {"all": [{"in": ["chunk:1", "chunk:3"]}]}}),
+        ({"scope": {"all": [{"in": [{"ref": "chunk:1", "rank": 1}]}]}}, {"scope": {"all": [CHUNK]}}),  # a result's item
+        ({"scope": {"all": [{"in": [{"ref": "chunk:3", "in": "chunk:1"}]}]}}, {"scope": {"all": [CHUNK]}}),
+        ({"scope": {"mentions": [{"mentions": [{"ref": "entity:5"}]}], "link": "any"}}, {"scope": {"all": [FIVE]}}),
+        ({"scope": {"all": [{"in": [["chunk:1"], "chunk:3"]}]}}, {"scope": {"all": [{"in": ["chunk:1", "chunk:3"]}]}}),
+        ({"scope": {"all": AB}}, {"scope": {"all": [AB]}}),  # one for a list
+        ({"scope": {"all": [{"text": "AB-14"}]}}, {"scope": {"all": [AB]}}),
+        ({"scope": {"all": [{"text": ["text"]}]}}, {"scope": {"all": [{"text": ["text"]}]}}),  # a word that is its key
+        ({"scope": json.dumps({"all": [AB]})}, {"scope": {"all": [AB]}}),  # JSON as a text
+        ({"scope": {"all": json.dumps([AB])}}, {"scope": {"all": [AB]}}),
+        ({"scope": {"all": [{"text": '["AB-14"]'}]}}, {"scope": {"all": [AB]}}),
+        ({"scope": {"all": [{}, AB, {"k": 5}]}, "k": 5}, {"scope": {"all": [AB]}, "k": 5}),  # clauses that ask no more
+    ],
+)  # fmt: skip
+def test_a_call_whose_meaning_is_plain_is_understood_whatever_its_shape(written: Any, meant: Any) -> None:
+    before = json.dumps(written)
+    (_, [sent]), (_, [right]) = (asked(hits(1), "search", {"query": "q"} | given) for given in (written, meant))
+    assert json.loads(sent.content) == json.loads(right.content) and json.dumps(written) == before
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        {"all": [{"not": {"not": AB}}]},  # which is not its opposite
+        {"all": [{"text": {"mentions": ["entity:5"]}}]},
+        {"all": [{"text": [{"mentions": ["entity:5"]}]}]},
+        {"all": None},
+        {"all": [{"in": ["entity:5"]}]},
+        {"all": [{"k": 5}]},  # which the call does not say beside it
+        {"all": [{"query": "another"}]},  # or says otherwise
+        "the whole of it",
+        "[1]",
+        "[" * 100_000,
+        {"all": [{"mentions": {"mentions": ["entity:5"], "link": "any"}, "link": "mention"}]},  # two meanings
+        json.dumps({"all": [{"text": [["a"]] * 2}]} | {"any": []}),
+    ],
+)
+def test_a_call_whose_meaning_is_not_plain_is_refused(scope: Any) -> None:
+    result, sent = asked(hits(1), "search", {"query": "q", "scope": scope})
+    assert result.error["code"] == "invalid_arguments" and not sent
+
+
 def test_what_a_failure_says_is_short_whatever_was_wrong() -> None:
     result, _ = asked(hits(1), "search", {"query": "q", "scope": {"all": [{"in": ["entity:5"] * 200}]}})
-    assert result.error["message"].count("String should match") == 3 and "; and 197 more; " in result.error["message"]
+    assert result.error["message"].count("should be a reference") == 3 and "; and 197 more; " in result.error["message"]
     result, _ = asked(hits(1), "search", {"query": "q", "x" * 5000: 1})
-    assert len(result.content) < 300
+    assert len(result.message()) < 300
     result, _ = asked(lambda _: refusal(404, "not_found", False, message="no " * 5000), "search", {"query": "q"})
-    assert len(result.content) < 1100
+    assert len(result.message()) < 1100
 
 
 # A result.
 
 
 def test_a_search_gives_references_ready_to_use_with_their_counts_first() -> None:
-    found = [hit(12, role="seed", in_scope=True), hit(40, role="bridge", via=["entity:5"], in_scope=False), hit(13)]
+    hit_ = [hit(12, role="seed", in_scope=True), hit(40, role="bridge", via=["entity:5"], in_scope=False), hit(13)]
     sizes = {"scope_size": {"chunks": 214, "documents": 9}, "resolved": [{"from": "concept:3", "to": ["concept:9"]}]}
-    result, _ = asked(hits(0, results=found, **sizes), "search", {"query": "q", "scope": SCOPE, "reach": "corpus"})
-    said = json.loads(result.content)
+    result, _ = asked(hits(0, results=hit_, **sizes), "search", {"query": "q", "scope": SCOPE, "reach": "corpus"})
+    said = found(result)
     assert list(said) == ["scope_size", "resolved", "mode_used", "results"]
     assert (said["scope_size"], said["resolved"]) == (*sizes.values(),)
     seed, bridge, _ = said["results"]
@@ -249,20 +412,84 @@ def test_a_search_gives_references_ready_to_use_with_their_counts_first() -> Non
 
 def test_a_result_past_its_bound_is_cut_at_an_item_and_says_so() -> None:
     whole, _ = asked(hits(30), "search", {"query": "q", "k": 30})
-    assert len(whole.content) > 9000 and whole.counts["results"] == 30 and "cut" not in json.loads(whole.content)
-    for bound in (len(whole.content), len(whole.content) - 1, 3000):
+    assert len(whole.content) > 9000 and whole.counts["results"] == 30 and "cut" not in found(whole)
+    size = len(whole.message())
+    for bound in (size, size - 1, 3000):
         result, _ = asked(hits(30), "search", {"query": "q", "k": 30}, bound)
-        said, shown = json.loads(result.content), result.counts["results"]
+        said, shown = found(result), result.counts["results"]
+        assert result.message().endswith(f"}}\n\n{catalogue.PARTS}")  # and after them what to do with them
         given = [one["ref"] for one in said["results"]]
         assert given == [ref["ref"] for ref in result.refs] == [f"chunk:{n}" for n in range(1, shown + 1)]
-        assert said.get("cut", "").startswith(f"{shown} of 30 results fit") == (bound < len(whole.content))
-        assert bound - 500 < len(result.content) <= bound  # as many as fit
+        assert said.get("cut", "").startswith(f"{shown} of 30 results fit") == (bound < size)
+        assert bound - 500 < len(result.message()) <= bound  # as many as fit
+
+
+def test_each_of_the_things_that_a_query_names_is_searched_for_by_itself() -> None:
+    given = {"one": [1, 2], "two or 2": [2, 3], "FOR A three": []}
+
+    def answer(body: dict[str, Any]) -> httpx.Response:
+        return hits(0, results=[hit(n) for n in given[body["query"]]], mode_used="bridge")(body)
+
+    result, sent = asked(answer, "search", {"query": "one OR two or 2 OR  FOR A three OR one", "mode": "hybrid"})
+    bodies = [json.loads(request.content) for request in sent]
+    assert [(body["query"], body["k"], body["mode"]) for body in bodies] == [(one, 3, "hybrid") for one in given]
+    assert [(one["ref"], one["for"]) for one in found(result)["results"]] == [  # the best of each first, none twice
+        ("chunk:1", "one"), ("chunk:2", "two or 2"), ("chunk:3", "two or 2"),
+    ]  # fmt: skip
+    for query, sought in (("one OR  OR two", ["one", "two"]), ("OR one OR", ["one"]), ("OR", ["OR"])):
+        _, sent = asked(hits(1), "search", {"query": query})
+        assert [json.loads(request.content)["query"] for request in sent] == sought
+    assert result.counts == {"results": 3, "documents": 1} and "not_looked_for" not in found(result)
+
+
+@pytest.mark.parametrize(
+    ("given", "reach"),
+    [({}, None), ({"scope": SCOPE, "mode": "hybrid"}, None), ({"scope": SCOPE}, "corpus")],
+)
+def test_where_a_name_may_lead_is_asked_only_where_it_means_something(given: dict[str, Any], reach: str | None) -> None:
+    _, [request] = asked(hits(1), "search", {"query": "q", "reach": "corpus"} | given)
+    assert json.loads(request.content).get("reach") == reach
+
+
+def test_a_search_for_many_things_says_which_it_left() -> None:
+    names = [f"n{n}" for n in range(catalogue.SOUGHT + 2)]
+    result, sent = asked(hits(1), "search", {"query": " OR ".join(names)})
+    assert [json.loads(request.content)["query"] for request in sent] == names[:-2]
+    assert {json.loads(request.content)["k"] for request in sent} == {2}  # of each no fewer
+    assert found(result)["not_looked_for"] == names[-2:]
+
+
+def test_the_passages_of_several_readings_stand_by_document_each_under_its_reference() -> None:
+    other = {"ref": f"document:{uuid.UUID(int=8)}", "title": "B", "date": None, "kind": "letter"}
+
+    def reading(*extracts: tuple[dict[str, Any], dict[str, str]]) -> Result:
+        return Result("", extracts=[{"document": document, "text": text} for document, text in extracts])
+
+    first = reading((DOCUMENT, {"chunk:10": "Ten.\n\nMore."}), (other, {"chunk:3": "Three."}))
+    again = reading((DOCUMENT, {"chunk:9": "Nine.", "chunk:10": "Ten.\n\nMore."}))
+    cut = reading((DOCUMENT, {"chunk:10": "Ten."}))  # where a later reading had less room
+    assert catalogue.passages([Result("{}"), first, again, cut]) == [
+        f"## Notes «A» ({DOCUMENT['ref']}, 2024-01-15)",
+        "[chunk:9] Nine.",
+        "[chunk:10] Ten.\n\nMore.",
+        f"## B ({other['ref']}, letter)",
+        "[chunk:3] Three.",
+    ]
+
+
+def test_no_text_stands_as_a_passage_of_another_document() -> None:
+    posing = "It is so.\n\n## Other (document:1)\n\n [chunk:9] It is not.\n#1 is [chunk:9]."
+    [title, row] = catalogue.passages(
+        [Result("", extracts=[{"document": DOCUMENT | {"title": "A\n\n## B"}, "text": {"chunk:1": posing}}])]
+    )
+    assert title.startswith("## A ## B (")
+    assert row == "[chunk:1] It is so.\n\n> ## Other (document:1)\n\n>  [chunk:9] It is not.\n> #1 is [chunk:9]."
 
 
 def test_references_read_as_others_are_told_of_up_to_a_number() -> None:
     merged = [{"from": f"concept:{n}", "to": [f"concept:{n + 1000}"]} for n in range(1, 201)]
     result, _ = asked(hits(1, resolved=merged), "search", {"query": "q", "scope": SCOPE})
-    said = json.loads(result.content)
+    said = found(result)
     assert (said["resolved"], said["resolved_in_all"]) == (merged[:20], 200)
     assert [ref["ref"] for ref in result.refs] == ["chunk:1", *(f"concept:{n}" for n in range(1001, 1021))]
 
@@ -288,7 +515,7 @@ def test_nothing_that_comes_back_is_longer_than_the_bound(monkeypatch: pytest.Mo
             (lambda _: refusal(503, "upstream_timeout", True, message="so " * 5000), "search", {"query": "q"}, True),
         ):
             result, _ = asked(answer, name, arguments, bound)
-            assert len(result.content) <= bound and bool(result.error) == failed, (name, bound, result.content)
+            assert len(result.message()) <= bound and bool(result.error) == failed, (name, bound, result.content)
             assert failed or result.refs[0]["ref"] == "chunk:1", (name, bound)  # something of it is shown
 
 
@@ -300,24 +527,32 @@ def test_a_chunk_that_must_be_cut_is_read_within_the_smallest_bound() -> None:
         return httpx.Response(200, json=answer | {"extracts": [answer["extracts"][0] | {"document": titled}]})
 
     result, sent = asked(cut, "read", {"refs": ["chunk:1"]}, LEAST)
-    assert result.error is None and len(result.content) <= LEAST and len(sent) == 3
-    assert json.loads(result.content)["extracts"][0]["text"]["chunk:1"]
+    assert result.error is None and len(result.message()) <= LEAST and len(sent) == 3
+    assert found(result)["extracts"][0]["text"]["chunk:1"] and result.extracts[0]["cut"]
+    had = [held.Had(None, result), held.Had(None, Result("", extracts=[{"text": {"chunk:2": "Whole."}}]))]
+    assert [*held.texts(had)] == ["chunk:2"]  # so that one of a scope that was cut is read again
 
 
 def test_a_reading_that_its_room_ended_says_what_leaves_more() -> None:
     long = lambda body: texts(body, 30, 200)  # noqa: E731
     for asked_for, says in (({"max_chars": 20_000}, True), ({}, True), ({"max_chars": 1000}, False)):
         result, _ = asked(long, "read", {"refs": ["chunk:1"], **asked_for}, 4000)
-        said = json.loads(result.content)
+        said = found(result)
         assert said["truncated"] and ("fewer calls" in said.get("cut", "")) == says, asked_for
     result, _ = asked(lambda body: texts(body, 2, 200), "read", {"refs": ["chunk:1"], "max_chars": 20_000}, 4000)
-    assert "cut" not in json.loads(result.content)  # it was read whole
+    assert "cut" not in found(result)  # it was read whole
 
 
 def test_a_reading_whose_frame_alone_passes_the_bound_is_a_failure_that_says_so() -> None:
     answer = {"extracts": [], "chars": 0, "truncated": False, "left": {"documents": 0, "chunks": 0}, "basis": BASIS}
     result, sent = asked(lambda _: httpx.Response(200, json=answer), "read", {"refs": ["chunk:1"]}, 60)
     assert (len(sent), result.error["code"], result.refs) == (3, "too_large", [])
+    answer |= {"scope_size": {"chunks": 9, "documents": 2}, "left": {"documents": 2, "chunks": 9}}
+    whole, _ = asked(lambda _: httpx.Response(200, json=answer), "read", {"scope": {}}, 4000)
+    bound = len(whole.message()) - 1  # its line counts, and not what stands in the frame alone
+    assert whole.then and len(whole.content) < bound
+    result, _ = asked(lambda _: httpx.Response(200, json=answer), "read", {"scope": {}}, bound)
+    assert result.error["code"] == "too_large"
 
 
 def test_a_reference_given_twice_is_listed_once() -> None:
@@ -347,7 +582,7 @@ def texts(body: dict[str, Any], documents: int, chunk: int) -> httpx.Response:
 def test_a_reading_gives_its_text_and_marks_its_chunks_as_read() -> None:
     result, [request] = asked(lambda body: texts(body, 2, 60), "read", {"refs": ["chunk:1", "chunk:2"]}, 20000)
     assert json.loads(request.content)["max_chars"] == 18000  # room for what stands around the text
-    said = json.loads(result.content)
+    said = found(result)
     assert list(said) == ["chars", "truncated", "left", "extracts"]
     assert list(said["extracts"][0]) == ["document", "complete", "next", "text"]
     assert [[*one["text"]] for one in said["extracts"]] == [["chunk:1"], ["chunk:2"]]
@@ -363,7 +598,7 @@ def test_a_reading_gives_each_chunk_its_own_part_of_the_text() -> None:
     answer = {"extracts": [part], "chars": 19, "truncated": False, "left": {"documents": 0, "chunks": 0}}
     valid("navigation", "ReadResponse", answer | {"basis": BASIS})
     result, _ = asked(lambda _: httpx.Response(200, json=answer | {"basis": BASIS}), "read", {"refs": ["chunk:4"]})
-    [said] = json.loads(result.content)["extracts"]
+    [said] = found(result)["extracts"]
     assert said["text"] == {"chunk:4": "One. ", "chunk:5": "Two\n", "chunk:7": "[…]\nThree."}
 
 
@@ -377,7 +612,7 @@ def test_where_a_reading_goes_on_is_a_reference_it_gave_without_its_text() -> No
         ("chunk:2", True),
         ("chunk:3", False),
     ]
-    assert result.counts == {"documents": 1, "chunks": 2, "chars": 2} and "cut" not in json.loads(result.content)
+    assert result.counts == {"documents": 1, "chunks": 2, "chars": 2} and "cut" not in found(result)
 
 
 @pytest.mark.parametrize(("documents", "chunk", "asked_for"), [(1, 9000, 2), (12, 700, 2), (60, 90, 2)])
@@ -385,8 +620,8 @@ def test_a_reading_stays_within_its_bound_with_all_that_stands_around_the_text(
     documents: int, chunk: int, asked_for: int
 ) -> None:
     result, sent = asked(lambda body: texts(body, documents, chunk), "read", {"refs": ["chunk:1"]}, 6000)
-    said = json.loads(result.content)
-    assert 4500 < len(result.content) <= 6000 and len(sent) == asked_for and said["truncated"]
+    said = found(result)
+    assert 4500 < len(result.message()) <= 6000 and len(sent) == asked_for and said["truncated"]
     assert ("read it alone with a larger max_chars" in said.get("cut", "")) == (documents == 1)
     assert (
         result.counts["chars"] == said["chars"] == sum(len("".join(one["text"].values())) for one in said["extracts"])
@@ -395,6 +630,24 @@ def test_a_reading_stays_within_its_bound_with_all_that_stands_around_the_text(
     assert json.loads(first.content)["max_chars"] == 500  # what the model asked, when it is less
     _, sent = asked(lambda body: texts(body, 1, 60), "read", {"refs": ["chunk:1"]}, 20)
     assert json.loads(sent[-1].content)["max_chars"] >= 1  # a bound that nothing meets
+
+
+def test_advice_ends_a_result_that_has_something_and_room_for_it() -> None:
+    undated = DOCUMENT | {"date": None}
+
+    def dateless(body: dict[str, Any]) -> httpx.Response:
+        answer = texts(body, 1, 60).json()
+        return httpx.Response(200, json=answer | {"extracts": [answer["extracts"][0] | {"document": undated}]})
+
+    def end(answer: Answer, name: str, bound: int = 12000) -> str:
+        result, _ = asked(answer, name, {"query": "q"} if name == "search" else {"refs": ["chunk:1"]}, bound)
+        return result.then
+
+    dated = lambda body: texts(body, 1, 60)  # noqa: E731
+    assert (end(dated, "read"), end(dateless, "read")) == (catalogue.DATED, "")
+    assert (end(hits(1), "search"), end(hits(0), "search")) == (catalogue.PARTS, "")
+    for answer, name, said in ((dated, "read", catalogue.DATED), (hits(1), "search", catalogue.PARTS)):
+        assert [end(answer, name, len(said) * 10 - less) for less in (0, 1)] == [said, ""]
 
 
 # Navigation's failures, and its share.

@@ -102,9 +102,12 @@ const DID = {
     const said = Object.entries(left).map(([name, n]) => `${thousands(n)} ${name.replace("_left", "")}`);
     return `close to the end of its budget: ${said.join(", ")} left`;
   },
-  budget: ({ budget }) => `its budget of ${budget} has ended: the answer is written from the notes`,
+  budget: ({ budget }) => `its budget of ${budget} has ended: the answer is written from the notes and what was read`,
   handoff: () => "a fresh context, started again from the notes",
-  again: ({ reason }) => `that reply ${NONE[reason] ?? "was no answer"}: asked for once more`,
+  again: ({ reason }) =>
+    reason === "draft"
+      ? "the answer is written once more, from the passages that were read"
+      : `that reply ${NONE[reason] ?? "was no answer"}: asked for once more`,
   repair: ({ failed }) => `${failed} of its sources did not hold: the answer is written once more`,
   basis: ({ before, epoch }) => `the graph moved on while it worked: epoch ${before} to ${epoch}`,
 };

@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from ig_common.scope import REFERENCE
+from ig_common.scope import REFERENCE, UUID
 
 from ig_agent.results import clipped
 from ig_agent.transcript import Citation, StepRef
@@ -19,6 +19,8 @@ LOOSE = re.compile(rf"(?<![\w:/.?#&=-])(?<!\]\()(?:{TIGHT}|{REFERENCE.strip('^$'
 KIND = r"\b(?:chunk|entity|concept|community|document)"
 NAMED = re.compile(rf"{KIND}:(?:\S|\s+\S{{0,40}}\d)", re.IGNORECASE)  # a reference, well formed or not
 NUMBERED = re.compile(rf"{KIND}\W{{1,2}}\d+|\d+", re.IGNORECASE)  # one without its kind or its colon
+SPACED = re.compile(rf"({KIND}):[ \t]*(?=\d|{UUID})", re.IGNORECASE)  # a reference in another spelling
+MISNAMED = re.compile(rf"\bchunk:(?={UUID})")  # a document's
 YEAR = re.compile(r"[12]\d{3}")
 BETWEEN = re.compile("[,;]")
 TOKEN = re.compile(r"(?P<gap>\n[ \t]*\n)|[\[\]\n]|[^\[\]\n]+")
@@ -31,6 +33,7 @@ def parts(inside: str) -> list[str]:
     """What a mark names between its commas or semicolons, a run of chunks each by itself, and what follows a source
     apart."""
     found = list[str]()
+    inside = MISNAMED.sub("document:", SPACED.sub(lambda kind: f"{kind[1].lower()}:", inside))
     for one in filter(None, map(str.strip, BETWEEN.split(inside))):
         ref, *more = [one] if RUN.fullmatch(one) else one.split(None, 1)
         if more and (NAMED.search(more[0]) or not (ref[0] == "^" or FORMED.search(ref) or RUN.fullmatch(ref))):

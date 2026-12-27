@@ -1543,7 +1543,8 @@ components:
         A set of current chunks (docs/agent/01-toolset-ssd.md §4): those that satisfy every clause; without a clause,
         every current chunk of the corpus. A merged or split node is read as its successors, and the answer's
         `resolved` says so; an unknown reference, a retired chunk, a document without a current chunk, or a community
-        outside the served run is `not_found`.
+        outside the served run is `not_found`, whose `details.refs` lists the unknown ones, or without one those that
+        are not current.
       additionalProperties: false
       properties:
         all:

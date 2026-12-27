@@ -8,6 +8,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Discriminator, Field
 
 UUID = "[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}"
 DAY = "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+CLAUSES = 8  # at most in a scope
 REFERENCES, WORDS = 200, 20  # at most in a clause
 FORMS = ("in", "mentions", "text", "dated", "kind", "any", "not")  # a clause's, by the key that makes it one
 
@@ -141,4 +142,4 @@ class Scope(Strict):
     """The chunks that satisfy every clause of `all`; with none, the whole corpus. The items of one clause's list are
     alternatives."""
 
-    all: Annotated[list[Clause], Field(max_length=8)] = []
+    all: Annotated[list[Clause], Field(max_length=CLAUSES)] = []

@@ -23,13 +23,13 @@ from agenttest import (
     DOCUMENT,
     EMPTY,
     LOOK,
-    SHIPPED,
     Model,
     calls,
     extract,
     found,
     graph,
     pieces,
+    profile,
     says,
     small,
     valid,
@@ -100,7 +100,7 @@ def served(
 @pytest.fixture
 def session(url: str) -> str:
     """A session of corpus `c`, which binds the profile for the largest window."""
-    bind(url, agent=SHIPPED["window-200k"])
+    bind(url, agent=profile().model_dump())
     query = "INSERT INTO agent.sessions (corpus_id, user_id) VALUES ('c', 'reader-1') RETURNING session_id"
     with connect(url, "agent") as conn:
         return str(conn.execute(query).fetchone()[0])  # type: ignore[index]
@@ -200,9 +200,9 @@ def test_an_answer_cites_what_its_session_was_given_and_nothing_else(url: str, s
         return found() if path == "search" else extract("The text.", 2)
 
     cites = f"So it is [chunk:1, {DOCUMENT['ref']}]."
-    script = [calls(("read", {"refs": ["chunk:2"]}), say="I read."), says("Read [chunk:2]."), LOOK, says(cites)]
-    with served(url, Model(*script), answer=reads) as client:
-        ended(client, session, begun(client, session))
+    reads_it, told = calls(("read", {"refs": ["chunk:2"]}), say="I read."), says("Read [chunk:2].")
+    with served(url, Model(reads_it, told, told, LOOK, says(cites)), answer=reads) as client:
+        ended(client, session, begun(client, session, "What does chunk:2 say?"))
         answer = ended(client, session, begun(client, session))["answer"]
         assert (answer["text"], answer["grounded"], answer["removed"]) == (cites, True, 0)
         told = [(one["ref"], one["title"], one["document"], one["chunk_id"]) for one in answer["citations"]]
@@ -218,32 +218,34 @@ def test_an_answer_cites_what_its_session_was_given_and_nothing_else(url: str, s
 
 
 NOTED = calls(("read", {"refs": ["chunk:1"]}), ("notes", {
-    "command": "create", "path": "findings/t.md", "title": "Rows", "description": "The table.",
-    "body": "| a[^s] |", "sources": [{"id": "s", "resource": "chunk:1"}],
+    "command": "create", "path": "findings/t.md", "title": "Rows",
+    "content": "| a[^s] |", "sources": [{"id": "s", "resource": "chunk:1"}],
 }), say="I write it down.")  # fmt: skip
+IN_ONE = "What does chunk:1 say of A?"  # and so it may be read at once
 
 
 def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: str, session: str) -> None:
-    adds = calls(("notes", {"command": "insert", "path": "findings/t.md", "line": -1, "text": "| b |"}))
-    model = Model(NOTED, says("So:\n\n[[findings/t.md]]"), adds, says("Of B nothing more."))
+    adds = calls(("notes", {"command": "insert", "path": "findings/t.md", "content": "| b |"}))
+    first = says("So:\n\n[[findings/t.md]]")
+    model = Model(NOTED, first, first, adds, says("Of B nothing more."))
     path = f"{SESSIONS}/{session}/workspace"
     with served(url, model) as client, served(url, model) as second:
         assert client.get(path).json() == {"notes": []}
-        turn = begun(client, session)
+        turn = begun(client, session, IN_ONE)
         answer = ended(client, session, turn)["answer"]
         copy = {"path": "findings/t.md", "under": "findings/t.md", "title": "Rows", "body": "| a[chunk:1] |"}
         assert (answer["inclusions"], answer["notes"], answer["grounded"]) == ([copy], ["findings/t.md"], True)
         assert [one["ref"] for one in answer["citations"]] == ["chunk:1"]
 
         ended(second, session, begun(second, session, "And of B?"))  # another replica of the service
-        said = model.sent[2]["messages"][1]["content"]
-        assert "- [Rows](findings/t.md): The table." in said and "Asked: What is said of A?" in said
+        said = model.sent[3]["messages"][1]["content"]
+        assert "- [Rows](findings/t.md): Rows" in said and f"Asked: {IN_ONE}" in said
         assert "[[findings/t.md]] (Rows)" in said and "Your last calls" not in said
 
         told = client.get(path)
         valid("agent", "Workspace", told.json())
         table, plan = told.json()["notes"]
-        assert (plan["path"], plan["type"], plan["description"]) == ("plan.md", "plan", "What is said of A?")
+        assert (plan["path"], plan["type"], plan["description"]) == ("plan.md", "plan", IN_ONE)
         assert (table["body"], table["status"], table["basis"]) == ("| a[chunk:1] |\n| b |", "stable", BASIS)
         assert table["sources"] == [{"id": "s", "resource": "chunk:1", "title": DOCUMENT["title"]}]
         seen = client.get(f"{SESSIONS}/{session}").json()
@@ -267,16 +269,17 @@ def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: st
 
 
 def test_a_session_knows_its_own_notes_turns_and_calls_alone(url: str, session: str) -> None:
-    model = Model(NOTED, *map(says, ("The first.", "The second.", "Another's.")), EMPTY, EMPTY, says("The fourth."))
+    said = map(says, ("The first.", "The first.", "The second.", "Another's."))
+    model = Model(NOTED, *said, EMPTY, EMPTY, says("The fourth."))
     with served(url, model) as client:
         other = str(client.post(SESSIONS, json={}).json()["session_id"])
-        asked = ((session, "One?"), (session, "Two?"), (other, "Else?"), (session, "Three?"), (session, "Four?"))
+        asked = ((session, IN_ONE), (session, "Two?"), (other, "Else?"), (session, "Three?"), (session, "Four?"))
         told = [ended(client, of, begun(client, of, question)) for of, question in asked]
-        one, _, _, another, _, _, four = (sent["messages"][1]["content"] for sent in model.sent)
+        one, _, _, _, another, _, _, four = (sent["messages"][1]["content"] for sent in model.sent)
         assert all("Earlier in this" not in said and "findings/" not in said for said in (one, another))
-        assert "Asked: Two?\n\nAnswered: The second.\n\nAsked too:\n- Three? (failed)\n- One? (answered)" in four
+        assert f"Asked: Two?\n\nAnswered: The second.\n\nAsked too:\n- Three? (failed)\n- {IN_ONE} (answered)" in four
         before = rows(url, turns.EARLIER, session, told[-1]["turn_id"], 10)  # the last answer alone is read
-        assert [(row[0], bool(row[2])) for row in before] == [("Three?", False), ("Two?", True), ("One?", False)]
+        assert [(row[0], bool(row[2])) for row in before] == [("Three?", False), ("Two?", True), (IN_ONE, False)]
         packed = client.get(f"{SESSIONS}/{other}/workspace", headers={"Accept": "application/zip"})
     files = zipfile.ZipFile(io.BytesIO(packed.content))
     assert sorted(files.namelist()) == ["index.md", "log.md", "plan.md"]
@@ -284,14 +287,14 @@ def test_a_session_knows_its_own_notes_turns_and_calls_alone(url: str, session: 
 
 
 def test_a_note_is_kept_with_the_step_that_wrote_it_or_not_at_all(url: str, session: str) -> None:
-    drops = calls(("notes", {"command": "rename", "path": "findings/t.md", "new_path": "findings/u.md"}))
+    drops = calls(("notes", {"command": "rename", "path": "findings/t.md", "to": "findings/u.md"}))
     with served(url, Model(NOTED, drops, EMPTY)) as client:  # the turn fails, and its notes stay
-        assert ended(client, session, begun(client, session))["state"] == "failed"
+        assert ended(client, session, begun(client, session, IN_ONE))["state"] == "failed"
         assert rows(url, "SELECT path FROM agent.notes ORDER BY path") == [("findings/u.md",), ("plan.md",)]
         with connect(url) as conn:
             conn.execute("REVOKE UPDATE ON agent.notes FROM agent")
     with served(url, Model(NOTED, says("An answer."))) as client:
-        turn = ended(client, session, begun(client, session))
+        turn = ended(client, session, begun(client, session, IN_ONE))
         with connect(url) as conn:
             conn.execute("GRANT UPDATE ON agent.notes TO agent")
     assert turn["state"] == "failed" and [step.get("tool") for step in turn["steps"]] == ["map", None, "read"]
@@ -327,7 +330,7 @@ def rebound(url: str, **config: Any) -> None:
 
 
 def test_what_refuses_a_turn_leaves_nothing_and_holds_no_slot(url: str, session: str) -> None:
-    model, fine = Model(says("An answer.")), SHIPPED["window-200k"]
+    model, fine = Model(says("An answer.")), profile().model_dump()
     down = httpx.Response(503, json={"error": {"code": "dependency_unavailable", "message": "m", "retryable": False}})
     for routes, name in (({"routes": []}, "agent"), ({"routes": [ROUTE]}, "agent"), (down, None)):
         with served(url, model, routes, at_once=1) as client:
@@ -679,7 +682,7 @@ def test_a_gateway_out_of_reach_for_the_turn_s_time_ends_it_and_it_may_be_asked_
     url: str, session: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(loop, "LATE", 0.0)
-    fine = SHIPPED["window-200k"]
+    fine = profile().model_dump()
     rebound(url, **fine | {"budget": fine["budget"] | {"seconds": 1}})
     down = {"status": 503, "error": {"code": "dependency_unavailable", "message": "m", "retryable": True}}
     with served(url, lambda body: dict(down)) as client:

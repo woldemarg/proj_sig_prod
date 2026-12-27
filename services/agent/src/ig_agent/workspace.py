@@ -6,6 +6,7 @@ the loop, which keeps it with the call's row."""
 
 import datetime as dt
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from itertools import accumulate
@@ -13,7 +14,15 @@ from typing import Annotated, Any, Literal, get_args
 
 from ig_common.http import ApiError
 from ig_common.scope import REFERENCE, Ref, Strict
-from pydantic import AfterValidator, Field, StringConstraints, TypeAdapter, ValidationError, WithJsonSchema
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+    WithJsonSchema,
+)
 
 from ig_agent import catalogue
 from ig_agent.catalogue import Described, Scoped
@@ -45,15 +54,24 @@ def plain(text: str) -> str:
     return text
 
 
+def slugged(path: Any) -> Any:
+    """A note's path as it is kept, in small letters of any alphabet, a hyphen for what else stands between words."""
+    if not isinstance(path, str) or not path:
+        return path
+    folder, slash, name = unicodedata.normalize("NFC", path).strip().lower().rpartition("/")
+    return f"{folder}{slash}{re.sub(r'[\W_]+', '-', name.removesuffix('.md')).strip('-')}.md"
+
+
 TEXT = WithJsonSchema({"type": "string"})  # what a model is told of a form that its call is held to
 Line = Annotated[str, StringConstraints(min_length=1, max_length=200), AfterValidator(plain)]
 Text = Annotated[str, StringConstraints(min_length=1), TEXT]
-NEW = r"^(findings|entities|nodes)/[a-z0-9]+(-[a-z0-9]+)*\.md$"
-NewPath = Annotated[str, StringConstraints(max_length=100, pattern=NEW), TEXT]
+NEW = r"^(plan|(findings|entities|nodes)/[^\W_]+(-[^\W_]+)*)\.md$"
+Path = Annotated[str, BeforeValidator(slugged)]
+NewPath = Annotated[str, BeforeValidator(slugged), StringConstraints(max_length=100, pattern=NEW), TEXT]
 Passed = Annotated[
     int,
-    Field(ge=-1, description="So many lines of the body are passed over: `view` goes on after them, `insert` writes"
-          " after them, or at the end with -1."),
+    Field(ge=-1, description="So many lines of the note are passed over: `view` goes on after them, `insert` writes"
+          " after them, or at the end where it is left out."),
 ]  # fmt: skip
 
 
@@ -64,16 +82,16 @@ class Named(Strict):
 
 Sources = Annotated[
     list[Named],
-    Field(max_length=200, description="Only what footnotes in the body, [^id], stand for; [chunk:1203] needs none."),
+    Field(max_length=200, description="Only what footnotes, [^id], stand for; [chunk:1203] needs none."),
 ]
 
 
 class View(Strict):
     command: Literal["view"]
     path: Annotated[
-        str,
+        Path,
         Field(description="`findings/<name>.md`, `entities/<name>.md` or `nodes/<name>.md`, a name of lower-case words"
-              " and hyphens; `plan.md`; to view also `index.md` and `log.md`, your last calls."),
+              " and hyphens; `plan.md`; to view also `index.md`, as without a path, and `log.md`, your last calls."),
     ] = INDEX  # fmt: skip
     line: Passed = 0
 
@@ -82,43 +100,48 @@ class Create(Strict):
     command: Literal["create"]
     path: NewPath
     title: Line
-    description: Annotated[Line, Field(description="One sentence that says, in the index, when to open the note.")]
-    body: Annotated[Text, Field(description=f"Markdown, at most {NOTE} characters.")]
+    content: Annotated[
+        Text, Field(description=f"The text: Markdown, at most {NOTE} characters. The index shows its first line.")
+    ]
     resource: Annotated[
         Annotated[Ref, TEXT] | None,
-        Field(description="What the note is about: the entity in `entities`, the topic or community in `nodes`."),
+        Field(
+            description="The reference, not the name, of what the note is about: entity:5512, or a topic's in `nodes`."
+        ),
     ] = None
     tags: Annotated[list[Line], Field(max_length=20)] = []
     sources: Sources = []
     scope: Annotated[Scoped | None, Field(description="What a finding's count, or its absence, was counted in.")] = None
-    continues: Annotated[str | None, Field(description="The full note that this one goes on from.")] = None
+    continues: Annotated[Path | None, Field(description="The full note that this one goes on from.")] = None
 
 
 class Replace(Strict):
     command: Literal["str_replace"]
-    path: str
-    old: Annotated[Text, Field(description="Text that stands once in the body.")]
+    path: Path
+    old: Annotated[Text, Field(description="Text that stands once in the note.")]
     new: str
     sources: Sources = []
 
 
 class Insert(Strict):
     command: Literal["insert"]
-    path: str
-    line: Passed
-    text: Text
+    path: Path
+    content: Text
+    line: Passed = -1
+    title: Line | None = None  # of a note that it begins, as is
+    resource: Annotated[Ref, TEXT] | None = None
     sources: Sources = []
 
 
 class Delete(Strict):
     command: Literal["delete"]
-    path: str
+    path: Path
 
 
 class Rename(Strict):
     command: Literal["rename"]
-    path: str
-    new_path: NewPath
+    path: Path
+    to: NewPath
 
 
 class Search(Strict):
@@ -128,9 +151,9 @@ class Search(Strict):
 
 class Deprecate(Strict):
     command: Literal["deprecate"]
-    path: str
+    path: Path
     reason: Line
-    replaced_by: str | None = None
+    replaced_by: Path | None = None
 
 
 Asked = View | Create | Replace | Insert | Delete | Rename | Search | Deprecate
@@ -139,9 +162,9 @@ DONE = {"create": "created", "str_replace": "changed", "insert": "changed", "del
 DONE |= {"deprecate": "deprecated"}
 DOES = (
     "Your notes, which outlive this conversation: a text you read leaves it, a note stays. A finding cites its sources"
-    " in its body, as an answer does, or has the scope it was counted in. A table of many rows is one note: add rows"
-    " with `insert` at line -1, and when it is full go on in a note that `continues` it. A note that was contradicted"
-    " is deprecated, not deleted. The commands: "
+    " in its text, as an answer does, or has the scope it was counted in. A table of many rows is one note: add rows"
+    " with `insert`, and when it is full go on in a note that `continues` it. A note that was contradicted is"
+    " deprecated, not deleted. The commands: "
 )
 
 
@@ -154,7 +177,8 @@ def tool() -> Described:
         own = schema["properties"]
         names.append(own.pop("command")["const"])
         said.append(f"`{names[-1]}`: {', '.join(key if key in schema['required'] else f'{key}?' for key in own)}")
-        properties |= {key: one for key, one in own.items() if key not in properties}
+        for key, one in own.items():  # a default is one command's: it would mislead of the others
+            properties.setdefault(key, {name: value for name, value in one.items() if name != "default"})
         defs |= schema.get("$defs", {})
     properties = {"command": {"type": "string", "enum": names}} | properties
     properties["sources"]["items"] = defs.pop("Named")  # the others are a scope's, which another tool may hold
@@ -187,7 +211,7 @@ def shown(note: StoredNote, body: str) -> dict[str, Any]:
     fields = note.model_dump(exclude_none=True, include={"path", "title", "status", "resource", "scope", "continues"})
     named = {*FOOTNOTE.findall(body)}
     marks = {mark: ref for mark, ref in footnotes(note).items() if mark in named}
-    return fields | ({"footnotes": marks} if marks else {}) | {"body": body}
+    return fields | ({"footnotes": marks} if marks else {}) | {"content": body}
 
 
 def footnotes(note: StoredNote) -> dict[str, str]:
@@ -217,13 +241,27 @@ def entry(step: ToolStep) -> str:
     return f"- {step.at:%Y-%m-%d %H:%M:%S} {step.tool} {clipped(spelt(given), 160)}: {outcome}"
 
 
+def begun(asked: Insert) -> Create:
+    """A row added to a note that is not there begins it, as it would a file."""
+    name = asked.path.rpartition("/")[2].removesuffix(".md").replace("-", " ")
+    given = asked.model_dump(exclude={"command", "line"}) | {"title": asked.title or name}
+    return Create.model_validate({"command": "create"} | given)
+
+
+def gist(note: StoredNote) -> str:
+    """What the index says of a note: its first line of words, less its marks, or its title where the note opens with a
+    heading or a table."""
+    first = next((row for row in note.body.split("\n") if re.search(r"\w", row)), "").lstrip("-*>• \t")
+    return note.title if first[:1] in "#|" else clipped(re.sub(rf"\s*{SOURCES.pattern}", "", first), 200)
+
+
 def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
     """The note as it is kept, each reference that its body cites among its sources, or the rule it breaks (03 §6)."""
     body = note.body.rstrip("\n")  # so that a row added at the end is the next line
     if not body:
-        raise refused("a note has a body")
+        raise refused("a note has a text")
     if DEFINED.search(body):
-        raise refused("what a footnote stands for is defined in `sources`, not in the body")
+        raise refused("what a footnote stands for is defined in `sources`, not in the text")
     own = [one for one in note.sources if not FORMED.search(one.id)]  # a reference in a mark stands for itself
     names = {f"^{one.id}": one.resource for one in own}
     if len(names) < len(own):
@@ -235,19 +273,20 @@ def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
     if failed:
         raise refused(f"{replace(found, failed=failed).faults()}. Read a text before you cite it", "unread")
     if note.type == "finding" and not found.cited and not note.scope:
-        why = "a finding cites a source in its body, [chunk:1203], or has the `scope` it was counted in"
+        why = "a finding cites a source in its text, [chunk:1203], or has the `scope` it was counted in"
         raise refused(why, "unsourced")
     if (about := ABOUT.get(note.type)) and not (note.resource or "").startswith(about):
         raise refused(f"a note there is about one thing: its `resource` begins with {' or '.join(about)}")
     if len(body) > NOTE and note.status != "deprecated":
-        raise refused(f"a body holds {NOTE} characters: go on in a new note with `continues`: {note.path}", "too_long")
+        raise refused(f"a note holds {NOTE} characters: go on in a new note with `continues`: {note.path}", "too_long")
     if note.scope and len(spelt(note.scope)) > SCOPE:
         raise refused(f"a note keeps a scope of {SCOPE} characters: name fewer references", "too_long")
     for ref in found.cited:
         if ref not in names.values():
             names[f"^{ref}"] = ref  # its id is the reference
     sources = [Source(id=name[1:], resource=ref, title=ledger.given[ref].title) for name, ref in names.items()]
-    return note.model_copy(update={"body": body, "sources": sources, "updated_at": dt.datetime.now(dt.UTC)})
+    says = {} if note.type == "plan" else {"description": gist(note)}  # the plan's is the question
+    return note.model_copy(update={"body": body, "sources": sources, "updated_at": dt.datetime.now(dt.UTC)} | says)
 
 
 class Workspace:
@@ -369,13 +408,19 @@ class Workspace:
         log: Callable[[], Iterable[ToolStep]],
         bound: int,
     ) -> Result:
-        """A call of the tool: its result, or its refusal as one, within `bound` characters."""
+        """A call of the tool: its result, or its refusal as one, within `bound` characters. The plan is there from the
+        first question, so one that is created with nothing in it is shown."""
+        said = {key: value for key, value in arguments.items() if value is not None and key != "title"}
+        if said == {"command": "create", "path": PLAN}:
+            arguments = {"command": "view", "path": PLAN}
         try:
-            asked = ASKED.validate_python(arguments)
+            asked = ASKED.validate_python(catalogue.mended(ASKED.validate_python, arguments))
             if isinstance(asked, Search):
                 return self._search(asked.query, bound)
             if isinstance(asked, View):
                 return self._view(asked, log, bound)
+            if isinstance(asked, Insert) and asked.path not in self.notes:
+                asked = begun(asked)
             was = None if isinstance(asked, Create) else self._note(asked.path)
             now = self._after(asked, was, basis)
             now = now and sound(now, ledger)
@@ -418,28 +463,32 @@ class Workspace:
     def _after(self, asked: Asked, was: StoredNote | None, basis: Basis | None) -> StoredNote | None:
         """The note as a command that writes leaves it, before it is held to the rules; None where it is deleted."""
         if isinstance(asked, Create):
+            if asked.path == PLAN:  # it is there from the first question, and a model writes it as any other
+                return self._changed(self._note(PLAN), asked.content, asked.sources, basis)
             return self._created(asked, basis)
         assert was
         if was.status == "deprecated" and not isinstance(asked, Rename | Delete):
             raise refused(f"{was.path} is deprecated: write into another note", "conflict")
         if isinstance(asked, Replace):
             if (times := was.body.count(asked.old)) != 1:
-                raise refused(f"`old` stands {times} times in the body, and it is to stand there once")
+                raise refused(f"`old` stands {times} times in the note, and it is to stand there once")
             return self._changed(was, was.body.replace(asked.old, asked.new), asked.sources, basis)
         if isinstance(asked, Insert):
+            if f"\n{asked.content.strip()}\n" in f"\n{was.body}\n":
+                raise refused("this text is in the note already: write what is not, or go on", "conflict")
             rows = was.body.split("\n")
             if asked.line > len(rows):
-                raise refused(f"the body has {len(rows)} lines")
+                raise refused(f"the note has {len(rows)} lines")
             at = len(rows) if asked.line < 0 else asked.line
-            text = "\n".join([*rows[:at], asked.text.removesuffix("\n"), *rows[at:]])
+            text = "\n".join([*rows[:at], asked.content.removesuffix("\n"), *rows[at:]])
             return self._changed(was, text, asked.sources, basis)
         if was.path == PLAN:
-            raise refused(f"{PLAN} stays: change its body")
+            raise refused(f"{PLAN} stays: change its text")
         if isinstance(asked, Rename):
-            self._free(asked.new_path)
-            if asked.new_path.partition("/")[0] != was.path.partition("/")[0]:
+            self._free(asked.to)
+            if asked.to.partition("/")[0] != was.path.partition("/")[0]:
                 raise refused("a note stays in its folder")
-            return was.model_copy(update={"path": asked.new_path})
+            return was.model_copy(update={"path": asked.to})
         if isinstance(asked, Deprecate):
             if asked.replaced_by == was.path:
                 raise refused("a note is replaced by another")
@@ -450,7 +499,7 @@ class Workspace:
 
     def _free(self, path: str) -> None:
         if path in self.notes:
-            raise refused(f"{path} is there already", "conflict")
+            raise refused(f"{path} is there already: `insert` adds to it, `str_replace` changes it", "conflict")
 
     def _created(self, asked: Create, basis: Basis | None) -> StoredNote:
         self._free(asked.path)
@@ -462,8 +511,9 @@ class Workspace:
                 raise refused("a note continues one of its own folder")
             if other := next((one.path for one in self.notes.values() if one.continues == asked.continues), None):
                 raise refused(f"{other} continues it already: continue that one", "conflict")
-        fields = asked.model_dump(by_alias=True, exclude_none=True, exclude={"command", "path", "continues"})
-        return self._new(asked.path, FOLDERS[folder], basis=basis, continues=asked.continues or None, **fields)
+        fields = asked.model_dump(by_alias=True, exclude_none=True, exclude={"command", "path", "content", "continues"})
+        fields |= {"body": asked.content, "description": asked.title, "continues": asked.continues or None}
+        return self._new(asked.path, FOLDERS[folder], basis=basis, **fields)
 
     def _changed(self, was: StoredNote, body: str, more: list[Named], basis: Basis | None) -> StoredNote:
         added = [Source(id=one.id, resource=one.resource) for one in more]
@@ -491,7 +541,7 @@ class Workspace:
             raise refused(f"it has {len(lines)} lines")
 
         def told(body: str, end: int) -> str:
-            head = shown(note, body) if note else {"path": asked.path, "body": body}
+            head = shown(note, body) if note else {"path": asked.path, "content": body}
             return spelt(({"next": end} if end < len(lines) else {}) | head)
 
         whole = (told("\n".join(lines[start:end]), end) for end in range(len(lines), start, -1))

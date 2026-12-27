@@ -588,7 +588,9 @@ key, or two, is refused.
   `invalid_request` and not a wider scope.
 - **References.** The nodes are read by the statement a node's details use. A merged or split one is followed to its
   current successors, and the answer's `resolved` names both. `not_found` names a reference that leads to no current
-  node: an unknown one, a retired chunk, a community outside the served run, a document without a current chunk.
+  node: an unknown one, a retired chunk, a community outside the served run, a document without a current chunk. Its
+  `details.refs` lists every unknown one, or where there is none every one that is not current, so that a caller can
+  ask again without them.
 - **The statement.** A scope compiles to the common table expression an operation's statement begins with, `scope
   (chunk_id, document_id)`. Each clause lists its chunks, in constant text with bound parameters, and the clauses are
   put together as the sets they are: `INTERSECT` for `all`, a union for `any`, `EXCEPT` for `not`. The expression is
@@ -765,8 +767,8 @@ Sequence: the last steps of
 
 [Proposed] Release v0's defaults: `IG_NAVIGATION_MAX_NODES` 200, `IG_NAVIGATION_MAX_EDGES` 1,000,
 `IG_NAVIGATION_STATEMENT_TIMEOUT` 5 seconds (PL-44), `IG_NAVIGATION_SEARCH_CANDIDATES` 200,
-`IG_NAVIGATION_SEARCH_DEADLINE` 2 seconds (PL-45). `IG_NAVIGATION_MAX_CHARS`, the most a reading returns, is 20,000
-(PL-152), what one reading of the agent may hold ([Agent Runtime §6](../../agent/04-agent-runtime-ssd.md)).
+`IG_NAVIGATION_SEARCH_DEADLINE` 2 seconds (PL-45). `IG_NAVIGATION_MAX_CHARS`, the most a reading returns, is 36,000
+(PL-152), what the largest profile of the agent asks for in one ([13 §7.1](13-agent-ssd.md#71-the-tools)).
 
 A read replica of the database can serve `navigation-api` when read load requires it; nothing in the design depends
 on it.

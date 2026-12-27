@@ -452,7 +452,7 @@ class Gateway:
         if self.config.backends[backend].type == "openai":
             base_url = self.config.backends[backend].base_url
             server = openai_chat.Server(self.client, backend, base_url, self.keys[backend], timeouts, headers)
-            sent = openai_chat.translated(model, body)
+            sent = openai_chat.translated(model, body, route.effort if route.thinking == "adaptive" else None)
             return Attempt(
                 backend, partial(openai_chat.complete, server, sent), partial(openai_chat.streamed, server, sent)
             )

@@ -6,14 +6,18 @@ model writes chooses none of them. The catalogue knows nothing of the loop that 
 another agent would be its second caller (§6.1).
 """
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+import json
+import re
+from collections.abc import Callable, Collection, Iterable, Mapping
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from functools import partial
+from itertools import batched, zip_longest
 from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
 from ig_common.http import ApiError
-from ig_common.scope import FORMS, REFERENCES, ChunkRef, Label, ReadRef, Scope, Strict, sendable
+from ig_common.scope import CLAUSES, FORMS, REFERENCES, ChunkRef, Label, ReadRef, Scope, Strict, sendable
 from pydantic import AfterValidator, BeforeValidator, Field, StringConstraints, ValidationError
 
 from ig_agent.navigation import Navigation, Reader
@@ -33,7 +37,9 @@ from ig_agent.results import (
     TITLE,
     Call,
     Result,
+    advised,
     clipped,
+    ending,
     failed,
     held,
     listed,
@@ -43,21 +49,107 @@ from ig_agent.results import (
     sized,
     spelt,
 )
+from ig_agent.transcript import storable
 
+MENDED = 4  # times that a call's shapes are set right: a scope is no deeper
+POSED = re.compile(r"^(?=[ \t]*(?:#|\[(?:chunk|entity|concept|community|document):))", re.MULTILINE)
 PAGES = 3  # times that a facet's page is asked for, each shorter than the one that did not fit
 TOLD = 3  # of a call's wrong fields, how many it is told
 LONGER = (
     "the chunk is longer than its room, and `next` is the one after it: read it alone with a larger max_chars, or make"
     " fewer calls at once"
 )
-SHORT = "this call's room ended: fewer calls at once leave more"
+SHORT = "this call's room ended: fewer `refs`, or fewer calls at once, leave more for each"
 FRAME = "what stands around the answer alone passes this call's room: make fewer calls at once"
+THERE = (
+    'Next call: `read` with a `scope` alone, {{"all": [{{"mentions": [{refs}]}}]}},'
+    " with the `ref` of each that you need: it gives every passage that names any of them."
+)
+ONWARD = (
+    "Not finished: {left} passages of this scope are left. Next call: `read` with the same `scope`, which gives those"
+    " that follow."
+)
+MANY = (
+    "{left} passages of this scope are left, too many to read one after another. Narrow it with one more clause, or"
+    " `search` in it for the leading ones."
+)
+READ_ALL = "No passage of this scope is left that does not stand above."
+PARTS = (
+    "Only a part of each passage is shown. Next call: `read` with the `refs` of those that may speak of what you look"
+    " for: each comes with what stands around it in its document, a short one whole."
+)
+DATED = (
+    "Where what you have read gives one thing values of different dates, the first sentence of your answer, before any"
+    ' list, gives the newest value with its date and then the earlier: "As of 2024-03-05 it is 40 [chunk:1203]; a'
+    ' report of 2023-01-09 gave 35 [chunk:88]."'
+)
+FAR = 4  # times what one reading gave: a scope that holds more is not read to its end
+SEVERAL = re.compile(r"(?:^|\s)OR(?=\s|$)")  # what stands between the things that one query looks for
+SOUGHT = 12  # of them, how many a search looks for
+SUCH = '{"all": [{"mentions": ["entity:5512"]}]}'  # a scope, for a tool that is not told the grammar of one
 FORM = f'a scope is {{"all": [clause, ...]}}, a clause an object with one of the keys {", ".join(FORMS)}'
 
 
 def whole(given: Any) -> Any:
     """The scope that a clause by itself stands for: models write one so, whatever the schema says."""
     return {"all": [given]} if isinstance(given, dict) and given and "all" not in given else given
+
+
+def mended(read: Callable[[Any], object], given: dict[str, Any]) -> dict[str, Any]:
+    """The arguments with their shapes set right where `read` does not take them and their meaning is plain. A model may
+    know a tool's fields and not their shapes, the less the smaller it is, and a refusal costs it a reply or the
+    thread."""
+    for _ in range(MENDED):
+        try:
+            read(given)
+        except ValidationError as error:
+            given, before = reshaped(given, error), given
+            if given != before:
+                continue
+        break
+    return given
+
+
+def reshaped(given: dict[str, Any], error: ValidationError) -> dict[str, Any]:
+    """The arguments with each wrong shape set right that `error` found: one thing in the place of a list of it, a value
+    under its own key once more, `{"text": {"text": ["a"]}}`, a result's item for its reference, JSON written as a text,
+    and a clause that asks for nothing which the call does not ask for beside it. What is wrong otherwise is left as it
+    is."""
+    given = deepcopy(given)
+    for one in reversed(error.errors(include_url=False, include_context=False)):  # the last first: a list may grow
+        holder: Any = None
+        held: Any = given
+        of: Any = None  # the key of the list that holds an item
+        key: Any = None
+        for step in one["loc"]:  # those that are not in what was sent name a form: a command, a clause
+            if (isinstance(held, dict) and step in held) or (isinstance(held, list) and step in range(len(held))):
+                holder, held, of, key = held, held[step], key, step
+        if holder is None:
+            continue
+        takes = {"list_type": list, "model_type": dict, "string_type": str}.get(one["type"])
+        if takes in (list, dict) and isinstance(meant := meaning(held), takes):
+            holder[key] = meant
+        elif one["type"] == "clause" and isinstance(held, dict) and held.items() <= given.items():
+            del holder[key]
+        elif takes is list and isinstance(held, dict) and key in held:
+            if all(holder[name] == held[name] for name in holder.keys() & held.keys() - {key}):  # else two meanings
+                del holder[key]
+                holder |= held
+        elif takes is list:
+            holder[key] = [held]
+        elif takes is str and isinstance(holder, list):
+            inner = held.get(of, held.get("ref")) if isinstance(held, dict) else held  # a result's item has its `ref`
+            if isinstance(inner, str | list):
+                holder[key : key + 1] = [inner] if isinstance(inner, str) else inner
+    return given
+
+
+def meaning(text: Any) -> Any:
+    """What a text of a model's says as JSON, if it is that and can be kept."""
+    try:
+        return storable(json.loads(text))
+    except ValueError, TypeError, RecursionError:
+        return None
 
 
 Scoped = Annotated[Scope, BeforeValidator(whole)]
@@ -70,7 +162,10 @@ class Search(Strict):
         str,
         StringConstraints(min_length=1, max_length=2000),
         AfterValidator(sendable),
-        Field(description="A question or its key words, in the language of the texts."),
+        Field(
+            description="A question or its key words, in the language of the texts. Several things at once, each looked"
+            " for by itself: `first name OR second name OR third`."
+        ),
     ]
     mode: Annotated[
         Literal["bridge", "hybrid", "lexical"],
@@ -84,7 +179,7 @@ class Search(Strict):
         Literal["scope", "corpus"] | None,
         Field(
             description="With a scope in `bridge` mode, where the chunks that share a name may lie: in the scope, or"
-            " anywhere, to see what it leads to."
+            " anywhere."
         ),
     ] = None
     k: Annotated[int, Field(ge=1, le=100, description="How many chunks to return.")] = 10
@@ -93,12 +188,18 @@ class Search(Strict):
 class Read(Strict):
     refs: Annotated[
         list[ReadRef] | None,
-        Field(min_length=1, max_length=REFERENCES, description="Chunks, or documents to read from their beginning."),
+        Field(
+            min_length=1,
+            max_length=REFERENCES,
+            description="Chunks, or documents to read from their beginning, as a result gave them. Leave it out to read"
+            " all that a `scope` holds.",
+        ),
     ] = None
     scope: Annotated[
         Scoped | None,
         Field(
-            description="Without `refs`, every chunk in it is read; with a document in `refs`, only its chunks in it."
+            description="Alone, all of it is read, such as every chunk that names an entity. With a document in `refs`,"
+            " only its chunks in it."
         ),
     ] = None
     from_: Annotated[
@@ -106,16 +207,15 @@ class Read(Strict):
         Field(alias="from", description="With one document in `refs`, the chunk to begin at: an extract's `next`."),
     ] = None
     around: Annotated[
-        int,
+        int | None,
         Field(
             ge=0,
             le=3,
-            description="With so many chunks before and after each: the next may go on without the name.",
+            description="So many chunks before and after each. Left out, 3 for `refs`, a short document whole, and none"
+            " for a `scope`.",
         ),
-    ] = 0
-    max_chars: Annotated[
-        int | None, Field(ge=1, description="At most so many characters of text; left out, all there is room for.")
     ] = None
+    max_chars: Annotated[int | None, Field(ge=1, description="At most so many characters of text.")] = None
 
 
 class FindEntities(Strict):
@@ -161,15 +261,45 @@ class Facet(Strict):
     cursor: Annotated[str | None, Field(description="The `next_cursor` of the page before.")] = None
 
 
+def one_thing(query: str) -> str:
+    """A reader's words as one thing to look for: the `OR` that stands between several is the model's way to say so."""
+    return SEVERAL.sub(" or", query)
+
+
+def way_on(by: str, items: list[dict[str, Any]]) -> str:
+    """How to go on from the `items` of a listing by chunk or by entity; the entities may be many, and two show how."""
+    if by == "entity" and items:
+        return THERE.format(refs=", ".join([f'"{one["ref"]}"' for one in items[:2]] + ["…"] * (len(items) > 2)))
+    return PARTS if by == "chunk" and items else ""
+
+
 def search(call: Call, asked: Search) -> Result:
-    answer = call.ask("search", asked.model_dump(by_alias=True, exclude_none=True))
+    """Each of the things that a query names is looked for by itself, since one search for all of them finds what is
+    near to none; the best of each come first, and each result says what it was found `for`."""
+    body = asked.model_dump(by_alias=True, exclude_none=True)
+    things = [*dict.fromkeys(filter(None, map(str.strip, SEVERAL.split(asked.query))))] or [asked.query]
+    several = len(things) > 1
+    if asked.scope is None or asked.mode != "bridge":  # where it means nothing and is refused
+        body.pop("reach", None)
+    if several:
+        body["k"] = max(2, asked.k // len(things))
+    answers = []
+    for thing in things[:SOUGHT]:
+        call.look()
+        answers.append(call.ask("search", body | {"query": thing}))
+    found = dict[int, dict[str, Any]]()
+    for at in zip_longest(*[answer["results"] for answer in answers]):
+        for thing, one in zip(things, at, strict=False):
+            if one and one["chunk_id"] not in found:
+                found[one["chunk_id"]] = one | ({"for": thing} if several else {})
     results = [
         {"ref": f"chunk:{one['chunk_id']}", "rank": one["rank"], "score": round(one["score"], 3)}
-        | {key: one[key] for key in ("role", "via", "in_scope") if key in one}
+        | {key: one[key] for key in ("for", "role", "via", "in_scope") if key in one}
         | {"document": named(one["document"]), "snippet": one["snippet"]}
-        for one in answer["results"]
+        for one in found.values()
     ]
-    return listing(call, answer, "results", results)
+    left: dict[str, Any] = {"not_looked_for": things[SOUGHT:]} if things[SOUGHT:] else {}
+    return listing(call, answers[0], "results", results, then=way_on("chunk", results), **left)
 
 
 def find_entities(call: Call, asked: FindEntities) -> Result:
@@ -181,7 +311,7 @@ def find_entities(call: Call, asked: FindEntities) -> Result:
         | ({} if one["status"] == "active" else held({"status": one["status"], "became": one["redirect"]}))
         for one in answer["items"]
     ]
-    return listing(call, answer, "entities", items)
+    return listing(call, answer, "entities", items, then=way_on("entity", items))
 
 
 def counted(item: dict[str, Any]) -> dict[str, Any]:
@@ -201,13 +331,30 @@ def facet(call: Call, asked: Facet) -> Result:
     for _ in range(PAGES):
         answer = call.ask("chunks:facet", body)
         items = [counted(one) for one in answer["items"]]
-        result = listing(call, answer, "items", items)
+        result = listing(call, answer, "items", items, then=way_on(asked.by, items))
         if not (shown := result.counts["items"]):
             return listing(call, answer | {"next_cursor": None}, "items", items)
         if shown == len(items):
             break
         body["limit"] = shown
-    return result
+    return replace(result, more_from=call.bound + 1) if body["limit"] < asked.limit else result
+
+
+def passages(results: Iterable[Result]) -> list[str]:
+    """The texts that `results` gave as rows of plain text, by document: its title, and its chunks in their order, each
+    under its reference, in the longest form that it was given in. A line of a text that begins as one of these rows
+    does is quoted, so that no text of the collection stands there as another document's."""
+    documents = dict[str, tuple[dict[str, Any], dict[str, str]]]()
+    for one in (one for result in results for one in result.extracts):
+        _, texts = documents.setdefault(one["document"]["ref"], (one["document"], {}))
+        texts |= {ref: max(text, texts.get(ref, ""), key=len) for ref, text in one["text"].items()}
+    rows = list[str]()
+    for of, texts in documents.values():
+        about = ", ".join(filter(None, (of["ref"], of["date"], of["kind"])))
+        rows.append(f"## {' '.join(of['title'].split())} ({about})")
+        for ref in sorted(texts, key=lambda ref: int(ref.removeprefix("chunk:"))):
+            rows.append(f"[{ref}] {POSED.sub('> ', texts[ref])}")
+    return rows
 
 
 def by_chunk(extract: dict[str, Any]) -> dict[str, Any]:
@@ -219,31 +366,71 @@ def by_chunk(extract: dict[str, Any]) -> dict[str, Any]:
     return head | {"text": pieces}
 
 
+def missed(refs: list[str], extracts: list[dict[str, Any]]) -> bool:
+    """Whether a reading of the chunks `refs` ended before any of them, in what stands before one."""
+    of_chunks = refs and all(ref.startswith("chunk:") for ref in refs)
+    return bool(of_chunks and extracts and not {*refs} & {*extracts[0]["chunks"]})
+
+
 def read(call: Call, asked: Read) -> Result:
     """A text is not cut here, which would drop what was asked for. A tenth of the bound is left for the JSON around it;
     where that takes more, as around many short extracts, the text is asked for again with a smaller budget, so that it
     is navigation that says where to read on; and a second time with less than half in proportion, since the JSON around
     one text does not shrink with it. Navigation cuts one thing, a first chunk longer than the whole budget, and goes on
-    after it: of the rest of that chunk the result tells by itself."""
-    body, bound = asked.model_dump(by_alias=True, exclude_none=True), call.bound
-    most = min(asked.max_chars or bound, bound * 9 // 10)
+    after it: of the rest of that chunk the result tells by itself, and its extract is marked `cut`. A scope alone is
+    read on from call to call: what the context `had` of it is left out. Where the first passage asked for has no room
+    beside what stands around it, it is read without that."""
+    alone = asked.scope is not None and not asked.refs
+    body: dict[str, Any] = {"around": 0 if alone else 3} | asked.model_dump(by_alias=True, exclude_none=True)
+    bound, clauses, had = call.bound, body["scope"]["all"] if alone else [], [*call.had] if alone else []
+    spare = CLAUSES - len(clauses)  # ponytail: a context that they do not hold is not read on, but narrowed
+
+    def ask(most: int) -> dict[str, Any]:
+        while True:
+            above = [{"not": {"in": [*some]}} for some in batched(had, REFERENCES, strict=False)][:spare]
+            scope = {"scope": {"all": clauses + above}} if above else {}
+            try:
+                return call.ask("chunks:read", body | scope | {"max_chars": most})
+            except ApiError as error:
+                gone = {*had} & {*(error.details or {}).get("refs", [])}  # retired since, which no scope takes
+                if error.code != "not_found" or not gone:
+                    raise
+            had[:] = [ref for ref in had if ref not in gone]
+
+    most, more_from = min(asked.max_chars or bound, bound * 9 // 10), None
     for part in (9, 4, 4):  # tenths of the budget in proportion that the next reading would get
-        answer = call.ask("chunks:read", body | {"max_chars": most})
+        answer = ask(most)
+        if asked.around is None and body["around"] and missed(asked.refs or [], answer["extracts"]):
+            body["around"] = 0
+            answer = ask(most)
         head, counts, successors = sized(answer, bound)
         head |= {key: answer[key] for key in ("chars", "truncated", "left")}
         parts = answer["extracts"]
+        then, left, some = "", answer["left"]["chunks"], sum(len(one["chunks"]) for one in parts)
+        roomier, onward = most < (asked.max_chars or bound), alone and left and len(had) <= spare * REFERENCES
+        extracts = [by_chunk(one) for one in parts]
         if answer["chars"] == most and not parts[0]["complete"] and len(parts[0]["chunks"]) == 1:
             head["cut"] = LONGER
-        elif answer["truncated"] and most < (asked.max_chars or bound):
+            extracts[0]["cut"] = True
+        elif alone and left:
+            then = (ONWARD if onward and left <= FAR * some else MANY).format(left=left)
+        elif alone and call.had and not parts:
+            then = f"{READ_ALL} {advised(DATED, bound)}".strip()
+        elif answer["truncated"] and roomier:
             head["cut"] = SHORT
-        content = spelt(head | {"extracts": [by_chunk(one) for one in parts]})
-        if len(content) <= bound:
+        if not then and any(one["document"]["date"] for one in parts):
+            then = advised(DATED, bound)
+        more_from = 0 if onward else bound + 1 if "cut" in head and roomier else None
+        content = spelt(head | {"extracts": extracts})
+        if (size := len(content) + len(ending(then))) <= bound:
             break
-        most = max(1, answer["chars"] * bound * part // (len(content) * 10))
+        most = max(1, answer["chars"] * bound * part // (size * 10))
     refs = [listed(ref, one["document"], read=True) for one in parts for ref in one["chunks"]]
     counts |= {"documents": len(parts), "chunks": len(refs), "chars": answer["chars"]}
     ahead = [listed(one["next"], one["document"]) for one in parts if one["next"]]
-    return Result(content, counts, once(refs + ahead + successors), answer["basis"])
+    ahead += [listed(ref) for ref in asked.refs or [] if ref.startswith("chunk:")]  # those that had no room
+    refs = once(refs + ahead + successors)
+    return Result(content, counts, refs, answer["basis"], extracts=extracts, more_from=more_from, then=then)
 
 
 @dataclass(frozen=True)
@@ -256,26 +443,24 @@ class Tool:
 TOOLS = {
     "search": Tool(
         Search,
-        "Find the passages (chunks) that answer a question or hold its words, best first, in the corpus or in a scope."
-        " A result is a listing: a chunk, its document and the 200 characters nearest your words. More may stand beside"
-        " them: read the leading ones whole. When `mode_used` is `lexical` and you asked for another mode, the ranking"
-        " is by words alone.",
+        "Find the passages (chunks) that answer a question or hold its words, best first. A result is a listing: a"
+        " chunk, its document and the 200 characters nearest your words. More may stand beside them: read the leading"
+        " ones whole. A `mode_used` of `lexical` is a ranking by words alone.",
         search,
     ),
     "read": Tool(
         Read,
-        "Read text: chunks by reference, a document, or everything in a scope, one extract per document. Name `refs`, a"
-        " `scope` or both. Only a text you were given can be cited for what it says. An extract that is not `complete`"
-        " names in `next` the chunk to go on `from`; `left` counts what was not reached; `cut` says what makes"
-        " room for more.",
+        "Read text: chunks by reference, a document, or everything in a scope, one extract per document. Only a text"
+        " you were given can be cited for what it says. An extract that is not `complete` names in `next` the chunk to"
+        " go on `from`; `left` counts what was not reached; `cut` says what makes room for more.",
         read,
     ),
     "find_entities": Tool(
         FindEntities,
-        "Find the entities (people, organizations, places and whatever types the collection has) that carry a name."
-        " Each comes with its `match`: `exact`, `words` (a longer name holds them all) or `prefix`. One thing may"
-        " stand under several forms, and two things under one. Take the ones you mean together in one `mentions` clause"
-        " of a scope. A `name_degree` far above the `mention_degree` says that `link: any` reaches more chunks.",
+        "Find the entities (people, places and whatever types the collection has) that carry a name. Each comes with"
+        " its `match`: `exact`, `words` (a longer name holds them all) or `prefix`. One thing may stand under several"
+        " forms, and two things under one. Take the ones you mean together in one `mentions` clause of a scope. A"
+        " `name_degree` far above the `mention_degree` says that `link: any` reaches more chunks.",
         find_entities,
     ),
     "find_nodes": Tool(
@@ -288,10 +473,11 @@ TOOLS = {
     ),
     "facet": Tool(
         Facet,
-        "Count the chunks of a scope over its documents, topics, communities, entities or types of entity. Of each item"
-        " `chunks` counts its chunks in the scope, `share` is their part of the scope, and `of_item` the part of the"
-        " item that lies in the scope. It makes a list complete where a search shows only the best: go on with"
-        " `cursor` until no `next_cursor` comes.",
+        "Count the chunks of the whole corpus, or of a `scope`, over its documents, topics, communities, entities or"
+        ' types of entity. Every entity of a type: {"by": "entity", "labels": ["person"]}. Of each item `chunks` counts'
+        " its chunks in the scope, `share` is their part of the scope, and `of_item` the part of the item that lies in"
+        " the scope. It makes a list complete where a search shows only the best: go on with `cursor` until no"
+        " `next_cursor` comes.",
         facet,
     ),
     "map": Tool(
@@ -333,7 +519,7 @@ def slim(schema: Any) -> Any:
     if "oneOf" in kept:
         kept["anyOf"] = kept.pop("oneOf")
     if {"type": "null"} in kept.get("anyOf", []):
-        del kept["default"]
+        kept.pop("default", None)
         some = [one for one in kept.pop("anyOf") if one != {"type": "null"}]
         kept |= some[0] if len(some) == 1 else {"anyOf": some}
     return kept
@@ -351,20 +537,34 @@ def definitions(names: list[str], more: Mapping[str, Described] = MappingProxyTy
         if scoped := schema["properties"].get("scope"):
             if first:
                 del schema["$defs"], scoped["$ref"]
-                scoped |= {"type": "object", "description": f"{scoped['description']} Written as in `{first}`."}
+                scoped |= {"type": "object", "description": f"{scoped['description']} Written as in `{first}`: {SUCH}"}
             first = first or name
         function = {"name": name, "description": does, "parameters": schema, "strict": not scoped}
         tools.append({"type": "function", "function": function})
     return tools
 
 
+def form(pattern: str) -> str:
+    """What a text of this pattern is, in words, since a model is to write one."""
+    if kinds := [kind for kind in ("chunk", "entity", "concept", "community", "document") if kind in pattern]:
+        own = "a short id without a space, such as a1, or " if "{1,50}" in pattern else ""  # a source's
+        return f"should be {own}a reference as a result gave it: {', '.join(f'{kind}:<id>' for kind in kinds)}"
+    if "findings" in pattern:
+        return (
+            "should be `findings/<name>.md`, `entities/<name>.md` or `nodes/<name>.md`, in lower-case words and hyphens"
+        )
+    return "should be one word, without a space" if "\\S" in pattern else "should be a day, 2024-03-05"
+
+
 def told(error: ValidationError) -> str:
     """The first of the fields that are wrong and what each takes, and the form of a scope where one lies in it."""
-    found = error.errors(include_url=False, include_context=False, include_input=False)
+    found = error.errors(include_url=False, include_input=False)
     said = []
     for one in found[:TOLD]:  # a step in brackets is a clause's form, not a key of what was sent
         steps = [f"[{step}]" if isinstance(step, int) else f".{step}" for step in one["loc"] if str(step)[:1] != "<"]
         says = "should be an object" if one["type"] == "model_type" else one["msg"]
+        if one["type"] == "string_pattern_mismatch":
+            says = form(one["ctx"]["pattern"])
         said.append(clipped(f"{''.join(steps).removeprefix('.') or 'the arguments'}: {says}", 200))
     if len(found) > TOLD:
         said.append(f"and {len(found) - TOLD} more")
@@ -382,15 +582,17 @@ def run(
     bound: int,
     wait: float = 0,
     look: Callable[[], object] = lambda: None,
+    had: Collection[str] = (),
 ) -> Result:
     """A call of the tool `name` with the `arguments` a model wrote, whatever its provider enforced: its result, or its
     failure as one, within `bound` characters, which are `LEAST` at the least. `wait` is the seconds that a description
-    may take to be written, and `look` is called as it waits: what it raises ends the call."""
+    may take to be written, and `look` is called as it waits: what it raises ends the call. `had` names the chunks whose
+    text the model has before it."""
     tool = TOOLS[name]
     try:
-        asked = tool.arguments.model_validate(arguments)
-        result = tool.call(Call(partial(navigation.ask, corpus, reader), bound, wait, look), asked)
-        return result if len(result.content) <= bound else failed("too_large", FRAME, bound)
+        asked = tool.arguments.model_validate(mended(tool.arguments.model_validate, arguments))
+        result = tool.call(Call(partial(navigation.ask, corpus, reader), bound, wait, look, had), asked)
+        return result if len(result.message()) <= bound else failed("too_large", FRAME, bound)
     except ValidationError as error:
         return failed("invalid_arguments", told(error), bound)
     except ApiError as error:

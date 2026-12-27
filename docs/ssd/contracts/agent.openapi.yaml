@@ -609,7 +609,8 @@ components:
       type: object
       description: >
         Why a call failed. `code` is the common one (10 §7) of an answer that navigation refused or did not give, or the
-        name of the rule that a call broke here, such as `unknown_tool`, `not_run`, `invalid_arguments`, or, of a note,
+        name of the rule that a call broke here, such as `unknown_tool`, `not_run`, `invalid_arguments`, `repeated` (its
+        answer stands in the context already), or, of a note,
         `unread` (it cites what the session has not read), `unsourced` (a finding rests on nothing) and `too_long`.
       required: [code, message]
       properties:
@@ -632,9 +633,9 @@ components:
       type: object
       description: >
         What the loop did: `notice` (a budget is close to its end), `budget` (a budget ended: the notes, then the answer
-        from them), `handoff` (a fresh context from the notes), `again` (a reply that was no answer, or did not come to
-        its end, is asked for once more), `repair` (the answer's sources did not hold: it is written once more), `basis`
-        (the graph moved on during the turn).
+        from them and what was read), `handoff` (a fresh context from the notes), `again` (a reply that was no answer,
+        did not come to its end or was a draft is asked for once more), `repair` (the answer's sources did not hold: it
+        is written once more), `basis` (the graph moved on during the turn).
       required: [seq, call, kind, at, code, details]
       properties:
         seq: { type: integer, minimum: 0 }
@@ -646,7 +647,8 @@ components:
           type: object
           description: >
             The mark's numbers, such as `steps_left` of a notice or `failed` of a repair; of `again`, the `reason`: the
-            reply was `cut` by its cap, `empty` or `crowded` with calls, or the gateway's stream was `broken` off.
+            reply was `cut` by its cap, `empty` or `crowded` with calls, the gateway's stream was `broken` off, or it was
+            the `draft` of an answer that is now written from the passages that were read.
     Answer:
       type: object
       description: >

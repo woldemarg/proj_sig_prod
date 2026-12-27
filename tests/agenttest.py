@@ -59,11 +59,13 @@ def says(text: str, finish: str = "stop", think: str | None = None) -> Reply:
 
 
 LOOK = calls(("search", {"query": "q"}))
+READS = [calls(("read", {"refs": ["chunk:1"], "around": n})) for n in (1, 2)]  # two, since no call is run twice
 CUT, EMPTY, BROKEN = says("The first wo", "length"), says(""), says("The first wo", "broken")
 BREAKS = {  # what the gateway's client raises once a part of a reply was shown
     "broken": JobFailed("upstream_error", "the gateway's stream ended before its last chunk", retryable=True),
     "declined": JobFailed("content_rejected", "the model declined", retryable=False),
 }
+NO_TEXT = JobFailed("content_rejected", "backend b answered no text", retryable=False)
 
 
 def pieces(message: dict[str, Any]) -> list[dict[str, str]]:
@@ -75,7 +77,8 @@ def pieces(message: dict[str, Any]) -> list[dict[str, str]]:
 
 class Model:
     """The gateway's chat: it answers by `script`, the last reply again and again, and keeps what it was sent. Its usage
-    counts a token for every `rate` characters. What it says is given to `piece` first; one of `BREAKS` ends there."""
+    counts a token for every `rate` characters. What it says is given to `piece` first; one of `BREAKS` ends there, and
+    a request without tools is refused a reply that holds no text."""
 
     def __init__(self, *script: Reply | Callable[[dict[str, Any]], Reply], rate: float = 2.2) -> None:
         self.script, self.rate, self.sent, self.until = script, rate, list[dict[str, Any]](), list[float]()
@@ -95,6 +98,8 @@ class Model:
             piece(delta)
         if failure := BREAKS.get(reply["finish_reason"]):
             raise failure
+        if reply["finish_reason"] == "stop" and not message["content"] and "tools" not in body:
+            raise NO_TEXT
         choice = {"index": 0, "message": {"role": "assistant"} | message, "finish_reason": reply["finish_reason"]}
         sent = json.dumps([body["messages"], body.get("tools")], ensure_ascii=False)
         prompt, given = round(len(sent) / self.rate), 50
@@ -116,6 +121,9 @@ def found(count: int = 2, **more: Any) -> dict[str, Any]:
     return body
 
 
+SCOPE = {"all": [{"mentions": ["entity:5"], "link": "any"}]}
+
+
 def extract(text: str, chunk: int = 1) -> dict[str, Any]:
     """Navigation's answer to a reading of one chunk, whole."""
     one = {"document": DOCUMENT, "chunks": [f"chunk:{chunk}"], "starts": [0], "text": text}
@@ -123,6 +131,13 @@ def extract(text: str, chunk: int = 1) -> dict[str, Any]:
     body = {"extracts": [one], "chars": len(text), "truncated": False, "left": {"documents": 0, "chunks": 0}}
     valid("navigation", "ReadResponse", body | {"basis": BASIS})
     return body | {"basis": BASIS}
+
+
+def part(*chunks: int, left: int) -> dict[str, Any]:
+    """Navigation's answer to a reading of a scope that holds these chunks and `left` more."""
+    whole = extract("The text.")
+    whole["extracts"] = [extract("The text.", chunk)["extracts"][0] for chunk in chunks]
+    return whole | {"truncated": left > 0, "left": {"documents": left, "chunks": left}}
 
 
 def node(number: int, **more: Any) -> dict[str, Any]:
@@ -184,7 +199,8 @@ class Stopped(Exception):
 
 
 class Kept:
-    """A store in memory (`loop.Store`), which may stop the turn at a write."""
+    """A store in memory (`loop.Store`), which may stop the turn at a write. An earlier turn was given `chunk:1`, so
+    that a turn may begin with a reading."""
 
     def __init__(self, stop: int | None = None, earlier: list[Earlier] | None = None) -> None:
         self.steps, self.usage, self.basis = list[loop.Step](), Usage(), None
@@ -210,7 +226,9 @@ class Kept:
         self.held = {path: note for path, note in (self.held | notes).items() if note}
 
     def refs(self) -> list[StepRef]:
-        return [ref for step in self.steps if isinstance(step, ToolStep) for ref in step.refs]
+        steps = [step for step in self.steps if isinstance(step, ToolStep)]
+        before = StepRef(ref="chunk:1", read=False, title=None, document=None)
+        return [before, *(ref for step in steps for ref in step.refs)]
 
     def notes(self) -> list[StoredNote]:
         return [*self.held.values()]
@@ -227,7 +245,9 @@ class Kept:
 
 
 def profile(name: str = "window-200k", **changed: dict[str, Any]) -> Profile:
+    """A shipped profile with what is `changed` of its parts; the passages that a turn opens with are asked for."""
     config = SHIPPED[name]
+    changed["context"] = {"nearest_chars": 0} | changed.get("context", {})
     return Profile.model_validate(config | {part: config[part] | more for part, more in changed.items()})
 
 
@@ -253,7 +273,7 @@ def marks(kept: Kept) -> list[tuple[int, str, dict[str, Any]]]:
 
 
 def asked(model: Model) -> list[tuple[str, int]]:
-    return [(body["tool_choice"], body["max_tokens"]) for body in model.sent]
+    return [(body.get("tool_choice"), body["max_tokens"]) for body in model.sent]
 
 
 def note(path: str, body: str, **more: Any) -> StoredNote:

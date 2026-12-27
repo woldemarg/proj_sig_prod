@@ -10,6 +10,7 @@ from agenttest import (
     BROKEN,
     EMPTY,
     LOOK,
+    READS,
     WINDOWS,
     Kept,
     Model,
@@ -29,11 +30,11 @@ from ig_agent.opening import TITLED, Earlier, closing, opening
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION
 from ig_agent.transcript import Answer, Basis, Inclusion, StoredNote, ToolStep
 from ig_agent.workspace import MOST, Workspace
-from ig_common.http import ApiError
+from ig_common.worker import JobFailed
 
 BRIEF = {"steps": 3}  # a step, the reply that writes the notes, the answer
-WRITE = ("notes", {"command": "create", "path": "findings/t.md", "title": "T", "description": "The table.",
-                   "body": "| a [chunk:1] |"})  # fmt: skip
+WRITE = ("notes", {"command": "create", "path": "findings/t.md", "title": "T",
+                   "content": "| a [chunk:1] |"})  # fmt: skip
 TABLE = "Here it is:\n\n[[findings/t.md]]"
 
 
@@ -76,7 +77,7 @@ def test_a_turn_opens_with_the_plan_the_index_and_what_was_asked_before() -> Non
 
 
 def test_a_note_may_cite_what_the_same_reply_reads() -> None:
-    first_note = ("notes", WRITE[1] | {"path": "findings/a.md", "body": "A [chunk:2]."})
+    first_note = ("notes", WRITE[1] | {"path": "findings/a.md", "content": "A [chunk:2]."})
     script = calls(first_note, WRITE, ("read", {"refs": ["chunk:1"]}))
     _, kept = turned(Model(script, says("An answer.")))
     assert sorted(outcomes(kept)) == [("notes", "error"), ("notes", "ok"), ("read", "ok")]
@@ -89,7 +90,7 @@ def test_a_context_that_reads_a_second_time_with_nothing_written_down_is_told_so
     reads = calls(("read", {"refs": ["chunk:1"]}))
     said = lambda model: [str(body["messages"][-1]["content"]).endswith(prompt.KEEP) for body in model.sent]  # noqa: E731
     turned(model := Model(reads, LOOK, reads, LOOK, reads, says("An answer.")))
-    assert said(model) == [False, False, False, True, False, False]
+    assert said(model) == [False, False, False, True, False, False, False]
     turned(model := Model(reads, calls(WRITE), reads, says("An answer.")))
     assert not any(said(model))
     turned(model := Model(reads, calls(("read", {"refs": ["chunk:1"]}), WRITE), says("An answer.")))
@@ -105,7 +106,7 @@ def test_a_context_that_reads_a_second_time_with_nothing_written_down_is_told_so
         calls(("read", {"refs": ["chunk:1"]}), ("notes", {"command": "view", "path": "plan.md"})),
     ):
         turned(model := Model(reads, idle, says("An answer.")))  # nothing of what was read is in the notes
-        assert said(model) == [False, False, True]
+        assert said(model) == [False, False, True, False]
     turned(model := Model(reads, reads, says("An answer.")), profile(budget={"steps": 5, "notice": 0.3}))
     assert said(model)[2] and "Left for this question" in model.sent[2]["messages"][-1]["content"]  # both are said
     turned(model := Model(reads, reads, EMPTY, says(TABLE)), profile(budget={"steps": 4}))
@@ -114,12 +115,11 @@ def test_a_context_that_reads_a_second_time_with_nothing_written_down_is_told_so
 
 def test_a_hand_off_goes_on_from_the_notes() -> None:
     long = lambda path, body: found() if path == "search" else extract("word " * 3000)  # noqa: E731
-    reads = calls(("read", {"refs": ["chunk:1"]}))
-    model = Model(reads, reads, calls(WRITE, ("search", {"query": "q"})), says(TABLE))
+    model = Model(*READS, calls(WRITE, ("search", {"query": "q"})), says(TABLE))
     _, kept = turned(model, profile(context={"handoff_tokens": 20_000}), long)
     assert outcomes(kept) == [("read", "ok"), ("read", "ok"), ("notes", "ok"), ("search", "error")]
     said = first(model, 3)
-    assert "- [T](findings/t.md): The table." in said
+    assert "- [T](findings/t.md): T" in said  # a table has no words of its own
     assert 'notes {"command":"create","path":"findings/t.md"}: 15 chars, 1 sources' in said  # not what it wrote
     answer = kept.answer
     assert answer and [(one.path, one.body) for one in answer.inclusions] == [("findings/t.md", "| a [chunk:1] |")]
@@ -134,7 +134,7 @@ def test_a_budget_s_end_is_answered_from_the_notes_written_and_those_opened() ->
     model = Model(calls(opens, ("read", {"refs": ["chunk:1"]})), calls(WRITE), says("From them [chunk:1]."))
     _, kept = turned(model, profile(budget=BRIEF), kept=earlier(held, other))
     said = first(model, 2)
-    assert said.endswith(prompt.ANSWER) and said.count('"body":') == 2 and "did not open" not in said
+    assert said.endswith(catalogue.DATED) and said.count('"content":') == 2 and "did not open" not in said
     assert said.index("| a [chunk:1] |") < said.index("Of an earlier turn[^s].")
     assert '"footnotes":{"^s":"chunk:1"}' in said  # an answer cites it by what it stands for
     assert "(findings/other.md)" in said  # in the index
@@ -160,9 +160,14 @@ def test_a_note_is_written_though_the_turn_s_time_is_over(monkeypatch: pytest.Mo
     assert kept.answer and kept.answer.partial
 
 
+def test_a_model_that_only_writes_notes_is_not_told_that_it_was_given_passages() -> None:
+    turned(model := Model(calls(WRITE), calls(WRITE), says("An answer.")))
+    assert len(model.sent) == 3 and not any(prompt.BEYOND in json.dumps(body) for body in model.sent)
+
+
 def test_a_turn_that_gives_no_answer_keeps_its_notes() -> None:
     kept = Kept()
-    with pytest.raises(ApiError, match="no answer twice"):
+    with pytest.raises(JobFailed, match="answered no text"):
         turned(Model(calls(("read", {"refs": ["chunk:1"]})), calls(WRITE), EMPTY), profile(budget=BRIEF), kept=kept)
     assert [*kept.held] == ["plan.md", "findings/t.md"] and kept.answer is None
 
@@ -172,22 +177,25 @@ def test_a_reference_that_an_answer_leaves_bare_is_a_source_of_it_and_is_held_to
     _, kept = turned(Model(reads, says("It is A (chunk:1).")))
     answer = kept.answer
     assert answer and answer.text == "It is A ([chunk:1])." and [one.ref for one in answer.citations] == ["chunk:1"]
-    model = Model(reads, says("It is A (chunk:1) or B (chunk:9)."), says("It is A [chunk:1]."))
+    wrong = says("It is A (chunk:1) or B (chunk:9).")
+    model = Model(reads, wrong, wrong, says("It is A [chunk:1]."))  # the draft, the answer and its repair
     turned(model)
     assert "not read: chunk:9" in model.sent[-1]["messages"][-1]["content"]
 
 
 def test_the_mark_of_a_note_that_is_not_there_is_repaired_and_then_taken_out() -> None:
-    reads, wrong = calls(("read", {"refs": ["chunk:1"]}), WRITE), TABLE.replace("t.md", "none.md")
-    model = Model(reads, says(wrong), says(TABLE))
+    reads, wrong = calls(("read", {"refs": ["chunk:1"]}), WRITE), "Here it is [chunk:1]:\n\n[[findings/none.md]]"
+    model = Model(reads, says("A draft."), says(wrong), says(TABLE))
     _, kept = turned(model)
     assert "no note to include: findings/none.md" in model.sent[-1]["messages"][-1]["content"]
     assert kept.answer and kept.answer.text == TABLE and kept.answer.grounded and len(kept.answer.inclusions) == 1
-    _, kept = turned(Model(reads, says(wrong), says(wrong)))
+    _, kept = turned(Model(reads, says("A draft."), says(wrong), says(wrong)))
     answer = kept.answer
-    assert answer and (answer.text.strip(), answer.grounded, answer.removed) == ("Here it is:", False, 1)
-    assert not answer.inclusions and marks(kept) == [(2, "repair", {"failed": 1})]
-    _, kept = turned(Model(reads, says(f"{TABLE}\n\nAnd C [chunk:9]."), says("[chunk:1]")))  # the marks alone came back
+    assert answer and (answer.text.strip(), answer.grounded, answer.removed) == ("Here it is [chunk:1]:", False, 1)
+    assert not answer.inclusions and marks(kept)[1:] == [(3, "repair", {"failed": 1})]
+    _, kept = turned(
+        Model(reads, says("A draft."), says(f"{TABLE}\n\nAnd C [chunk:9]."), says("[chunk:1]"))
+    )  # the marks alone came back
     assert kept.answer and kept.answer.text.startswith(TABLE) and len(kept.answer.inclusions) == 1
 
 
@@ -199,8 +207,8 @@ def test_an_answer_is_kept_whose_mark_of_a_missing_note_stood_beside_a_failed_so
 
 
 def test_a_write_that_was_refused_at_the_turn_s_end_is_told_to_its_answer() -> None:
-    unread = ("notes", WRITE[1] | {"body": "| a [chunk:9] |"})
-    model = Model(LOOK, calls(unread), says("Nothing was read."))
+    unread = ("notes", WRITE[1] | {"path": "findings/u.md", "content": "| a [chunk:9] |"})
+    model = Model(LOOK, calls(WRITE, unread), says("Nothing was read."))
     turned(model, profile(budget=BRIEF))
     said = first(model, 2)
     assert "# Your last calls\n\n- 20" in said and "unread, not read: chunk:9" in said and '"query":"q"' in said
@@ -240,9 +248,9 @@ def test_no_part_of_an_opening_passes_what_the_rules_count_for_it(name: str) -> 
     space, before = Workspace(held.notes(), "agent:a@1"), held.earlier()
     space.wrote = dict.fromkeys(space.notes)
     log = [ToolStep(seq=n, call=1, tool="search", input={"query": "q" * 900}, outcome="ok") for n in range(10)]
-    assert opening("q", "", space, [], log, context).count("search {") == 4  # each a whole line
+    assert opening("q", "", "", space, [], log, context).count("search {") == 4  # each a whole line
     asked, near = QUESTION + NOTE + context.index_chars + context.recall_chars, 1500  # `near`: a line that did not fit
-    said = opening("q" * QUESTION, "c" * (context.card_chars - TITLED), space, before, log, context)
+    said = opening("q" * QUESTION, "c" * (context.card_chars - TITLED), "", space, before, log, context)
     assert asked + context.card_chars < len(said) + near
     assert len(said) <= asked + context.card_chars + LOG_TAIL + loop.WORDS
     said = closing("q" * QUESTION, space, before, log, context)
@@ -261,7 +269,7 @@ def test_no_part_of_an_opening_passes_what_the_rules_count_for_it(name: str) -> 
 def test_earlier_turns_that_do_not_fit_are_left_out_the_oldest_first() -> None:
     context = profile("window-32k").context
     before = [Earlier(f"Question {n} {'x' * 100}", "cancelled", None) for n in range(40)]
-    said = opening("q", "", Workspace([note("plan.md", "P")], ""), before, [], context).split(
+    said = opening("q", "", "", Workspace([note("plan.md", "P")], ""), before, [], context).split(
         "# Earlier in this conversation\n\n"
     )[1]
     assert len(said) <= context.recall_chars and "Question 0 " in said and "Question 39 " not in said

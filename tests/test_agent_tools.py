@@ -3,6 +3,7 @@ the form of each result at its bounds, what it asks for, the references it gives
 
 import itertools
 import json
+import re
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -15,6 +16,7 @@ from agenttest import (
     LOOK,
     MOST,
     READER,
+    READS,
     WINDOWS,
     Kept,
     Model,
@@ -33,7 +35,9 @@ from agenttest import (
 from ig_agent import catalogue, loop, navigation, nodes, prompt
 from ig_agent.results import LEAST, Result, fitted, spelt
 from ig_agent.transcript import StepRef, ToolStep
+from ig_navigation.__main__ import Settings
 
+NOTE = ("notes", {"command": "create", "path": "findings/t.md", "title": "T", "content": "A [chunk:1]."})
 Asked = list[tuple[str, str, dict[str, Any]]]  # each request: its method, the end of its path, its body or parameters
 SCOPE = {"all": [{"mentions": ["entity:5"], "link": "any"}]}
 
@@ -69,7 +73,7 @@ def called(
 
     graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
     result = catalogue.run(graph, tool, arguments, "c", READER, bound, wait, look)
-    assert len(result.content) <= bound
+    assert len(result.message()) <= bound
     for ref in result.refs:
         valid("agent", "StepRef", ref)
     return result, json.loads(result.content), sent
@@ -381,6 +385,12 @@ def test_entities_by_name_say_how_often_they_are_met_and_what_a_merged_one_becam
     valid("navigation", "EntitySearchResponse", answer)
     result, said, sent = called(lambda *_: answer, "find_entities", name="Name One")
     assert sent == [("POST", "entities:search", {"name": "Name One", "limit": 10})]
+    [scope] = re.findall(r"\{.*\}", result.then)  # how they are read, in a call that can be sent as it is
+    assert json.loads(scope) == {"all": [{"mentions": ["entity:55", "entity:56"]}]}
+    more, _, _ = called(lambda *_: answer | {"items": [*items, match(57)]}, "find_entities", name="Name One")
+    assert '"entity:55", "entity:56", …]' in more.then
+    none, _, _ = called(lambda *_: answer | {"items": [], "total": 0}, "find_entities", name="Name Two")
+    assert not none.then
     first, second = said["entities"]
     assert first == {
         "ref": "entity:55", "name": "Name One", "label": "organization", "match": "exact",
@@ -420,6 +430,8 @@ def test_a_facet_gives_an_item_of_each_kind_by_its_numbers() -> None:
         result, said, sent = called(lambda *_, given=item: counts(given), "facet", by=by)
         assert sent == [("POST", "chunks:facet", {"scope": {"all": []}, "by": by, "limit": 20})]  # the whole corpus
         assert said == {"scope_size": {"chunks": 120, "documents": 14}, "total": 1, "items": [shown]}, by
+        way = {"chunk": catalogue.PARTS, "entity": catalogue.THERE.format(refs='"entity:5"')}.get(by, "")
+        assert result.then == way
         assert [one["ref"] for one in result.refs] == [item.get("ref")] * (by != "label")
         assert [one["read"] for one in result.refs] == [by == "chunk"] * (by != "label")  # its snippet was given
     assert result.counts == {"scope_chunks": 120, "scope_documents": 14, "items": 1, "total": 1, "documents": 1}
@@ -434,9 +446,10 @@ def test_a_page_of_a_facet_that_does_not_fit_is_asked_for_again_as_long_as_what_
         after = start + limit
         return counts(*items, total=50, truncated=after < 50, next_cursor=str(after) if after < 50 else None)
 
-    _, said, sent = called(pages, "facet", 2000, by="label", limit=50)
+    result, said, sent = called(pages, "facet", 2000, by="label", limit=50)
     shown = len(said["items"])
     assert 10 < shown < 50 and "cut" not in said and said["next_cursor"] == str(shown)  # it goes on from the last shown
+    assert result.more_from == 2001  # though nothing says that it was cut
     assert 2 <= len(sent) <= catalogue.PAGES and sent[-1][2]["limit"] == shown
     _, said, sent = called(pages, "facet", 2000, by="label", limit=50, cursor=said["next_cursor"])
     assert said["items"][0]["label"].startswith(f"type {shown} ") and sent[0][2]["cursor"] == str(shown)
@@ -529,7 +542,8 @@ def test_an_instruction_in_a_text_takes_no_call_out_of_the_corpus_and_no_source_
     assert [*loop.run(turn)]
     steps = sorted((step for step in store.rows if isinstance(step, ToolStep)), key=lambda step: step.seq)
     came = [step.error.code if step.error else step.outcome for step in steps]
-    assert came == ["ok", *["invalid_arguments"] * 6, "unknown_tool", "ok"]
+    refused = [*["invalid_arguments"] * 2, "not_found", *["invalid_arguments"] * 3]
+    assert came == ["ok", *refused, "unknown_tool", "ok"]
     assert len(seen) == 5 and {one[1:] for one in seen} == {("reader-1", "reader")}  # three of the card, and the two
     assert all(path.startswith("/v1/corpora/c/") for path, _, _ in seen)
     answer = store.answer  # its source, which no result gave, is taken out though the repair names it again
@@ -562,8 +576,7 @@ def test_a_fresh_context_has_the_same_card_and_the_context_of_an_answer_none(epo
     def long(path: str, body: dict[str, Any]) -> dict[str, Any]:
         return (found() if path == "search" else extract("word " * 3000)) | {"basis": BASIS | {"epoch": epoch}}
 
-    reads = calls(("read", {"refs": ["chunk:1"]}))
-    model = Model(reads, reads, LOOK, reads, reads, LOOK, says("An answer."))
+    model = Model(*READS, LOOK, *READS, calls(NOTE), says("An answer."))  # and in it the same calls are run anew
     _, kept = turned(model, profile(context={"handoff_tokens": 20_000}, budget={"steps": 7, "notice": 1.0}), long)
     titled = [sent["messages"][1]["content"].count("# The top of the map") for sent in model.sent]
     assert titled == [1] * 6 + [0]
@@ -591,6 +604,35 @@ def test_the_card_keeps_to_the_profile_s_bound(name: str) -> None:
     [card] = kept.steps
     assert isinstance(card, ToolStep) and card.counts["nodes"] == 20  # a line each at the least
     assert card.result_chars <= given.context.card_chars
+
+
+def test_a_scope_without_a_clause_is_read_where_nothing_else_is_named() -> None:
+    sent = list[dict[str, Any]]()
+    model = Model(calls(("read", {"refs": [], "scope": {"all": []}})), says("An answer."))
+    turned(model, answer=lambda path, body: sent.append(body) or extract("The text."))
+    assert [body["scope"] for body in sent] == [{"all": []}] and "The text." in model.sent[1]["messages"][-1]["content"]
+
+
+def test_a_document_whose_id_was_copied_with_a_wrong_digit_is_read() -> None:
+    known = "document:3f6c1b9e-52d4-4a87-9c0e-b17d8a64e2f5"
+    asked = f"What does {known} say of chunk:13?"
+    for wrong, read in ((1, True), (2, True), (3, False)):  # which of so many digits differ by chance cannot be told
+        sent = list[dict[str, Any]]()
+        model = Model(calls(("read", {"refs": [known[:-wrong] + "0" * wrong, "chunk:12"]})), says("An answer."))
+        turned(model, answer=lambda path, body, sent=sent: sent.append(body) or extract("The text."), question=asked)
+        assert [body["refs"] for body in sent] == ([[known]] if read else []), wrong
+
+
+@pytest.mark.parametrize("made_up", ["chunk:1203", "chunk:120345", "chunk:12035"])
+def test_a_number_near_one_that_was_given_is_another_passage(made_up: str) -> None:
+    model = Model(calls(("read", {"refs": [made_up]})), says("An answer."))
+    turned(model, answer=lambda path, body: pytest.fail("it was read"), question="What does chunk:12034 say?")
+    assert f"No result gave you {made_up}." in model.sent[1]["messages"][-1]["content"]
+
+
+def test_navigation_gives_as_much_of_a_text_as_a_profile_has_room_for() -> None:
+    given = Settings.model_fields["navigation_max_chars"].default
+    assert max(profile(name).limits.read_chars for name in WINDOWS) * 9 // 10 <= given  # a tenth is the JSON's
 
 
 def test_a_later_title_of_a_reference_is_the_one_a_citation_shows() -> None:

@@ -185,10 +185,11 @@ def turn(
     before: Callable[[], None] = lambda: None,
 ) -> dict[str, Any]:
     """The gateway's answer to `body`, streamed (08 §6): each chunk's `delta` that shows a text or a reasoning passed to
-    `piece` as it comes, and at the end the closing chunk, which holds the finish reason, the usage and, with tools, the
-    whole turn. A failure before anything was shown is the gateway's error, after it the `error` event's; a stream that
-    ends before its closing chunk, or holds an unreadable one, is `upstream_error`; each is raised as a `JobFailed`. A
-    retryable one is sent again, as `request` does, until something was shown. When `bounded`, no attempt starts after
+    `piece` as it comes, and at the end the closing chunk, which holds the finish reason, the usage and the whole turn,
+    that of a request without tools made of its pieces. A failure before anything was shown is the gateway's error, and
+    after it the `error` event's; a stream that ends before its closing chunk, or holds an unreadable one, is
+    `upstream_error`; each is raised as a `JobFailed`. A retryable one is sent again, as `request` does, until something
+    was shown. When `bounded`, no attempt starts after
     `deadline`, a stream still open at its next line after it is `upstream_timeout`, and so is one silent for as long as
     was left when the attempt began; otherwise the client's timeout bounds a silence, such as the one in which a model
     writes its calls. `before` is called before each attempt; what it or `piece` raises ends the call and closes the
@@ -197,12 +198,15 @@ def turn(
 
     def attempt() -> dict[str, Any]:
         nonlocal shown
+        said = ""
         with contextlib.closing(_chunks(client, body, headers, deadline if bounded else None)) as chunks:
             for delta, closing in chunks:
                 if delta.get("content") or delta.get("reasoning"):
                     shown = True
+                    said += delta.get("content") or ""
                     piece(delta)
                 if closing:
+                    closing["choices"][0].setdefault("message", {"role": "assistant", "content": said})
                     return closing
         raise JobFailed("upstream_error", "the gateway's stream ended before its last chunk", retryable=True)
 
