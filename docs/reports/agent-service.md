@@ -1481,3 +1481,24 @@ mended with a test before the reading, and one thing that was missing:
 - **A context that went on from its notes did not know what was left.** Under 32k a turn was told of 31 unread passages on
   one thing, read five, was restarted, and never came back to the others. The opening after a restart now ends with what
   the turn looked for and has not read.
+
+## Long research: a conversation keeps its answers (issue #456)
+
+### Rules (2026-12-27, before the first paid run of the changed build)
+
+What the model answers in a conversation is now kept as notes that it can only read, `answers/1.md` and on, by the order
+the questions were asked in; each turn is shown the questions by those numbers. Before, it was shown the last question
+with its answer, the others by a line each with the newest first, and could open none of them.
+
+The two conversations of issue #452 are asked again, once each: the same 24 questions in the same order, on `test-cases`,
+under `window-200k` as shipped, on the same model and route. This build also has the two changes before it (#453, #455),
+so what is read of the 18 ordinary questions is read of all three.
+
+| # | Rule | Holds when |
+|---|---|---|
+| 1 | a conversation remembers | of the first five questions about it, in each language, at least 4 give half or more of what the earlier answers stated |
+| 2 | a long conversation answers as a short one | the mean recall of the lists and profiles in both is no more than 0.10 below the same questions asked alone |
+| 3 | every turn ends in an answer | no turn of the 48 fails, and each answer is stored as grounded |
+
+Reported beside them: whether the summary names the subjects of the conversation, how often an earlier answer was opened
+and by which questions, the calls and the price beside the first reading's, and the tools that were used.
