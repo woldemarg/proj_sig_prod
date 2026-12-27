@@ -45,6 +45,7 @@ MARKED = re.compile(rf"{INCLUDED.pattern}|{NAMED.pattern}", re.MULTILINE)
 SOURCES = re.compile(r"\[[^\[\]\n]*\]")
 WORDLESS = re.compile(r"(?:\d+[.)]\s)?(?:[^\w|]|_)*")  # a list's sign, emphasis, punctuation; a table's cell is not
 NO_NOTE = "no note to include"
+READ = "findings/read-"  # the notes that the loop writes, by their numbers
 Changed = dict[str, StoredNote | None]  # each path's note now, or None where there is none any more
 
 
@@ -238,7 +239,7 @@ def entry(step: ToolStep) -> str:
     given = {key: one for key, one in step.input.items() if step.tool != "notes" or key in ("command", "path")}
     came = ", ".join(f"{count} {name}" for name, count in step.counts.items())
     outcome = clipped(f"{step.error.code}, {step.error.message}", 200) if step.error else came or step.outcome
-    return f"- {step.at:%Y-%m-%d %H:%M:%S} {step.tool} {clipped(spelt(given), 160)}: {outcome}"
+    return f"- {step.at:%Y-%m-%d %H:%M:%S} {step.tool} {clipped(spelt(given), 400)}: {outcome}"  # a scope whole
 
 
 def begun(asked: Insert) -> Create:
@@ -346,20 +347,29 @@ class Workspace:
                 left.append(path)
         return clipped("\n".join([*rows, *([f"Not shown: {', '.join(left)}"] if left else [])]), most)
 
-    def gathered(self, question: str, text: str, read: list[str], ledger: Ledger) -> Iterator[dict[str, Any]]:
+    def gathered(
+        self, question: str, text: str, read: list[str], ledger: Ledger, most: int
+    ) -> Iterator[dict[str, Any]]:
         """The calls that keep a `text` of findings, written from the chunks `read`: without the marks that do not hold,
-        in as many notes as it takes, each going on from the one before. One that cites nothing says what those chunks
-        do not hold, and has them as its scope."""
-        parts = [""]
-        for row in ledger.checked(bracketed(text, ledger.fault)).text.split("\n"):
-            row = clipped(row, NOTE - 1)
-            if len(parts[-1]) + len(row) >= NOTE:
+        which a line that has no other says, and in as many notes of `most` characters as it takes, each going on from
+        the one before. One that cites nothing says what those chunks do not hold, and has them as its scope. Where the
+        session has no room for another, the oldest such note that no answer used gives way."""
+        parts, most = [""], min(max(most, 1000), NOTE)
+        for line_of in bracketed(text, ledger.fault).split("\n"):
+            found = ledger.checked(line_of)
+            lost = " (no source holds)" if found.failed and not found.cited else ""
+            row = f"{clipped(found.text, most - 1 - len(lost))}{lost}"
+            if len(parts[-1]) + len(row) >= most:
                 parts.append("")
             parts[-1] += f"{row}\n"
-        free = (path for n in count(1) if (path := f"findings/read-{n}.md") not in self.notes)
-        given = {"command": "create", "title": clipped(f"Read for: {' '.join(question.split())}", 100)}
+        free = (path for n in count(1) if (path := f"{READ}{n}.md") not in self.notes)
+        asked = " ".join("".join(ch if ch >= " " else " " for ch in question).split())
+        given = {"command": "create", "title": clipped(f"Read for: {asked}", 100)}
         before = dict[str, Any]()
         for part, path in zip(filter(str.strip, parts), free, strict=False):
+            own = [one for one in self.notes.values() if one.path.startswith(READ) and one.status == "draft"]
+            if len(self.notes) >= MOST and (spare := [one for one in own if one.path not in self.wrote]):
+                yield {"command": "delete", "path": min(spare, key=lambda one: one.updated_at).path}
             within = {} if ledger.checked(part).cited or not read else {"scope": {"all": [{"in": read[:100]}]}}
             yield given | {"path": path, "content": part.strip("\n")} | within | before
             before = {"continues": path}

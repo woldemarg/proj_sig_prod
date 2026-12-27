@@ -6,6 +6,7 @@ anew. Each row of the transcript goes to the turn's store, which refuses it once
 the graph's stream. ponytail: no saver of the library, so a turn does not outlive its process (RQ-8)."""
 
 import json
+import logging
 import operator
 import re
 import time
@@ -45,6 +46,7 @@ from ig_agent.transcript import (
 Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
 KEPT = 2  # of `budget.steps`, the calls that a turn keeps for its end: what it read written down, and the answer
+log = logging.getLogger("ig_agent.loop")
 LATE = 60.0  # seconds in which a call after the turn's time, as an answer's is, may be tried again
 OWN = 600  # of the characters of a step's results, those kept for the loop's own lines
 WORDS = 200  # characters of a context's first message beside its parts: what is said around the question, and last
@@ -252,17 +254,18 @@ def asked(
     cap: int,
     until: float | None = None,
     *,
-    noting: bool = False,
+    system: str = "",
+    bare: bool = False,
 ) -> dict[str, Any]:
     """The model's reply to `history`, as a change of the state. Its words are kept as rows, its reasoning and what
     stands beside its calls. Those of a reply that is nothing are not, and one whose calls cannot each have a result is
-    nothing. What may pass is tried again while the turn has time, or before `until`. A request that is `noting` down
-    what it is given has a system text of its own, and is answered without reasoning: a small model reasons through all
-    of it before it writes a line, and past the cap."""
+    nothing. What may pass is tried again while the turn has time, or before `until`. The `system` text is the turn's
+    where none is given; a `bare` request is answered without reasoning, where a model may reason past the cap before it
+    writes a line."""
     turn, usage = runtime.context, state["usage"]
-    messages = [{"role": "system", "content": prompt.NOTING if noting else turn.system}, *history]
+    messages = [{"role": "system", "content": system or turn.system}, *history]
     body = {"model": turn.profile.route, "messages": messages, "max_tokens": cap}
-    body |= {"effort": "none"} if noting else {}
+    body |= {"effort": "none"} if bare else {}
     if choice == "auto" or any(one.get("tool_calls") for one in history):  # a history of calls needs its tools
         body |= {"tools": turn.tools, "tool_choice": choice}
     told = shown(runtime, state, body, until or max(turn.ends, clock() + LATE))
@@ -295,23 +298,31 @@ def back(reply: Message) -> Message:
     return {key: reply[key] for key in ("role", "content", "tool_calls", "replay") if reply.get(key) is not None}
 
 
-def final(runtime: Runtime[Turn], state: State, history: list[Message], cap: int, kept: int) -> dict[str, Any]:
-    """The change after a request in which no tool can be called, as `history` says at its end. Where its reply is no
-    answer it goes once more, after a cut one with a higher `cap`, which leaves `kept` tokens of the window. Without
-    tools the gateway refuses a reply that holds no text, as it does one that the model declined: the second such ends
-    the turn."""
+def final(
+    runtime: Runtime[Turn],
+    state: State,
+    history: list[Message],
+    cap: int,
+    kept: int,
+    until: float | None = None,
+    good: Callable[[Message], bool] = answers,
+) -> dict[str, Any]:
+    """The change after a request in which no tool can be called, as `history` says at its end. Where its reply is not
+    `good` it goes once more, without reasoning, and after a cut one with a higher `cap`, which leaves `kept` tokens of
+    the window. Without tools the gateway refuses a reply that holds no text, as it does one that the model declined:
+    the second such ends the turn."""
     turn, usage, reason = runtime.context, state["usage"], "empty"
     try:
-        change = asked(runtime, state, history, "none", cap)
-        if answers(change["reply"]):
+        change = asked(runtime, state, history, "none", cap, until)
+        if good(change["reply"]):
             return change
-        usage, reason = change["usage"], why(change["reply"])
+        usage, reason = change["usage"], "draft" if answers(change["reply"]) else why(change["reply"])
         cap = longer(turn, change["size"], kept) if reason == "cut" else cap
     except JobFailed as failure:
         if failure.code != "content_rejected":
             raise
     keep(runtime, usage, state["basis"], turn.mark(usage, "again", {"reason": reason}))
-    return asked(runtime, state | {"usage": usage}, history, "none", cap)
+    return asked(runtime, state | {"usage": usage}, history, "none", cap, until, bare=True)
 
 
 def parsed(call: Message) -> dict[str, Any] | None:
@@ -517,7 +528,8 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     card, read, earlier = state["card"], None, turn.store.earlier()
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
-        lines = [*([prompt.MOVED] if newest([card], basis) != basis else []), prompt.RESUMED]
+        onward = prompt.RESUMED if {*turn.notes.wrote} - {workspace.PLAN} else prompt.UNNOTED
+        lines = [*([prompt.MOVED] if newest([card], basis) != basis else []), onward]
         said = reopening(turn.question, card.content, turn.notes, earlier, turn.store.log(LAST), context, turn.room)
     else:
         card = of_itself(runtime, usage, "map", {}, context.card_chars - TITLED)  # docs/agent/01 §5.1
@@ -525,7 +537,7 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
         read = nearest(runtime, usage)
         lines = moved(runtime, usage, turn.notes.basis(), basis) + ([prompt.BEYOND] if read else [])
         passages = read.content if read else ""  # what to do next is said once, at the end
-        said = opening(turn.question, card.content, passages, turn.notes, earlier, [], context)
+        said = opening(turn.question, card.content, passages, turn.notes, earlier, context)
     history = [{"role": "user", "content": "\n\n".join([said, *lines])}]
     opens = {"history": Overwrite(history), "had": Overwrite([Had(None, read)] if read else []), "last": ""}
     return opens | {"card": card, "basis": basis, "missed": False, "cap": turn.profile.limits.output_tokens}
@@ -580,13 +592,16 @@ def findings(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
         said = noting(turn.question, turn.store.earlier(), given, turn.profile.context)
         cap = longer(turn, turn.tokens(len(prompt.NOTING) + len(said) + 2 * FRAME), 0)
         try:
-            change = asked(runtime, state, [{"role": "user", "content": said}], "none", cap, noting=True)
-        except ApiError, JobFailed:  # of the gateway: a turn is not lost for its notes
+            history = [{"role": "user", "content": said}]
+            change = asked(runtime, state, history, "none", cap, system=prompt.NOTING, bare=True)
+        except (ApiError, JobFailed) as failure:  # of the gateway: a turn is not lost for its notes
+            log.warning("what a context read was not written down: %s", failure.code)
+            usage = usage.model_copy(update={"calls": usage.calls + 1})  # a turn is bounded by what it asks for
             change = {"usage": usage, "reply": {"content": "", "finish_reason": "stop"}}
         usage, reply, ledger = change["usage"], change["reply"], Ledger(turn.store.refs())
         made = [
             written(runtime, usage, basis, one, ledger)
-            for one in turn.notes.gathered(turn.question, reply["content"], [*read], ledger)
+            for one in turn.notes.gathered(turn.question, reply["content"], [*read], ledger, turn.room // 6)
         ]
         if made and all(made) and reply["finish_reason"] == "stop":
             turn.notes.read |= read
@@ -629,19 +644,23 @@ def rewrite(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """The answer, written from every passage that the context held and the draft that the model ended its look with: at
     the end of a long context a model leaves out much of what stands far above. The draft stays where the passages have
     no room beside it, and where nothing better comes: no answer, or one that does not keep the draft's sources, as
-    where a model writes what it will look for next. So this is asked once, and tried again for so long only as an
-    answer after the turn's time is: a model that thinks in silence past the client's wait would do so again."""
-    turn, draft = runtime.context, state["reply"]["content"]
-    read = catalogue.passages(one.result for one in state["had"])
+    where a model writes what it will look for next. A gateway that fails is tried again for so long only as at an
+    answer after the turn's time: a model that thinks in silence past the client's wait would do so again."""
+    turn, draft, output = runtime.context, state["reply"]["content"], runtime.context.profile.limits.output_tokens
+    kept, read = turn.tokens(REPAIR) + output, catalogue.passages(one.result for one in state["had"])
+
+    def better(reply: Message) -> bool:
+        return answers(reply) and stands(turn, draft, reply["content"])
+
     history, whole = apart(turn, read, draft)
     if not whole:
         return {}
     keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "again", {"reason": "draft"}))
     try:
-        change = asked(runtime, state, history, "none", turn.profile.limits.output_tokens, clock() + LATE)
+        change = final(runtime, state, history, output, kept, clock() + LATE, better)
     except ApiError, JobFailed:  # of the gateway: the draft is an answer
         return {}
-    if not answers(change["reply"]) or not stands(turn, draft, change["reply"]["content"]):
+    if not better(change["reply"]):
         return {"usage": change["usage"]}
     return change | {"history": Overwrite([*history, back(change["reply"])]), "draft": draft}
 
@@ -756,5 +775,5 @@ def run(turn: Turn) -> Iterator[Step | TurnDelta | Answer]:
         "missed": False,
     }
     start |= {"last": "", "card": Result(""), "failed": None, "noticed": frozenset(), "usage": Usage(), "basis": None}
-    backstop = {"recursion_limit": 3 * turn.profile.budget.steps + 10}  # above what the budget allows, never the bound
+    backstop = {"recursion_limit": 4 * turn.profile.budget.steps + 10}  # above what the budget allows, never the bound
     yield from GRAPH.stream(start, context=turn, stream_mode="custom", config=backstop)

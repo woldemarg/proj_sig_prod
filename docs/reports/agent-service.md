@@ -1310,3 +1310,20 @@ for this and the changes after it.
 | 4 | the turn gains by it | the mean recall is above the reading before the change, under each profile: 0.12 and 0.09 |
 
 Reported beside them: the items read, the calls, the restarts, and the steps that a 32k context has beside its notes.
+
+**Added the same day, after one pass of 8 turns and before the passes that the rules read.** In that pass every one of
+11 restarts left a note, and of 33 items that the notes held 31 came into the answer; but the notes held 33 of the 122
+items read only before the last restart, 0.27. So the build was changed before it was read, in three ways:
+
+- *The request for the notes.* The first one had asked for the name of each thing, and most of what was left out had
+  none: "the fuel comes from A" where another passage says of what. It now asks for the passages one by one, and for
+  such a line too. On the 19 recorded requests it states 0.67 and 0.68, twice asked, in place of 0.59.
+- *The writing of the answer.* The requests that 17 of these turns had their answer written by were asked again. As they
+  were, 13 were cut by `max_tokens` in the middle of the reasoning and 2 came back as calls written in words; without
+  reasoning all 17 gave an answer. A reply that is no answer, or cites less than the draft, is now asked for once more
+  without reasoning. The first request keeps it: taken from every question it had cost the Ukrainian lists of the gate.
+- *What an independent review of the code found.* In a small window a long note was not shown to the context that went
+  on, though its passages passed for read; a request for notes that failed was not counted; and a context was told of
+  notes where there were none.
+
+The rules stand as they were. They read two passes of the build with these changes, and that first pass is not one.

@@ -192,6 +192,7 @@ def test_an_answer_asked_for_without_tools_is_asked_for_once_more(first: Reply, 
     model = Model(LOOK, first, says("From what was found."))
     _, kept = turned(model, brief)
     assert asked(model) == [("auto", 8000), ("none", 8000), ("none", cap)]
+    assert [body.get("effort") for body in model.sent] == [None, None, "none"]  # reasoning may have taken the cap
     for body in model.sent[1:]:
         assert [m["role"] for m in body["messages"]] == ["system", "user", "assistant", "tool"]  # no passage was read
         assert body["messages"][-1]["content"].endswith(prompt.ANSWER) and body["tools"] == model.sent[0]["tools"]
@@ -268,7 +269,7 @@ def test_the_draft_gives_way_to_a_reply_that_cites_as_it_does(draft: str, then: 
     model = Model(LOOK, READ_TWO, write, says(draft), says(then))
     _, kept = turned(model, answer=of_two)
     assert kept.answer and kept.answer.text.startswith((then if taken else draft)[:12])
-    assert len(model.sent) == 5  # and is not taken first to be given up at its marks
+    assert len(model.sent) == (5 if taken else 6)  # and is not taken first to be given up at its marks
 
 
 def test_a_profile_without_the_second_writing_keeps_the_answer_that_the_look_ended_with() -> None:
@@ -303,12 +304,13 @@ def test_an_answer_that_no_passage_was_read_for_stands_as_it_came() -> None:
     ("then", "window", "sent"),
     [
         ([BROKEN, BROKEN], 200_000, 5),
-        ([EMPTY], 200_000, 4),
-        ([CUT], 200_000, 4),
-        ([says("A is so [chunk:1], and so is", "length")], 200_000, 4),
-        ([says("", "declined")], 200_000, 4),
-        ([says("I will look for the rest.\n\nfacet(by='chunk')")], 200_000, 4),
-        ([says("A is so [chunk:9].")], 200_000, 4),  # which no tool gave
+        ([EMPTY], 200_000, 5),
+        ([CUT], 200_000, 5),
+        ([says("A is so [chunk:1], and so is", "length")], 200_000, 5),
+        ([says("", "declined")], 200_000, 5),
+        ([says("I will look for the rest.\n\nfacet(by='chunk')")], 200_000, 5),
+        ([says("A is so [chunk:9].")], 200_000, 5),  # which no tool gave
+        ([CUT, BROKEN, BROKEN], 200_000, 6),
         ([], 24_000, 3),  # the window has no room for the passages beside the draft
     ],
 )
@@ -316,8 +318,26 @@ def test_the_draft_is_the_answer_where_nothing_better_comes(then: list[Reply], w
     model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), *then)
     _, kept = turned(model, answer=of_two, window=window)
     assert kept.answer and kept.answer.text == "A is so [chunk:1]." and kept.answer.grounded and len(model.sent) == sent
-    model = Model(LOOK, READ_TWO, says("A is so [chunk:9]."), says("I will look."), says("A is so [chunk:1]."))
-    assert turned(model, answer=of_two)[1].usage.calls == 5  # the reply that was not taken is counted at the repair
+    looks = says("I will look.")
+    model = Model(LOOK, READ_TWO, says("A is so [chunk:9]."), looks, looks, says("A is so [chunk:1]."))
+    assert turned(model, answer=of_two)[1].usage.calls == 6  # the replies that were not taken are counted at the repair
+
+
+@pytest.mark.parametrize(
+    ("first", "reason", "cap"),
+    [(CUT, "cut", MOST), (EMPTY, "empty", 8000), (says("I will look for the rest."), "draft", 8000)],
+)
+def test_an_answer_that_did_not_come_of_the_passages_is_asked_for_once_more_without_reasoning(
+    first: Reply, reason: str, cap: int
+) -> None:
+    whole = says("A is so [chunk:1], and so is B [chunk:2].")
+    model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), first, whole)
+    _, kept = turned(model, answer=of_two)
+    assert kept.answer and kept.answer.text == whole["message"]["content"]
+    assert [mark[1:] for mark in marks(kept)] == [("again", {"reason": "draft"}), ("again", {"reason": reason})]
+    first_of, again = model.sent[3:]
+    assert again == first_of | {"effort": "none", "max_tokens": cap} and "effort" not in first_of
+    assert model.until[4] < model.until[2] - 300  # neither is waited for as long as the turn has time
 
 
 def test_at_a_budget_s_end_as_many_passages_go_with_the_notes_as_fit() -> None:
@@ -807,10 +827,11 @@ def test_the_answer_at_a_budget_s_end_is_counted_with_the_request_of_its_repair(
     assert said and said["needs"] == round((fixed + asked + REPAIR) / 2.2 + 2 * given.limits.output_tokens)
 
 
-@pytest.mark.parametrize("early", [False, True])
+@pytest.mark.parametrize(("early", "notes"), [(False, 200), (True, 200), (False, 100)])
 @pytest.mark.parametrize("name", WINDOWS)
-def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, early: bool) -> None:  # criterion 6
-    """`early`: the model answers when its context is near its largest. The session is at every bound that it has."""
+def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, early: bool, notes: int) -> None:
+    """Criterion 6. `early`: the model answers when its context is near its largest. The session is at every bound that
+    it has, or has room for the `notes` that the loop writes."""
     given, window = Profile.model_validate(SHIPPED[name]), WINDOWS[name]
     rate = given.context.chars_per_token
     sizes = []
@@ -849,7 +870,7 @@ def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, ear
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
         return found(20) if path == "search" else extract("y" * body["max_chars"])
 
-    kept, client = full(), navigation.Navigation(graph(answer, card))
+    kept, client = full(notes), navigation.Navigation(graph(answer, card))
     heavy = {"sources": [{"id": f"s{n}", "resource": "chunk:1"} for n in range(80)]}
     heavy |= {"scope": {"all": [{"mentions": ["entity:7"] * 170}]}}
     kept.held["findings/n-0.md"] = note("findings/n-0.md", "\n".join(f"| {n}[^s{n}] |" for n in range(80)), **heavy)

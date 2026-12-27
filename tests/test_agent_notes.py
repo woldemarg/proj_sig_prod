@@ -25,7 +25,7 @@ from agenttest import (
     turned,
 )  # fmt: skip
 from ig_agent import catalogue, loop, prompt
-from ig_agent.opening import TITLED, Earlier, closing, opening
+from ig_agent.opening import TITLED, Earlier, closing, opening, reopening
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION
 from ig_agent.transcript import Answer, Basis, Inclusion, StoredNote, ToolStep
 from ig_agent.workspace import MOST, Workspace
@@ -88,11 +88,11 @@ def test_a_note_may_cite_what_the_same_reply_reads() -> None:
 def test_a_context_that_reads_a_second_time_with_nothing_written_down_is_told_so_once() -> None:
     reads = calls(("read", {"refs": ["chunk:1"]}))
     said = lambda model: [str(body["messages"][-1]["content"]).endswith(prompt.KEEP) for body in model.sent]  # noqa: E731
-    turned(model := Model(reads, LOOK, reads, LOOK, reads, says("An answer.")))
+    turned(model := Model(reads, LOOK, reads, LOOK, reads, says("An answer [chunk:1].")))
     assert said(model) == [False, False, False, True, False, False, False]
-    turned(model := Model(reads, calls(WRITE), reads, says("An answer.")))
+    turned(model := Model(reads, calls(WRITE), reads, says("An answer [chunk:1].")))
     assert not any(said(model))
-    turned(model := Model(reads, calls(("read", {"refs": ["chunk:1"]}), WRITE), says("An answer.")))
+    turned(model := Model(reads, calls(("read", {"refs": ["chunk:1"]}), WRITE), says("An answer [chunk:1].")))
     assert not any(said(model))
     plan = calls(
         ("read", {"refs": ["chunk:1"]}),
@@ -104,11 +104,13 @@ def test_a_context_that_reads_a_second_time_with_nothing_written_down_is_told_so
         refused,
         calls(("read", {"refs": ["chunk:1"]}), ("notes", {"command": "view", "path": "plan.md"})),
     ):
-        turned(model := Model(reads, idle, says("An answer.")))  # nothing of what was read is in the notes
+        turned(model := Model(reads, idle, says("An answer [chunk:1].")))  # nothing of what was read is in the notes
         assert said(model) == [False, False, True, False]
-    turned(model := Model(reads, reads, says("An answer.")), profile(budget={"steps": 5, "notice": 0.3}))
+    turned(model := Model(reads, reads, says("An answer [chunk:1].")), profile(budget={"steps": 5, "notice": 0.3}))
     assert said(model)[2] and "Left for this question" in model.sent[2]["messages"][-1]["content"]  # both are said
-    turned(model := Model(reads, reads, says("A [chunk:1]."), says("An answer.")), profile(budget={"steps": 4}))
+    turned(
+        model := Model(reads, reads, says("A [chunk:1]."), says("An answer [chunk:1].")), profile(budget={"steps": 4})
+    )
     assert not any(said(model))
 
 
@@ -250,10 +252,10 @@ def test_no_part_of_an_opening_passes_what_the_rules_count_for_it(name: str) -> 
     space, before = Workspace(held.notes(), "agent:a@1"), held.earlier()
     space.wrote = dict.fromkeys(space.notes)
     log = [ToolStep(seq=n, call=1, tool="search", input={"query": "q" * 900}, outcome="ok") for n in range(10)]
-    assert opening("q", "", "", space, [], log, context).count("search {") == 4  # each a whole line
+    assert reopening("q", "", space, [], log, context, 40_000).count("search {") == 2  # each a whole line
     asked, near = QUESTION + NOTE + context.index_chars + context.recall_chars, 1500  # `near`: a line that did not fit
-    said = opening("q" * QUESTION, "c" * (context.card_chars - TITLED), "", space, before, log, context)
-    assert asked + context.card_chars < len(said) + near
+    said = opening("q" * QUESTION, "c" * (context.card_chars - TITLED), "", space, before, context)
+    assert asked + context.card_chars < len(said) + near + LOG_TAIL
     assert len(said) <= asked + context.card_chars + LOG_TAIL + loop.WORDS
     said = closing("q" * QUESTION, space, before, log, context)
     assert context.notes_chars - NOTE < len(said) - asked - LOG_TAIL + near
@@ -271,7 +273,7 @@ def test_no_part_of_an_opening_passes_what_the_rules_count_for_it(name: str) -> 
 def test_earlier_turns_that_do_not_fit_are_left_out_the_oldest_first() -> None:
     context = profile("window-32k").context
     before = [Earlier(f"Question {n} {'x' * 100}", "cancelled", None) for n in range(40)]
-    said = opening("q", "", "", Workspace([note("plan.md", "P")], ""), before, [], context).split(
+    said = opening("q", "", "", Workspace([note("plan.md", "P")], ""), before, context).split(
         "# Earlier in this conversation\n\n"
     )[1]
     assert len(said) <= context.recall_chars and "Question 0 " in said and "Question 39 " not in said

@@ -158,17 +158,24 @@ NOTING = (  # the system text of the request that writes down what a context rea
     " tools, and nothing is to be looked for: work with what you are given."
 )
 NOTE_DOWN = (
-    "Write the notes now, straight from the text, without planning them first: a line for each thing that a passage"
-    " gives on the question or on any part of it, with its name, what is said of it, and the reference that stands"
-    " before the passage, [chunk:1203]. A passage may speak of a thing without its name, as `it` or `the one described"
-    " here`: the other passages of its document, or its title, say which it is, and the note gives the name and cites"
-    " both. Leave out nothing that the answer may need, and add nothing that no passage says. Of a passage that gives"
-    " nothing on the question write nothing. Write in the language of the question."
+    "Write the notes now, straight from the text, without planning them first. Go through the passages one by one,"
+    " by document, under its title: a line for each thing that a passage says which may bear on the question or on"
+    " any part of it, with its name, what is said of it, and the reference that stands before the passage,"
+    " [chunk:1203], or that a result gives an entity or a topic, [entity:5512]. A passage may speak of a thing"
+    " without its name, as `it` or `the one described here`: where another passage of the document or its title says"
+    " which it is, give the name and cite both; where none does, write the line all the same, since what is read"
+    " later may name it. Leave out nothing that the answer may need, and add nothing that no passage says. Where"
+    " nothing bears on the question, say so in a line. Write in the language of the question."
 )
 RESUMED = (
     "You have read for this question before: what you found stands above, in your notes, each thing with its source. Do"
-    " not look for that again, but for what the question still lacks. A `read` with the same `scope` as before gives"
-    " the passages that follow. Where nothing is left to look for, answer."
+    " not look for that again, but for what the question still lacks. A note that is only named there is opened with"
+    " `view`. A `read` with the same `scope` as before gives the passages that follow. Where nothing is left to look"
+    " for, answer."
+)
+UNNOTED = (
+    "You have looked for this question before, and nothing of it is in your notes: your last calls stand above. Go on"
+    " from them, in other words or in another part of the collection."
 )
 ANSWER = "No tool can be called any more. Answer the question now, and say what is missing in the answer."
 WHOLE = (

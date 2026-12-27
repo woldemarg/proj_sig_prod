@@ -574,14 +574,16 @@ def test_a_turn_opens_with_the_top_of_the_map_as_its_first_call() -> None:
 @pytest.mark.parametrize("epoch", [3, 4])
 def test_a_fresh_context_has_the_same_card_and_the_context_of_an_answer_none(epoch: int) -> None:
     def long(path: str, body: dict[str, Any]) -> dict[str, Any]:
-        return (found() if path == "search" else extract("word " * 3000)) | {"basis": BASIS | {"epoch": epoch}}
+        return (found() if path == "search" else extract("word " * 2600)) | {"basis": BASIS | {"epoch": epoch}}
 
-    model = Model(*READS, LOOK, *READS, calls(NOTE), says("An answer."))  # and in it the same calls are run anew
-    _, kept = turned(model, profile(context={"handoff_tokens": 20_000}, budget={"steps": 7, "notice": 1.0}), long)
+    noted = says("- A [chunk:1]")
+    model = Model(*READS, noted, LOOK, *READS, noted, says("An answer."))  # and in it the same calls are run anew
+    small = {"context": {"handoff_tokens": 20_000}, "limits": {"output_tokens": 1000, "step_chars": 16_000}}
+    _, kept = turned(model, profile(**small, budget={"steps": 8, "notice": 1.0}), long)
     titled = [sent["messages"][1]["content"].count("# The top of the map") for sent in model.sent]
-    assert titled == [1] * 6 + [0]
-    told = [sent["messages"][1]["content"].endswith(prompt.MOVED) for sent in model.sent]
-    assert told == [False] * 3 + [epoch > 3] * 3 + [False]  # the card is of the turn's beginning
+    assert titled == [1, 1, 0, 1, 1, 1, 0, 0]  # nor has the request that writes down what was read
+    told = [prompt.MOVED in sent["messages"][1]["content"] for sent in model.sent]
+    assert told == [False] * 3 + [epoch > 3] * 3 + [False] * 2  # the card is of the turn's beginning
     assert [step.tool for step in kept.steps if isinstance(step, ToolStep)].count("map") == 1  # it is read once
 
 

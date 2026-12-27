@@ -148,7 +148,7 @@ class Note(NoteBrief):
     scope: dict[str, Any] | None = None
     basis: Basis | None = None
     continues: str | None = None
-    body: str
+    body: Written
 
 
 class Generated(Shape):

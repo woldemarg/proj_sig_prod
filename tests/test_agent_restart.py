@@ -11,6 +11,7 @@ from agenttest import (
     CUT,
     EMPTY,
     LOOK,
+    MOST,
     READS,
     SCOPE,
     SHIPPED,
@@ -40,7 +41,7 @@ SMALL = {  # two readings of `long` pass it
     "limits": {"output_tokens": 1000, "step_chars": 16_000},
 }
 FOUND = "- A: what it is [chunk:1]\n- B: made up [chunk:9]"
-KEPT = "- A: what it is [chunk:1]\n- B: made up"  # less the mark that names nothing
+KEPT = "- A: what it is [chunk:1]\n- B: made up (no source holds)"  # less the mark that names nothing
 
 
 def long(path: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -55,12 +56,27 @@ def noted(kept: Any) -> list[ToolStep]:
     return [step for step in kept.rows if isinstance(step, ToolStep) and step.tool == "notes"]
 
 
+def pages(*parts: tuple[int, ...]) -> Any:
+    """Navigation that gives these `parts` of a scope in turn, two of which pass `SMALL`, and what it was sent."""
+
+    def given(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        sent.append(body)
+        more = part(*parts[len(sent) - 1], left=2)
+        for one in more["extracts"]:
+            one["text"] = "word " * (2600 // len(more["extracts"]))
+        return more
+
+    sent = list[dict[str, Any]]()
+    return given, sent
+
+
 def test_a_model_that_writes_no_note_goes_on_from_what_it_read() -> None:
     model = Model(*READS, says(FOUND), LOOK, says("A is so [chunk:1]."))
     _, kept = turned(model, profile(**SMALL), long)
     assert [one.get("effort") for one in model.sent] == [None, None, "none", None, None]
     system, asked = model.sent[2]["messages"]
     assert system["content"] == prompt.NOTING and "tools" not in model.sent[2]
+    assert model.sent[2]["max_tokens"] == MOST  # it holds what a whole context gave
     assert asked["content"].startswith("The question:\n\nWhat is said of A?")
     assert asked["content"].endswith(prompt.NOTE_DOWN) and asked["content"].count("[chunk:1] word word") == 1
 
@@ -75,7 +91,7 @@ def test_a_model_that_writes_no_note_goes_on_from_what_it_read() -> None:
     assert json.dumps(KEPT)[1:-1] in opened["content"] and "word word" not in opened["content"]
     log = opened["content"].split("# Your last calls\n\n")[1].split("\n\n")[0].split("\n")
     assert [line.split(" ", 3)[3] for line in log] == [
-        'notes {"command":"create","path":"findings/read-1.md"}: 38 chars, 1 sources',
+        f'notes {{"command":"create","path":"findings/read-1.md"}}: {len(KEPT)} chars, 1 sources',
         *(f'read {{"refs":["chunk:1"],"around":{n}}}: 1 documents, 1 chunks, 13000 chars' for n in (2, 1)),
         "map {}: 2 nodes, 14 documents, 210 chunks",
     ]
@@ -86,14 +102,7 @@ def test_a_model_that_writes_no_note_goes_on_from_what_it_read() -> None:
 
 
 def test_a_scope_is_read_on_after_a_restart_from_where_it_was_left() -> None:
-    def given(path: str, body: dict[str, Any]) -> dict[str, Any]:
-        sent.append(body)
-        more = part(*next(pages), left=2)
-        for one in more["extracts"]:
-            one["text"] = "word " * (2600 // len(more["extracts"]))
-        return more
-
-    sent, pages = list[dict[str, Any]](), iter([(1, 2), (3,), (4,)])
+    given, sent = pages((1, 2), (3,), (4,))
     again = calls(("read", {"scope": SCOPE}))
     model = Model(again, again, says("- A [chunk:1]"), again, says("An answer [chunk:1]."))
     turned(model, profile(**SMALL), given)
@@ -111,6 +120,34 @@ def test_what_could_not_be_written_down_is_read_again() -> None:
         _, kept = turned(model, turn, long)
         assert kept.answer and kept.answer.text == "A [chunk:1]."
         assert len(noted(kept)) == (lost is CUT)  # as far as it came
+        assert kept.usage.calls == len(model.sent) - (lost is BROKEN)  # it is a call as any other
+        given, sent = pages((1, 2), (3,), (1, 2))
+        again = calls(("read", {"scope": SCOPE}))
+        script = [again, again, lost, *([lost] if lost is BROKEN else []), again, says("A [chunk:1].")]
+        turned(Model(*script), turn, given)
+        assert sent[2]["scope"] == SCOPE and len(sent) == 3  # none of it is passed over
+
+
+def test_a_request_for_notes_stays_in_the_window() -> None:
+    model = Model(*READS, says(FOUND), says("A is so [chunk:1]."))
+    turned(model, profile(**SMALL), long, window=40_000, most=40_000)
+    asks = model.sent[2]
+    assert MOST < asks["max_tokens"] <= 40_000 - len(json.dumps(asks["messages"])) / 2.2
+
+
+def test_a_reply_that_was_nothing_before_a_restart_is_not_counted_after_it() -> None:
+    def dense(body: dict[str, Any]) -> Any:
+        model.rate = 0.5  # the server counts more tokens than the loop reckoned with
+        return CUT
+
+    def usual(body: dict[str, Any]) -> Any:
+        model.rate = 2.2
+        return says(FOUND)
+
+    model = Model(READS[0], dense, usual, CUT, says("A is so [chunk:1]."))
+    _, kept = turned(model, profile(**SMALL), long)
+    assert [code for _, code, _ in marks(kept)] == ["again", "handoff", "again"]
+    assert kept.answer and kept.answer.text == "A is so [chunk:1]."
 
 
 def test_a_budget_s_end_is_answered_from_what_was_read_and_what_was_written_of_it() -> None:
@@ -158,11 +195,30 @@ def test_nothing_is_asked_for_where_nothing_was_read() -> None:
     assert not any(one.get("effort") for one in model.sent)
 
 
-def gathered(text: str, read: list[str], *notes: Any) -> list[dict[str, Any]]:
+def test_a_turn_that_never_writes_down_what_it_read_or_found_ends_by_its_budget() -> None:
+    def looks(body: dict[str, Any]) -> Any:
+        if body.get("tool_choice") != "auto":
+            return EMPTY if "effort" in body else says("Nothing.")
+        n = len(model.sent)
+        around = {"refs": ["chunk:1"], "around": 1 + n % 2}
+        return calls(("search", {"query": f"q{n}"}) if found_alone else ("read", around))
+
+    def much(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        return found(20) if path == "search" else long(path, body)
+
+    for found_alone in (False, True):  # a context is left at each look
+        model = Model(looks)
+        _, kept = turned(model, profile(context={"handoff_tokens": 12_000}, budget={"steps": 20}), much)
+        assert len(model.sent) == kept.usage.calls <= 20 and kept.answer and kept.answer.text == "Nothing."
+        assert [code for _, code, _ in marks(kept)].count("handoff") >= 8
+        assert said(model, 1 if found_alone else 2).endswith(prompt.UNNOTED)  # which no note stands above
+
+
+def gathered(text: str, read: list[str], *notes: Any, most: int = NOTE) -> list[dict[str, Any]]:
     ledger = Ledger(StepRef(ref=ref, read=True, title="T", document=None) for ref in read)
     space = Workspace([note("plan.md", "P"), *notes], "agent:a@1")
     made = []
-    for one in space.gathered("Which are there?", text, read, ledger):
+    for one in space.gathered("Which\n\x02 are there?", text, read, ledger, most):
         assert space.run(one, ledger, None, list, 1000).error is None
         made.append(one)
     return made
@@ -182,6 +238,40 @@ def test_that_nothing_was_found_is_kept_with_what_was_looked_through() -> None:
     [one] = gathered("No passage tells of it.", ["chunk:1", "chunk:2"])
     assert one["scope"] == {"all": [{"in": ["chunk:1", "chunk:2"]}]}
     assert "scope" not in gathered("A [chunk:2].", ["chunk:1", "chunk:2"])[0] and gathered(" \n", ["chunk:1"]) == []
+    [one] = gathered("Nothing is said of it.", [f"chunk:{10**7 + n}" for n in range(300)])
+    assert len(one["scope"]["all"][0]["in"]) == 100  # as many as the scope that a note may keep has room for
+
+
+def test_the_oldest_note_of_the_loop_gives_way_where_a_session_has_as_many_as_it_may() -> None:
+    old = [note(f"findings/read-{n}.md", "A [chunk:1].", status="draft" if n > 1 else "stable") for n in (3, 1, 2)]
+    old = [one.model_copy(update={"updated_at": one.updated_at.replace(year=2000 + n)}) for n, one in enumerate(old)]
+    held = [*old, *(note(f"findings/n-{n}.md", "A [chunk:1].") for n in range(196))]
+    [gone, made] = gathered("B [chunk:1].", ["chunk:1"], *held)  # with the plan they are 200
+    assert gone == {"command": "delete", "path": "findings/read-3.md"} and made["path"] == "findings/read-4.md"
+    held = [note(f"findings/n-{n}.md", "A [chunk:1].") for n in range(198)]
+    assert [one["command"] for one in gathered("B [chunk:1].", ["chunk:1"], *held)] == ["create"]
+
+
+def test_what_the_loop_writes_is_kept_as_the_database_takes_it() -> None:
+    [one] = gathered("A\0 is so [chunk:1].", ["chunk:1"])
+    assert one["title"] == "Read for: Which are there?"
+    space = Workspace([note("plan.md", "P")], "agent:a@1")
+    space.run(one, Ledger([StepRef(ref="chunk:1", read=True, title="T", document=None)]), None, list, 1000)
+    assert space.notes["findings/read-1.md"].body == "A\ufffd is so [chunk:1]."
+
+
+@pytest.mark.parametrize("name", WINDOWS)
+def test_of_a_long_text_a_context_that_goes_on_is_shown_the_last_part_and_told_of_the_rest(name: str) -> None:
+    given = Profile.model_validate(SHIPPED[name])
+    turn = loop.Turn("q", "c", None, "a@1", given, WINDOWS[name], 8192, None, None, full())  # type: ignore[arg-type]
+    made = gathered("\n".join([f"- {'a' * 90} [chunk:1]"] * 200), ["chunk:1"], most=turn.room // 6)
+    space = Workspace([note(one["path"], one["content"]) for one in made] + [note("plan.md", "p" * 2000)], "agent:a@1")
+    space.wrote = dict.fromkeys(one["path"] for one in made)
+    before = [Earlier("q" * 200, "answered", Answer(text="a" * 9000))]
+    opened = reopening("q" * 200, "", space, before, [], given.context, turn.room)
+    shown = [one["path"] for one in made if json.dumps(one["content"])[1:-1] in opened]
+    assert shown and shown == [one["path"] for one in made][-len(shown) :]
+    assert all(one["path"] in opened.split("Not shown: ")[1] for one in made[: -len(shown)])
 
 
 @pytest.mark.parametrize("name", WINDOWS)
@@ -191,9 +281,12 @@ def test_a_context_that_goes_on_holds_the_notes_and_a_step_beside_them(name: str
     space = Workspace(store.notes(), "agent:a@1")
     space.wrote = dict.fromkeys(space.notes)
     most = loop.Turn("q", "c", None, "a@1", given, WINDOWS[name], 8192, None, None, store).room  # type: ignore[arg-type]
+    limits, rate = given.limits, given.context.chars_per_token
+    beside = loop.fixed(given) + len(prompt.RESUMED) + limits.step_chars + limits.output_tokens * rate
+    assert most + beside <= given.context.handoff_tokens * rate  # with a step and a reply it is not left at once
     card = "c" * (given.context.card_chars - 100)
     opened = reopening("q" * 2000, card, space, store.earlier(), [], given.context, most)
-    assert len(opened) <= most and "# Your notes\n" in opened
+    assert len(opened) <= most and 0 < len(opened) - opened.index("# Your notes\n") <= most // 2  # the rest to read in
     few = Workspace([note("plan.md", "P"), note("findings/a.md", "A [chunk:1].")], "agent:a@1")
     few.wrote = dict.fromkeys(few.notes)
     opened = reopening("q", card, few, [], [], given.context, most)
