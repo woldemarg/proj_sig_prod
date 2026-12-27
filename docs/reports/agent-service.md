@@ -1446,3 +1446,21 @@ before this change and once of the build with it, both on the same day. The corp
 | 5 | every turn ends in an answer | no turn of these fails, and each answer is stored as grounded |
 
 Reported beside them: how often each of the two found something, what it led to, and the tools that were used.
+
+### Trials before the reading (2026-12-27)
+
+Twelve long turns were asked of two unfinished builds, 0.94 USD: the four questions with roomy, and then under 64k and
+under 32k. They count for none of the rules, which stand as they were written. They showed four faults of the loop, each
+mended with a test before the reading, and one thing that was missing:
+
+- **An entity looked up twice was refused with "ask in other words"**, so the model asked for it in other words: 23 of
+  the 40 calls of one turn. In 70 of 71 such cases it had not yet used the entity that it had found. The refusal now
+  names the call that goes on from it.
+- **A thing known by its reference alone was told of by that**, and not by its name.
+- **An answer that had been sent back could be lost.** One turn was sent back twice, ended at its budget, and then said of
+  four of its six parts that nothing was found, though its notes held 15 of the planted items and it gave 2. What is sent
+  back is now kept to the turn's end, and the answer is written over it.
+- **The count of what is unread had no bound in time**, and did not see a cancel. It ends with both.
+- **A context that went on from its notes did not know what was left.** Under 32k a turn was told of 31 unread passages on
+  one thing, read five, was restarted, and never came back to the others. The opening after a restart now ends with what
+  the turn looked for and has not read.
