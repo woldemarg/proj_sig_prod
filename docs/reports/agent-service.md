@@ -1186,3 +1186,43 @@ The tools that the model called itself:
 - **A refused repeat is still sent again.** 16 of the 21 refusals are repeats, 9 of them in one profile, where the model
   asked for one name eight times more before it went on. That turn took 26 calls of the model, and its answer states as
   much as before. It is not mended here.
+
+## Long research: a context restarted from its notes, and conversations of 24 questions (issue #452)
+
+### Rules (2026-12-27, before the first paid run)
+
+No turn of the gates above outgrew the context of the model they were read on, and no conversation had more than two
+questions. This reads both, on the same model and route as the follow-up's gate, with a `timeouts.read` of 290 seconds.
+Nothing of the agent is changed for it. It may cost 2 USD, apart from what the follow-up was allowed.
+
+**Wide questions.** Four on `dev-cases`, two in each language. Each asks for five or six of that corpus's own questions
+at once, under a heading each: profiles, lists of one kind, chains, sweeps. They have 81, 94, 81 and 135 planted items.
+Each is asked once under three profiles:
+
+| | profile | window of the route | a new context from |
+|---|---|---|---|
+| roomy | `window-64k`, with `handoff_tokens` 140,000 | 200,000 | never, as is expected |
+| 64k | `window-64k` as shipped | 64,000 | 40,000 tokens |
+| 32k | `window-32k` as shipped | 32,000 | 19,700 tokens |
+
+The first two differ in nothing but the restart. All three have 1,800 seconds in place of 600, since this provider writes
+20 to 100 tokens a second and the steps, 40, are what is to be used up.
+
+**Conversations.** Two on `test-cases`, one in each language, under `window-200k` as shipped. 18 questions of that corpus,
+each of another thing, and then six about the conversation itself, which name nothing: the first thing asked about, the
+one right after it, two values from near the start, the parts of a machine, one table of every list so far, and a summary.
+What each of the 18 states is held against the three answers that the gate has to it asked alone.
+
+**What is counted.** For each planted item, whether a passage that gives it was read and in which context, whether the
+turn's notes state it at the end, and whether the answer does, all by the scorer of the gates.
+
+| # | Rule | Holds when |
+|---|---|---|
+| 1 | a turn lives through its restarts | of the 8 turns under 64k and 32k at least 7 have a restart and an answer that is stored as grounded |
+| 2 | what was read before a restart is in the answer | of the items read only before the last restart, under 64k, the share stated is no more than 0.15 below the share stated of all that was read under roomy |
+| 3 | a restart costs little | the mean recall under 64k is no more than 0.10 below roomy's |
+| 4 | a long conversation answers as a short one | the mean recall of the lists and profiles in both conversations is no more than 0.10 below the same questions asked alone |
+| 5 | a conversation remembers | of the first five questions about it, in each language, at least 4 give half or more of what the earlier answers stated |
+
+32k is read by the first rule alone and otherwise reported. Four questions and two conversations show whether a
+mechanism works; they give no rate.
