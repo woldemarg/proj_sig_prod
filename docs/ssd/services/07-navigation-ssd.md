@@ -588,7 +588,9 @@ key, or two, is refused.
   `invalid_request` and not a wider scope.
 - **References.** The nodes are read by the statement a node's details use. A merged or split one is followed to its
   current successors, and the answer's `resolved` names both. `not_found` names a reference that leads to no current
-  node: an unknown one, a retired chunk, a community outside the served run, a document without a current chunk.
+  node: an unknown one, a retired chunk, a community outside the served run, a document without a current chunk. Its
+  `details.refs` lists every unknown one, or where there is none every one that is not current, so that a caller can
+  ask again without them.
 - **The statement.** A scope compiles to the common table expression an operation's statement begins with, `scope
   (chunk_id, document_id)`. Each clause lists its chunks, in constant text with bound parameters, and the clauses are
   put together as the sets they are: `INTERSECT` for `all`, a union for `any`, `EXCEPT` for `not`. The expression is

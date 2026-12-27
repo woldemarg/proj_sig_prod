@@ -96,9 +96,10 @@ version 2 of the text, or 9,706 tokens as the profiles estimate. With them `wind
 `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,130 characters,
 5,968 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-32k`, 104 tokens, and
 past that is paid for with another part. A corpus stays on the profile that it is bound to. One of version 1 fits too,
-and its text is the same to the letter; the tools and the loop around it are those of this release, so its turns differ
-from those of the release before. Version 2 is written for models of modest size too, and `window-200k` alone opens a turn with
-the passages nearest to its question (section 7.5): the two others have no room for them.
+and its text is the same to the letter, and its answer is the one that the model ends its look with, as before; the
+tools and the rest of the loop are those of this release, so its turns differ from those of the release before. Version
+2 is written for models of modest size too, and `window-200k` alone opens a turn with the passages nearest to its
+question (section 7.5): the two others have no room for them.
 
 ---
 
@@ -245,8 +246,8 @@ a node is called is its title or, without one, its three leading terms.
   context holds, and where some are left its end says how many and that the same call gives those that follow. Where
   more than four times as many are left as it gave, it says to narrow the scope or to search in it, and where none is,
   that all stand above. A chunk that was cut for its room is not yet read. One that is retired since no scope takes:
-  navigation names it, and the reading is asked for without it. ponytail: they are left out by the clauses that a scope
-  has room for, 200 chunks each; where a context holds more, the end says to narrow the scope, since the same call would
+  navigation gives it in its error's `details`, and the reading is asked for without it. ponytail: they are left out by
+  the clauses that a scope has room for, 200 chunks each; where a context holds more, the end says to narrow the scope, since the same call would
   give the same again.
 - **The bound.** A result, a failure among them, is one line of JSON, and that line after it, of at most the characters
   it is called with, which are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many
@@ -294,7 +295,7 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 | `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model` |
 | `tools` | runs the reply's calls and appends their results | `model` |
 | `notes` | runs the calls of `notes` in the reply that was to write them; any other is `not_run` | `opened` after a hand-off, `answer` at a budget's end |
-| `rewrite` | writes the answer in a context of its own, a request without tools, from the passages that were read, the notes and the draft that the model ended with (section 7.5). It asks once, and the draft is the answer where nothing better comes | `check` |
+| `rewrite` | where the profile's `context.rewrite` is on and no hand-off opened the context: writes the answer in a context of its own, a request without tools, from the passages that were read, the notes and the draft that the model ended with (section 7.5). It asks once, and the draft is the answer where nothing better comes | `check` |
 | `answer` | the same at a budget's end, where there is no draft and as many of the passages go as fit; it asks once more after a reply that is no answer, and a second one fails the turn: as it does in `again`, or with the gateway's `content_rejected`, which without tools stands for an empty text and for a refusal | `check` |
 | `check` | checks the answer's sources (section 7.4) and stores it | `repair`, once, where a mark fails; else the end |
 | `repair` | asks for the answer again with `tool_choice: none`, telling which marks failed, repeated once as `answer` is; with no answer the first one stays | `check` |
@@ -326,7 +327,8 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 - **`read` keeps to references that the turn was given.** One that no result of the session holds and the question does
   not name is left out before the call, and the result says which; where nothing else was asked for, the call is an
   error that says how to come by references. A document
-  whose id is copied with one or two digits wrong is read as the one that was given: no other is so near. A `scope`
+  whose id is copied with one or two digits wrong is read as the one that was given: no other is so near. Any other
+  reference is a number, and one digit more or less is another passage's. A `scope`
   without a clause beside them is left out, since it would add the whole corpus. A model of modest size writes numbers
   of its own, which in a corpus stand for any passage at all. Beside a `scope` one whose text stands in the context is
   left out too: the scope is what is left to read.
@@ -464,13 +466,16 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   names nothing. After them stands where to look on: by a name, by a type, in other words. It takes nothing from the
   model, which has the same tools and budget: [measured] left to begin by itself, an open model of 26 billion parameters
   told less than the same model did of those passages alone ([report](../../reports/agent-service.md)).
-- **The answer is written in a context of its own.** Where the turn read passages, the model's answer is a draft
+- **The answer is written in a context of its own**, where the profile's `context.rewrite` is on, as the shipped ones
+  have it. Where the turn read passages, the model's answer is a draft
   (`again`, `reason` `draft`): the question, the notes, every passage of its context as plain text, by document and in
   the document's order, and the draft are sent once more, and that reply is the answer. [Measured] At the end of a long
   context the model of 26 billion parameters left out what stood far above, whatever it was told there; the draft keeps
   what it had right, the order of dated values first. The draft stays where the passages do not fit beside it, where the
   gateway fails or is silent for longer than its client waits, where the reply is no answer, or where it cites nothing that holds or less than half of what the draft
   and its included notes cite: the same model sometimes wrote a call out as text there, or what it would look for next.
+  After a hand-off the draft is the answer too: what the contexts before it read is in the notes alone, and a text that
+  goes by the passages at hand could leave it out.
   A line of a passage that begins as a title or a reference does there is quoted (`> `), so that no text of a corpus
   stands as another document's.
 - **An answer at a budget's end** is written so too, without a draft, and from as many of the passages as fit. The
@@ -596,7 +601,7 @@ The increment's acceptance criteria are [the Runtime's,
 
 | Topic | Note |
 |---|---|
-| The modules | `api` (the sessions and the operations), `turns` (a turn's life and its rows), `loop` (what a turn does), `prompt` (what the loop says to the model), `profile` (the profile and the window's rules), `transcript` (the shapes that the loop makes, the store keeps and the stream carries), `catalogue` and `navigation` (the tools). `ledger` holds the rule of a citation, for an answer and a note; `workspace`, `opening` and `bundle` the notes (section 7.5). The loop knows its store by a protocol, so it runs without a database |
+| The modules | `api` (the sessions and the operations), `turns` (a turn's life and its rows), `loop` (what a turn does), `held` (what a context holds, and what a call may still ask given that), `prompt` (what the loop says to the model), `profile` (the profile and the window's rules), `transcript` (the shapes that the loop makes, the store keeps and the stream carries), `catalogue` and `navigation` (the tools). `ledger` holds the rule of a citation, for an answer and a note; `workspace`, `opening` and `bundle` the notes (section 7.5). The loop knows its store by a protocol, so it runs without a database |
 | The page's modules | in `web`: `talk` (a question's way: asked, followed, stopped), `chat` (a turn and its rows), `answer` (what cites, the answer, a note), `markdown`, `shelf` (the drawers), `place` (the address and the session kept) |
 
 ---

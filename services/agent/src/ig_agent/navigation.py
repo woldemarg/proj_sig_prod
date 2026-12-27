@@ -70,7 +70,8 @@ class Navigation:
                 return answer
             error = answer["error"]
             code, message, retryable = str(error["code"]), str(error["message"]), bool(error["retryable"])
+            details = error.get("details")
         except ValueError, KeyError, TypeError:  # neither an answer nor the error object of 10 §7
-            code, retryable = "upstream_error", response.status_code >= 500
+            code, retryable, details = "upstream_error", response.status_code >= 500, None
             message = f"navigation's answer, of status {response.status_code}, could not be read"
-        raise ApiError(code, message, retryable=retryable)
+        raise ApiError(code, message, details, retryable)

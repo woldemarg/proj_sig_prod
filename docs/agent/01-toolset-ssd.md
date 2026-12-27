@@ -200,7 +200,8 @@ profile, go into one `mentions` clause.
   ([07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy), reference
   resolution); the answer carries `resolved: [{from, to: [...]}]`.
 - A reference to an unknown node, to a community outside the served run, to a retired node or to a document without a
-  current chunk is `not_found`, naming the reference. A malformed scope, or one beyond the bounds, is `invalid_request`.
+  current chunk is `not_found`, naming the reference, and in its `details` each such. A malformed scope, or one beyond
+  the bounds, is `invalid_request`.
 - An answer to a request that carries a scope says `scope_size: {chunks, documents}`, the scope's current chunks and
   their documents, so the model sees at once that a scope is empty or far larger than it meant. With a `dated` clause
   the size also holds `undated`, the documents that satisfy the scope's other clauses and have no date, so the model

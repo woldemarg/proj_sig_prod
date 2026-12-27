@@ -723,7 +723,9 @@ Mean recall, questions in English / in Ukrainian:
 **What the gate above says of the agent holds for the models that it was read on.** Its gain of 0.233 and 0.257 was
 measured on `claude-haiku-5-5` and `claude-sonnet-5-5`, with the first version of the system text and the previews of
 that time. On the smaller model that build told less than plain retrieval did. Whether the two models gain or lose by
-what follows is not known: they are asked again, with a turn's opening and without it, before it becomes their default.
+what follows is not known: they are asked again, with a turn's opening and without it, and with the second writing of the
+answer and without it. Each has a key of the profile (`context.nearest_chars`, `context.rewrite`), and a corpus that
+stays on a profile of version 1 has neither.
 
 The rest of the last pass:
 
@@ -737,7 +739,9 @@ The rest of the last pass:
 | USD a turn | 0.0007 | 0.0132 | **0.0132** |
 
 It is not better everywhere. Rosters in Ukrainian lost 0.08 against the build before, and overviews in English 0.19, on
-five and two questions. A turn is slower, since the answer is written in a request of its own and written longer.
+five and two questions. Of the two overviews one gave 7 of its 8 items in each of the last three passes that asked it,
+and the other 3, 3 and 2 of its 4: the difference is an item or two of one question. A turn is slower, since the answer
+is written in a request of its own and written longer.
 
 ### What was in the way, and what was changed
 
@@ -809,5 +813,15 @@ mentions them answer in two calls.
   another thing's passage: the passage of its own subject stood just past the twenty that the turn opens with, and the
   model looked on by general words and not by the name in the question before.
 - **What `describe` adds** where topics have written descriptions was not read: this corpus has none.
+- **A question that the corpus does not answer** was in no set. Eight were asked once each of this build, before what its
+  review changed: of a colour, of a name that nothing holds, of an event and of the year of an end, in both languages.
+  Every answer said that the collection does not tell it, and none made anything up. Two of the drafts said so without a
+  source, and the texts that took their place say it too, with what was looked through. It is dear: 8 to 32 calls and
+  0.06 USD a question at the mean, since the model goes on looking, twice to a budget's end.
 - **One provider served the model**, at speeds between 20 and 100 tokens a second, so the seconds of a turn are its
-  own.
+  own. An `openai` backend gives a turn with tools whole, not as it is written (08 §6), so the route's `timeouts.read`
+  bounds a whole reply. The route here had 180 seconds, `max_tokens` 16,384, `effort` `medium` and `thinking`
+  `adaptive`. Of the 440 calls of the last pass three were longer, at the step's cap of 8,000 tokens each: the gateway
+  gave them up, the agent's client asked again, and each second reply came in time. A **Stop** is seen only when such a
+  reply ends. A route with the 60 seconds of the shipped files would have given up about 15 of them. A stream for a turn
+  with tools on this backend is what would mend it, and is not built.

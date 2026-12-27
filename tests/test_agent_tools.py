@@ -20,7 +20,6 @@ from agenttest import (
     WINDOWS,
     Kept,
     Model,
-    after,
     calls,
     extract,
     found,
@@ -74,10 +73,10 @@ def called(
 
     graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
     result = catalogue.run(graph, tool, arguments, "c", READER, bound, wait, look)
-    assert len(result.content) <= bound
+    assert len(result.message()) <= bound
     for ref in result.refs:
         valid("agent", "StepRef", ref)
-    return result, json.loads(result.content.partition("\n\n")[0]), sent
+    return result, json.loads(result.content), sent
 
 
 def refs(result: Result) -> list[tuple[str, str | None]]:
@@ -386,12 +385,12 @@ def test_entities_by_name_say_how_often_they_are_met_and_what_a_merged_one_becam
     valid("navigation", "EntitySearchResponse", answer)
     result, said, sent = called(lambda *_: answer, "find_entities", name="Name One")
     assert sent == [("POST", "entities:search", {"name": "Name One", "limit": 10})]
-    [scope] = re.findall(r"\{.*\}", after(result.content))  # how they are read, in a call that can be sent as it is
+    [scope] = re.findall(r"\{.*\}", result.then)  # how they are read, in a call that can be sent as it is
     assert json.loads(scope) == {"all": [{"mentions": ["entity:55", "entity:56"]}]}
     more, _, _ = called(lambda *_: answer | {"items": [*items, match(57)]}, "find_entities", name="Name One")
-    assert '"entity:55", "entity:56", …]' in after(more.content)
+    assert '"entity:55", "entity:56", …]' in more.then
     none, _, _ = called(lambda *_: answer | {"items": [], "total": 0}, "find_entities", name="Name Two")
-    assert not after(none.content)
+    assert not none.then
     first, second = said["entities"]
     assert first == {
         "ref": "entity:55", "name": "Name One", "label": "organization", "match": "exact",
@@ -432,7 +431,7 @@ def test_a_facet_gives_an_item_of_each_kind_by_its_numbers() -> None:
         assert sent == [("POST", "chunks:facet", {"scope": {"all": []}, "by": by, "limit": 20})]  # the whole corpus
         assert said == {"scope_size": {"chunks": 120, "documents": 14}, "total": 1, "items": [shown]}, by
         way = {"chunk": catalogue.PARTS, "entity": catalogue.THERE.format(refs='"entity:5"')}.get(by, "")
-        assert after(result.content) == way
+        assert result.then == way
         assert [one["ref"] for one in result.refs] == [item.get("ref")] * (by != "label")
         assert [one["read"] for one in result.refs] == [by == "chunk"] * (by != "label")  # its snippet was given
     assert result.counts == {"scope_chunks": 120, "scope_documents": 14, "items": 1, "total": 1, "documents": 1}
@@ -622,6 +621,13 @@ def test_a_document_whose_id_was_copied_with_a_wrong_digit_is_read() -> None:
         model = Model(calls(("read", {"refs": [known[:-wrong] + "0" * wrong, "chunk:12"]})), says("An answer."))
         turned(model, answer=lambda path, body, sent=sent: sent.append(body) or extract("The text."), question=asked)
         assert [body["refs"] for body in sent] == ([[known]] if read else []), wrong
+
+
+@pytest.mark.parametrize("made_up", ["chunk:1203", "chunk:120345", "chunk:12035"])
+def test_a_number_near_one_that_was_given_is_another_passage(made_up: str) -> None:
+    model = Model(calls(("read", {"refs": [made_up]})), says("An answer."))
+    turned(model, answer=lambda path, body: pytest.fail("it was read"), question="What does chunk:12034 say?")
+    assert f"No result gave you {made_up}." in model.sent[1]["messages"][-1]["content"]
 
 
 def test_navigation_gives_as_much_of_a_text_as_a_profile_has_room_for() -> None:

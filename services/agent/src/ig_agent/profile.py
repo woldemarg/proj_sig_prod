@@ -48,6 +48,7 @@ class Context(BaseModel):
     notes_chars: PositiveInt
     recall_chars: PositiveInt
     nearest_chars: NonNegativeInt = 0  # of the passages nearest to the question, which a turn opens with
+    rewrite: bool = False  # an answer is written once more, from the passages that its context read
 
 
 class Profile(BaseModel):

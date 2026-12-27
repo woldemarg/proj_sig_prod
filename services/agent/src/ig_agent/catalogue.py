@@ -392,7 +392,7 @@ def read(call: Call, asked: Read) -> Result:
             try:
                 return call.ask("chunks:read", body | scope | {"max_chars": most})
             except ApiError as error:
-                gone = {*had} & {*error.message.split()}  # retired since it was read, which no scope takes
+                gone = {*had} & {*(error.details or {}).get("refs", [])}  # retired since, which no scope takes
                 if error.code != "not_found" or not gone:
                     raise
             had[:] = [ref for ref in had if ref not in gone]
@@ -421,16 +421,16 @@ def read(call: Call, asked: Read) -> Result:
         if not then and any(one["document"]["date"] for one in parts):
             then = advised(DATED, bound)
         more_from = 0 if onward else bound + 1 if "cut" in head and roomier else None
-        content = spelt(head | {"extracts": extracts}) + ending(then)
-        if len(content) <= bound:
+        content = spelt(head | {"extracts": extracts})
+        if (size := len(content) + len(ending(then))) <= bound:
             break
-        most = max(1, answer["chars"] * bound * part // (len(content) * 10))
+        most = max(1, answer["chars"] * bound * part // (size * 10))
     refs = [listed(ref, one["document"], read=True) for one in parts for ref in one["chunks"]]
     counts |= {"documents": len(parts), "chunks": len(refs), "chars": answer["chars"]}
     ahead = [listed(one["next"], one["document"]) for one in parts if one["next"]]
     ahead += [listed(ref) for ref in asked.refs or [] if ref.startswith("chunk:")]  # those that had no room
     refs = once(refs + ahead + successors)
-    return Result(content, counts, refs, answer["basis"], extracts=extracts, more_from=more_from)
+    return Result(content, counts, refs, answer["basis"], extracts=extracts, more_from=more_from, then=then)
 
 
 @dataclass(frozen=True)
@@ -592,7 +592,7 @@ def run(
     try:
         asked = tool.arguments.model_validate(mended(tool.arguments.model_validate, arguments))
         result = tool.call(Call(partial(navigation.ask, corpus, reader), bound, wait, look, had), asked)
-        return result if len(result.content) <= bound else failed("too_large", FRAME, bound)
+        return result if len(result.message()) <= bound else failed("too_large", FRAME, bound)
     except ValidationError as error:
         return failed("invalid_arguments", told(error), bound)
     except ApiError as error:

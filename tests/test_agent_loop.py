@@ -7,7 +7,6 @@ import json
 import threading
 import time
 import uuid
-from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -22,6 +21,7 @@ from agenttest import (
     MOST,
     READER,
     READS,
+    SCOPE,
     SHIPPED,
     WINDOWS,
     Kept,
@@ -37,6 +37,7 @@ from agenttest import (
     marks,
     node,
     note,
+    part,
     profile,
     says,
     small,
@@ -47,7 +48,6 @@ from agenttest import (
 from ig_agent import catalogue, loop, navigation, prompt
 from ig_agent.opening import Earlier
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION, REPAIR, Profile
-from ig_agent.results import Result
 from ig_agent.transcript import Answer, Basis, MarkStep, ToolStep, TurnDelta, WordsStep
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
@@ -217,7 +217,7 @@ def test_an_answer_at_a_budget_s_end_is_written_from_what_was_read_where_no_note
         assert ("content: Field required" in last[-1]["content"]) == (kept is refused)
 
 
-NEAREST = {"nearest_chars": 20_000}
+NEAREST, NONE_NEAR = {"nearest_chars": 20_000}, {"nearest_chars": 0}
 READ_TWO = calls(("read", {"refs": ["chunk:1"], "around": 0}), ("read", {"refs": ["chunk:2"]}))
 
 
@@ -260,6 +260,26 @@ def test_the_draft_gives_way_to_a_reply_that_cites_as_it_does(draft: str, then: 
     write = calls(("notes", {"command": "create", "path": "findings/t.md", "title": "T", "content": "B [chunk:2]."}))
     _, kept = turned(Model(LOOK, READ_TWO, write, says(draft), says(then)), answer=of_two)
     assert kept.answer and kept.answer.text.startswith((then if taken else draft)[:12])
+
+
+def test_a_profile_without_the_second_writing_keeps_the_answer_that_the_look_ended_with() -> None:
+    before = {key: value for key, value in SHIPPED["window-200k"]["context"].items() if key != "rewrite"}
+    given = Profile.model_validate(SHIPPED["window-200k"] | {"prompt": {"version": 1}, "context": before | NONE_NEAR})
+    model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), says("Another [chunk:2]."))
+    _, kept = turned(model, given, answer=of_two)
+    assert (kept.answer and kept.answer.text, len(model.sent), marks(kept)) == ("A is so [chunk:1].", 3, [])
+    assert all(Profile.model_validate(one).context.rewrite for one in SHIPPED.values())
+
+
+def test_an_answer_after_a_hand_off_keeps_what_the_notes_alone_hold() -> None:
+    long = lambda path, body: extract("word " * 3000, int(body["refs"][0][6:]))  # noqa: E731
+    keep = {"command": "create", "path": "findings/a.md", "title": "A", "content": "A [chunk:1]."}
+    then = calls(("read", {"refs": ["chunk:2"]}))
+    model = Model(*READS, calls(("notes", keep)), then, says("A [chunk:1], B [chunk:2]."), says("B [chunk:2]."))
+    given = profile(context={"handoff_tokens": 20_000})
+    _, kept = turned(model, given, long, question="What is said of A, and in chunk:2?")
+    assert [mark[1] for mark in marks(kept)] == ["handoff"] and len(model.sent) == 5
+    assert kept.answer and [one.ref for one in kept.answer.citations] == ["chunk:1", "chunk:2"]
 
 
 def test_an_answer_that_no_passage_was_read_for_stands_as_it_came() -> None:
@@ -503,61 +523,6 @@ def test_the_results_of_a_step_share_its_bound_in_the_order_of_the_calls() -> No
     assert 11_000 < len(model.sent[1]["messages"][-1]["content"]) <= 12_000
 
 
-SCOPE = {"all": [{"mentions": ["entity:5"], "link": "any"}]}
-
-
-@pytest.mark.parametrize(
-    ("asked_for", "question", "sent", "left"),
-    [
-        (["chunk:1"], "?", {"refs": ["chunk:1"]}, None),  # which an earlier turn was given
-        ("chunk:8", "What does chunk:8 say?", {"refs": ["chunk:8"]}, None),  # and the reader
-        (["chunk:1", "chunk:8", "chunk:9"], "?", {"refs": ["chunk:1"]}, "chunk:8, chunk:9"),
-        ([["chunk:1", "chunk:9"]], "?", {"refs": ["chunk:1"]}, "chunk:9"),  # each is seen as one, whatever its shape
-        ([{"ref": "chunk:9"}], "?", None, "chunk:9"),
-        (["chunk:8"], "?", None, "chunk:8"),
-        (["chunk:8"], "What does chunk:81 say?", None, "chunk:8"),
-        (["[chunk:1], [chunk:9]"], "?", {"refs": ["chunk:1"]}, "chunk:9"),  # as a citation, and two in one text
-        (["../chunk:1"], "?", None, "../chunk:1"),
-        ("chunk:8", "?", None, "chunk:8"),
-    ],
-)
-def test_a_reading_leaves_out_the_references_that_nothing_gave(
-    asked_for: Any, question: str, sent: dict[str, Any] | None, left: str | None
-) -> None:
-    for scope, scoped in ((None, {}), (SCOPE, {"scope": SCOPE}), ({"all": []}, {})):  # the last holds everything
-        read = list[dict[str, Any]]()
-        model = Model(calls(("read", {"refs": asked_for, "scope": scope})), says("An answer."))
-        first = int((sent or {"refs": ["chunk:1"]})["refs"][0][6:])
-        given = lambda path, body, read=read, first=first: read.append(body) or extract("The text.", first)  # noqa: E731
-        turned(model, None, given, question=question)
-        said = model.sent[1]["messages"][-1]
-        if sent is None and not scoped:
-            assert not read and said["is_error"] and f"No result gave you {left}." in said["content"]
-            continue
-        [body] = read
-        assert {key: body[key] for key in ("refs", "scope") if body.get(key)} == (sent or {}) | scoped
-        result, *told = said["content"].split("\n\n")  # what is to be done next stays the last
-        assert "The text." in result and not said["is_error"]
-        assert told[:-1] == ([] if left is None else [prompt.LEFT_OUT.format(refs=left)]), told
-        assert told[-1] == catalogue.DATED
-
-
-def test_what_a_reading_leaves_out_is_told_within_its_bound() -> None:
-    for size in range(39_300, 39_720, 30):  # the JSON around a text takes what a test cannot name, so each is tried
-        sizes = iter([size])
-        model = Model(calls(("read", {"refs": ["chunk:8"], "scope": SCOPE})), says("An answer."))
-        turned(model, None, lambda path, body, sizes=sizes: extract("t" * next(sizes, body["max_chars"])))
-        said = model.sent[1]["messages"][-1]["content"]
-        assert "Left out" in said and 35_000 < len(said) <= 40_000
-
-
-@pytest.mark.parametrize("given", [{"refs": 5}, {"refs": [5]}, {"refs": ["the first"]}])
-def test_a_reading_of_what_is_no_reference_is_refused(given: dict[str, Any]) -> None:
-    model = Model(calls(("read", given)), says("An answer."))
-    turned(model)
-    assert model.sent[1]["messages"][-1]["is_error"]
-
-
 def test_the_calls_of_a_step_run_together_and_each_has_its_own_result() -> None:
     second = threading.Event()
 
@@ -657,63 +622,6 @@ def test_the_model_is_told_when_the_graph_moved_on() -> None:
     assert marks(kept) == [(1, "basis", {"before": 3, "epoch": 5})]
 
 
-def test_a_call_that_was_answered_in_a_context_is_not_run_again_in_it() -> None:
-    seen = list[str]()
-    one, other = ("search", {"query": "a"}), ("search", {"query": "b"})
-    model = Model(calls(one), calls(one, other), calls(other), says("An answer."))
-    given = {"a": found(1), "b": found(results=[])}
-    _, kept = turned(model, None, lambda path, body: seen.append(body["query"]) or given[body["query"]])
-    assert seen == ["a", "b"]
-    came = [step.error.code if step.error else step.outcome for step in kept.rows if isinstance(step, ToolStep)]
-    assert came == ["ok", "repeated", "ok", "repeated"]
-    told = [json.loads(model.sent[n]["messages"][at]["content"])["error"] for n, at in ((2, -2), (3, -1))]
-    way = [prompt.UNREAD.format(refs="chunk:1"), prompt.OTHERWISE]  # what it listed is to be read, where it listed any
-    assert told == [{"code": "repeated", "message": f"{prompt.REPEATED} {one}"} for one in way]
-
-
-def test_a_repeated_call_is_told_the_first_of_what_it_listed_and_the_context_did_not_read() -> None:
-    listed = Result("{}", refs=[{"ref": "entity:3"}, *({"ref": f"chunk:{n}"} for n in range(1, 11))])
-    said = loop.repeated(listed, ["chunk:2"], 1_000)
-    assert "not read chunk:1, chunk:3, chunk:4, chunk:5, chunk:6, chunk:7, which" in said.content
-
-
-def part(*chunks: int, left: int) -> dict[str, Any]:
-    """Navigation's answer to a reading of a scope that holds these chunks and `left` more."""
-    whole = extract("The text.")
-    whole["extracts"] = [extract("The text.", chunk)["extracts"][0] for chunk in chunks]
-    return whole | {"truncated": left > 0, "left": {"documents": left, "chunks": left}}
-
-
-@pytest.mark.parametrize("given", [{}, {"refs": ["chunk:1"]}, {"refs": ["chunk:5"]}])  # read before, or made up
-def test_a_scope_is_read_on_by_the_same_call_until_nothing_of_it_is_left(given: dict[str, Any]) -> None:
-    sent, pages = list[dict[str, Any]](), iter([part(1, 2, left=2), part(3, left=1), part(4, left=0)])
-    again = calls(("read", {"scope": SCOPE} | given))
-    model = Model(calls(("read", {"scope": SCOPE})), *[again] * 3, says("An answer."))
-    turned(model, None, lambda path, body: sent.append(body) or next(pages))
-    above = [{"not": {"in": [f"chunk:{n}" for n in range(1, most)]}} for most in (3, 4)]
-    assert [body["scope"]["all"][1:] for body in sent] == [[], above[:1], above[1:]]
-    assert not any("refs" in body for body in sent)
-    told = [body["messages"][-1]["content"] for body in model.sent[1:]]
-    assert ["Not finished: 2 passages" in told[0], "Not finished: 1 passages" in told[1]] == [True, True]
-    assert "Not finished" not in told[2] and prompt.REPEATED in told[3]
-
-
-def test_a_scope_too_wide_to_be_read_to_its_end_is_read_on_too() -> None:
-    sent, pages = list[dict[str, Any]](), iter([part(1, left=900), part(2, left=899)])
-    model = Model(*[calls(("read", {"scope": SCOPE}))] * 2, says("An answer."))
-    turned(model, None, lambda path, body: sent.append(body) or next(pages))
-    assert len(sent) == 2 and "Narrow it" in model.sent[1]["messages"][-1]["content"]
-
-
-def test_a_call_whose_result_was_cut_for_room_is_run_again_where_there_is_more() -> None:
-    one = calls(("search", {"query": "q", "k": 50}))
-    crowd = calls(*[("search", {"query": "q", "k": 50})], *[("search", {"query": f"q{n}"}) for n in range(5)])
-    for first, then, times in ((crowd, one, 2), (one, crowd, 1)):
-        sent, model = list[str](), Model(first, then, says("An answer."))
-        turned(model, None, lambda path, body, sent=sent: sent.append(body["query"]) or found(50))
-        assert sent.count("q") == times
-
-
 def test_a_turn_opens_with_the_passages_nearest_to_its_question_and_to_the_one_before() -> None:
     sent = list[tuple[str, dict[str, Any]]]()
 
@@ -764,18 +672,6 @@ def test_a_turn_whose_opening_cannot_be_read_begins_without_it() -> None:
     _, kept = turned(model, profile(context=NEAREST), fails)
     first = model.sent[0]["messages"][1]["content"]
     assert "The passages nearest" not in first and prompt.BEYOND not in first and kept.answer
-
-
-def test_a_call_that_may_come_to_something_else_is_run_again() -> None:
-    call, whole = ("search", '{"query": "q"}'), Result("{}")
-    refused, cut = replace(whole, error={"code": "x", "message": ""}), replace(whole, more_from=5_000)
-    told = lambda *had, bound=4_000: loop.answered([loop.Had(call, one) for one in had], call, bound)  # noqa: E731
-    assert told(refused) is None  # which may hold after another
-    assert told(whole) is whole and told(whole, refused) is whole
-    assert (told(cut), told(cut, bound=5_000), told(cut, whole, bound=5_000)) == (cut, None, whole)
-    assert told(replace(whole, more_from=0)) is None  # it goes on
-    assert loop.answered([loop.Had(("describe", "{}"), whole)], ("describe", "{}"), 4_000) is None
-    assert loop.answered([loop.Had(None, whole)], call, 4_000) is None  # the loop's own
 
 
 def test_what_a_model_writes_is_kept_as_the_database_takes_it_and_no_longer_than_a_row_holds() -> None:

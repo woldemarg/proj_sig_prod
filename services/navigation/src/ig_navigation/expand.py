@@ -253,23 +253,28 @@ Ref = tuple[str, int]  # a node's type and id
 Edge = tuple[Relation, Ref, Ref]  # relation, source, target
 
 
+def unknown(refs: list[str], more: str = "") -> http.ApiError:
+    """`not_found` for references that lead to nothing: the first in the message, for a reader, and each in `details`,
+    for a caller (10 §7)."""
+    return http.ApiError("not_found", f"no node {refs[0]} in the corpus{more}", {"refs": refs})
+
+
 def parsed(ref: str) -> Ref:
     kind, _, number = ref.partition(":")
     if len(number) > 19 or int(number) > BIGINT:  # no id is larger (and `int` refuses 4,300 digits)
-        raise http.ApiError("not_found", f"no node {ref} in the corpus")
+        raise unknown([ref])
     return kind, int(number)
 
 
 def shown(conn: http.Conn, corpus: str, refs: list[Ref], run: uuid.UUID | None) -> dict[Ref, dict[str, Any]]:
-    """The corpus's nodes `refs`, as `NODES` gives them under the served run `run`; `not_found` for the first that is
+    """The corpus's nodes `refs`, as `NODES` gives them under the served run `run`; `not_found` for those that are
     none."""
     ids = {kind: [number for t, number in refs if t == kind] for kind in ("chunk", "concept", "entity", "community")}
     named: dict[str, Any] = {"corpus": corpus, "run": run, "chunks": ids["chunk"], "concepts": ids["concept"]}
     named |= {"entities": ids["entity"], "communities": ids["community"]}
     found = {(row["type"], row["id"]): row for row in conn.execute(NODES, named)}
-    for ref in refs:
-        if ref not in found:
-            raise http.ApiError("not_found", f"no node {ref[0]}:{ref[1]} in the corpus")
+    if lost := [f"{kind}:{number}" for kind, number in refs if (kind, number) not in found]:
+        raise unknown(lost)
     return found
 
 

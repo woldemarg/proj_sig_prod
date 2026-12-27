@@ -262,6 +262,10 @@ def test_a_reference_the_corpus_does_not_hold_is_not_found_by_name(url: str) -> 
         with pytest.raises(http.ApiError) as refused:
             read(url, m.r1, {"all": [clause]})
         assert refused.value.code == "not_found" and ref in refused.value.message
+        assert refused.value.details == {"refs": [ref]}
+    with pytest.raises(http.ApiError) as refused:
+        read(url, m.r1, {"all": [{"not": {"in": [f"chunk:{m.b1}", f"chunk:{m.a0}", nobody]}}]})
+    assert refused.value.details == {"refs": [f"chunk:{m.b1}", nobody]}  # each of them, at once
 
 
 @needs_database

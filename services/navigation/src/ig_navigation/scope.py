@@ -126,8 +126,8 @@ def shape(scope: Scope) -> list[str]:
 
 def current(conn: http.Conn, corpus: str, run: uuid.UUID | None, refs: list[str]) -> dict[str, list[str]]:
     """The nodes each of `refs` is read as: itself, or a merged or split node's successors, followed to those that are
-    current. `not_found`, naming one, for a reference that leads to none: an unknown node, a retired chunk, a community
-    outside the served run, a document without a current chunk."""
+    current. `not_found`, naming the first and in its details each, for those that lead to none: an unknown node, a
+    retired chunk, a community outside the served run, a document without a current chunk."""
     ids = [ref.removeprefix("document:") for ref in refs if ref.startswith("document:")]
     held = {row["ref"] for row in conn.execute(f"{HELD} = ANY(%(ids)s::uuid[])", {"corpus": corpus, "ids": ids})}
     nodes: dict[str, dict[str, Any]] = {}
@@ -148,8 +148,8 @@ def current(conn: http.Conn, corpus: str, run: uuid.UUID | None, refs: list[str]
         for at in reached:  # it grows as it is read
             reached += [to for to in nodes[at]["redirect"] or [] if to not in reached]
         read[ref] = [ref] if ref in held else [at for at in reached if live(at)]
-        if not read[ref]:
-            raise http.ApiError("not_found", f"no node {ref} in the corpus, or none that is current")
+    if lost := [ref for ref, nodes in read.items() if not nodes]:
+        raise expand.unknown(lost, ", or none that is current")
     return read
 
 

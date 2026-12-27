@@ -79,7 +79,7 @@ class Asked:
         self.steps.append(loop.ended(step, result, round((loop.clock() - began) * 1000)))
         if result.error:
             raise ApiError(result.error["code"], result.error["message"])
-        told: Json = json.loads(result.content.partition("\n\n")[0])  # what follows tells the agent how to go on
+        told: Json = json.loads(result.content)
         return told
 
     def where(self, question: Question) -> Json | None:

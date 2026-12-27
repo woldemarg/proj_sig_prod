@@ -12,10 +12,9 @@ import time
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
-from difflib import get_close_matches
 from functools import cached_property
 from itertools import count
-from typing import Annotated, Any, Literal, NamedTuple, Protocol, TypedDict
+from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
@@ -24,6 +23,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 
 from ig_agent import catalogue, prompt, workspace
+from ig_agent.held import Had, answered, grounded, repeated, texts
 from ig_agent.ledger import Checked, Ledger, bracketed
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.opening import LAST, TITLED, Earlier, closing, first, opening
@@ -45,13 +45,10 @@ from ig_agent.transcript import (
 Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
 KEPT = 2  # of `budget.steps`, the calls that a turn keeps for its end: the reply that writes the notes, and the answer
-BETWEEN = re.compile(r"[][(),;]")  # what stands around references where one text names several, or is a citation
-ALIKE = 0.95  # of a document's reference: one or two digits of its id may be copied wrong
 LATE = 60.0  # seconds in which a call after the turn's time, as an answer's is, may be tried again
 OWN = 600  # of the characters of a step's results, those kept for the loop's own lines
 WORDS = 200  # characters of a context's first message beside its parts: what is said around the question, and last
 FRAME = 120  # characters around a result's content: its role, the id of its call
-LISTED = 6  # passages that a call made twice is told to read
 NEAREST = 20  # passages that a turn opens with, as many as fit: what the plain retrieval that it is held against reads
 LOGGED = 200  # calls that `log.md` shows
 NOT_RUN = Result('{"error":{"code":"not_run"}}', error={"code": "not_run", "message": "the call was not run"})
@@ -85,13 +82,6 @@ class Store(Protocol):
     def earlier(self) -> list[Earlier]: ...  # the turns before this one, the last one first
 
 
-class Had(NamedTuple):
-    """What a context holds of a tool over the graph: the call as the model wrote it, or none of the loop's own."""
-
-    call: tuple[str, str] | None
-    result: Result
-
-
 class State(TypedDict):
     history: Annotated[list[Message], operator.add]
     had: Annotated[list[Had], operator.add]  # what stands in the history of the graph's tools
@@ -100,6 +90,7 @@ class State(TypedDict):
     reply: Message  # the last one, with its `finish_reason`
     missed: bool  # the reply before the last was no answer
     last: Literal["", "handoff", "budget"]  # why the next reply is to write the notes
+    handed: bool  # the context was opened by a hand-off: what was read before it is in the notes alone
     card: Result  # the top of the map, which each context opens with
     failed: tuple[Checked, list[Inclusion]] | None  # the answer whose marks failed, while it is repaired
     noticed: frozenset[str]  # the budgets whose coming end the model was told of
@@ -320,7 +311,7 @@ def begun(turn: Turn, reply: Message, number: int) -> list[ToolStep]:
 
 
 def ended(step: ToolStep, result: Result, took: int = 0) -> ToolStep:
-    told = {"error": result.error, "counts": result.counts, "refs": result.refs, "result_chars": len(result.content)}
+    told = {"error": result.error, "counts": result.counts, "refs": result.refs, "result_chars": len(result.message())}
     outcome = "error" if result.error else "ok"
     return ToolStep.model_validate(step.model_dump() | told | {"outcome": outcome, "duration_ms": took})
 
@@ -329,75 +320,22 @@ def of_notes(call: Message) -> bool:
     return bool(call["function"]["name"] == "notes")
 
 
-def meant(ref: Any, known: Collection[str]) -> Any:
-    """The reference that a document's is, where its id was copied with a digit or two wrong: no other is so near. One
-    with a number is too short to be told so."""
-    if not isinstance(ref, str) or ref in known:
-        return ref
-    return next(iter(get_close_matches(ref, known, 1, ALIKE)), ref)
-
-
-def grounded(turn: Turn, given: dict[str, Any], had: Collection[str]) -> tuple[dict[str, Any], list[str]]:
-    """What a reading asks for, less the references that no result of the session gave and the question does not name,
-    and those. A model may make them up, and in one corpus they stand for nothing, in another for any passage. Beside a
-    scope those that the context `had` go too: the scope is what is left to read. One without a clause holds the whole
-    corpus, which nobody means who names what to read."""
-    given = catalogue.mended(catalogue.Read.model_validate, given)  # so that each reference is seen as one
-    if not isinstance(refs := given.get("refs"), list):
-        return given, []
-    if refs and given.get("scope") == {"all": []}:
-        given = {key: value for key, value in given.items() if key != "scope"}
-    refs = [ref for one in refs for ref in (BETWEEN.sub(" ", one).split() if isinstance(one, str) else []) or [one]]
-    known = {*Ledger(turn.store.refs()).given, *re.findall(r"\w+:[\w-]+", turn.question)}
-    known -= {*had} if given.get("scope") else set()
-    refs = [meant(ref, known) for ref in refs]
-    lost = [ref for ref in refs if isinstance(ref, str) and ref not in known]
-    kept = [ref for ref in refs if ref not in lost]
-    return {key: value for key, value in given.items() if key != "refs"} | ({"refs": kept} if kept else {}), lost
-
-
 def read(turn: Turn, given: dict[str, Any], bound: int, had: Collection[str]) -> Result:
     """A reading of what the session was given, which says of what it leaves out. One of a scope goes on from what the
     context `had`."""
-    given, lost = grounded(turn, given, had)
+    known = {*Ledger(turn.store.refs()).given, *re.findall(r"\w+:[\w-]+", turn.question)}
+    given, lost = grounded(given, known, had)
     names = clipped(", ".join(lost), 100)
     if lost and not (given.get("refs") or given.get("scope")):
         return failed("not_found", prompt.MADE_UP.format(refs=names), bound)
-    said = f"\n\n{prompt.LEFT_OUT.format(refs=names)}" if lost else ""
-    room = bound - len(said)
-    found = catalogue.run(turn.navigation, "read", given, turn.corpus, turn.reader, room, had=[*had])
-    result, end, then = found.content.partition("\n\n")
-    return replace(found, content=result + said + end + then)  # what to do next stays the last
+    said = f"{prompt.LEFT_OUT.format(refs=names)}\n\n" if lost else ""
+    found = catalogue.run(turn.navigation, "read", given, turn.corpus, turn.reader, bound - len(said), had=[*had])
+    return replace(found, then=(said + found.then).rstrip())  # what to do next stays the last
 
 
 def looked(history: list[Message]) -> bool:
     """Whether the model has looked for anything itself, beyond what the turn opened with."""
     return any(not of_notes(call) for one in history for call in one.get("tool_calls") or [])
-
-
-def answered(had: list[Had], call: tuple[str, str], bound: int) -> Result | None:
-    """The result that a context holds of this very `call`, where it would give no more within `bound` characters.
-    `describe` may have a text by now that it had not, and a call that was refused may hold. ponytail: a graph that
-    moved on in the middle of a context may answer another thing too; the model asks in other words then."""
-    before = [one.result for one in had if one.call == call and not one.result.error]
-    if not before or call[0] == "describe":
-        return None
-    last = before[-1]
-    return last if last.more_from is None or bound < last.more_from else None
-
-
-def repeated(before: Result, had: Collection[str], bound: int) -> Result:
-    """What is said of a call whose result stands `before`: which of the passages it named are still to be read. A small
-    model that is only told to do another thing asks for the same on and on."""
-    unread = [ref for ref in before.chunks() if ref not in had][:LISTED]
-    onward = prompt.UNREAD.format(refs=", ".join(unread)) if unread else prompt.OTHERWISE
-    return failed("repeated", f"{prompt.REPEATED} {onward}", bound)
-
-
-def texts(had: list[Had]) -> dict[str, None]:
-    """The chunks whose text a context was given whole, in their order."""
-    extracts = [extract for one in had for extract in one.result.extracts if "cut" not in extract]
-    return dict.fromkeys(ref for extract in extracts for ref in extract["text"])
 
 
 def ran(turn: Turn, call: Message, bound: int, basis: Basis | None, had: list[Had]) -> tuple[Result, int]:
@@ -468,7 +406,7 @@ def unkept(turn: Turn, history: list[Message]) -> bool:
 
 def told(call: Message, result: Result) -> Message:
     failed = result.error is not None
-    return {"role": "tool", "tool_call_id": call["id"], "content": result.content, "is_error": failed}
+    return {"role": "tool", "tool_call_id": call["id"], "content": result.message(), "is_error": failed}
 
 
 def ending(messages: list[Message], said: str) -> list[Message]:
@@ -560,11 +498,12 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
         basis = newest([card], None)
         read = nearest(runtime, usage)
         lines = moved(runtime, usage, turn.notes.basis(), basis) + ([prompt.BEYOND] if read else [])
-    passages = read.content.partition("\n\n")[0] if read else ""  # what to do next is said once, at the end
+    passages = read.content if read else ""  # what to do next is said once, at the end
     said = opening(turn.question, card.content, passages, turn.notes, turn.store.earlier(), log, turn.profile.context)
     history = [{"role": "user", "content": "\n\n".join([said, *lines])}]
     had = [Had(None, read)] if read else []
-    return {"history": Overwrite(history), "had": Overwrite(had), "last": "", "card": card, "basis": basis}
+    opens = {"history": Overwrite(history), "had": Overwrite(had), "last": "", "handed": bool(state["last"])}
+    return opens | {"card": card, "basis": basis}
 
 
 def model(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
@@ -719,9 +658,12 @@ def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     return change if answers(change["reply"]) else {}
 
 
-def after_model(state: State) -> str:
+def after_model(state: State, runtime: Runtime[Turn]) -> str:
+    """An answer is written once more where the profile says so and the context read a passage, but not after a
+    hand-off: that writing goes by the passages, and what the contexts before it read is in the notes."""
     if answers(state["reply"]):
-        return "rewrite" if texts(state["had"]) else "check"
+        again = runtime.context.profile.context.rewrite and not state["handed"]
+        return "rewrite" if again and texts(state["had"]) else "check"
     if state["last"]:
         return "notes"
     return "again" if nothing(state["reply"]) else "tools"
@@ -760,6 +702,7 @@ def run(turn: Turn) -> Iterator[Step | TurnDelta | Answer]:
     start = {
         "history": [],
         "had": [],
+        "handed": False,
         "size": 0,
         "cap": turn.profile.limits.output_tokens,
         "reply": {},

@@ -25,7 +25,7 @@ def graph(url: str) -> Iterator[navigation.Navigation]:
 
 def called(graph: navigation.Navigation, tool: str, /, **arguments: Any) -> tuple[catalogue.Result, dict[str, Any]]:
     result = catalogue.run(graph, tool, arguments, "c", READER, 12000)
-    return result, json.loads(result.content.partition("\n\n")[0])
+    return result, json.loads(result.content)
 
 
 def test_a_search_gives_a_chunk_by_its_snippet_and_a_reading_whole_and_both_can_be_cited(
@@ -66,6 +66,16 @@ def test_a_search_gives_a_chunk_by_its_snippet_and_a_reading_whole_and_both_can_
     _, said = called(graph, "read", refs=[a], max_chars=said["chars"] - 1)  # nor is the first, which fits whole
     [extract] = said["extracts"]
     assert len(extract["text"]) == 1 and not extract["complete"] and "cut" not in said
+
+
+def test_a_scope_is_read_on_past_the_passages_that_navigation_no_longer_holds(
+    url: str, graph: navigation.Navigation
+) -> None:
+    m = holding(url)
+    [(a,)] = rows(url, "SELECT 'document:' || document_id FROM ingestion.documents WHERE external_id = 'a'")
+    had = [f"chunk:{n}" for n in (m.b1, m.a0, m.elsewhere)]  # one retired, and one of another corpus
+    left = catalogue.run(graph, "read", {"scope": {"all": [{"in": [a]}]}}, "c", READER, 12000, had=had)
+    assert not left.error and left.chunks() == [f"chunk:{m.a1}", f"chunk:{m.a2}"]
 
 
 def test_what_navigation_refuses_is_a_result_that_says_why(url: str, graph: navigation.Navigation) -> None:

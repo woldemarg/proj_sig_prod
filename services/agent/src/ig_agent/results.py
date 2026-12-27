@@ -19,8 +19,8 @@ BARE = ("via", "parent", "community", "domain", "became", "links", "passages")  
 class Result:
     """What a call came to: `content`, the JSON a model reads; its sizes by name; the references it gave, each with
     whether its text was given too; what it was computed from; the code and message of a failure; the texts that it
-    gave, an extract for each document; and the room from which the same call would give more, which is 0 where it goes
-    on from what the context holds, and None where it gives the same."""
+    gave, an extract for each document; the room from which the same call would give more, which is 0 where it goes on
+    from what the context holds, and None where it gives the same; and what to do next."""
 
     content: str
     counts: dict[str, int] = field(default_factory=dict)
@@ -29,6 +29,11 @@ class Result:
     error: dict[str, str] | None = None
     extracts: list[dict[str, Any]] = field(default_factory=list)
     more_from: int | None = None
+    then: str = ""
+
+    def message(self) -> str:
+        """The result as the model is sent it."""
+        return self.content + ending(self.then)
 
     def chunks(self) -> list[str]:
         """The passages that it named, in their order."""
@@ -162,7 +167,7 @@ def listing(
     counts |= {name: shown} | ({"total": answer["total"]} if "total" in answer else {})
     counts |= {"documents": len(documents)} if documents else {}
     refs, more_from = once([*given(items[:shown]), *others]), call.bound + 1 if shown < len(items) else None
-    return Result(content + ending(then), counts, refs, answer["basis"], more_from=more_from)
+    return Result(content, counts, refs, answer["basis"], more_from=more_from, then=then)
 
 
 def failed(code: str, message: str, bound: int, retryable: bool = False) -> Result:

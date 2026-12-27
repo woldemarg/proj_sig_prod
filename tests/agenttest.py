@@ -121,9 +121,7 @@ def found(count: int = 2, **more: Any) -> dict[str, Any]:
     return body
 
 
-def after(result: str) -> str:
-    """What a result says at its end of what to do next; what it found is a line of JSON before that."""
-    return result.partition("\n\n")[2]
+SCOPE = {"all": [{"mentions": ["entity:5"], "link": "any"}]}
 
 
 def extract(text: str, chunk: int = 1) -> dict[str, Any]:
@@ -133,6 +131,13 @@ def extract(text: str, chunk: int = 1) -> dict[str, Any]:
     body = {"extracts": [one], "chars": len(text), "truncated": False, "left": {"documents": 0, "chunks": 0}}
     valid("navigation", "ReadResponse", body | {"basis": BASIS})
     return body | {"basis": BASIS}
+
+
+def part(*chunks: int, left: int) -> dict[str, Any]:
+    """Navigation's answer to a reading of a scope that holds these chunks and `left` more."""
+    whole = extract("The text.")
+    whole["extracts"] = [extract("The text.", chunk)["extracts"][0] for chunk in chunks]
+    return whole | {"truncated": left > 0, "left": {"documents": left, "chunks": left}}
 
 
 def node(number: int, **more: Any) -> dict[str, Any]:

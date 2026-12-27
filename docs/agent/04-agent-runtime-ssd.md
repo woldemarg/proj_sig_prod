@@ -108,6 +108,7 @@ A new profile kind, `agent`, bound per corpus like the others
 | `context.notes_chars` | the most the turn's notes may hold in the context an answer is written from at a budget's end | 160,000 |
 | `context.recall_chars` | the most the session's earlier turns may hold in an opening, and in the context an answer is written from (section 7.4) | 6,000 |
 | `context.nearest_chars` | the most the passages nearest to the question may hold in the opening of a turn; 0 leaves them out (section 7.4) | 20,000 |
+| `context.rewrite` | whether an answer is written once more in a context of its own (section 7.5); a profile without the key keeps the answer that the look ended with | `true` |
 
 ```json
 {
@@ -118,7 +119,8 @@ A new profile kind, `agent`, bound per corpus like the others
   "limits": {"result_chars": 12000, "read_chars": 40000, "step_chars": 60000, "describe_seconds": 60,
              "parallel": 4, "output_tokens": 8000},
   "context": {"handoff_tokens": 140000, "chars_per_token": 2.2, "card_chars": 30000, "index_chars": 20000,
-              "notes_chars": 160000, "recall_chars": 6000, "nearest_chars": 20000}
+              "notes_chars": 160000, "recall_chars": 6000, "nearest_chars": 20000,
+              "rewrite": true}
 }
 ```
 
@@ -179,6 +181,7 @@ first answered the questions of the second and the third inner gate, the two oth
 | `context.handoff_tokens` | 140,000 | 40,000 | 19,700 |
 | `context.card_chars` | 30,000 | 11,600 | 2,380 |
 | `context.nearest_chars` | 20,000 | 0 | 0 |
+| `context.rewrite` | `true` | `true` | `true` |
 | `context.index_chars` | 20,000 | 8,000 | 2,000 |
 | `context.recall_chars` | 6,000 | 3,000 | 2,000 |
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
@@ -479,7 +482,7 @@ turn(question):
                or makes more calls than a step can answer             # section 7.6
       if not void:  history += reply                                # unchanged, with its replay value; else left out
       if reply finished with text and no call:                      # the answer, or a draft of it
-          if passages were read, and they fit beside the reply:     # section 7.5
+          if context.rewrite, no hand-off opened this context, passages were read, and they fit beside the reply:
               reply := gateway.chat(prefix + [question, plan.md, the index, the earlier turns, the notes, every passage
                                     read, by document, the reply as a draft, "write the answer now"], no tools),
                        once; or the draft, where that brings no answer or less than half of the draft's sources
@@ -595,7 +598,8 @@ one, since the ledger is the session's.
 `context.nearest_chars`, which the loop searches for and reads before the model is asked. [Measured] Left to begin by
 itself, a model of modest size told less with nine tools than of those passages alone
 ([report](../reports/agent-service.md)). The model's way from there is its own: the same tools, the same budget, and
-one line that says where more may stand. What it costs a larger model, or gives it, is not measured (AG-9).
+one line that says where more may stand. What it costs a larger model, or gives it, is not measured (AG-9): it is
+read there with this key and that of section 7.5 on and off.
 
 Four things keep the rest small, in this order:
 
@@ -645,7 +649,8 @@ question already uses.
 
 ### 7.5 The answer and its grounding
 
-**The answer is written apart from the work.** What the model ends a turn with is a draft, where the turn read passages.
+**The answer is written apart from the work**, where the profile says so (`context.rewrite`). What the model ends a
+turn with is then a draft, where the turn read passages.
 The answer is then asked for on a new history without tools: the question, the notes, every passage of the context as
 plain text, each under its reference and those of one document together, and the draft. [Measured] At the end of a long
 context a model of modest size left out much of what it had read, and no reminder there changed that; a context that
@@ -654,7 +659,10 @@ without it the newest of several values no longer came first. It is itself the a
 beside it, where the gateway fails, where no answer comes, or where what comes cites nothing that holds, or less than
 half of the draft's sources, those of its included notes among them, as a model does that writes what it would look for
 next. So this step adds to an answer and never loses one,
-and it is asked once: the repeat of section 6.3 is for a request that has no draft behind it.
+and it is asked once: the repeat of section 6.3 is for a request that has no draft behind it. An answer after a hand-off
+is not written again: what the contexts before it read stands in the notes, which the model has just answered under, and
+a writing that goes by the last context's passages could leave that out. [Measured] No turn of that model came to a
+hand-off, so nothing says yet what a second writing would gain there.
 
 1. The model's final text cites inline, by reference in navigation's forms: `[chunk:1203]`, `[document:<uuid>]`,
    `[community:7]`. A bracket holds one reference, or several separated by commas or semicolons, each a citation of its
