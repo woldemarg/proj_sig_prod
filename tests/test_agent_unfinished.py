@@ -35,7 +35,7 @@ from agenttest import MOST as MOST_TOKENS
 from ig_agent import loop, navigation, prompt
 from ig_agent.profile import Profile
 from ig_agent.transcript import TurnDelta, WordsStep
-from ig_agent.unread import MOST, WHOLE, follows, places, sought, telling, unread, untouched
+from ig_agent.unread import MOST, WHOLE, Place, follows, placed, sought, telling, unread, untouched
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
@@ -62,9 +62,9 @@ def entity(number: int, name: str, match: str = "exact") -> dict[str, Any]:
     )
 
 
-def linked(entity: int, link: str = "any") -> str:
-    """The scope that the passages of an `entity` are told as."""
-    return json.dumps({"all": [{"mentions": [f"entity:{entity}"], "link": link}]})
+def linked(*entities: int, link: str = "any") -> str:
+    """The scope that the passages of `entities` of one name are told as."""
+    return json.dumps({"all": [{"mentions": [f"entity:{one}" for one in entities], "link": link}]})
 
 
 A, B = linked(1), linked(2)
@@ -97,11 +97,12 @@ def having(
         gone = {ref for one in body["scope"]["all"] if "not" in one for ref in one["not"]["in"]}
         ids = [int(ref[7:]) for one in body["scope"]["all"] for ref in one.get("mentions", [])]
         said = " ".join(one["text"][0] for one in body["scope"]["all"] if "text" in one)
-        number = ids[0] if ids else next((n for n, (word, _) in enumerate(many, 1) if word == said), 0)
-        count = many[number - 1][1] if number else 0
-        if any(one.get("link") == "any" for one in body["scope"]["all"]):
-            count += (stands or {}).get(many[number - 1][0], 0)
-        numbers = [*range(100 * number, 100 * number + count), *([also[1]] if number == also[0] else [])]
+        wide = any(one.get("link") == "any" for one in body["scope"]["all"])
+        numbers = list[int]()
+        for number in ids or [n for n, (word, _) in enumerate(many, 1) if word == said]:
+            name, count = many[number - 1]
+            count += (stands or {}).get(name, 0) if wide else 0
+            numbers += [*range(100 * number, 100 * number + count), *([also[1]] if number == also[0] else [])]
         left = [n for n in numbers if f"chunk:{n}" not in gone]
         size = {"chunks": len(left), "documents": len(left)}
         return part(*left[:1], left=len(left[1:])) | {"scope_size": size, "resolved": []}
@@ -148,7 +149,7 @@ def test_the_passages_on_a_thing_that_the_turn_was_not_given_are_counted() -> No
 
 
 def test_what_has_nothing_unread_is_not_counted_again() -> None:
-    sent, known = list[tuple[str, Any]](), dict[str, dict[str, str]]()
+    sent, known = list[tuple[str, Any]](), dict[str, Place]()
     graph = of(having({"A": 2, "B": 1}, sent, words={"periodic": 1}))
     things, had = ["A", "B", "periodicals", "nowhere"], ["chunk:200", "chunk:300"]
     first = unread(graph, "c", READER, things, had, known)
@@ -167,7 +168,7 @@ def test_a_text_that_no_scope_takes_stands_in_the_way_of_no_other(thing: str) ->
 def test_a_name_is_counted_where_it_stands_unless_that_is_too_much_to_read() -> None:
     few, common = {"A": 5}, {"A": WHOLE}  # a common word that is a name too
     assert unread(of(having({"A": 3}, stands=few)), "c", READER, ["A"], []) == {A: ("A", 8)}
-    assert unread(of(having({"A": 3}, stands=common)), "c", READER, ["A"], []) == {linked(1, "mention"): ("A", 3)}
+    assert unread(of(having({"A": 3}, stands=common)), "c", READER, ["A"], []) == {linked(1, link="mention"): ("A", 3)}
     assert unread(of(having({"A": 0}, stands={"A": 1})), "c", READER, ["A"], []) == {A: ("A", 1)}
 
 
@@ -202,14 +203,15 @@ def test_what_a_read_leaves_is_told_of_no_more_and_a_search_is_no_read() -> None
 
 
 def test_a_read_follows_what_its_scope_asks_for() -> None:
-    [words] = places(of(having({})), "c", READER, "annual report")
+    _, [words] = placed(of(having({})), "c", READER, "annual report")
     both = {"mentions": ["entity:1", "entity:2"], "link": "any"}
     assert follows({"scope": {"all": [both, {"in": ["community:7"]}]}}, B)
     assert not follows({"scope": {"all": [both]}}, linked(3)) and not follows({"scope": {"all": [both]}}, words)
     assert follows({"scope": json.loads(words)}, words) and follows({"scope": words}, words)
     assert not follows({"scope": {"all": json.loads(words)["all"][:1]}}, words)
     found = {"all": [{"mentions": ["entity:1"]}]}  # where the name was found, and not where else it stands
-    assert not follows({"scope": found}, A) and follows({"scope": found}, linked(1, "mention"))
+    assert not follows({"scope": found}, A) and follows({"scope": found}, linked(1, link="mention"))
+    assert follows({"scope": {"all": [both]}}, linked(1, link="mention"))  # which has those and more
     assert not follows({"refs": ["chunk:1"]}, A) and not follows({"scope": 1}, A)
     assert not follows({"query": "z", "scope": A}, A)  # a search lists, and does not read
     assert not follows({"scope": {"all": [{"not": json.loads(A)["all"][0]}, {"in": ["chunk:1"]}]}}, A)
@@ -240,7 +242,7 @@ def test_the_second_thing_is_told_of_again_where_a_passage_of_the_first_mentions
 )
 def test_what_the_graph_knows_by_no_name_is_counted_by_its_words(thing: str, clauses: list[str]) -> None:
     place = json.dumps({"all": [{"text": [one]} for one in clauses]}, ensure_ascii=False)
-    assert places(of(having({})), "c", READER, thing) == ({place: thing} if clauses else {})
+    assert placed(of(having({})), "c", READER, thing) == (thing, [place] if clauses else [])
     graph = of(having({"A": 3}, words={" ".join(clauses): 4}))
     left = unread(graph, "c", READER, ["A", thing], ["chunk:200"])
     assert left == ({place: (thing, 3)} if clauses else {}) | {A: ("A", 3)}
@@ -283,14 +285,32 @@ def test_a_name_is_looked_up_once_in_a_turn_and_the_newest_first() -> None:
     ]  # of what is no name the words are looked for
 
 
-def test_two_things_of_one_name_are_told_of_apart() -> None:
-    known = having({"A": 3, "B": 2})
+def test_the_entities_of_one_name_are_one_thing_to_look_for() -> None:
+    sent = list[tuple[str, Any]]()
+    known = having({"A": 3, "B": 2}, sent)
 
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
         both = {"items": [entity(1, "A"), entity(2, "A")], "total": 2, "truncated": False, "basis": BASIS}
         return both if path == "entities:search" else known(path, body)
 
-    assert unread(of(answer), "c", READER, ["A"], []) == {A: ("A", 3), B: ("A", 2)}
+    assert unread(of(answer), "c", READER, ["A", "entity:2"], []) == {linked(1, 2): ("A", 5)} and len(sent) == 1
+    # a scope of both is told once more only where a reading asked for one; the name comes before a reference
+    look = calls(("read", {"scope": json.loads(linked(1, 2))}))
+    turned(model := Model(NAMED, look, DRAFT, ALL, look, DRAFT, ALL), on(), answer)
+    assert [body["scope"]["all"][0]["mentions"] for path, body in sent[1:] if body.get("max_chars") == 1] == [
+        ["entity:1", "entity:2"]
+    ] * 2
+    assert last(model, 4).count(linked(1, 2)) == 2
+
+
+def test_a_thing_is_counted_on_by_the_link_that_it_was_told_by() -> None:
+    graph = of(having({"A": 3}, stands={"A": WHOLE}))
+    narrow = linked(1, link="mention")
+    assert unread(graph, "c", READER, ["A"], [], told=[narrow]) == {narrow: ("A", 3)}
+    # by the wider one there are few enough now, and the model was told of the others
+    had = [f"chunk:{n}" for n in range(100, 103)]
+    assert unread(graph, "c", READER, ["A"], had, told=[narrow]) == {narrow: ("A", 0)}
+    assert unread(graph, "c", READER, ["A"], had) == {A: ("A", WHOLE)}
 
 
 @pytest.mark.parametrize(("at", "of_b"), [("entities:search", "A"), ("chunks:read", "entity:1")])

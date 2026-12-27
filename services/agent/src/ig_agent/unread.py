@@ -21,6 +21,7 @@ WHOLE = 100  # passages on one thing: where there are more, a search of them ser
 MOST = 12  # things that the model is told of at once, those with the most unread
 PHRASE = 4  # words of a thing that is no name: a text with more is a sentence, and no thing to look for
 Left = dict[str, tuple[str, int]]  # by the scope that has its passages, a thing's name and how many are unread
+Place = tuple[str, list[str]]  # a thing's name and where it is spoken of: at the entities of it, or in a scope
 
 
 def parts_in(question: str, said: str) -> list[str]:
@@ -47,31 +48,32 @@ def stem(word: str) -> str:
     return word[: len(word) - len(word) // 3] if plain else word
 
 
-def scopes(place: str) -> list[str]:
-    """Those that have the passages of a `place`, the widest first: an entity's by either link, since the names that
-    were found in a passage are not all that stand in it, and by its mentions; or the scope that the place is."""
-    if not ENTITY.fullmatch(place):
-        return [place]
-    return [json.dumps({"all": [{"mentions": [place], "link": link}]}) for link in ("any", "mention")]
+def scopes(at: list[str]) -> list[str]:
+    """Those that have the passages of a place, the widest first: of entities by either link, since the names that were
+    found in a passage are not all that stand in it, and by their mentions; or the scope that the place is."""
+    if not ENTITY.fullmatch(at[0]):
+        return at
+    return [json.dumps({"all": [{"mentions": at, "link": link}]}) for link in ("any", "mention")]
 
 
-def places(graph: Navigation, corpus: str, reader: Reader, thing: str) -> dict[str, str]:
-    """Where a `thing` is spoken of, and by which name: at the entities of that very name, or, where the graph knows
-    none, in the passages that hold each of its words but those of one or two letters, which no scope asks for."""
+def placed(graph: Navigation, corpus: str, reader: Reader, thing: str) -> Place:
+    """Where a `thing` is spoken of: at all the entities of that very name, whose passages are largely the same, or,
+    where the graph knows none, in the passages that hold each of its words but those of one or two letters, which no
+    scope asks for."""
     if ENTITY.fullmatch(thing):
-        return {thing: thing}
+        return thing, [thing]
     try:
         items = graph.ask(corpus, reader, "entities:search", {"name": thing, "limit": 10})["items"]
     except ApiError as failure:
         if failure.retryable:
             raise
         items = []  # a text that is no name
-    if named := {one["ref"]: one["name"] for one in items if one["match"] == "exact"}:
-        return named
+    if named := [one for one in items if one["match"] == "exact"]:
+        return named[0]["name"], [one["ref"] for one in named]
     words = [word for word in TOKEN.findall(thing) if sum(map(str.isalnum, word)) > 2]
     if not 0 < len(words) <= PHRASE:
-        return {}
-    return {json.dumps({"all": [{"text": [stem(word)]} for word in words]}, ensure_ascii=False): thing}
+        return thing, []
+    return thing, [json.dumps({"all": [{"text": [stem(word)]} for word in words]}, ensure_ascii=False)]
 
 
 def unread(
@@ -80,46 +82,48 @@ def unread(
     reader: Reader,
     things: Iterable[str],
     had: Collection[str],
-    known: dict[str, dict[str, str]] | None = None,
+    known: dict[str, Place] | None = None,
+    told: Collection[str] = (),
 ) -> Left:
     """By the scope that has them, how many passages speak of each of the `things` that are not among those the turn
-    `had`, by its widest scope that leaves no more than can be read. Where a thing is spoken of is kept in `known`, less
-    a place that has nothing unread or that navigation does not count. An answer does not wait for navigation: once a
-    call of it fails that might pass, no more is asked."""
+    `had`: by the scope that the model was `told` of, or the widest that leaves no more than can be read. Where a thing
+    is spoken of is kept in `known`, and nowhere once nothing of it is unread or navigation does not count it. An answer
+    does not wait for navigation: once a call of it fails that might pass, no more is asked."""
     known, left, seen = {} if known is None else known, Left(), set[str]()
     for thing in things:
         if thing not in known:
             try:
-                known[thing] = places(graph, corpus, reader, thing)
+                known[thing] = placed(graph, corpus, reader, thing)
             except ApiError:
                 return left
-        for place, name in [*known[thing].items()]:
-            if place in seen:
-                continue
-            seen.add(place)
-            for scope in scopes(place):
-                asked = {"scope": json.loads(scope), "max_chars": 1}
-                result = catalogue.run(graph, "read", asked, corpus, reader, LEAST, had=had)
-                count = result.counts.get("chunks", 0) + result.counts.get("left", 0)  # none of what is all read
-                if count <= WHOLE:
-                    break
-            if not count:
-                del known[thing][place]
-            if not result.error:
-                left[scope] = name, count
-            elif result.error["code"] not in ("not_found", "invalid_arguments"):
-                return left
+        name, at = known[thing]
+        if seen.issuperset(at):
+            continue
+        seen.update(at)
+        for scope in sorted(scopes(at), key=lambda one: one not in told):
+            asked = {"scope": json.loads(scope), "max_chars": 1}
+            result = catalogue.run(graph, "read", asked, corpus, reader, LEAST, had=had)
+            count = result.counts.get("chunks", 0) + result.counts.get("left", 0)  # none of what is all read
+            if count <= WHOLE:
+                break
+        if not count:
+            known[thing] = name, []
+        if not result.error:
+            left[scope] = name, count
+        elif result.error["code"] not in ("not_found", "invalid_arguments"):
+            return left
     return left
 
 
 def follows(given: dict[str, Any], scope: str) -> bool:
-    """Whether a `read` asks for the passages of a `scope`, within whatever else."""
+    """Whether a `read` asks for the passages of a `scope`, within whatever else: either link has the mentions too."""
 
     def items(scope: dict[str, Any]) -> set[tuple[str, str | None]]:
         forms = [(clause.get(form, []), clause.get("link")) for clause in scope["all"] for form in ("mentions", "text")]
         return {(one, link) for named, link in forms for one in named}
 
-    return items(json.loads(scope)) <= items(catalogue.meant("read", given).get("scope") or {"all": []})
+    asked = items(catalogue.meant("read", given).get("scope") or {"all": []})
+    return all((one, link) in asked or (one, "any") in asked for one, link in items(json.loads(scope)))
 
 
 def untouched(left: Left, told: dict[str, int], followed: Collection[str] = ()) -> tuple[Left, dict[str, int]]:
