@@ -27,6 +27,14 @@ def texts(had: list[Had]) -> dict[str, None]:
     return dict.fromkeys(ref for extract in extracts for ref in extract["text"])
 
 
+def material(had: list[Had]) -> str:
+    """What the tools gave a context, to be written down before it is left: the passages by document, and each result
+    that says something by itself, as a search does not, which says where to read."""
+    rest = [one for one in had if one.call and one.call[0] not in ("search", "read") and not one.result.error]
+    rows = catalogue.passages(one.result for one in had)
+    return "\n".join([*rows, *(f"## {' '.join(one.call or ())}\n{one.result.content}" for one in rest)])
+
+
 def meant(ref: Any, known: Collection[str]) -> Any:
     """The reference that a document's is, where its id was copied with a digit or two wrong: no other is so near. Any
     other reference is a number, and one with another digit, or a digit more, is another's."""

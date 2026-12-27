@@ -9,7 +9,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
-from itertools import accumulate
+from itertools import accumulate, count
 from typing import Annotated, Any, Literal, get_args
 
 from ig_common.http import ApiError
@@ -294,6 +294,7 @@ class Workspace:
         self.notes = {note.path: note for note in kept}
         self.by = by  # who writes them now: `agent:` and its profile
         self.wrote, self.opened = dict[str, None](), dict[str, None]()  # in this turn, the last one last
+        self.read = dict[str, None]()  # the chunks that this turn's contexts read before they were left, noted down
         self.changed: Changed = {}
 
     def taken(self) -> Changed:
@@ -344,6 +345,24 @@ class Workspace:
             else:
                 left.append(path)
         return clipped("\n".join([*rows, *([f"Not shown: {', '.join(left)}"] if left else [])]), most)
+
+    def gathered(self, question: str, text: str, read: list[str], ledger: Ledger) -> Iterator[dict[str, Any]]:
+        """The calls that keep a `text` of findings, written from the chunks `read`: without the marks that do not hold,
+        in as many notes as it takes, each going on from the one before. One that cites nothing says what those chunks
+        do not hold, and has them as its scope."""
+        parts = [""]
+        for row in ledger.checked(bracketed(text, ledger.fault)).text.split("\n"):
+            row = clipped(row, NOTE - 1)
+            if len(parts[-1]) + len(row) >= NOTE:
+                parts.append("")
+            parts[-1] += f"{row}\n"
+        free = (path for n in count(1) if (path := f"findings/read-{n}.md") not in self.notes)
+        given = {"command": "create", "title": clipped(f"Read for: {' '.join(question.split())}", 100)}
+        before = dict[str, Any]()
+        for part, path in zip(filter(str.strip, parts), free, strict=False):
+            within = {} if ledger.checked(part).cited or not read else {"scope": {"all": [{"in": read[:100]}]}}
+            yield given | {"path": path, "content": part.strip("\n")} | within | before
+            before = {"continues": path}
 
     # What an answer has of them.
 

@@ -82,6 +82,32 @@ def opening(
     return "\n\n".join(filter(None, [asked, top, *others, read]))
 
 
+def reopening(
+    question: str,
+    card: str,
+    notes: Workspace,
+    earlier: Iterable[Earlier],
+    log: Iterable[ToolStep],
+    context: Context,
+    most: int,
+) -> str:
+    """The first message of a context that goes on from the notes, within `most` characters: the notes whole, as many as
+    half of the room holds, so that as much is left to read in, and the top of the map where it fits beside them."""
+    asked, *others = kept(question, notes, earlier, log, context)
+    room = most - sum(len(one) + 2 for one in (asked, *others))
+    at_hand = part("Your notes", notes.at_hand(room // 2 - TITLED), room // 2)
+    top = part("The top of the map", card, context.card_chars)
+    top = top if len(top) + len(at_hand) + 4 <= room else ""
+    return "\n\n".join(filter(None, [asked, top, *others, at_hand]))
+
+
+def noting(question: str, earlier: Iterable[Earlier], given: str, context: Context) -> str:
+    """The message that a context's notes are written from: what the tools gave it, and nothing else of it."""
+    before = part("Earlier in this conversation", recalled(earlier, context.recall_chars), context.recall_chars)
+    asked = prompt.QUESTION.format(question=question)
+    return "\n\n".join(filter(None, [asked, before, f"# What you have read\n\n{given}", prompt.NOTE_DOWN]))
+
+
 def closing(
     question: str,
     notes: Workspace,
@@ -98,5 +124,6 @@ def closing(
     if not passages:
         return "\n\n".join(filter(None, [*parts, prompt.ANSWER]))
     keeping = ", and keep what your draft has right" if draft else ", and say what is missing in it"
+    what = "your notes and the passages" if at_hand else "the passages"
     read = [f"# The passages that you have read\n\n{passages}", draft and f"# Your draft of the answer\n\n{draft}"]
-    return "\n\n".join(filter(None, [*parts, *read, prompt.WHOLE.format(keeping=keeping), DATED]))
+    return "\n\n".join(filter(None, [*parts, *read, prompt.WHOLE.format(what=what, keeping=keeping), DATED]))

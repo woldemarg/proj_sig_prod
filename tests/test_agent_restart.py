@@ -1,0 +1,206 @@
+"""A context that is left (docs/agent/04 §7.4): what was read in it is written down by the loop, whatever the model asks
+for at that moment, and the next one goes on from there; and so does the answer at a budget's end."""
+
+import json
+from typing import Any
+
+import pytest
+from agenttest import (
+    BASIS,
+    BROKEN,
+    CUT,
+    EMPTY,
+    LOOK,
+    READS,
+    SCOPE,
+    SHIPPED,
+    WINDOWS,
+    Model,
+    calls,
+    extract,
+    found,
+    full,
+    marks,
+    note,
+    part,
+    profile,
+    says,
+    turned,
+)
+from ig_agent import catalogue, held, loop, prompt
+from ig_agent.ledger import Ledger
+from ig_agent.opening import Earlier, noting, reopening
+from ig_agent.profile import NOTE, Profile
+from ig_agent.results import Result
+from ig_agent.transcript import Answer, Basis, StepRef, ToolStep
+from ig_agent.workspace import Workspace
+
+SMALL = {  # two readings of `long` pass it
+    "context": {"handoff_tokens": 20_000},
+    "limits": {"output_tokens": 1000, "step_chars": 16_000},
+}
+FOUND = "- A: what it is [chunk:1]\n- B: made up [chunk:9]"
+KEPT = "- A: what it is [chunk:1]\n- B: made up"  # less the mark that names nothing
+
+
+def long(path: str, body: dict[str, Any]) -> dict[str, Any]:
+    return found() if path == "search" else extract("word " * 2600, int(body["refs"][0][6:]))
+
+
+def said(model: Model, sent: int) -> str:
+    return str(model.sent[sent]["messages"][-1]["content"])
+
+
+def noted(kept: Any) -> list[ToolStep]:
+    return [step for step in kept.rows if isinstance(step, ToolStep) and step.tool == "notes"]
+
+
+def test_a_model_that_writes_no_note_goes_on_from_what_it_read() -> None:
+    model = Model(*READS, says(FOUND), LOOK, says("A is so [chunk:1]."))
+    _, kept = turned(model, profile(**SMALL), long)
+    assert [one.get("effort") for one in model.sent] == [None, None, "none", None, None]
+    system, asked = model.sent[2]["messages"]
+    assert system["content"] == prompt.NOTING and "tools" not in model.sent[2]
+    assert asked["content"].startswith("The question:\n\nWhat is said of A?")
+    assert asked["content"].endswith(prompt.NOTE_DOWN) and asked["content"].count("[chunk:1] word word") == 1
+
+    [step] = noted(kept)
+    assert (step.call, step.outcome, step.input["path"]) == (3, "ok", "findings/read-1.md")
+    kept_note = kept.held["findings/read-1.md"]
+    assert kept_note.body == KEPT and [one.resource for one in kept_note.sources] == ["chunk:1"]
+    assert (kept_note.title, kept_note.basis) == ("Read for: What is said of A?", Basis.model_validate(BASIS))
+
+    system, opened = model.sent[3]["messages"]  # nothing of the first context but what it opened with, and its calls
+    assert system == model.sent[0]["messages"][0] and opened["content"].endswith(prompt.RESUMED)
+    assert json.dumps(KEPT)[1:-1] in opened["content"] and "word word" not in opened["content"]
+    log = opened["content"].split("# Your last calls\n\n")[1].split("\n\n")[0].split("\n")
+    assert [line.split(" ", 3)[3] for line in log] == [
+        'notes {"command":"create","path":"findings/read-1.md"}: 38 chars, 1 sources',
+        *(f'read {{"refs":["chunk:1"],"around":{n}}}: 1 documents, 1 chunks, 13000 chars' for n in (2, 1)),
+        "map {}: 2 nodes, 14 documents, 210 chunks",
+    ]
+    [mark] = marks(kept)
+    assert mark[:2] == (3, "handoff") and mark[2]["tokens"] > 20_000
+    assert kept.answer and not kept.answer.partial and kept.answer.notes == ["findings/read-1.md"]
+    assert [one.ref for one in kept.answer.citations] == ["chunk:1"]
+
+
+def test_a_scope_is_read_on_after_a_restart_from_where_it_was_left() -> None:
+    def given(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        sent.append(body)
+        more = part(*next(pages), left=2)
+        for one in more["extracts"]:
+            one["text"] = "word " * (2600 // len(more["extracts"]))
+        return more
+
+    sent, pages = list[dict[str, Any]](), iter([(1, 2), (3,), (4,)])
+    again = calls(("read", {"scope": SCOPE}))
+    model = Model(again, again, says("- A [chunk:1]"), again, says("An answer [chunk:1]."))
+    turned(model, profile(**SMALL), given)
+    less = lambda most: [{"not": {"in": [f"chunk:{n}" for n in range(1, most)]}}]  # noqa: E731
+    assert [one["scope"]["all"][1:] for one in sent] == [[], less(3), less(4)]
+    assert model.sent[2]["effort"] == "none" and "effort" not in model.sent[3]  # the third is of another context
+
+
+def test_what_could_not_be_written_down_is_read_again() -> None:
+    for lost in (EMPTY, BROKEN, CUT):
+        turn = profile(**SMALL)
+        model = Model(*READS, lost, READS[0], says("A [chunk:1]."), says("A [chunk:1]."))
+        if lost is BROKEN:
+            model.script = (*READS, lost, lost, *model.script[3:])
+        _, kept = turned(model, turn, long)
+        assert kept.answer and kept.answer.text == "A [chunk:1]."
+        assert len(noted(kept)) == (lost is CUT)  # as far as it came
+
+
+def test_a_budget_s_end_is_answered_from_what_was_read_and_what_was_written_of_it() -> None:
+    model = Model(LOOK, READS[0], says("- A: from it [chunk:1]"), says("A is so [chunk:1]."))
+    _, kept = turned(model, profile(budget={"steps": 4}))
+    assert [one.get("effort") for one in model.sent] == [None, None, "none", None]
+    assert "- A: from it [chunk:1]" in said(model, 3) and "[chunk:1] The text." in said(model, 3)
+    whole = prompt.WHOLE.format(what="your notes and the passages", keeping=", and say what is missing in it")
+    assert whole in said(model, 3)
+    assert kept.answer and kept.answer.partial and kept.usage.calls == 4
+
+
+def test_a_restart_that_leaves_two_calls_goes_straight_to_the_answer() -> None:
+    model = Model(*READS, says(FOUND), says("An answer."))
+    _, kept = turned(model, profile(**SMALL, budget={"steps": 5, "notice": 1.0}), long)
+    assert len(model.sent) == 4 and [mark[1] for mark in marks(kept)] == ["budget"]
+    assert kept.answer and kept.answer.partial
+
+
+def test_an_answer_after_a_restart_is_written_from_the_notes_and_the_passages() -> None:
+    then, draft = calls(("read", {"refs": ["chunk:2"]})), says("A [chunk:1]. I will look for B.")
+    model = Model(*READS, says(FOUND), then, draft, says("A [chunk:1], B [chunk:2]."))
+    _, kept = turned(model, profile(**SMALL), long, question="What is said of A, and in chunk:2?")
+    assert [mark[1] for mark in marks(kept)] == ["handoff", "again"] and len(model.sent) == 6
+    assert json.dumps(KEPT)[1:-1] in said(model, 5) and "[chunk:2] word" in said(model, 5)
+    assert "[chunk:1] word" not in said(model, 5)
+    assert kept.answer and [one.ref for one in kept.answer.citations] == ["chunk:1", "chunk:2"]
+
+
+def test_what_is_written_down_is_what_the_tools_gave_and_not_where_they_found_it() -> None:
+    def had(tool: str, content: str, **more: Any) -> held.Had:
+        return held.Had((tool, "{}"), Result(content, **more))
+
+    text = extract("One.", 1)["extracts"]
+    read = Result("{}", extracts=[catalogue.by_chunk(one) for one in text])
+    refused = had("facet", '{"error":1}', error={"code": "x", "message": ""})
+    given = held.material([held.Had(None, read), had("search", '{"results":1}'), had("facet", '{"counts":2}'), refused])
+    assert "[chunk:1] One." in given and given.endswith('## facet {}\n{"counts":2}') and "results" not in given
+    assert held.material([had("search", "{}")]) == ""
+
+
+def test_nothing_is_asked_for_where_nothing_was_read() -> None:
+    model = Model(LOOK, LOOK, says("An answer."))
+    turned(model, profile(budget={"steps": 4}))
+    assert not any(one.get("effort") for one in model.sent)
+
+
+def gathered(text: str, read: list[str], *notes: Any) -> list[dict[str, Any]]:
+    ledger = Ledger(StepRef(ref=ref, read=True, title="T", document=None) for ref in read)
+    space = Workspace([note("plan.md", "P"), *notes], "agent:a@1")
+    made = []
+    for one in space.gathered("Which are there?", text, read, ledger):
+        assert space.run(one, ledger, None, list, 1000).error is None
+        made.append(one)
+    return made
+
+
+def test_a_text_longer_than_a_note_is_kept_in_several_that_go_on_from_each_other() -> None:
+    row = f"- {'a' * 90} [chunk:1]"
+    made = gathered("\n".join([row] * 200), ["chunk:1"], note("findings/read-1.md", "A [chunk:1]."))
+    assert [one["path"] for one in made] == [f"findings/read-{n}.md" for n in (2, 3, 4)]
+    assert [one.get("continues") for one in made] == [None, "findings/read-2.md", "findings/read-3.md"]
+    assert sum(one["content"].count(row) for one in made) == 200 and all(len(one["content"]) <= NOTE for one in made)
+    [whole] = gathered(f"{'b' * 9000} [chunk:1]", ["chunk:1"])  # a line that no note holds is cut
+    assert len(whole["content"]) < NOTE
+
+
+def test_that_nothing_was_found_is_kept_with_what_was_looked_through() -> None:
+    [one] = gathered("No passage tells of it.", ["chunk:1", "chunk:2"])
+    assert one["scope"] == {"all": [{"in": ["chunk:1", "chunk:2"]}]}
+    assert "scope" not in gathered("A [chunk:2].", ["chunk:1", "chunk:2"])[0] and gathered(" \n", ["chunk:1"]) == []
+
+
+@pytest.mark.parametrize("name", WINDOWS)
+def test_a_context_that_goes_on_holds_the_notes_and_a_step_beside_them(name: str) -> None:
+    given = Profile.model_validate(SHIPPED[name])
+    store = full()
+    space = Workspace(store.notes(), "agent:a@1")
+    space.wrote = dict.fromkeys(space.notes)
+    most = loop.Turn("q", "c", None, "a@1", given, WINDOWS[name], 8192, None, None, store).room  # type: ignore[arg-type]
+    card = "c" * (given.context.card_chars - 100)
+    opened = reopening("q" * 2000, card, space, store.earlier(), [], given.context, most)
+    assert len(opened) <= most and "# Your notes\n" in opened
+    few = Workspace([note("plan.md", "P"), note("findings/a.md", "A [chunk:1].")], "agent:a@1")
+    few.wrote = dict.fromkeys(few.notes)
+    opened = reopening("q", card, few, [], [], given.context, most)
+    assert "A [chunk:1]." in opened and card in opened and len(opened) <= most
+
+
+def test_the_notes_of_a_question_that_follows_another_are_written_with_it() -> None:
+    before = [Earlier("Which are there?", "answered", Answer(text="A and B."))]
+    text = noting("And the second?", before, "[chunk:1] One.", profile().context)
+    assert "Asked: Which are there?" in text and "[chunk:1] One." in text

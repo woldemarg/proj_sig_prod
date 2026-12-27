@@ -23,10 +23,10 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 
 from ig_agent import catalogue, prompt, workspace
-from ig_agent.held import Had, answered, grounded, repeated, texts
+from ig_agent.held import Had, answered, grounded, material, repeated, texts
 from ig_agent.ledger import Checked, Ledger, bracketed
 from ig_agent.navigation import Navigation, Reader
-from ig_agent.opening import LAST, TITLED, Earlier, closing, first, opening
+from ig_agent.opening import LAST, TITLED, Earlier, closing, first, noting, opening, reopening
 from ig_agent.profile import QUESTION, REPAIR, Limits, Profile
 from ig_agent.results import LEAST, Result, clipped, failed
 from ig_agent.transcript import (
@@ -44,7 +44,7 @@ from ig_agent.transcript import (
 
 Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
-KEPT = 2  # of `budget.steps`, the calls that a turn keeps for its end: the reply that writes the notes, and the answer
+KEPT = 2  # of `budget.steps`, the calls that a turn keeps for its end: what it read written down, and the answer
 LATE = 60.0  # seconds in which a call after the turn's time, as an answer's is, may be tried again
 OWN = 600  # of the characters of a step's results, those kept for the loop's own lines
 WORDS = 200  # characters of a context's first message beside its parts: what is said around the question, and last
@@ -89,8 +89,7 @@ class State(TypedDict):
     cap: int  # `max_tokens` of the next request
     reply: Message  # the last one, with its `finish_reason`
     missed: bool  # the reply before the last was no answer
-    last: Literal["", "handoff", "budget"]  # why the next reply is to write the notes
-    handed: bool  # the context was opened by a hand-off: what was read before it is in the notes alone
+    last: Literal["", "handoff", "budget"]  # why the context is left
     card: Result  # the top of the map, which each context opens with
     failed: tuple[Checked, list[Inclusion]] | None  # the answer whose marks failed, while it is repaired
     draft: str  # what the answer was written after, where it took a draft's place
@@ -139,6 +138,13 @@ class Turn:
 
     def held(self, calls: int) -> int:
         return shared(self.profile.limits, calls)[0]
+
+    @property
+    def room(self) -> int:
+        """The characters of the first message of a context that a full step still follows (§3.2, rule 2)."""
+        context, limits = self.profile.context, self.profile.limits
+        most = int((context.handoff_tokens - limits.output_tokens) * context.chars_per_token)
+        return most - limits.step_chars - fixed(self.profile) - len(prompt.RESUMED)
 
     @property
     def ends(self) -> float:
@@ -239,14 +245,24 @@ def shown(runtime: Runtime[Turn], state: State, body: dict[str, Any], until: flo
 
 
 def asked(
-    runtime: Runtime[Turn], state: State, history: list[Message], choice: str, cap: int, until: float | None = None
+    runtime: Runtime[Turn],
+    state: State,
+    history: list[Message],
+    choice: str,
+    cap: int,
+    until: float | None = None,
+    *,
+    noting: bool = False,
 ) -> dict[str, Any]:
     """The model's reply to `history`, as a change of the state. Its words are kept as rows, its reasoning and what
     stands beside its calls. Those of a reply that is nothing are not, and one whose calls cannot each have a result is
-    nothing. What may pass is tried again while the turn has time, or before `until`."""
+    nothing. What may pass is tried again while the turn has time, or before `until`. A request that is `noting` down
+    what it is given has a system text of its own, and is answered without reasoning: a small model reasons through all
+    of it before it writes a line, and past the cap."""
     turn, usage = runtime.context, state["usage"]
-    messages = [{"role": "system", "content": turn.system}, *history]
+    messages = [{"role": "system", "content": prompt.NOTING if noting else turn.system}, *history]
     body = {"model": turn.profile.route, "messages": messages, "max_tokens": cap}
+    body |= {"effort": "none"} if noting else {}
     if choice == "auto" or any(one.get("tool_calls") for one in history):  # a history of calls needs its tools
         body |= {"tools": turn.tools, "tool_choice": choice}
     told = shown(runtime, state, body, until or max(turn.ends, clock() + LATE))
@@ -323,7 +339,8 @@ def of_notes(call: Message) -> bool:
 
 def read(turn: Turn, given: dict[str, Any], bound: int, had: Collection[str]) -> Result:
     """A reading of what the session was given, which says of what it leaves out. One of a scope goes on from what the
-    context `had`."""
+    context `had`, and those of the turn before it."""
+    had = {**turn.notes.read, **dict.fromkeys(had)}
     known = {*Ledger(turn.store.refs()).given, *re.findall(r"\w+:[\w-]+", turn.question)}
     given, lost = grounded(given, known, had)
     names = clipped(", ".join(lost), 100)
@@ -419,18 +436,16 @@ def ending(messages: list[Message], said: str) -> list[Message]:
 
 
 def onward(state: State, runtime: Runtime[Turn], more: list[Message], lines: list[str]) -> dict[str, Any]:
-    """The next request: `more` appended, and the loop's own `lines` after it. Where a budget ended, or a fresh context
-    is due, they say that the next reply is to write the notes."""
+    """The next request: `more` appended, and the loop's own `lines` after it; or why there is none, where a budget
+    ended or a fresh context is due."""
     turn, usage, change = runtime.context, state["usage"], dict[str, Any]()
     size = state["size"] + turn.tokens(sum(len(message["content"]) + FRAME for message in more))
     marks = []
     if over := turn.over(usage):
         change["last"] = "budget"
         marks.append(turn.mark(usage, "budget", {"budget": over}))
-        lines = [*lines, prompt.BUDGET]
     elif size > turn.profile.context.handoff_tokens:
         change["last"] = "handoff"
-        lines = [*lines, prompt.HANDOFF]
     else:
         if (near := turn.near(usage)) - state["noticed"]:
             change["noticed"] = state["noticed"] | near
@@ -465,6 +480,16 @@ def of_itself(runtime: Runtime[Turn], usage: Usage, tool: str, given: dict[str, 
     return result
 
 
+def written(runtime: Runtime[Turn], usage: Usage, basis: Basis | None, given: dict[str, Any], ledger: Ledger) -> bool:
+    """Whether a note that the loop writes is kept, by a call of `notes` like the model's own."""
+    turn = runtime.context
+    step = ToolStep(seq=next(turn.seq), call=usage.calls, tool="notes", input=given)
+    runtime.stream_writer(step)
+    result = turn.notes.run(given, ledger, basis, list, LEAST)
+    keep(runtime, usage, basis, ended(step, result))
+    return result.error is None
+
+
 def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
     """The passages nearest to the question, whole: what plain retrieval would answer from is where a turn begins, so
     that no model does worse for having tools (docs/agent/04 §7.4). A question that follows another is asked with it.
@@ -486,25 +511,24 @@ def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
 
 
 def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
-    """A context of its own: the turn's first, or the one after the notes of a hand-off."""
-    turn, usage, basis = runtime.context, state["usage"], state["basis"]
+    """A context of its own: the turn's first, or the one that goes on from what those before it wrote down."""
+    turn, usage, basis, context = runtime.context, state["usage"], state["basis"], runtime.context.profile.context
     turn.notes.planned(turn.question)
-    card, read, log, lines = state["card"], None, list[ToolStep](), list[str]()
+    card, read, earlier = state["card"], None, turn.store.earlier()
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
-        log = turn.store.log(LAST)
-        lines = [prompt.MOVED] if newest([card], basis) != basis else []
+        lines = [*([prompt.MOVED] if newest([card], basis) != basis else []), prompt.RESUMED]
+        said = reopening(turn.question, card.content, turn.notes, earlier, turn.store.log(LAST), context, turn.room)
     else:
-        card = of_itself(runtime, usage, "map", {}, turn.profile.context.card_chars - TITLED)  # docs/agent/01 §5.1
+        card = of_itself(runtime, usage, "map", {}, context.card_chars - TITLED)  # docs/agent/01 §5.1
         basis = newest([card], None)
         read = nearest(runtime, usage)
         lines = moved(runtime, usage, turn.notes.basis(), basis) + ([prompt.BEYOND] if read else [])
-    passages = read.content if read else ""  # what to do next is said once, at the end
-    said = opening(turn.question, card.content, passages, turn.notes, turn.store.earlier(), log, turn.profile.context)
+        passages = read.content if read else ""  # what to do next is said once, at the end
+        said = opening(turn.question, card.content, passages, turn.notes, earlier, [], context)
     history = [{"role": "user", "content": "\n\n".join([said, *lines])}]
-    had = [Had(None, read)] if read else []
-    opens = {"history": Overwrite(history), "had": Overwrite(had), "last": "", "handed": bool(state["last"])}
-    return opens | {"card": card, "basis": basis}
+    opens = {"history": Overwrite(history), "had": Overwrite([Had(None, read)] if read else []), "last": ""}
+    return opens | {"card": card, "basis": basis, "missed": False, "cap": turn.profile.limits.output_tokens}
 
 
 def model(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
@@ -547,19 +571,29 @@ def tools(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     return onward(state | {"basis": basis}, runtime, more, lines) | {"basis": basis, "had": had}
 
 
-def notes(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
-    """The reply that writes the notes. A graph's call in it is not run: what it read would be left behind at once."""
-    turn, usage, basis, more = runtime.context, state["usage"], state["basis"], list[Message]()
-    for step, call in zip(
-        begun(turn, state["reply"], usage.calls), state["reply"].get("tool_calls") or [], strict=True
-    ):
-        result, took = ran(turn, call, LEAST, basis, []) if of_notes(call) else (NOT_RUN, 0)
-        keep(runtime, usage, basis, ended(step, result, took))
-        more.append(told(call, result))
+def findings(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
+    """What the context read, written down before it is left, in a context of its own and by calls of `notes` that the
+    loop makes. Asked to call it, a small model asked for the next passage instead, and all that it had read was lost.
+    Where no text comes, or the cap cut it, what was read counts as unread."""
+    turn, usage, basis, read = runtime.context, state["usage"], state["basis"], texts(state["had"])
+    if given := material(state["had"]):
+        said = noting(turn.question, turn.store.earlier(), given, turn.profile.context)
+        cap = longer(turn, turn.tokens(len(prompt.NOTING) + len(said) + 2 * FRAME), 0)
+        try:
+            change = asked(runtime, state, [{"role": "user", "content": said}], "none", cap, noting=True)
+        except ApiError, JobFailed:  # of the gateway: a turn is not lost for its notes
+            change = {"usage": usage, "reply": {"content": "", "finish_reason": "stop"}}
+        usage, reply, ledger = change["usage"], change["reply"], Ledger(turn.store.refs())
+        made = [
+            written(runtime, usage, basis, one, ledger)
+            for one in turn.notes.gathered(turn.question, reply["content"], [*read], ledger)
+        ]
+        if made and all(made) and reply["finish_reason"] == "stop":
+            turn.notes.read |= read
     over = turn.over(usage) if state["last"] == "handoff" else None  # a fresh context would have no step left
     if over:
         keep(runtime, usage, basis, turn.mark(usage, "budget", {"budget": over}))
-    return {"history": more} | ({"last": "budget"} if over else {})
+    return {"usage": usage} | ({"last": "budget"} if over else {})
 
 
 def apart(turn: Turn, read: list[str], draft: str = "") -> tuple[list[Message], bool]:
@@ -619,7 +653,7 @@ def answer(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     turn, output = runtime.context, runtime.context.profile.limits.output_tokens
     kept, read = turn.tokens(REPAIR) + output, catalogue.passages(one.result for one in state["had"])
     history, _ = apart(turn, read)
-    size = state["size"] + turn.tokens(len(prompt.ANSWER) + LEAST * len(state["reply"].get("tool_calls") or []))
+    size = state["size"] + turn.tokens(len(prompt.ANSWER))
     if not read and not {*turn.notes.wrote} - {workspace.PLAN} and size + output + kept <= turn.window:
         history = ending(state["history"], prompt.ANSWER)
     change = final(runtime, state, history, output, kept)
@@ -672,17 +706,17 @@ def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
 
 
 def after_model(state: State, runtime: Runtime[Turn]) -> str:
-    """An answer is written once more where the profile says so and the context read a passage, but not after a
-    hand-off: that writing goes by the passages, and what the contexts before it read is in the notes."""
+    """An answer is written once more where the profile says so and the context read a passage."""
     if answers(state["reply"]):
-        again = runtime.context.profile.context.rewrite and not state["handed"]
-        return "rewrite" if again and texts(state["had"]) else "check"
-    if state["last"]:
-        return "notes"
+        return "rewrite" if runtime.context.profile.context.rewrite and texts(state["had"]) else "check"
     return "again" if nothing(state["reply"]) else "tools"
 
 
-def after_notes(state: State) -> str:
+def onto(state: State) -> str:
+    return "findings" if state["last"] else "model"
+
+
+def after_findings(state: State) -> str:
     return "opened" if state["last"] == "handoff" else "answer"
 
 
@@ -692,16 +726,16 @@ def no_answer() -> ApiError:
 
 def graph() -> Any:
     built = StateGraph(State, context_schema=Turn)
-    for node in (opened, model, again, tools, notes, rewrite, answer, check, repair):
+    for node in (opened, model, again, tools, findings, rewrite, answer, check, repair):
         built.add_node(node.__name__, node)
     built.add_edge(START, "opened")
-    follows = {"opened": "model", "again": "model", "tools": "model"} | dict.fromkeys(
-        ("rewrite", "answer", "repair"), "check"
-    )
-    for before, after in follows.items():
-        built.add_edge(before, after)
-    built.add_conditional_edges("model", after_model, ["check", "rewrite", "notes", "again", "tools"])
-    built.add_conditional_edges("notes", after_notes, ["opened", "answer"])
+    built.add_edge("opened", "model")
+    for before in ("rewrite", "answer", "repair"):
+        built.add_edge(before, "check")
+    built.add_conditional_edges("model", after_model, ["check", "rewrite", "again", "tools"])
+    for before in ("again", "tools"):
+        built.add_conditional_edges(before, onto, ["model", "findings"])
+    built.add_conditional_edges("findings", after_findings, ["opened", "answer"])
     return built.compile()
 
 
@@ -715,7 +749,6 @@ def run(turn: Turn) -> Iterator[Step | TurnDelta | Answer]:
     start = {
         "history": [],
         "had": [],
-        "handed": False,
         "draft": "",
         "size": 0,
         "cap": turn.profile.limits.output_tokens,
