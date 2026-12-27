@@ -179,18 +179,31 @@ def test_an_answer_after_a_restart_is_written_from_the_notes_and_the_passages() 
 
 
 def test_an_answer_given_as_a_context_begins_is_written_from_all_the_notes_of_the_turn() -> None:
+    def longer(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        return found() if path == "search" else extract("word " * 2800, 1)
+
     notes = [says("\n".join(f"- {n}.{at} {'a' * 80} [chunk:1]" for at in range(70))) for n in (1, 2, 3)]
-    model = Model(
-        *(one for note in notes for one in (*READS, note)), says("Of 3 [chunk:1]."), says("Of all [chunk:1].")
-    )
-    _, kept = turned(model, profile(**SMALL), long)
-    assert "- 1.0 aa" not in said(model, 9)  # what the draft was an answer to
+    script = [one for note in notes for one in (*READS, note)]
+    model = Model(*script, says("Of 3 [chunk:1]."), says("Of all [chunk:1]."))
+    given = profile(**SMALL | {"context": {"handoff_tokens": 22_000}})
+    _, kept = turned(model, given, longer)
+    assert "- 3.69 aa" in said(model, 9) and "- 1.0 aa" not in said(model, 9)  # what the draft was an answer to
     asked = said(model, 10)
-    assert all(f"- {n}.0 aa" in asked for n in (1, 2, 3)) and "# Your draft of the answer\n\nOf 3 [chunk:1]." in asked
+    assert all(f"- {n}.{at} aa" in asked for n in (1, 2, 3) for at in (0, 69))
+    assert "# Your draft of the answer\n\nOf 3 [chunk:1]." in asked
     assert prompt.WHOLE.format(what="your notes", keeping=", and keep what your draft has right") in asked
     assert "The passages that you have read" not in asked and kept.answer and kept.answer.text == "Of all [chunk:1]."
-    _, kept = turned(model := Model(LOOK, says("Nothing.")), profile(**SMALL), long)  # a turn that has none
-    assert len(model.sent) == 2 and kept.answer
+
+
+def test_an_answer_of_a_context_that_was_never_left_is_not_written_from_notes() -> None:
+    own = [
+        ("notes", {"command": "create", "path": f"findings/{n}.md", "title": n, "content": f"{n} [chunk:1]"})
+        for n in "ab"
+    ]
+    _, kept = turned(model := Model(LOOK, calls(*own), says("Of A [chunk:1].")), profile(), long)
+    assert len(model.sent) == 3 and {"findings/a.md", "findings/b.md"} < {*kept.held}
+    turned(model := Model(LOOK, says("Nothing.")), profile(), long)  # nor is one of a turn that has none
+    assert len(model.sent) == 2
 
 
 @pytest.mark.parametrize("name", WINDOWS)
@@ -216,16 +229,20 @@ def test_a_server_that_takes_no_request_without_reasoning_is_asked_with_it() -> 
     model = Model(*READS, refuses, says(FOUND), LOOK, says("A [chunk:1]."), says("A is so [chunk:1]."))
     _, kept = turned(model, profile(**SMALL), long)  # the notes
     assert [step.outcome for step in noted(kept)] == ["ok"] and kept.answer
+    with pytest.raises(JobFailed):  # one that asks for reasoning and is refused is not sent again
+        turned(model := Model(lambda body: refuses({"effort": "none"})))
+    assert len(model.sent) == 1
     model = Model(LOOK, READS[0], refuses, says(FOUND), CUT, refuses, says("A is so [chunk:1]."))
     _, kept = turned(model, profile(budget={"steps": 4}))  # an answer
     assert kept.answer and kept.answer.text == "A is so [chunk:1]."
 
 
 def test_a_line_that_comes_again_and_again_is_kept_once() -> None:
-    marks_of, rows = "thought\n" * 2579, "| a | b |\n| a | b |\n\n\n\n- A [chunk:1]"
+    marks_of, rows = "thought\n" * 2579, "| a | b |\n| a | b |\n\n- A [chunk:1]\n- B\n- B\n- B\n- B of it"
     _, kept = turned(Model(*READS, says(f"{marks_of}{FOUND}"), says(f"{marks_of}{rows}")), profile(**SMALL), long)
     assert [note.body for path, note in kept.held.items() if path != "plan.md"] == [f"thought\n{KEPT}"]
-    assert kept.answer and kept.answer.text == f"thought\n{rows}"  # twice is no round, nor are empty lines
+    once = "| a | b |\n| a | b |\n\n- A [chunk:1]\n- B\n- B of it"  # twice is no round, and three times is one
+    assert kept.answer and kept.answer.text == f"thought\n{once}"
 
 
 def test_what_is_written_down_is_what_the_tools_gave_and_not_where_they_found_it() -> None:
