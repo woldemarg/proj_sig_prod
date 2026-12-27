@@ -489,7 +489,8 @@ turn(question):
           if a tool was called since a draft was last sent back, context.look_on, a budget lasts, and something is left:
               keep reply as the draft
               history += what is left; continue                     # or last := handoff, where the context is full
-          if context.rewrite, passages were read in this context, and they fit beside the reply:
+          if context.rewrite, this context read passages or began with the last of several notes, and they fit
+             beside the reply:
               reply := gateway.chat(prefix + [question, plan.md, the index, the earlier turns, the notes, every passage
                                     read, by document, the reply as a draft, "write the answer now"], no tools),
                        and once more without reasoning, where that brings no answer or less than half of the draft's
@@ -534,16 +535,22 @@ looks for reasons, of two kinds:
   question and the draft alone, has no tools and asks for no reasoning, and nothing of it is streamed or kept as a row.
   A reply that is cut, or that fails, names none, and neither does a line that is not in the question's words. It is a
   call as any other, and is not made where none would be left after it.
-- **The passages that the graph has and the session was not given**, on each thing that the turn looked for: by a name,
-  in a search or in `find_entities`, that is an entity's own, or by an entity in a scope. Navigation counts them, as
-  `read` tells of a scope what is left of it, those of the last thing looked for first; a name is looked up once in a
-  turn. A thing of more than 100 is passed over, since no question asks to have each one read, and of the others the
-  twelve with the most are told. The count ends with the turn's time, and with a call that navigation does not answer.
+- **The passages that the graph has and the session was not given**, on each thing that the turn looked for, by a name
+  or a word in a search or in `find_entities`, or by an entity in a scope. Where the name is an entity's own they are
+  those that mention it. Where the graph knows none, they are those that hold each of its words, which a scope finds by
+  their beginning: [measured] a question for all things of one kind was searched for once by the kind's name, which gave
+  ten passages of the fifty that hold the word, and the turn ended there. A sentence of five such words or more is no
+  thing to look for. Navigation counts them, as `read` tells of a scope what is left of it, those of the last thing
+  looked for first; a name is looked up once in a turn. A thing of more than 100 is passed over, since no question asks
+  to have each one read, and of the others the twelve with the most are told. The count ends with the turn's time, and
+  with a call that navigation does not answer.
 
-Where there is something, the draft goes back with it and with the call that reads it on. A draft is held against each
-thing once and against the parts as long as they become fewer, so the look ends. The budget bounds this as it does any
-step. A context that opens after a hand-off is told of all that is unread, and an answer that comes there goes back for
-a thing that no draft was held against yet.
+Where there is something, the draft goes back with it and with the call that reads it on. A thing is told of until the
+model has read on it, and what it leaves unread of it then is its own choice: [measured] told of five things a turn read
+the first to its end and forgot the four others. Where it was told of all that is left and has read on none, the look
+ends, as it does where the parts become no fewer. The budget bounds this as it does any step. A context that opens after
+a hand-off is told of all that is unread, and an answer that comes there goes back for a thing that no draft was held
+against yet.
 
 **A draft that was sent back is kept to the turn's end**, through a hand-off too, since the model may come back with
 less, or not at all: the gateway may fail, or the budget end. A text that cites nothing and leaves parts of the question

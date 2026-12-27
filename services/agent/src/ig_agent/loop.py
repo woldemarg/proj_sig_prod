@@ -45,7 +45,7 @@ from ig_agent.transcript import (
     Usage,
     WordsStep,
 )
-from ig_agent.unread import parts_in, sought, unread
+from ig_agent.unread import Left, parts_in, sought, telling, unread, untouched
 
 Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
@@ -100,7 +100,7 @@ class State(TypedDict):
     missed: bool  # the reply before the last was no answer
     sought: Annotated[dict[str, None], operator.or_]  # what the turn looked for, by its names or their entities
     offered: bool  # the last answer was sent back, and no tool is called after it
-    told: frozenset[str]  # the entities of which the model was told that passages are unread
+    told: dict[str, int]  # by its place each thing the model was told of, how many of its passages were unread then
     lacking: int  # the parts of the question that it was last told are without an answer; none where it was not told
     last: Literal["", "handoff", "budget"]  # why the context is left
     card: Result  # the top of the map, which each context opens with
@@ -134,7 +134,7 @@ class Turn:
     ask: Chat
     navigation: Navigation
     store: Store
-    known: dict[str, dict[str, str]] = field(default_factory=dict)  # by a name the entities of that very name
+    known: dict[str, dict[str, str]] = field(default_factory=dict)  # by what was looked for where it is spoken of
     began: float = field(default_factory=lambda: clock())
     seq: Iterator[int] = field(default_factory=count)
 
@@ -553,10 +553,10 @@ def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
     return result if result.extracts else None
 
 
-def mentioned(turn: Turn, sought: Iterable[str], told: Collection[str] = ()) -> dict[str, str]:
-    """A line for each thing that the turn `sought`, but for those it was `told` of, and that passages mention which it
-    was not given; by the thing's reference, and none where the profile does not ask for it. The last that it looked for
-    is counted first, while the turn has time; of a turn that no longer runs the store tells."""
+def mentioned(turn: Turn, sought: Iterable[str]) -> Left:
+    """By its place each thing that the turn `sought` and how many passages speak of it that it was not given; none
+    where the profile does not ask for it. The last that it looked for is counted first, while the turn has time; of a
+    turn that no longer runs the store tells."""
     if not turn.profile.context.look_on:
         return {}
 
@@ -569,13 +569,9 @@ def mentioned(turn: Turn, sought: Iterable[str], told: Collection[str] = ()) -> 
 
     refs = turn.store.refs()
     had = dict.fromkeys(one.ref for one in reversed(refs) if one.read and one.ref.startswith("chunk:"))
-    left = unread(turn.navigation, turn.corpus, turn.reader, things(), had, told, turn.known)
+    left = unread(turn.navigation, turn.corpus, turn.reader, things(), had, turn.known)
     titles = {one.ref: one.title for one in refs if one.title}  # a scope has the reference alone
-    return {ref: f"- {titles.get(ref, name)}, {ref}: {count}" for ref, (name, count) in left.items()}
-
-
-def telling(left: dict[str, str]) -> list[str]:
-    return [prompt.MENTIONED.format(things="\n".join(left.values()), ref=next(iter(left)))] if left else []
+    return {place: (titles.get(place, name), count) for place, (name, count) in left.items()}
 
 
 # The nodes.
@@ -695,7 +691,7 @@ def apart(turn: Turn, read: list[str], draft: str = "") -> tuple[list[Message], 
     passages `read` as leave room for the answer and its repair, and whether that is all of them."""
     told = turn.question, turn.notes, turn.earlier, turn.store.log(LAST), turn.profile.context
     output = turn.profile.limits.output_tokens
-    left = turn.window - output - max(output, turn.tokens(len(draft))) - turn.tokens(REPAIR)  # either may be repaired
+    left = turn.window - 2 * output - turn.tokens(REPAIR)
     around = fixed(turn.profile) + len(closing(*told, " ", draft))
     room = int(left * turn.profile.context.chars_per_token) - around
     if draft and room < 0:
@@ -845,9 +841,9 @@ def lacking(state: State, runtime: Runtime[Turn], draft: str) -> tuple[list[str]
     return parts_in(turn.question, change["reply"]["content"]) if whole else [], change["usage"]
 
 
-def remaining(state: State, runtime: Runtime[Turn], draft: str) -> tuple[list[str], dict[str, str], Usage]:
+def remaining(state: State, runtime: Runtime[Turn], draft: str) -> tuple[list[str], Left, Usage]:
     """What a turn that would end with this `draft` has left to look for while a budget lasts: the parts without an
-    answer, as long as they become fewer, and the passages on things that it was not told of. Nothing, where it was just
+    answer, as long as they become fewer, and the things that have passages it was not given. Nothing, where it was just
     told and called no tool."""
     turn, usage = runtime.context, state["usage"]
     checked = usage.model_copy(update={"calls": usage.calls + 1})
@@ -856,7 +852,7 @@ def remaining(state: State, runtime: Runtime[Turn], draft: str) -> tuple[list[st
     parts, usage = lacking(state, runtime, draft)
     if turn.over(usage):
         return [], {}, usage
-    things = mentioned(turn, state["sought"], state["told"])
+    things = mentioned(turn, state["sought"])
     return [] if 0 < state["lacking"] <= len(parts) else parts, things, usage
 
 
@@ -867,7 +863,8 @@ def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     out and cites nothing: that is no answer, and one that finds nothing is better."""
     turn, given = runtime.context, state["reply"]["content"]
     text = joined(turn, state["draft"], given)
-    parts, things, usage = remaining(state, runtime, text)
+    parts, left, usage = remaining(state, runtime, text)
+    things, told = untouched(left, state["told"])
     if not parts and not things:
         ends = {"offered": False, "usage": usage, "draft": state["draft"] and text}
         if text == given:
@@ -885,7 +882,7 @@ def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     change |= {"draft": text if not parts or sources(turn, text) else ""}
     if "last" in change:  # the next context has not been told
         return change
-    return change | {"offered": True, "told": state["told"] | {*things}, "lacking": len(parts) or state["lacking"]}
+    return change | {"offered": True, "told": told, "lacking": len(parts) or state["lacking"]}
 
 
 def after_model(state: State) -> str:
@@ -949,7 +946,7 @@ def run(turn: Turn) -> Iterator[Step | TurnDelta | Answer]:
         "missed": False,
         "sought": {},
         "offered": False,
-        "told": frozenset(),
+        "told": {},
         "lacking": 0,
     }
     start |= {"last": "", "card": Result(""), "failed": None, "noticed": frozenset(), "usage": Usage(), "basis": None}
