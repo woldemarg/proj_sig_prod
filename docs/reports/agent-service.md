@@ -1226,3 +1226,63 @@ turn's notes state it at the end, and whether the answer does, all by the scorer
 
 32k is read by the first rule alone and otherwise reported. Four questions and two conversations show whether a
 mechanism works; they give no rate.
+
+### Results (2026-12-27)
+
+12 wide turns and 48 questions in two conversations, on an open model of 26 billion parameters; 1.07 USD. No turn failed,
+and every answer is stored as grounded.
+
+| # | Rule | Read | Holds |
+|---|---|---|---|
+| 1 | a turn lives through its restarts | 6 of the 8 turns had one, all 8 answers grounded; the two others, both under 64k, ended their look before it was due | no, by one turn |
+| 2 | what was read before a restart is in the answer | under 64k 0 of 107 items, where roomy states 96 of the 168 that it read, 0.57 | **no** |
+| 3 | a restart costs little | mean recall 0.12 under 64k, 0.23 under roomy: 0.11 below | no, narrowly |
+| 4 | a long conversation answers as a short one | 0.58 over 18 lists and profiles, 0.66 for the same asked alone: 0.08 below; English 0.77 and 0.78, Ukrainian 0.40 and 0.54 | yes |
+| 5 | a conversation remembers | English 1 of 5, Ukrainian 3 of 5 | **no** |
+
+| Wide questions | roomy | 64k | 32k |
+|---|---|---|---|
+| calls of the model, four turns | 48 | 102 | 142 |
+| new contexts, turns that had one | 0 | 4, in 2 turns | 10, in 4 turns |
+| planted items read, of 391 | 168 | 175 | 116 |
+| of them read before the last restart alone | | 107 | 102 |
+| … stated by a note at the end | | 10 | 25 |
+| … stated by the answer | | 0 | 29 |
+| read in the last context, and stated | 96 of 168 | 45 of 68 | 6 of 14 |
+| stated, of all 391 | 96 | 45 | 35 |
+| mean recall | 0.23 | 0.12 | 0.09 |
+
+**A long turn runs, and forgets.** The agent works through forty steps and four restarts, keeps within its window, and
+answers. What it read before a restart is lost all the same: the loop asked the model 19 times to write its notes, and got
+a call of `notes` 7 times, a `read` 6 times, a `search` 5 times and an answer once. A restart from empty notes is a new
+turn, which reads the same again: under 64k the model read as many items as with all the room it wanted, in twice the
+calls, and stated half as many.
+
+**At a budget's end the answer is cut.** In all four turns that ended there the first writing of the answer was cut by
+`max_tokens`, most of it reasoning, and the second is short.
+
+**A model stops early.** With all the room there was, it read 43 % of what was planted and answered after 6 to 23 calls of
+40: a reading said how many passages were left in its scope, and the answer did not.
+
+**A conversation is answered as well as a question alone, and is not remembered as one.** Asked for the first thing of the
+conversation, the model took the last one, in both languages. Values and parts come back where a search finds them again;
+the lists of the conversation, put into one table, hold 22 of 51 rows told before in English and 10 of 16 in Ukrainian;
+the summary names none of the subjects. A turn is shown the last question with its answer and the others by a line each,
+and of answers further back it can open nothing: only 3 of the 48 turns wrote a note.
+
+**The tools that were used**, calls and those that were refused:
+
+| | `search` | `find_entities` | `read` | `facet` | `notes` | refused |
+|---|---|---|---|---|---|---|
+| roomy, 4 turns | 18 | 41 | 32 | 1 | 1 | 19, each a call made before |
+| 64k, 4 turns | 28 | 27 | 43 | 0 | 1 | 6: 4 not run at a restart, 1 made before, 1 invalid |
+| 32k, 4 turns | 55 | 12 | 58 | 0 | 10 | 15: 7 not run at a restart, 5 made before, 3 of `notes` |
+| English conversation, 24 turns | 32 | 16 | 29 | 1 | 2 | 1 invalid |
+| Ukrainian conversation, 24 turns | 42 | 46 | 21 | 1 | 1 | 13, each a call made before |
+
+`map` opens each turn by the loop; `describe`, `neighbors` and `find_nodes` were called by none.
+
+**What follows** is three changes, each asked by the same questions again: the loop writes down what a context read, by a
+request of its own, in place of asking the model to call a tool (issue #453); a turn does not end while the loop knows
+of passages left in a scope that the model began to read; and a conversation's earlier answers are kept in their order,
+where a turn can open them.
