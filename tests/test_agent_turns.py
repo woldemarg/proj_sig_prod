@@ -258,7 +258,7 @@ def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: st
         files = zipfile.ZipFile(io.BytesIO(packed.content))
         assert sorted(files.namelist()) == ["findings/t.md", "index.md", "log.md", "plan.md"]
         assert files.read("findings/t.md").decode().endswith("| a[^s] |\n| b |\n\n[^s]: chunk:1\n")
-        logged = [line.split(" ")[3] for line in files.read("log.md").decode().splitlines()]
+        logged = [line.split(" ")[3].strip("`") for line in files.read("log.md").decode().splitlines()]
         assert logged == ["notes", "map", "notes", "read", "map"]  # the newest first
 
         refused(client.get(path, headers=OTHER), 404, "not_found")
