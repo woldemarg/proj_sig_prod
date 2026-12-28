@@ -556,6 +556,14 @@ Where the same questions are asked several times, of one build or of two, `tools
 result: what is so or not of a question by the majority of them, its recall by the median, a list's precision by the
 mean, other counts added up, and grounding in every pass.
 
+What one question a session does not show is asked by `tools/agent/long.py`, over the same two corpora and in the same
+terms: a **wide** question asks for five or six of the corpus's own at once, and a **conversation** asks 18 and then six
+about itself. The recall of those six is read against what the conversation had told, not against the truth: what it
+never found is no fault of its memory. A comparison has a verdict and no items, so it has no recall there, as in the
+gate; a summary is read by the things asked about that it names, 14 of the 18, since four questions ask for one fact and
+the truth names nothing for them. Beside what an answer states stands what the turn had read of it, since a passage
+that was not found and one that was lost at a hand-off are mended in different places. The gate has no rule on either.
+
 An `agent` profile is offered to a corpus only when the gate holds for it. A result below the gate is reported as it
 is; the profile then stays unbound and the map is unchanged.
 

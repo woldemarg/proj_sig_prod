@@ -1,9 +1,8 @@
 # Evals and demonstrations
 
 What the system is shown on and measured by: the corpora, the lists of questions, what an answer is held against, and
-the record that a run leaves. The programs that load and measure are in `tools/`; this folder is their data. It is
-filled by the packages E1.4 to E1.8 of the [plan](../docs/plans/evals-and-demonstrations.md): until then the data is
-where those programs say.
+the record that a run leaves. The programs that load and measure are in `tools/`; this folder is their data
+([plan](../docs/plans/evals-and-demonstrations.md)).
 
 ## Layout
 
@@ -27,14 +26,13 @@ holds the texts where someone has built them.
 ## Suites
 
 Each suite has a card here: its data and questions, the command, what a run costs (nothing, the stack's own models, or
-a paid model), how long and how much the last one took, and its last result with the report that holds it. A card is
-written by the package that brings the suite here.
+a paid model), how long and how much the last one took, and its last result with the report that holds it.
 
 | Suite | Asks | Data | Card |
 |---|---|---|---|
 | The agent's gate | does the agent state more of what was planted than plain retrieval, 76 questions in two languages | `suites/agent-cases` | [below](#the-agents-gate) |
 | Several passes | do two builds of the agent differ, over passes of the same questions | `suites/agent-cases` | [below](#several-passes) |
-| Long research | wide questions of many parts, and conversations of 24 questions | `suites/agent-cases/long.json` | E1.8 |
+| Long research | wide questions of many parts, and conversations of 24 questions | `suites/agent-cases/long.json` | [below](#long-research) |
 | The first run | does the start page's path lead from titles to a map | four made-up titles and a source that stands in for the article source; the entity types of `demos/wiki-150` | [below](#the-first-run) |
 | The lifelong corpus | does a map hold through growth, change of subject and a retirement | `demos/lifelong` | [below](#the-lifelong-corpus) |
 
@@ -98,6 +96,35 @@ of each, asked in turn.
 - **Cost and time**, on the same model: 2 h 27 min and 8.5 USD for three passes of two builds and the baselines.
 - **Last result** (2026-12-27): all five rules hold; the later build's recall on wide questions is 0.507 above the
   earlier one's ([report](../docs/reports/agent-service.md#results-2026-12-27)).
+
+### Long research
+
+Does one turn carry many questions, and does a conversation keep what it told?
+
+- **Data.** `suites/agent-cases/long.json` names questions of the two corpora above by their ids: **wide**, four on
+  `dev-cases`, each of five or six questions at once, 391 planted items in all; **talks**, two conversations on
+  `test-cases`, 18 questions and then six about the conversation itself (`again-1` to `again-10`, `summary-1`,
+  `summary-2`). An answer is held against the same truth.
+- **Commands**, with the gate's environment, after its `load` and `check` of the corpus that the list names. Each list
+  has a run's folder of its own. The last result of the wide questions is under a window of 64,000 tokens
+  (`IG_AGENT_CONTEXT_TOKENS=64000`, the corpus bound to `window-64k`), that of the conversations under `window-200k`:
+
+  ```text
+  uv run python tools/agent/long.py run <wide|talks> <corpus> <model> <spend.csv> evals/runs/<run> <arm> \
+      [<family or question> …]
+  uv run python tools/agent/long.py read <wide|talks> evals/runs/<run>
+  ```
+
+  To name `summary-1` is to ask the whole English conversation. The cap is that of `tools/agent/design.json`, for one
+  package of work and all its runs: who opens the next package sets it there.
+
+- **Cost and time**, on the same model: the wide questions 13 minutes, 112 calls and 0.30 USD; both
+  conversations 55 minutes, 377 calls and 0.80 USD.
+- **Last result** (2026-12-28). Of what was planted for the wide questions, a passage was read for 0.73 and the answers
+  state 0.54 ([report](../docs/reports/agent-service.md#the-wide-questions-of-the-mended-build-rule-3-holds-2026-12-28)).
+  Asked about itself, the English conversation gives back all that it had told, the Ukrainian one half or more of it on
+  three questions of five
+  ([report](../docs/reports/agent-service.md#the-second-reading-in-english-it-is-remembered-whole-in-ukrainian-rule-1-misses-by-one-2026-12-28)).
 
 ### The first run
 

@@ -1,0 +1,44 @@
+{
+  "wide": {
+    "set": "dev-cases",
+    "lead": {
+      "en": "I am writing a report and need all of this in one answer, each point under a heading of its own, complete and with its sources.",
+      "uk": "Готую звіт і хочу отримати все це в одній відповіді: кожен пункт під власним заголовком, повністю і з джерелами."
+    },
+    "parts": {
+      "en": [
+        ["profile-1", "roster-1", "profile-5", "roster-3", "profile-7", "roster-5"],
+        ["roster-7", "chain-1", "profile-3", "roster-9", "chain-3", "profile-9"]
+      ],
+      "uk": [
+        ["profile-2", "roster-2", "profile-6", "roster-4", "profile-10", "roster-6"],
+        ["roster-8", "profile-4", "sweep-4", "profile-8", "sweep-2"]
+      ]
+    }
+  },
+  "talks": {
+    "set": "test-cases",
+    "asked": {
+      "en": ["profile-1", "roster-1", "focused-1", "comparison-1", "profile-7", "chain-1", "focused-3", "roster-3", "comparison-13", "profile-3", "focused-5", "roster-5", "comparison-5", "focused-7", "roster-7", "comparison-9", "profile-5", "roster-9"],
+      "uk": ["profile-2", "roster-2", "focused-2", "comparison-2", "profile-6", "chain-2", "focused-4", "roster-4", "comparison-14", "profile-8", "focused-6", "roster-6", "comparison-6", "focused-8", "roster-8", "comparison-10", "profile-10", "profile-4"]
+    },
+    "again": {
+      "en": [
+        {"parts": ["profile-1"], "question": "What was the very first thing I asked you about in this conversation? Name it again, with the people, houses and places that you found tied to it."},
+        {"parts": ["roster-1"], "question": "And the lathe that I asked about right after that: list its organizations once more, with what each is to it."},
+        {"parts": ["focused-1", "comparison-1"], "question": "How many litres did the two pumps hold that I asked about near the start?"},
+        {"parts": ["chain-1"], "question": "Give me again the makers of the parts of the pump that we took apart, each with its part and its pieces a year."},
+        {"parts": ["roster-1", "roster-3", "roster-5", "roster-7", "roster-9"], "question": "Put every machine whose organizations you listed in this conversation into one table: a row for each organization, with its machine and its part in it."},
+        {"parts": [], "question": "Sum up this conversation: for each thing that I asked about, one line with its name, the main finding and its source."}
+      ],
+      "uk": [
+        {"parts": ["profile-2"], "question": "Про що я запитав тебе найпершим у цій розмові? Назви це ще раз, з людьми, спілками та місцями, які з ним пов'язані."},
+        {"parts": ["roster-2"], "question": "А машина, про яку я запитав одразу після того: перелічи ще раз її організації і чим для неї є кожна."},
+        {"parts": ["focused-2", "comparison-2"], "question": "Яка вага двох машин, про які я питав на початку?"},
+        {"parts": ["chain-2"], "question": "Назви ще раз виробників частин тієї машини, яку ми розбирали, кожного з його частиною і кількістю штук за рік."},
+        {"parts": ["roster-2", "roster-4", "roster-6", "roster-8"], "question": "Зведи в одну таблицю всі машини, організації яких ти перелічив у цій розмові: рядок на кожну організацію, з її машиною і роллю."},
+        {"parts": [], "question": "Підсумуй цю розмову: про кожну річ, про яку я питав, один рядок з її назвою, головним висновком і джерелом."}
+      ]
+    }
+  }
+}

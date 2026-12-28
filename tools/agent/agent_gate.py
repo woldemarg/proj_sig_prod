@@ -88,16 +88,16 @@ def alike(usage: Json) -> list[Json]:
 
 
 class Spend:
-    """The increment's spend file, in which a question is `<out>/<arm>/<id>`."""
+    """The increment's spend file, in which a question is `<out>/<arm>/<id>`; `families` are those of the list asked."""
 
-    def __init__(self, path: Path, model: str, arm: str) -> None:
-        self.path, self.model, self.arm, self.lock = path, model, arm, threading.Lock()
+    def __init__(self, path: Path, model: str, arm: str, families: set[str]) -> None:
+        self.path, self.model, self.arm, self.families, self.lock = path, model, arm, families, threading.Lock()
         if not path.exists():
             path.write_text("date,package,run,model,requests,usd\n", encoding="utf-8")
 
     def projected(self, question: Json) -> float:
         """The mean of what such questions took that a model was called for: of its family where any was asked, else of
-        all, else the design's."""
+        its list, else the design's, by which one that asks for several (`long.py`) is taken for as many."""
         baseline, took = self.arm in BASELINES, defaultdict[str, list[float]](list)
         for row in self.rows():
             if (
@@ -107,9 +107,11 @@ class Spend:
                 and (at[1] in BASELINES) == baseline
             ):
                 took[at[2].rsplit("-", 1)[0]].append(float(row["usd"]))
-        if near := took.get(question["family"]) or [one for family in took.values() for one in family]:
+        every = [one for family in self.families & took.keys() for one in took[family]]
+        if near := took.get(question["family"]) or every:
             return fmean(near)
-        return float(DESIGN["spend"]["first"][self.model]["baseline" if baseline else "agent"])
+        first = float(DESIGN["spend"]["first"][self.model]["baseline" if baseline else "agent"])
+        return max(1, len(question.get("parts", []))) * first
 
     def rows(self) -> list[dict[str, str]]:
         with self.lock, self.path.open(encoding="utf-8", newline="") as file:
@@ -133,14 +135,24 @@ class Spend:
 
 
 class Run:
-    """One arm asked of one model over one corpus."""
+    """One arm asked of one model over one corpus: its own questions, or `questions` made of them."""
 
-    def __init__(self, of: str | Path, corpus: str, model: str, spend: Path, out: Path, arm: str) -> None:
+    def __init__(
+        self,
+        of: str | Path,
+        corpus: str,
+        model: str,
+        spend: Path,
+        out: Path,
+        arm: str,
+        questions: Records | None = None,
+    ) -> None:
         truth = told(of)
-        self.questions: Records = {one["id"]: one for one in truth["questions"]}
+        self.questions: Records = questions or {one["id"]: one for one in truth["questions"]}
         self.names, self.corpus, self.model, self.arm, self.at = truth["names"], corpus, model, arm, out / arm
         self.at.mkdir(parents=True, exist_ok=True)
-        self.spend, self.aside = Spend(spend, model, arm), Path(os.environ["IG_AGENT_DEBUG"])
+        self.spend = Spend(spend, model, arm, {one["family"] for one in self.questions.values()})
+        self.aside, self.stopped = Path(os.environ["IG_AGENT_DEBUG"]), threading.Event()
 
     def record(self, question: str) -> Json | None:
         at = self.at / f"{question}.json"
@@ -162,34 +174,43 @@ class Run:
         cost = usd(priced, calls, "input" if baseline else "written")
         self.took(question, model, len(calls), cost)
         print(question, turn["state"], len(calls), "calls", f"{cost:.4f} USD", flush=True)
-        if model != self.model:
-            (self.at / f"{question}.json").unlink(missing_ok=True)
+        if model != self.model:  # a conversation that another model answered in is begun again
+            back: str | None = question
+            while back:
+                (self.at / f"{back}.json").unlink(missing_ok=True)
+                back = self.questions[back].get("after")
             raise Refused(f"{model} answered, not {self.model}")
         if turn["state"] != "failed" or not baseline:
             self.keep(question, turn=turn, calls=calls, usd=cost, **more)
 
     def left(self, chosen: Iterable[str]) -> list[Json]:
-        """The questions still to be asked, of those chosen by family or id or of all; a follow-up brings its parent."""
+        """The questions still to be asked, of those chosen by family or id or of all; a follow-up brings what it
+        follows."""
         named, every = set(chosen), self.questions.values()
         if unknown := named - {name for one in every for name in (one["id"], one["family"])}:
             raise Refused(f"no question or family is named {', '.join(sorted(unknown))}")
         taken = {one["id"] for one in every if not named or named & {one["id"], one["family"]}}
         if self.arm == "second":
             taken = {one for one in taken if self.questions[one]["family"] in LISTED}
-        if self.arm not in BASELINES:
-            taken |= {parent for one in taken if (parent := self.questions[one].get("after"))}
+        while self.arm not in BASELINES and (
+            more := {parent for one in taken if (parent := self.questions[one].get("after"))} - taken
+        ):
+            taken |= more
         return [one for one in every if one["id"] in taken and not (self.record(one["id"]) or {}).get("turn")]
 
     def run(self, chosen: Iterable[str]) -> None:
         left = self.left(chosen)
         self.spend.allow(left)
-        first = [one for one in left if one.get("after") not in {other["id"] for other in left}]
-        chains = [[one, *(other for other in left if other.get("after") == one["id"])] for one in first]
+        chains = dict[str, list[Json]]()  # by each question in them; what is followed stands before what follows
+        for question in left:
+            chains[question["id"]] = chain = chains.get(question.get("after", ""), [])
+            chain.append(question)
         with ThreadPoolExecutor(AT_ONCE) as pool:
-            asked = [pool.submit(self.asked, chain) for chain in chains]
+            asked = [pool.submit(self.asked, chain) for key, chain in chains.items() if chain[0]["id"] == key]
             try:
                 over, _ = wait(asked, return_when=FIRST_EXCEPTION)
             finally:
+                self.stopped.set()  # what is on its way ends, and no conversation goes on after it
                 pool.shutdown(cancel_futures=True)
         for one in over:
             one.result()
@@ -197,6 +218,8 @@ class Run:
     def asked(self, chain: list[Json]) -> None:
         """A question and then what follows it."""
         for one in chain:
+            if self.stopped.is_set():
+                return
             self.spend.allow([one] * AT_ONCE)  # as many as may be on their way
             if self.arm in BASELINES:
                 self.retrieved(one)
@@ -250,17 +273,26 @@ class Run:
         return dict(turn)
 
 
-def scored(of: str | Path, out: Path) -> tuple[Records, dict[str, Records]]:
-    """The questions, and every arm's records with what `score` reads in them: no answer states nothing."""
-    truth, where = told(of), json.loads((out / "where.json").read_text("utf-8"))
-    given = {key: set(refs) for key, refs in where.items()}
-    questions, arms = {one["id"]: one for one in truth["questions"]}, dict[str, Records]()
+def kept(out: Path, questions: Records) -> dict[str, Records]:
+    """Every arm's records in `out`, each with its question, but for a turn that only began."""
+    arms = dict[str, Records]()
     for at in sorted(one for one in out.iterdir() if one.is_dir()):
         arms[at.name] = {}
         for key, one in questions.items():
             if (path := at / f"{key}.json").exists() and (record := json.loads(path.read_text("utf-8"))).get("turn"):
-                answer = record["turn"]["answer"] or {"text": "", "inclusions": []}
-                arms[at.name][key] = record | {"asked": one, "score": score(one, truth["names"], given, answer)}
+                arms[at.name][key] = record | {"asked": one}
+    return arms
+
+
+def scored(of: str | Path, out: Path) -> tuple[Records, dict[str, Records]]:
+    """The questions, and every arm's records with what `score` reads in them: no answer states nothing."""
+    truth, where = told(of), json.loads((out / "where.json").read_text("utf-8"))
+    given = {key: set(refs) for key, refs in where.items()}
+    questions = {one["id"]: one for one in truth["questions"]}
+    arms = kept(out, questions)
+    for one in (one for records in arms.values() for one in records.values()):
+        answer = one["turn"]["answer"] or {"text": "", "inclusions": []}
+        one["score"] = score(one["asked"], truth["names"], given, answer)
     return questions, arms
 
 
@@ -285,8 +317,10 @@ def ungrounded(questions: Records, records: Records) -> list[str]:
     for key, one in records.items():
         if not (answer := one["turn"]["answer"]):
             continue
-        parent = [records[after]] if (after := questions[key].get("after")) in records else []
-        ledger = Ledger(StepRef(**ref) for step in tools([*parent, one]) for ref in step["refs"])
+        session, before = [one], questions[key].get("after")
+        while before in records:
+            session, before = [records[before], *session], questions[before].get("after")
+        ledger = Ledger(StepRef(**ref) for step in tools(session) for ref in step["refs"])
         cited = {*refs(whole(answer)), *(mark["ref"] for mark in answer["citations"])}
         if any(ledger.fault(ref) for ref in cited):
             wrong.append(key)
@@ -539,7 +573,7 @@ def summed(records: list[Json]) -> Json:
     }
 
 
-def recorded(out: Path, arms: dict[str, Records], judged: list[Rule]) -> None:
+def recorded(out: Path, arms: dict[str, Records], judged: list[Rule], **more: Any) -> None:
     """What the answers tell of the run, written into the record that `run` began; an older run has none. The run took
     what its arms took: another build's may lie between them."""
     if not any(arms.values()) or not (out / "run.json").exists():
@@ -553,7 +587,8 @@ def recorded(out: Path, arms: dict[str, Records], judged: list[Rule]) -> None:
         metrics={
             "arms": sums,
             "rules": {name: {"holds": holds, "read": said} for name, holds, said in judged},
-        },
+        }
+        | more,
     )
 
 
@@ -574,15 +609,20 @@ def read(of: str | Path, out: Path) -> bool:
     return all(holds for _, holds, _ in judged)
 
 
+def ask(suite: str, of: str | Path, run: Run, chosen: Iterable[str]) -> None:
+    """Begins the run's record, then asks."""
+    headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
+    with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as api:
+        bound = bindings(api, run.corpus)
+    leave(run.at.parent, suite=suite, dataset=dataset(of), model=run.model, profiles=bound)
+    run.run(chosen)
+
+
 def main(what: str, of: str, *more: str) -> int:
     if what == "read":
         return 0 if read(of, Path(*more)) else 1
     corpus, model, spend, out, arm, *chosen = more
-    asked = Run(of, corpus, model, Path(spend), Path(out), arm)
-    headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
-    with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as api:
-        leave(Path(out), suite="agent-gate", dataset=dataset(of), model=model, profiles=bindings(api, corpus))
-    asked.run(chosen)
+    ask("agent-gate", of, Run(of, corpus, model, Path(spend), Path(out), arm), chosen)
     return 0
 
 
