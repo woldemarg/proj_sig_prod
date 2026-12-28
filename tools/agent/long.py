@@ -106,6 +106,7 @@ def held(own: Records, names: Json, where: Where, records: Records) -> None:
         one["score"] = {
             "recall": [sum(some) for some in zip(*recalls, strict=True)] or None,
             "support": [sum(of["support"][n] for of in scores) for n in (0, 1)],
+            "mixed": any(of.get("mixed") for of in scores),
             "each": each,
             "read": found(asked["parts"], own, where, one, states),
         }
