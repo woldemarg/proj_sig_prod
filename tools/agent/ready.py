@@ -71,15 +71,11 @@ def load(api: httpx.Client, corpus: str, documents: list[Json]) -> None:
     if created.status_code != 409:  # there from an earlier run, which this one goes on with
         created.raise_for_status()
     mapped(api, corpus)
-    held = f"/v1/corpora/{corpus}/documents"
-    for one in documents:
-        fields = {key: one[key] for key in ("external_id", "title")} | {"metadata": json.dumps(one["metadata"])}
-        file = {"file": ("source", one["text"].encode(), "text/plain")}
-        api.post(held, data=fields, files=file).raise_for_status()
-    while left := sum(waves.read(api, held, state=state, limit=1)["total"] for state in loader.WAITING):
-        print(left, "documents left", file=sys.stderr)
-        time.sleep(waves.POLL)
-    loader.seal(api, corpus)
+    records = (
+        loader.Document(one["external_id"], one["title"], one["text"].encode(), "text/plain", one["metadata"])
+        for one in documents
+    )
+    loader.load(api, corpus, corpus, records)
     while not waves.served(api, corpus):
         time.sleep(waves.POLL)
 
