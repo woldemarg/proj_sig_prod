@@ -26,7 +26,7 @@ The owner's brief (2026-12-28, a voice note) asks for order:
 **Outcome.** A clone with a provider chosen and its key set starts with `scripts/stack.py up`; the start page shows
 three demonstrations; pressing one builds its corpus with descriptions and a chat. **A demonstration is a preset
 over the loader every corpus uses**: a card, the corpus's settings and the name of a source. `evals/README.md`
-gives each suite a card, and every run leaves one record of the same shape.
+gives each suite a card, and the runs that ask a model or grow a map leave one record of the same shape.
 
 ## Decided by the owner (2026-12-28)
 
@@ -39,7 +39,7 @@ gives each suite a card, and every run leaves one record of the same shape.
 Taken without asking, and reversible in review:
 
 - Both splits of the synthetic corpus are committed (3.5 MB each), as a frozen snapshot (decision 9).
-- **A key alone no longer turns the chat on**: the switch does. A variables' file written before E1.2 needs three lines
+- **A key alone no longer turns the chat on**: the switch does. A variables' file written before E1.2 needs one line
   (under E1.2).
 - The button "Load the demonstration" becomes three cards.
 
@@ -53,13 +53,15 @@ Taken without asking, and reversible in review:
   content and media type: no metadata, no retirement. `directory` and `articles` give such tuples to `load`, from
   the host, as a command; the job uses `fetch` alone. A fetched article's external id is the source's title.
 - **`tools/agent/ready.py` registers documents in a loop of its own**, because the loader cannot send `metadata`.
-- A document is unique by corpus and external id, so one look-up finds what a retirement names.
+- A document is unique by corpus and external id. The API's list filters by state and by submission, not by external
+  id, so a client finds what a retirement names by paging the list, as `waves.titled` does by title.
 - **The page's demonstration** is `web/demo/titles.txt` (150 titles) and `web/demo/entities.json`, read as static
-  files; `creating(true)` in `web/app.mjs` fills the dialog, creates the corpus and calls `load`.
+  files; `creating(true)` in `web/app.mjs` fills the dialog, and the form's submit creates the corpus and calls
+  `load`.
 - **The gateway speaks to an OpenAI-compatible server** (`openai_chat.py`), but has no field for a router's host.
-  The routes file is chosen by `./gateway.${IG_EMBEDDER:-qwen3}${IG_ANTHROPIC_API_KEY:+-chat}.json`; the `-chat`
-  twins name the `anthropic` backend alone. `api.load` already stops on a path that is a folder, with the system's
-  own words. The CI workflows name no routes file.
+  The routes file is chosen by `./gateway.${IG_EMBEDDER:-qwen3}${IG_ANTHROPIC_API_KEY:+-chat}.json`; `anthropic`
+  is the only backend that the `-chat` twins' chat routes name. `api.load` already stops on a path that is a folder,
+  with the system's own words. The CI workflows name no routes file.
 - **Defaults.** `IG_COORDINATOR_DEFAULT_PROFILES` gains `summary=default` with a key; no `agent` profile is a
   default, though the coordinator lets one be. `window-200k` hands off at 140,000 tokens, and `profile.unfit`
   refuses it on a route of a smaller window, so a turn there ends in `conflict`.
@@ -137,29 +139,29 @@ Taken without asking, and reversible in review:
    replaces the relay.
 8. **With a provider, a new corpus has descriptions and an agent**: the defaults gain
    `summary=default,agent=${IG_AGENT_PROFILE:-window-200k}`. A model of a smaller window names its profile there,
-   beside `IG_AGENT_CONTEXT_TOKENS`. This reverses "no `agent` profile is a default" of the agent's specification,
-   on the owner's word; existing corpora keep their bindings.
+   beside `IG_AGENT_CONTEXT_TOKENS`. Existing corpora keep their bindings. **This amends decision 5 of
+   [ADR 0012](../ssd/adr/0012-question-answering-agent.md)**, on the owner's word: "no default set holds one" becomes
+   "a default set holds one where the operator has chosen a chat provider". Its second clause stands: the two ids that
+   `env.sample` gives have each held the gate against plain retrieval
+   ([report](../reports/agent-service.md)), one of them with the first version of the instruction; an id the operator
+   puts in their place is theirs to measure, and `env.sample` says so.
 9. **The synthetic files are a frozen snapshot, version 1.** `SHA256SUMS` lists them and a test holds them to it;
    nothing rewrites them. A second test holds the generator's output to the same hashes for as long as it serves
    that version. A change of the generator that would change those bytes writes a new set under a new name and
    takes the second test with it, so history gains no second copy of the same set.
-10. **Every run leaves `run.json`** in its folder under `evals/runs/`, written by one function for all runners:
-
-    | Field | Holds |
-    |---|---|
-    | `suite`, `dataset` | the suite's name; the set's name, version and hash |
-    | `commit` | the checkout's commit, or null outside one |
-    | `provider`, `model`, `hosts` | as the stack the runner asked was started; the model also as the turns report it |
-    | `profiles` | the corpus's bindings by kind |
-    | `started`, `seconds`, `usd` | |
-    | `metrics` | the suite's aggregates, the numbers its report's table holds |
-
-    Written by `agent_gate.py`, `long.py` and `lifelong.py run`.
+10. **A run leaves `run.json`** in its folder under `evals/runs/`, of the shape that
+    [`evals/README.md`](../../evals/README.md#a-runs-record) gives, written by one function for the three runners that
+    have a run to compare: `agent_gate.py`, `long.py` and `lifelong.py run`. `passes.py` reads the gate's; the others
+    are checks that pass or fail, and leave none.
 11. **Three times are set together, from a measurement.** The `summary` route's read timeout, the description's
     deadline and the claim's lease must stand in that order, each above the one before. E1.2 measures about 30
     summaries on the open model first, then sets the three; the deadline and the lease become Compose variables
     with one default for both providers, since at the fast one the route's own timeout still bounds an attempt. A
-    test holds the order across the routes files and `models.yaml`.
+    test holds the order across the routes files and `compose.yaml`. **Two more times depend on them.** The lease less
+    the deadline is also how long a claim waits for a free place (`generator.spare`), so the lease stays at least 60 s
+    above the deadline, as now, and the test holds that too. The agent's `describe` waits `describe_seconds`, 60 s in
+    each shipped profile, and then says that the text is not ready: where the probe needs a deadline above 60 s, that
+    wait is short of it, and the package says whether the profiles follow.
 
 ## Work packages
 
@@ -177,7 +179,8 @@ Taken without asking, and reversible in review:
 | 9 | E1.9 | The live walk, the report, the documents closed | measurement + docs | M |
 
 Order: E1.0, then E1.1. After it two lines run side by side: **E1.2**, and **E1.3 → E1.4 → … → E1.8**. They share
-`README.md`, `AGENTS.md` and the matrix alone, which the later branch rebases. E1.9 needs both.
+`README.md`, `AGENTS.md`, `tests/test_edge.py`, chapter 11 and the matrix, which the later branch rebases. E1.9 needs
+both.
 
 ### E1.0 The archive
 
@@ -232,11 +235,11 @@ Check: `check.py contracts`.
   `tests/test_edge.py` (the interpolations; every variable of the Compose files in `env.sample`; the order of
   decision 11); `tests/test_compose_demo.py` (six routes files, each with its key variable).
 - Docs: 08 §3.1, 06 (the deadline and the lease as variables), 09 §3.2, 11 (files, variables, what leaves the
-  deployment), 13 (decision 8), the roadmap's decisions table (a second chat provider), the matrix from PL-188,
-  `README.md` §3.2, §3.4, §5.7, `AGENTS.md`.
-- **For a variables' file that exists already** (said in the PR): add `IG_CHAT_PROVIDER=openrouter`;
-  give the key under the name `IG_OPENROUTER_API_KEY`; name the host in
-  `IG_OPENROUTER_HOSTS`.
+  deployment), 13 and ADR 0012 (decision 8), the roadmap's decisions table (a second chat provider), the matrix from
+  PL-188, `README.md` §3.2, §3.4, §5.7, `AGENTS.md`.
+- **For a variables' file that exists already** (said in the PR): with a key of the provider there is, one line,
+  `IG_CHAT_PROVIDER=anthropic`. To change to the other: `IG_CHAT_PROVIDER=openrouter`, its key as
+  `IG_OPENROUTER_API_KEY`, and the host in `IG_OPENROUTER_HOSTS`.
 
 ### E1.3 The loader: one record, three sources
 
@@ -251,9 +254,9 @@ No API changes here: the loader as a command and as a library, which everything 
 - `tools/compose/waves.py` and `lifelong.py` take the record. `tools/agent/ready.py load` loses its own loop and
   calls `loader.load` on the `jsonl` source, so a document reaches a corpus by one piece of code.
 - Tests first: each record form; a path that climbs out of the file's folder; a retirement of a document the
-  corpus holds, of one already gone (done, not an error) and of one it never held (refused); a stop between the
-  deletions and the seal, then a second run: one batch of retirements, no more; `directory` and `articles` as
-  before.
+  corpus holds, of one already gone (done, not an error) and of one it never held (refused), each told from the paged
+  list; a stop between the deletions and the seal, then a second run: one batch of retirements, no more; `directory`
+  and `articles` as before.
 - Docs: 02 §6.5 (the record, the three sources, which is live and which is the same on every run), the matrix.
 - Skipped: titles or metadata read from a file's own heading; readers of other document formats. Each is a
   function that gives the record, added when its format arrives.
@@ -282,7 +285,8 @@ No API changes here: the loader as a command and as a library, which everything 
   (rows with their external ids, the job's input); both or neither source; a path and a link that leave the
   folder; the handler on a `jsonl` source with metadata, its resume after some rows are done, and a source whose
   file lost a declared document (the row is skipped with the reason). `first_run.py` also reads the listing.
-- Docs: 02 §7.7 (a row, its external id, what the job's name now covers), 10 §5 (the job's input), 11, the matrix.
+- Docs: 02 §7.7 (a row, its external id, what the job's name now covers), 10 §5 (the job's input), 11, the matrix,
+  `evals/README.md` (the card of the first run).
 
 ### E1.5 The synthetic corpora, their questions and a run's record
 
@@ -297,8 +301,9 @@ No API changes here: the loader as a command and as a library, which everything 
 - **The data becomes read-only for the tools**: `ready.py check` writes `where.json` into the run's folder, and
   `agent_gate.py` and `passes.py` read it from there.
 - `tools/compose/run.py`: the one function of decision 10; `agent_gate.py` calls it when it reads a run.
-- `evals/README.md`: the suite's cards (the gate of 76 questions against plain retrieval; several passes); how the
-  earlier corpora are written again from their seeds. `AGENTS.md`'s row of `tools/agent`.
+- Docs: `evals/README.md`, the suite's cards (the gate of 76 questions against plain retrieval; several passes) and how
+  the earlier corpora are written again from their seeds; `docs/agent/03` where it names the corpus's files;
+  `AGENTS.md`'s row of `tools/agent`.
 
 ### E1.6 The start page
 
@@ -321,11 +326,12 @@ Nothing of it is new code in the service: the set becomes a `jsonl` source.
   act's retirements), and one command writes it for a set already built. `lifelong.py run` reads its documents
   from that file and groups them by the manifest's waves, so the button's corpus and the recorded run's hold the
   same ids and titles; a test holds the file to the manifest.
-- **A run's records leave the set**: `lifelong.py run` writes into `evals/runs/`, with `run.json`, so the mounted
-  folder holds data alone.
+- **A run's records leave the set**: `lifelong.py run` writes into `evals/runs/`, with `run.json`, and `table` reads
+  from there, so the mounted folder holds data alone.
 - `demo.json` with the `jsonl` source; its scenario told by the six parts, in codes.
 - The set itself reaches a checkout by one copy (49 MB), outside git. The suite's card says the texts are not
   distributed, and how a set is built from one's own.
+- Docs: `evals/README.md`, the root `README.md` (the second demonstration's section names both old paths), `AGENTS.md`.
 
 ### E1.8 The wide questions and the conversations
 
@@ -336,6 +342,7 @@ Nothing of it is new code in the service: the set becomes a `jsonl` source.
 - A test that every id of `long.json` is a question of the split it names.
 - Skipped: the arms on windows of 64,000 and 32,000 tokens, which need routes of their own; added when a model of
   a small window is measured again.
+- Docs: `evals/README.md`, `docs/agent/03`, `AGENTS.md`.
 
 ### E1.9 The live walk and the close
 
@@ -408,7 +415,7 @@ Report `docs/reports/evals-and-demonstrations.md`, counts and codes only. Every 
 
 | Risk | Answer |
 |---|---|
-| After the merge a stack that had a key has no chat until the switch is set | said in the PR and the README; `stack.py` prints the hint when a key is set under an empty switch |
+| After the merge a stack that had a key has no chat until the switch is set | said in the PR and the README, with the one line to add; `stack.py` prints the hint when a key is set under an empty switch |
 | A wrong value of the switch makes Docker mount a folder in place of a file, and on some hosts create it beside the routes files | `stack.py` refuses the value first; without the script the gateway stops with a sentence that names the switch |
 | A model of a smaller window is given `window-200k`, and every turn is refused | `IG_AGENT_PROFILE`, said beside the window in `env.sample`; `stack.py`'s hint; the refusal itself names the rule |
 | A slow summary outlives its deadline and is paid for again | the probe of E1.2 and the order of decision 11, held by a test; E1.9 counts descriptions failed |
