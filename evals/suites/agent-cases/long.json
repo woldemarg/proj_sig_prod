@@ -73,7 +73,7 @@
     }
   },
   "follows": {
-    "set": "test-cases",
+    "set": "dev-cases",
     "ask": {
       "en": "And {name}: what has it to do with the machine that I asked about first?",
       "uk": "А {name}: який стосунок має ця спілка до машини, про яку я запитав спершу?"
@@ -94,5 +94,8 @@
         ["roster-10", "focused-10", "f848"]
       ]
     }
+  },
+  "follows-test": {
+    "set": "test-cases"
   }
 }

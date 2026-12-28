@@ -676,7 +676,7 @@ def test_how_a_turn_went_over_the_map_is_told_by_its_own_calls(
     [look, turns, one, away] = [called("search", query="q"), asked.of("overview"), "community:7", "community:8"]
     begins = [called("map", 0), look]  # after a reading, and the loop's own call is none of the turn's first three
     asked.answers("agent", turns[0], "It is so.", *begins, called("map", parent=one))
-    asked.answers("agent", turns[1], "It is so.", look, look, called("find_nodes", query="q"))
+    asked.answers("agent", turns[1], "It is so.", called("map"), look, called("find_nodes", query="q"))
     scope = {"all": [{"in": [one, "document:x"]}, {"any": [{"in": ["concept:9"]}, {"text": ["a"]}]}]}
     asked.answers("agent", turns[2], "It is so.", called("read", scope=scope | {"not": [{"in": [away]}]}))
     asked.answers("agent", turns[3], "It is so.", called("search", scope={"all": [{"in": one}, {"in": [one]}]}))

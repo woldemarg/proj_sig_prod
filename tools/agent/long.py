@@ -16,7 +16,7 @@ there:
   `summary-2` the Ukrainian;
 - **follows**: ten conversations of three turns: a `list` of what is tied to a thing, one fact of another thing
   (`aside`), and then what a name has to do with the first, which stands in a document of that list and which the list
-  had no need of (`beside`).
+  had no need of (`beside`); **follows-test**, the same ten over the other corpus, whose ids they share.
 
 They are asked, priced and kept as the gate's questions are (`agent_gate.py`, which says what `<out>` and `<arm>` are
 and what the environment holds), a conversation in one session and in its order. An answer is held against the truth of
@@ -67,7 +67,7 @@ def truth(what: str) -> tuple[Records, Json]:
     makes itself."""
     of = told(LONG[what]["set"])
     own = {one["id"]: one for one in of["questions"]}
-    return own | (beside(own, of["names"]) if what == "follows" else {}), of["names"]
+    return own | (beside(own, of["names"]) if what.startswith("follows") else {}), of["names"]
 
 
 def beside(own: Records, names: Json) -> Records:
@@ -85,7 +85,8 @@ def beside(own: Records, names: Json) -> Records:
 def questions(what: str) -> Records:
     """The questions of `what` in their order, as `Run` asks them; `parts`, those of the corpus that each answers."""
     own, _ = truth(what)
-    made = {"talks": talks, "follows": follows}.get(what) or partial(wide, LONG[what]["parts"])
+    chains = {"talks": talks, "follows": follows, "follows-test": follows}
+    made = chains.get(what) or partial(wide, LONG[what]["parts"])
     return {one["id"]: one for one in made(own)}
 
 

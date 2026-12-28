@@ -27,7 +27,7 @@ def chatless(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("IG_CHAT_PROVIDER", "")  # a run's record says it
 
 
-@pytest.fixture(scope="module", params=["wide", "wide-test", "talks", "follows"])
+@pytest.fixture(scope="module", params=["wide", "wide-test", "talks", "follows", "follows-test"])
 def what(request: pytest.FixtureRequest) -> str:
     return str(request.param)
 
@@ -36,7 +36,7 @@ def test_every_question_of_the_lists_is_one_of_the_corpus_it_names_in_its_langua
     own, _ = long.truth(what)
     asked = long.questions(what)
     assert long.LONG[what]["set"] in DESIGN["committed"]
-    assert len(asked) == {"wide": 6, "wide-test": 4, "talks": 48, "follows": 30}[what]
+    assert len(asked) == {"wide": 6, "wide-test": 4, "talks": 48, "follows": 30, "follows-test": 30}[what]
     for key, one in asked.items():
         assert key == one["id"] and key.rsplit("-", 1)[0] == one["family"]  # by which the ledger tells a family
         assert {own[part]["language"] for part in one["parts"]} <= {one["language"]} and len(one["question"]) < QUESTION
@@ -53,10 +53,11 @@ def test_a_wide_question_asks_for_each_of_its_parts_in_their_own_words(what: str
             assert all("about" not in own[part] and own[part]["by"] != "type" for part in one["parts"])
 
 
-def test_what_is_asked_of_the_name_beside_a_list_stands_in_a_document_of_that_list() -> None:
-    (own, names), (documents, truth) = long.truth("follows"), stored("test-cases")
+@pytest.mark.parametrize(("what", "corpus"), [("follows", "dev-cases"), ("follows-test", "test-cases")])
+def test_what_is_asked_of_the_name_beside_a_list_stands_in_a_document_of_that_list(what: str, corpus: str) -> None:
+    (own, names), (documents, truth) = long.truth(what), stored(corpus)
     texts = {one["external_id"]: one["text"] for one in documents}
-    chains = [*long.questions("follows").values()]
+    chains = [*long.questions(what).values()]
     for listed, aside, beside in zip(chains[::3], chains[1::3], chains[2::3], strict=True):
         assert [one.get("after") for one in (listed, aside, beside)] == [None, listed["id"], aside["id"]]
         assert len({one["language"] for one in (listed, aside, beside)}) == 1
@@ -67,6 +68,7 @@ def test_what_is_asked_of_the_name_beside_a_list_stands_in_a_document_of_that_li
         assert stated(names[name], folded(texts[at["document"]][at["start"] : at["end"]]))
         assert at["document"] in {truth["facts"][one]["document"] for item in own[first]["items"] for one in item["facts"]}
         assert stated(names[name], folded(beside["question"])) and beside["question"] == own[last]["question"]
+        assert (names[name]["form"] in beside["question"]) == (beside["language"] == "en")  # else in its own script
 
 
 def test_a_conversation_is_one_chain_and_ends_in_questions_about_what_it_asked() -> None:
