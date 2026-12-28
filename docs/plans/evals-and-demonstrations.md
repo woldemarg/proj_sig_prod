@@ -307,7 +307,7 @@ No API changes here: the loader as a command and as a library, which everything 
   `agent_gate.py` and `passes.py` read it from there.
 - `tools/compose/run.py`: the one function of decision 10; `agent_gate.py` calls it when it reads a run.
 - Docs: `evals/README.md`, the suite's cards (the gate of 76 questions against plain retrieval; several passes) and how
-  the earlier corpora are written again from their seeds; `docs/agent/03` where it names the corpus's files;
+  the earlier corpora are written again from their seeds; `docs/agent/05` where it names the corpus's files;
   `AGENTS.md`'s row of `tools/agent`.
 
 ### E1.6 The start page
@@ -349,7 +349,7 @@ Nothing of it is new code in the service: the set becomes a `jsonl` source.
 - A test that every id of `long.json` is a question of the split it names.
 - Skipped: the arms on windows of 64,000 and 32,000 tokens, which need routes of their own; added when a model of
   a small window is measured again.
-- Docs: `evals/README.md`, `docs/agent/03`, `AGENTS.md`.
+- Docs: `evals/README.md`, `docs/agent/05`, `AGENTS.md`.
 
 ### E1.9 The live walk and the close
 

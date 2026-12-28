@@ -1,9 +1,10 @@
 """The gate of the agent's follow-up (docs/plans/agent-followup.md, package 4): the questions of a corpus with cases
 asked several times of two builds of the agent, and its rules read from the answers that were stored.
 
-    python passes.py <directory> <after> [<before>]
+    python passes.py <set> <after> [<before>]
 
-`<after>` and `<before>` are what `agent_gate.py run` wrote with the later and the earlier build: each arm named
+`<set>` is the corpus as `agent_gate.py` takes it. `<after>` and `<before>` are the run's folders that it wrote with the
+later and the earlier build, each with the `where.json` of its own deployment: each arm named
 `agent-<n>` is one pass of the agent, and the baselines stand in `<after>`. Without `<before>` only the first two rules
 are read, which need nothing to be held against.
 
@@ -38,6 +39,7 @@ from agent_gate import (
     number,
     paired,
     recall,
+    recorded,
     rule_1,
     rule_2,
     rule_3,
@@ -50,7 +52,7 @@ from agent_gate import (
     ungrounded,
     used,
 )
-from planted import DESIGN
+from planted import DESIGN, stored
 from score import folded, share, stated
 
 LANGUAGES, NUMBERS = ("en", "uk"), DESIGN["passes"]
@@ -169,9 +171,9 @@ def first_gate(questions: Records, passes: Passes, arms: dict[str, Records]) -> 
     return [*((f"5.{name}", holds, said) for name, holds, said in read), both_dates(agent)]
 
 
-def loaded(directory: Path, out: Path) -> tuple[Records, dict[str, Records], Passes]:
+def loaded(of: str | Path, out: Path) -> tuple[Records, dict[str, Records], Passes]:
     """The questions, every arm, and the passes of the agent among them, each whole."""
-    questions, arms = scored(directory, out)
+    questions, arms = scored(of, out)
     passes = {arm: records for arm, records in arms.items() if re.fullmatch(r"agent-\d+", arm)}
     if len(passes) % 2 == 0:
         raise Refused(f"{len(passes)} passes have no majority")
@@ -179,14 +181,12 @@ def loaded(directory: Path, out: Path) -> tuple[Records, dict[str, Records], Pas
     return questions, arms, passes
 
 
-def main(directory: str, after: str, before: str = "") -> int:
-    at, verdicts = Path(directory), Path(after, "verdicts.json")
-    truth, where, documents = (
-        json.loads((at / f"{n}.json").read_text("utf-8")) for n in ("truth", "where", "documents")
-    )
+def main(corpus: str, after: str, before: str = "") -> int:
+    verdicts, (documents, truth) = Path(after, "verdicts.json"), stored(corpus)
     texts = {one["external_id"]: one["text"] for one in documents}
     sentences = {key: folded(texts[of["document"]][of["start"] : of["end"]]) for key, of in truth["facts"].items()}
-    builds = {"after": loaded(at, Path(after))} | ({"before": loaded(at, Path(before))} if before else {})
+    outs = {"after": Path(after)} | ({"before": Path(before)} if before else {})
+    builds = {build: loaded(corpus, out) for build, out in outs.items()}
     if len(counts := {len(passes) for _, _, passes in builds.values()}) > 1:
         raise Refused(f"the builds have {' and '.join(map(str, sorted(counts)))} passes: sums are held against sums")
 
@@ -194,6 +194,7 @@ def main(directory: str, after: str, before: str = "") -> int:
     for build, (_, _, passes) in builds.items():
         every = [one for records in passes.values() for one in records.values()]
         used(build, every)
+        where = json.loads((outs[build] / "where.json").read_text("utf-8"))
         went[build] = {
             of: lost(
                 (one for one in every if one["asked"]["family"] in LISTED and one["asked"]["language"] == of),
@@ -203,6 +204,7 @@ def main(directory: str, after: str, before: str = "") -> int:
         }  # fmt: skip
         for arm, records in passes.items():
             table([f"{build}, {arm}", ""], [[key, value or "none"] for key, value in counted(records).items()])
+        recorded(outs[build], builds[build][1], [])
     questions, arms, passes = builds["after"]
     shown: dict[str, list[Json]] = {arm: [*arms[arm].values()] for arm in BASELINES if arm in arms}
     for build, (_, _, of) in builds.items():
@@ -220,6 +222,7 @@ def main(directory: str, after: str, before: str = "") -> int:
         complete(questions, arms, BASELINES)
         judged += [previews(went["before"], went["after"]), no_loss(together(builds["before"][2]), together(passes))]
         judged += first_gate(questions, passes, arms)
+    recorded(outs["after"], arms, judged)
     table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in judged])
     return 0 if all(holds for _, holds, _ in judged) else 1
 

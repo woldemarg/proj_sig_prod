@@ -469,10 +469,10 @@ The specification's rule for any claimed improvement is a control and a paired c
 
 The planted corpus is made by `tools/agent/planted.py` from a seed, with the counts of `tools/agent/design.json`: one
 seed for the corpus on which the agent is tuned, another for the one on which it is judged. `tools/agent/ready.py` loads
-it and says whether it can be judged on at all, before any model is asked. It binds the corpus to an analytics profile
-of its own: the shipped one with a finer first resolution of the domains. At the shipped one a map of some 55 topics
-forms two to five domains, by the order in which its chunks were filed, and a question about its parts would mean one
-thing in one load and another in the next.
+it, by the loader that every corpus uses, and says whether it can be judged on at all, before any model is asked. It
+binds the corpus to an analytics profile of its own: the shipped one with a finer first resolution of the domains. At
+the shipped one a map of some 55 topics forms two to five domains, by the order in which its chunks were filed, and a
+question about its parts would mean one thing in one load and another in the next.
 
 **Two of its corpora write names as Ukrainian does**, one to tune on and one to judge on (`dev-cases`, `test-cases`).
 The first two write a name in one form in every text, a third of their questions are Ukrainian, and no measure is read
@@ -486,6 +486,13 @@ by language. In these two:
   the other sort: a passage answers them, not an entity. `ready.py` counts the links of the three sorts apart;
 - twenty questions compare instead of ten: eight differences with dates, four without, four states over time, and four
   **variants**: two values of different dates that belong to two variants of a thing, so that the later replaces nothing.
+
+These two are in the repository as written, frozen as version 1 ([`evals/`](../../evals/README.md)): the documents of
+`dev-cases` are a demonstration that any deployment may load (PL-190), its truth and the whole of `test-cases` stand
+where no service reads them, and a table of the questions lies beside each truth. A test holds the files to their hashes
+and the generator to the files. A change of the generator that would write them otherwise writes a new version under a
+new name, so that a report stays readable on the corpus that it names. The first two corpora are written again from
+their seeds when they are asked for.
 
 ### 7.2 Questions and the baseline
 
@@ -506,8 +513,10 @@ the higher support.
 
 Both are a command of the agent's container ([13 §7.7](../ssd/services/13-agent-ssd.md#77-the-baselines)).
 `tools/agent/agent_gate.py` asks the questions of them and of the agent, keeps a record a question, prices every call,
-and reads the measures and the gate below from those records alone. A turn of the agent that failed is its record and
-states nothing; a baseline's is asked again, so the agent gains nothing by a provider's bad moment.
+and reads the measures and the gate below from those records alone. It leaves the run's record beside them, the one
+shape by which two runs are compared ([`evals/README.md`](../../evals/README.md#a-runs-record)). A turn of the agent
+that failed is its record and states nothing; a baseline's is asked again, so the agent gains nothing by a provider's
+bad moment.
 
 ### 7.3 Measures
 

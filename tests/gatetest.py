@@ -23,9 +23,11 @@ class Asked:
 
     def __init__(self, at: Path, truth: Truth, out: str = "out", agents: Iterable[str] = ("agent",)) -> None:
         self.at, self.out, (told, where) = at, at / out, truth
+        self.where = where
         self.questions = {one["id"]: one for one in told["questions"]}
-        for name, one in (("truth", told), ("where", where)):
-            (at / f"{name}.json").write_text(json.dumps(one), encoding="utf-8")
+        self.out.mkdir(parents=True, exist_ok=True)
+        (at / "truth.json").write_text(json.dumps(told), encoding="utf-8")
+        (self.out / "where.json").write_text(json.dumps(where), encoding="utf-8")
         given = {key: set(refs) for key, refs in where.items()}
         self.true = {key: truthful(one, told["names"], given)["text"] for key, one in self.questions.items()}
         for key, text in self.true.items():

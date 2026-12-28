@@ -1,0 +1,3 @@
+# The frozen corpora are held to `SHA256SUMS`, so no checkout changes their line endings.
+evals/demos/agent-cases-dev/documents.jsonl -text
+evals/suites/agent-cases/** -text

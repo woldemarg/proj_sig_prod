@@ -1,12 +1,12 @@
 """A synthetic corpus loaded into a deployment, and what it has to show before any model is asked (the plan, A5.14):
 
-    IG_API_URL=<the proxy> IG_API_TOKEN=<an administrator's> python ready.py load <corpus> <directory>
-    IG_ADMIN_DATABASE_URL=<administrator> python ready.py check <corpus> <directory>
+    IG_API_URL=<the proxy> IG_API_TOKEN=<an administrator's> python ready.py load <corpus> <set>
+    IG_ADMIN_DATABASE_URL=<administrator> python ready.py check <corpus> <set> <run>
 
-`<directory>` is what `planted.py` wrote. `load` creates the corpus under the design's entity types and the
-deployment's profiles, but for the analytics one, which takes the design's values: at the shipped ones the domains of so
-small a map are two to five, by the order in which its chunks were filed. It registers each document with its day and
-kind, seals them and waits until their map is served.
+`<set>` is a committed corpus of the design by its name, or the directory that `planted.py` wrote. `load` creates the
+corpus under the design's entity types and the deployment's profiles, but for the analytics one, which takes the
+design's values: at the shipped ones the domains of so small a map are two to five, by the order in which its chunks
+were filed. It registers each document with its day and kind, seals them and waits until their map is served.
 `check` prints counts, no name of the corpus's, and exits 1 where one of these does not hold:
 
 - the corpus's current documents are those that were written, and none of an earlier draw;
@@ -16,7 +16,8 @@ kind, seals them and waits until their map is served.
   script; names whose cases have more lemmas than one are counted by themselves and decide nothing;
 - an answer made of the truth is scored 1 on every question, and an empty one 0.
 
-It then writes `where.json`, the references that give each planted sentence, which the scorer reads.
+It then writes `where.json` into `<run>`, the run's folder: the references that give each planted sentence in this
+deployment, which the scorer reads.
 """
 
 import json
@@ -31,7 +32,7 @@ from typing import Any
 import httpx
 import psycopg
 from ig_ingestion import loader
-from planted import DESIGN
+from planted import DESIGN, placed, stored
 from score import folded, score, share, stated, truthful
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "compose"))  # as pytest's `pythonpath` has it
@@ -65,17 +66,13 @@ def mapped(api: httpx.Client, corpus: str) -> None:
     api.put(f"/v1/corpora/{corpus}", json={"title": record["title"], "profiles": profiles}).raise_for_status()
 
 
-def load(api: httpx.Client, corpus: str, documents: list[Json]) -> None:
+def load(api: httpx.Client, corpus: str, documents: Path) -> None:
     types = {"entities": [{"label": label} for label in DESIGN["entity_types"]]}
     created = api.put(f"/v1/corpora/{corpus}", json={"title": corpus, "entity_types": types})
     if created.status_code != 409:  # there from an earlier run, which this one goes on with
         created.raise_for_status()
     mapped(api, corpus)
-    records = (
-        loader.Document(one["external_id"], one["title"], one["text"].encode(), "text/plain", one["metadata"])
-        for one in documents
-    )
-    loader.load(api, corpus, corpus, records)
+    loader.load(api, corpus, corpus, loader.jsonl(documents))
     while not waves.served(api, corpus):
         time.sleep(waves.POLL)
 
@@ -127,8 +124,8 @@ def scored(truth: Json, where: dict[str, set[str]]) -> list[str]:
     return wrong
 
 
-def check(url: str, corpus: str, directory: Path) -> bool:
-    documents, truth = (json.loads((directory / f"{name}.json").read_text("utf-8")) for name in ("documents", "truth"))
+def check(url: str, corpus: str, of: str | Path, run: Path) -> bool:
+    documents, truth = stored(of)
     with psycopg.connect(url) as conn:
         current, links, [(domains,)] = (
             conn.execute(query, {"corpus": corpus}).fetchall() for query in (CURRENT, LINKED, DOMAINS)
@@ -147,16 +144,18 @@ def check(url: str, corpus: str, directory: Path) -> bool:
         held / every >= least["linked"] for written, (held, every) in names.items() if written != "apart"
     )
     kept = {key: sorted(refs) for key, refs in given.items()}
-    (directory / "where.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "where.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
     return same and formed and whole == len(given) and not wrong
 
 
-def main(what: str, corpus: str, directory: str) -> int:
+def main(what: str, corpus: str, of: str, *run: str) -> int:
     if what == "check":
-        return 0 if check(os.environ["IG_ADMIN_DATABASE_URL"], corpus, Path(directory)) else 1
+        [out] = run
+        return 0 if check(os.environ["IG_ADMIN_DATABASE_URL"], corpus, of, Path(out)) else 1
     headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
     with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as api:
-        load(api, corpus, json.loads(Path(directory, "documents.json").read_text("utf-8")))
+        load(api, corpus, placed(of)[0])
     return 0
 
 

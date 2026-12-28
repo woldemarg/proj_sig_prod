@@ -4,8 +4,13 @@ planted among them; the questions; and the truth, where each fact stands and wha
 
     python planted.py <a corpus of design.json> <directory>
 
-writes `documents.json` and `truth.json` there. Nothing is read from a corpus, no model writes a word of it, and the
-same seed gives the same bytes. How an answer is held against the truth is `score.py`'s.
+writes there `documents.jsonl`, a file of the loader's records (02 §6.5), `truth.json`, and `questions.md`, the
+questions as a table to read. Nothing is read from a corpus, no model writes a word of it, and the same seed gives the
+same bytes. How an answer is held against the truth is `score.py`'s.
+
+The corpora that `design.json` calls `committed` lie in `evals/`, each a frozen version, held to `SHA256SUMS` there; a
+tool takes such a corpus by its name, and any other by the directory it was written into (`placed`). A change here that
+would change their bytes writes a new version beside them, under a new name.
 
 In a corpus with `cases` (docs/plans/agent-followup.md) a Ukrainian text writes a name in Cyrillic and by its case, by
 the sentences of `words/cases.json`, where `{x:ом}` gives each word of the name that ending. Every second question is
@@ -14,6 +19,7 @@ profile in each language a third stands in the other.
 """
 
 import datetime as dt
+import hashlib
 import json
 import random
 import re
@@ -26,7 +32,8 @@ from typing import Any, NamedTuple
 
 from ig_common.forms import lemma
 
-HERE = Path(__file__).parent
+HERE = Path(__file__).resolve().parent
+EVALS = HERE.parents[1] / "evals"
 DESIGN = json.loads((HERE / "design.json").read_text(encoding="utf-8"))
 WORDS = {language: json.loads((HERE / "words" / f"{language}.json").read_text("utf-8")) for language in ("en", "uk")}
 CASES = json.loads((HERE / "words" / "cases.json").read_text("utf-8"))  # said in place of `WORDS` in such a corpus
@@ -480,11 +487,62 @@ def built(seed: int, comparison: dict[str, int], cases: bool = False) -> tuple[l
     return documents, {"seed": seed, "names": world.names, "facts": facts, "questions": questions}
 
 
+def listed(corpus: str, truth: Json) -> str:
+    """The questions as a table, for a person."""
+    rows = [
+        f"# The questions of `{corpus}`",
+        "",
+        "Written with the corpus by `tools/agent/planted.py`. What an answer is held against is in `truth.json` beside",
+        "this file. The last column counts it: the items that an answer has to state, or the values that a comparison",
+        "has to set side by side. A follow-up is asked in the session of the question that it follows.",
+        "",
+        "| Id | Family | Language | Question | Count |",
+        "|---|---|---|---|---|",
+    ]
+    for one in truth["questions"]:
+        family = f"{one['family']} to `{one['after']}`" if "after" in one else one["family"]
+        count = len(one["items"] or one["sides"])
+        rows.append(f"| `{one['id']}` | {family} | {one['language']} | {one['question']} | {count} |")
+    return "\n".join(rows) + "\n"
+
+
+def placed(corpus: str | Path) -> tuple[Path, Path]:
+    """Where a corpus lies: its file of documents, and the folder of its truth. A committed one is given by its name,
+    any other by the directory it was written into."""
+    if of := DESIGN["committed"].get(str(corpus)):
+        return EVALS / of["documents"] / "documents.jsonl", EVALS / of["truth"]
+    return Path(corpus, "documents.jsonl"), Path(corpus)
+
+
+def told(corpus: str | Path) -> Json:
+    """The truth of a corpus."""
+    truth: Json = json.loads((placed(corpus)[1] / "truth.json").read_text("utf-8"))
+    return truth
+
+
+def stored(corpus: str | Path) -> tuple[list[Json], Json]:
+    """The documents of a corpus, and its truth."""
+    with placed(corpus)[0].open(encoding="utf-8") as lines:
+        return [json.loads(line) for line in lines], told(corpus)
+
+
+def dataset(corpus: str | Path) -> Json:
+    """What a run's record says of its corpus (evals/README.md): the hash is of the documents and the truth, in turn."""
+    documents, folder = placed(corpus)
+    digest = hashlib.sha256(documents.read_bytes() + (folder / "truth.json").read_bytes()).hexdigest()
+    version = DESIGN["committed"].get(str(corpus), {}).get("version")
+    return {"name": Path(corpus).name, "version": version, "sha256": digest}
+
+
 def main(corpus: str, out: str) -> None:
     documents, truth = built(**DESIGN["corpora"][corpus])
     Path(out).mkdir(parents=True, exist_ok=True)
-    for name, held in (("documents", documents), ("truth", truth)):
-        Path(out, f"{name}.json").write_text(json.dumps(held, ensure_ascii=False, indent=1), "utf-8", newline="\n")
+    for name, text in {
+        "documents.jsonl": "".join(f"{json.dumps(one, ensure_ascii=False)}\n" for one in documents),
+        "truth.json": json.dumps(truth, ensure_ascii=False, indent=1),
+        "questions.md": listed(corpus, truth),
+    }.items():
+        Path(out, name).write_text(text, "utf-8", newline="\n")
     print(len(documents), "documents,", len(truth["facts"]), "facts,", len(truth["questions"]), "questions")
 
 
