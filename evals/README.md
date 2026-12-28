@@ -75,9 +75,11 @@ One pass of the 76 questions of a synthetic corpus, asked of the agent and of pl
   tables and no rule. The corpus has the deployment's chat provider, and `<model>` has its prices in
   `tools/agent/design.json`. The spend file is made when it is not there, goes on from run to run, and is held to the
   cap of that file.
-- **Cost and time**, on the open model of 26 billion parameters: 14 minutes to load the corpus to a served map, on the
-  stack's own models; a pass of the agent 38 minutes and 1.55 USD (2026-12-28; of the build of the result below, 22 to 28
-  minutes and 1.09 USD); both baselines 18 minutes and 0.24 USD.
+- **Cost and time**, on the open model of 26 billion parameters: 2 minutes from the card to a map and 3 to a settled
+  corpus, with the embedder and the extractor on remote servers
+  ([report](../docs/reports/evals-and-demonstrations.md#the-three-cards)); 14 minutes on another stack the same day, for a
+  reason that was not looked for; a pass of the agent 38 minutes and 1.55 USD (2026-12-28; of the build of the result below, 22 to 28 minutes and 1.09 USD); both
+  baselines 18 minutes and 0.24 USD.
 - **Last result** (2026-12-27, that model, the three passes of the card below): a gain of 0.205 in recall over the
   better baseline where one search is not enough, no loss on a focused question, every citation given
   ([report](../docs/reports/agent-service.md#results-2026-12-27)).
@@ -163,9 +165,11 @@ restart?
 
 - **Cost and time.** On a stack without a chat provider, as the recorded run's was, no paid model: 2 h 58 min for 63
   epochs, 23 minutes of them a stop. With a provider the domains of every epoch are described too, which is paid for and
-  does not enter the run's record.
-- **Last result** (2026-12-20): a map was served at every epoch, and one document of 3,219 failed
-  ([report](../docs/reports/lifelong-demo.md)).
+  does not enter the run's record. From its card, without a record of each epoch: 11 minutes to the first map and 51 to a
+  settled corpus, and with a provider about a cent for the descriptions, written once.
+- **Last result.** Recorded, 2026-12-20: a map was served at every epoch, and one document of 3,219 failed
+  ([report](../docs/reports/lifelong-demo.md)). From its card, 2026-12-28: 52 batches, 8 maps on the way, one document
+  failed and 170 retired ([report](../docs/reports/evals-and-demonstrations.md#the-three-cards)).
 
 ## A run's record
 

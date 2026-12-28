@@ -1036,7 +1036,7 @@ still not read**.
 
 #### Time and cost
 
-What the numbers rest on, since the model is not named: the prices of `open-26b` in `tools/agent/design.json`, 0.10 USD
+What the numbers rest on: the prices of `google/gemma-4-26b-a4b-it` in `tools/agent/design.json`, which are 0.10 USD
 a million tokens sent, 0.36 written and 0.05 read from a cache, with nothing more for writing one, so that an agent's
 turn and a baseline's are counted alike. The provider caches: 6 to 31 % of a pass's tokens sent came from there. The
 route: `effort` `medium`, sent as `reasoning_effort`; `thinking` `adaptive`; `max_tokens` 16,384; `context_tokens`
