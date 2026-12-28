@@ -54,7 +54,8 @@ flowchart LR
   library is installed.
 - It is the ninth service, a deployable of its own in its own container ([section 9](#9-deployment-and-configuration)).
   A corpus that binds no `agent` profile has no agent, as a corpus that binds no `summary` profile has no summaries ([06
-  §4](../ssd/services/06-description-reconciliation-ssd.md#4-non-functional-requirements)).
+  §4](../ssd/services/06-description-reconciliation-ssd.md#4-non-functional-requirements)). Where the deployment names a
+  chat provider, a new corpus binds both ([13](../ssd/services/13-agent-ssd.md)).
 - It runs no job and emits no event in the first version: a turn is interactive work of the API process, as an
   on-demand summary is of description's.
 - The loop is a graph of the LangGraph library, run on a thread of that process (AG-15,

@@ -127,7 +127,8 @@ questions and for passages. Keeping them in the route means `ingestion` and `nav
 The routes file is JSON with three keys: `backends` (a name, then `type`, `base_url` and `key_variable`, the
 environment variable that holds the provider key), `callers` (a service id, then the environment variable that holds
 its service token) and `routes` (a route key, then the fields above). A route names a backend of the file, and every
-variable the file names is set, or the gateway does not start.
+variable the file names is set, or the gateway does not start; [Proposed, PL-188] the one an `openai` backend's
+`hosts_variable` names (below) may be empty, and has to be there.
 
 [Proposed] Inside the parsed string values of the file, `${NAME}` is replaced by the environment variable `NAME`, so a
 deployment sets a backend's address or a route's model from its environment (section 9); a name that is unset
@@ -137,19 +138,30 @@ where its variable's name belongs would otherwise reach the start-up error that 
 
 [Proposed, PL-96, PL-109] The Compose project's routes files are `gateway.json` (the stub's embeddings and chat; the
 base file), `gateway.qwen3.json` (the stub's parity route and the stack's Qwen3 route), `gateway.gemini.json` (the same
-and the `embedding_gemini` route on Vertex AI), their `-chat` twins (the same and the provider's `summary` and
-[Proposed, PL-165] `agent` routes) and `gateway.gate.json` (the retrieval gate's corpus). The model override mounts the
-file of the embedder `IG_EMBEDDER` names, `qwen3` unless it is set ([Proposed, PL-132]), and its twin with the chat
-route only when the provider's key is set, so a deployment never names an unset variable it does not use ([11
-§2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)). Under `gemini` the Qwen3 route stays,
+and the `embedding_gemini` route on Vertex AI), [Proposed, PL-188] each one's two twins, `-anthropic` and `-openrouter`
+(the same and that provider's `summary` and [Proposed, PL-165] `agent` routes), and `gateway.gate.json` (the retrieval
+gate's corpus). The model override mounts the file of the embedder `IG_EMBEDDER` names, `qwen3` unless it is set
+([Proposed, PL-132]), and its twin of the chat provider `IG_CHAT_PROVIDER` names, if it names one, so a deployment never
+names an unset variable it does not use ([11
+§2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)). A path that is no file refuses the
+start with what chooses it: where a host lacks the file that a mistaken name asks for, Docker mounts a folder. Under `gemini` the Qwen3 route stays,
 so a corpus bound to it keeps embedding; under `qwen3` there is no Gemini route.
 
 Backend types. [Proposed] `type` is `openai`, an OpenAI-compatible HTTP endpoint, `anthropic`, the Anthropic
 Messages API, or `vertex`, Vertex AI's publisher models. A backend type is one adapter (section 4). The `anthropic`
 adapter serves chat only, since the provider serves no embeddings, and the `vertex` one embeddings only: a chat route
 names an `anthropic` or an `openai` backend and an embeddings route an `openai` or a `vertex` one, and a route's
-fallbacks may be of another type than its first (PL-62, PL-162). No deployment of the repository names an `openai`
-chat backend yet; the stub is the one server the adapter has met.
+fallbacks may be of another type than its first (PL-62, PL-162).
+
+[Proposed, PL-188] An `openai` backend may be a router, which passes a model on to one of several hosts. Its
+`hosts_variable` names the environment variable that lists those that may serve it, by their names at the router, in
+order, with commas between; each name is trimmed and the empty ones are dropped. With a name left, a chat request
+carries `provider: {"order": [...], "allow_fallbacks": false}`, so none of the router's other hosts serves it (the
+account's own endpoints there, if it has any, stay the router's to use); with none, a value of blanks included, or on
+a server that is no router, nothing is sent. A fallback carries the hosts of its own backend. The variable's name is
+not expanded, as `key_variable`'s is not, and on a backend of another type the field is refused, since a pin that is
+read and not sent would mislead. Hosts of one model differ in speed, in window and in how they call tools, and each is
+another party that reads the texts.
 
 [Proposed, PL-109] The `vertex` adapter serves embeddings only. Its `base_url` is the region's publisher-models
 address with the project in it (`https://<region>-aiplatform.googleapis.com/v1/projects/<project>/locations/<region>/publishers/google/models`,
@@ -461,8 +473,8 @@ Several corpora with different embedding models need several embedding routes; t
 |---|---|
 | Runtime | CPU container, read-only file system, no capabilities, non-root |
 | Replicas | one or more, stateless |
-| Configuration | `IG_GATEWAY_CONFIG` (path of the routes file), `IG_GATEWAY_MAX_BODY_BYTES` (a body above it, or one without a length, is refused before it is read), `IG_GATEWAY_LOG_LEVEL`. [Proposed] The chat provider's block: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` (default `claude-haiku-5-5`, supplied by the deployment, since an unset name refuses the start), `IG_ANTHROPIC_BASE_URL` (PL-62). Vertex AI's: `IG_VERTEX_PROJECT`, `IG_VERTEX_LOCATION` (default `us-central1`), `IG_VERTEX_CREDENTIALS` (PL-109) |
-| Secrets | the provider keys and the callers' service tokens, in the environment variables the routes file names. [Proposed] The chat provider's key is `IG_ANTHROPIC_API_KEY` (PL-62); Vertex AI's credentials are a file, mounted read-only, whose path is in `IG_VERTEX_CREDENTIALS` (PL-109) |
+| Configuration | `IG_GATEWAY_CONFIG` (path of the routes file), `IG_GATEWAY_MAX_BODY_BYTES` (a body above it, or one without a length, is refused before it is read), `IG_GATEWAY_LOG_LEVEL`. [Proposed] The chat providers' blocks: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` (default `claude-haiku-5-5`, supplied by the deployment, since an unset name refuses the start), `IG_ANTHROPIC_BASE_URL` (PL-62), and [Proposed, PL-188] `IG_OPENROUTER_API_KEY`, `IG_OPENROUTER_MODEL` (default `google/gemma-4-26b-a4b-it`), `IG_OPENROUTER_BASE_URL`, `IG_OPENROUTER_HOSTS` (empty: the provider picks the host); which one is read is the routes file's choice. Vertex AI's: `IG_VERTEX_PROJECT`, `IG_VERTEX_LOCATION` (default `us-central1`), `IG_VERTEX_CREDENTIALS` (PL-109) |
+| Secrets | the provider keys and the callers' service tokens, in the environment variables the routes file names. [Proposed] A chat provider's key is `IG_ANTHROPIC_API_KEY` (PL-62) or `IG_OPENROUTER_API_KEY` (PL-188); Vertex AI's credentials are a file, mounted read-only, whose path is in `IG_VERTEX_CREDENTIALS` (PL-109) |
 | Network | inbound from the four callers only; outbound to the configured model endpoints only |
 | External dependencies | the model endpoints |
 | Health | `/health` (liveness), `/ready` (start-up validation passed, and every embedding route's probe passing: rule 1 of section 7) |
@@ -492,7 +504,15 @@ three languages. The gateway's probe checks only the vectors' size, so the model
 keep. httpx's request log, which names a backend's address, is held at `WARNING`, since such a server may check no
 caller.
 
-Chat provider. [Proposed] In this version the `summary` route calls Claude Haiku through the Anthropic API (owner,
+Chat provider. [Proposed, PL-188] A deployment names one of two (`IG_CHAT_PROVIDER`), or none (owner, 2026-12-28):
+`anthropic`, below, or `openrouter`, a router that speaks the OpenAI chat API, whose routes files name an `openai`
+backend with `hosts_variable` (section 3.1) and by default a model of open weights. Its routes have the values of the
+first, but for one read timeout: a turn with tools is asked of an `openai` backend whole (section 6), and an `agent`
+reply of 8,000 tokens took up to 240 s on the measured host, so that route waits 290 s, under the agent's own 300. How
+long its summaries take, and the three times set in one order from that, are in
+[06 §9](06-description-reconciliation-ssd.md#9-deployment-and-configuration).
+
+[Proposed] The `summary` route of `anthropic` calls Claude Haiku through the Anthropic API (owner,
 2026-12-07; L-2 and L-5 in section 12; PL-62). The provider is configured as the reference project configures one: a
 block of environment variables, `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` and `IG_ANTHROPIC_BASE_URL`, which the
 routes file names as `${NAME}` (section 3.1). A committed `env.sample` documents every variable the deployment reads;
@@ -509,11 +529,12 @@ the repository, in M-run's [plan](../../plans/mrun-clone-to-map.md)); the texts 
 which come from the prompt and its context. [Proposed, PL-102] So `thinking` stays `disabled`, the question the owner
 left open at that gate is closed, and one chat route remains: `summary_adaptive` left with the live runs' routes files.
 [Proposed, PL-165] **The route `agent`** is the agent's alone. It names the model `IG_AGENT_MODEL`,
-`IG_ANTHROPIC_MODEL`'s unless set, and states the window `IG_AGENT_CONTEXT_TOKENS`, 200,000 unless set. Its thinking is
+that of the provider's `summary` unless set, and states the window `IG_AGENT_CONTEXT_TOKENS`, 200,000 unless set. Its
+thinking is
 `adaptive` at effort `medium`, since the work is a choice of calls and not a rewriting; its `max_tokens` is 16,384,
 twice what the largest agent profile asks for, so that a reply the cap cut can be asked for again with a higher one;
-four requests at once are as many as the turns a process of the agent runs. A deployment of the real models without the
-provider's key has no such route; in the Compose project's base file it names the stub's model `agent`.
+four requests at once are as many as the turns a process of the agent runs. A deployment of the real models without a
+chat provider has no such route; in the Compose project's base file it names the stub's model `agent`.
 
 In the Compose project's base file the `summary` route names the stub, which answers the Messages shape, so tests call
 no model. [Proposed, PL-138] Its text is a valid answer under the prompt's versions 2 and 3, in English: a profile of
@@ -569,7 +590,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | L-1 | One gateway for chat and embeddings, written for this system on the ADS pattern; entity extraction stays in-process. | Accepted (2026-12-04): [ADR 0008](../adr/0008-llm-gateway.md) |
-| L-2 | Which chat model and which embedding model are deployed, and on which servers. | Chat decided by the owner on 2026-12-07 (PL-62): Claude Haiku through the Anthropic API for the `summary` route (section 9), with `thinking` disabled (PL-102). [Proposed, PL-97] The embedding model of a new corpus of the single-node deployment is Qwen3-Embedding-0.6B, served by the package's embeddings server inside the Compose project or [Proposed, PL-122] by a remote server of the same model (section 9), [Proposed, PL-132] the recommended placement, unless `IG_EMBEDDER` names `gemini`, gemini-embedding-001 on Vertex AI (PL-109); which model a scaled deployment serves stays open, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) |
+| L-2 | Which chat model and which embedding model are deployed, and on which servers. | Chat decided by the owner on 2026-12-07 (PL-62): Claude Haiku through the Anthropic API for the `summary` route (section 9), with `thinking` disabled (PL-102). [Proposed, PL-188] On 2026-12-28 a second provider beside it, for a model of open weights behind a router; the deployment names which, and none is the default. [Proposed, PL-97] The embedding model of a new corpus of the single-node deployment is Qwen3-Embedding-0.6B, served by the package's embeddings server inside the Compose project or [Proposed, PL-122] by a remote server of the same model (section 9), [Proposed, PL-132] the recommended placement, unless `IG_EMBEDDER` names `gemini`, gemini-embedding-001 on Vertex AI (PL-109); which model a scaled deployment serves stays open, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) |
 | L-3 | A reference-vector probe to detect a changed embedding model. | Proposed for the first hosted deployment; unnecessary for a self-hosted model with pinned weights |
 | L-4 | Service tokens as static secrets, or short-lived tokens from the identity provider. | Open; follows O-5 |
 | L-5 | Hosted providers at all: may corpus text leave the deployment? | Decided for chat by the owner on 2026-12-07 (PL-62): chunk text in summary contexts goes to a hosted provider. A corpus whose text may not leave binds no `summary` profile and keeps its passports. [Proposed, PL-165] Nor does it bind an `agent` one: a turn sends the provider the question and every passage it reads. For embeddings and entity extraction the proposal assumes on-premises models. [Proposed, PL-132] Decided for them by the owner on 2026-12-20: the recommended placement sends the passages, the questions and the extraction's texts to the operator's own servers of the two open models (PL-122), in the stack they stay local, and only `gemini` (PL-109) sends texts to a third party's embeddings. |

@@ -6,13 +6,14 @@ The contract is in that API's shape, so a request goes out field for field, `tem
 sends nothing of either, since servers differ in how they are told so. A tool result's `is_error` has no place in the
 shape, and its content says it. A turn goes back as the message object the server sent, every field of it, so a server's
 own field, such as its reasoning, returns to it; that one is also the turn's `reasoning`, for a reader. A tool is not
-marked strict: which servers enforce a schema differs, and the caller checks the arguments.
+marked strict: which servers enforce a schema differs, and the caller checks the arguments. A router that passes a model
+on to several hosts is told which may serve it, in order, and no other: hosts differ in speed, window and tool calling.
 ponytail: a turn with tools is one plain request, so the route's read timeout bounds the whole turn; read as a stream,
 its calls put together from their parts, when a server's turns outlast it.
 """
 
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -45,9 +46,11 @@ class Server:
         }
 
 
-def translated(model: str, request: ChatRequest, effort: str | None = None) -> dict[str, Any]:
+def translated(
+    model: str, request: ChatRequest, effort: str | None = None, hosts: Sequence[str] = ()
+) -> dict[str, Any]:
     """The body for `request`, which `ChatRequest.refusal` lets pass, on the server's `model`: a turn of calls has its
-    `replay` to go as. `effort` is that of a route whose thinking is on."""
+    `replay` to go as. `effort` is that of a route whose thinking is on; `hosts` are a router's that may serve it."""
     messages = [
         message.replay
         if message.role == "assistant" and message.replay
@@ -62,6 +65,8 @@ def translated(model: str, request: ChatRequest, effort: str | None = None) -> d
     if request.tools:
         tools = [tool.model_dump(exclude={"function": {"strict"}}) for tool in request.tools]
         body |= {"tools": tools, "tool_choice": request.tool_choice}
+    if hosts:  # with none, nothing is said: a server that is no router has no such field
+        body["provider"] = {"order": hosts, "allow_fallbacks": False}
     return body
 
 

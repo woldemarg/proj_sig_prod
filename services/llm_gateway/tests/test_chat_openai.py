@@ -4,9 +4,11 @@ sent, whole and streamed answers, rounds of tools with each turn returned as the
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -455,3 +457,51 @@ def test_a_stream_that_fails_or_ends_before_its_message_does_gives_no_answer(sen
     with pytest.raises(ApiError) as failed:
         asyncio.run(answer(lambda request: httpx.Response(200, text=sent), stream=True))
     assert failed.value.code == code
+
+
+@pytest.mark.parametrize(
+    ("named", "order"),
+    [("one", ["one"]), (" one , two,", ["one", "two"]), ("", None), (" , ", None)],
+)
+def test_a_backend_that_names_hosts_is_asked_for_those_alone(
+    server: tuple[str, FastAPI], named: str, order: list[str] | None
+) -> None:
+    url, app = server
+    config = routed(url)
+    config["backends"]["first"]["hosts_variable"] = "IG_HOSTS"
+    app.state.asked.clear()
+    with TestClient(api.create(api.Config.model_validate(config), ENVIRON | {"IG_HOSTS": named}, 1 << 20)) as client:
+        for body in (ASK, ASK | {"stream": True}, ASK | {"tools": TOOLS}):
+            assert client.post("/v1/chat/completions", headers=AS_AGENT, json=body).status_code == 200
+    wanted = {"provider": {"order": order, "allow_fallbacks": False}} if order else {}
+    assert [{k: v for k, v in sent.items() if k == "provider"} for sent in app.state.asked] == [wanted] * 3
+
+
+def test_a_fallback_is_asked_for_the_hosts_of_its_own_backend(server: tuple[str, FastAPI]) -> None:
+    url, app = server
+    config = routed(url, fallback=[{"backend": "third", "model": "agent"}])
+    config["backends"]["third"] = config["backends"]["first"] | {"hosts_variable": "IG_HOSTS_THIRD"}
+    config["backends"]["first"] |= {"base_url": "http://127.0.0.1:9/v1", "hosts_variable": "IG_HOSTS"}  # it is away
+    environ = ENVIRON | {"IG_HOSTS": "one", "IG_HOSTS_THIRD": "three"}
+    app.state.asked.clear()
+    with TestClient(api.create(api.Config.model_validate(config), environ, 1 << 20)) as client:
+        assert client.post("/v1/chat/completions", headers=AS_AGENT, json=ASK).status_code == 200
+    assert [sent["provider"]["order"] for sent in app.state.asked] == [["three"]]
+
+
+def test_hosts_are_named_for_a_server_that_can_be_asked_for_them() -> None:
+    config = routed("http://nowhere")
+    config["backends"]["second"]["hosts_variable"] = "IG_HOSTS"
+    with pytest.raises(ValueError, match="only an openai backend"):  # else a pin would be taken and never sent
+        api.Config.model_validate(config)
+
+
+@pytest.mark.parametrize("named", ["IG_HOST", "one", "${IG_HOSTS}"])  # a slip, and a value in place of the name
+def test_a_hosts_variable_that_is_not_there_stops_the_start(tmp_path: Path, named: str) -> None:
+    config = routed("http://nowhere")
+    config["backends"]["first"]["hosts_variable"] = named  # looked up and found empty, it would pin nothing
+    file = tmp_path / "routes.json"
+    file.write_text(json.dumps(config), encoding="utf-8")
+    environ = ENVIRON | {"IG_HOSTS": "one,two"}
+    with pytest.raises(SystemExit, match=f"{re.escape(named)} is not set"):
+        api.create(api.load(file, environ), environ, 1 << 20)
