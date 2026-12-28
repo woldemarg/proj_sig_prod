@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted (owner, 2026-12-25) |
+| **Status** | Accepted (owner, 2026-12-25); decision 5 amended (owner, 2026-12-28) |
 | **Date** | 2026-12-25 |
 | **Specified in** | [`docs/agent`](../../agent/README.md): [Overview](../../agent/00-agent-overview.md), [Runtime](../../agent/04-agent-runtime-ssd.md), [Memory](../../agent/03-working-memory-ssd.md), [Toolset](../../agent/01-toolset-ssd.md); built by [the plan of increment A5](../../plans/agent-service.md) |
 
@@ -30,9 +30,12 @@ operations, and tool calling in the gateway.
    through `llm-gateway` alone ([ADR 0008](0008-llm-gateway.md)). It writes no data but its own.
 4. **K2 holds for retrieval and is lifted for the agent alone.** Inside `search` no model runs but the question
    embedder, and the agent adds no ranking of its own. The agent is a chat model at question time, above retrieval.
-5. **A corpus has an agent only when an `agent` profile is bound to it.** No default set holds one, and one is offered
-   only for a model that holds the gate against plain retrieval
-   ([Flows §7.4](../../agent/05-reference-flows.md)).
+5. **A corpus has an agent only when an `agent` profile is bound to it.** A deployment's default set holds one only
+   where the operator has named a chat provider (amended 2026-12-28; until then no default set held one). A model is
+   offered only when it holds the gate against plain retrieval ([Flows §7.4](../../agent/05-reference-flows.md)): the
+   two that the repository names as defaults have held it, `claude-haiku-5-5` with the first version of the
+   instruction, the open model with the second ([report](../../reports/agent-service.md)); one that an operator names
+   in their place is theirs to measure.
 
 ## Alternatives considered
 
@@ -52,11 +55,14 @@ database role reads no text of a corpus, so an instruction injected through a do
 Binding by profile makes the decision reversible for each corpus, and keeps a corpus whose text may not reach a hosted
 model without an agent, as it is without summaries.
 
+A named provider already sends the texts of every new corpus out for its summaries, so the agent as a default opens no
+new way out, and a deployment that names none has neither.
+
 ## Consequences
 
 - A ninth deployable to run: its schema, role and tokens, its path at the proxy and its route at the gateway.
 - Text that a tool returned goes to the route's provider with the question, as a summary's context does. A corpus whose
-  text may not leave binds no `agent` profile ([08
+  text may not leave is created with profiles that leave out `agent`, or has it unbound ([08
   §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions), L-5).
 - A question costs many model calls, not one. Budgets of steps, seconds and tokens are part of the profile.
 - The session holds a reader's questions, the answers and the agent's notes. They have the corpus's access level, and
@@ -72,6 +78,7 @@ model without an agent, as it is without summaries.
 
 ## Status
 
-Accepted by the owner on 2026-12-25 with the plan of increment A5. It closes O-6. The chat model of the route is a
+Accepted by the owner on 2026-12-25 with the plan of increment A5. It closes O-6. Decision 5 was amended by the owner
+on 2026-12-28 with [the plan of evals and demonstrations](../../plans/evals-and-demonstrations.md) (PL-188). The chat model of the route is a
 separate decision (AG-9 of [the agent's register](../../agent/00-agent-overview.md)), taken on the
 gate's measurements.
