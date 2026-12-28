@@ -218,8 +218,12 @@ a node is called is its title or, without one, its three leading terms.
   items and a name for each of its words: `{"text": ["north gate"]}` becomes a clause for `north` and one for `gate`, and
   `{"text": ["AB-14", "north gate"]}` the same two with `AB-14` in each. The words are cut to their stems, as in the
   scope that the loop tells the model of a thing the graph has no entity for ([§7.2](#72-the-loop)), so that the one is
-  known for the other. What could mean two things is refused, as a `not` within a `not`; and so is such a name within a
-  `not` or an `any`, or where the clauses would be more than a scope holds.
+  known for the other. A word of one or two letters is left out where it is a small one, as in `House of Glass`; one
+  that says which, as in `Phase 2` or `Plan B`, no scope can ask for, and without it the scope would be wider than what
+  was meant. With `within: document` each word may stand anywhere in the document. What could mean two things is
+  refused, as a `not` within a `not`, or several things in one item, `pump OR valve` or `pump, valve`; and so is such a
+  name within a `not` or an `any`, or where the scope would have no clause left for reading on. What is refused is told
+  of as it was sent.
 - **The grammar of a scope** is the shared library's (`ig_common.scope`), with what each clause means beside its form in
   the schema. It is most of a definition's length, so of the tools of one request the first that takes a scope holds it
   and the others refer to that one, with one scope written out as an example: a model that writes its calls by the

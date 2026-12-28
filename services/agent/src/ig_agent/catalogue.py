@@ -9,6 +9,7 @@ another agent would be its second caller (§6.1).
 import json
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import partial
@@ -20,7 +21,7 @@ from typing import Annotated, Any, Literal
 from ig_common.forms import CYRILLIC
 from ig_common.http import ApiError
 from ig_common.scope import CLAUSES, FORMS, REFERENCES, ChunkRef, Label, ReadRef, Scope, Strict, sendable
-from pydantic import AfterValidator, BeforeValidator, Field, StringConstraints, ValidationError
+from pydantic import AfterValidator, Field, StringConstraints, ValidationError, WrapValidator
 
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.nodes import (
@@ -103,15 +104,29 @@ FORM = f'a scope is {{"all": [clause, ...]}}, a clause an object with one of the
 def stem(word: str) -> str:
     """What a `word` begins with in most of its forms: it less its last third, where the endings are, but for a short
     one, of which a Cyrillic word changes its last letter, and a designation, which has other signs than letters."""
-    plain = len(word) > (3 if CYRILLIC.search(word) else 4) and re.sub("['’-]", "", word).isalpha()
+    letters = re.sub("['’-]", "", word)
+    plain = len(letters) > (3 if CYRILLIC.search(word) else 4) and letters.isalpha()
     return word[: len(word) - len(word) // 3] if plain else word
 
 
+def tiny(word: str) -> bool:
+    """Whether no scope can ask for the `word`."""
+    return sum(map(str.isalnum, word)) < 3
+
+
 def stems(name: str) -> list[str]:
-    """What the words begin with that a passage holds which speaks of this `name`: each of its own, but those of one or
-    two letters, which no scope asks for. None, of a sentence."""
-    words = [word for word in TOKEN.findall(name) if sum(map(str.isalnum, word)) > 2]
+    """What the words begin with that a passage holds which speaks of this `name`: each of its own, but the tiny ones.
+    None, of a sentence."""
+    words = [word for word in TOKEN.findall(name) if not tiny(word)]
     return [stem(word) for word in words] if len(words) <= PHRASE else []
+
+
+def apart(item: Any) -> list[str]:
+    """The stems of an item that is a name of several words and no more. A list is none, and neither is one with a tiny
+    word that says which it is, a number or a capital, since the scope would then ask for less than that."""
+    if not isinstance(item, str) or len(item.split()) < 2 or re.search("[,;]", item):
+        return []
+    return stems(item) if all(word.islower() for word in TOKEN.findall(item) if tiny(word)) else []
 
 
 def worded(clause: Any) -> list[Any]:
@@ -120,18 +135,20 @@ def worded(clause: Any) -> list[Any]:
     items = clause.get("text") if isinstance(clause, dict) else None
     if not isinstance(items, list):
         return [clause]
-    each = [stems(item) or [item] if isinstance(item, str) and len(item.split()) > 1 else [item] for item in items]
-    return [clause | {"text": list(one)} for one in product(*each)] if prod(map(len, each)) <= CLAUSES else [clause]
+    each = [apart(item) or [item] for item in items]
+    return [clause | {"text": list(one)} for one in product(*each)] if prod(map(len, each)) < CLAUSES else [clause]
 
 
-def whole(given: Any) -> Any:
+def whole(given: Any, read: Callable[[Any], Scope]) -> Scope:
     """The scope that is meant by a clause by itself, or by a list of words that has a name of several: models write
-    them so, whatever the schema says."""
+    them so, whatever the schema says. What is wrong is told of the scope as it was sent."""
     scope = {"all": [given]} if isinstance(given, dict) and given and "all" not in given else given
-    if not isinstance(scope, dict) or not isinstance(scope.get("all"), list):
-        return scope
-    said = [worded(clause) for clause in scope["all"]]  # what is more than was sent stands last: an error names a place
-    return scope | {"all": [one for one, *_ in said] + [one for _, *more in said for one in more]}
+    if isinstance(scope, dict) and isinstance(scope.get("all"), list):
+        said = [one for clause in scope["all"] for one in worded(clause)]
+        if len(said) < CLAUSES:  # so that one more has room, by which a scope is read on
+            with suppress(ValidationError):
+                return read(scope | {"all": said})
+    return read(scope)
 
 
 def mended(read: Callable[[Any], object], given: dict[str, Any]) -> dict[str, Any]:
@@ -194,7 +211,7 @@ def meaning(text: Any) -> Any:
         return None
 
 
-Scoped = Annotated[Scope, BeforeValidator(whole)]
+Scoped = Annotated[Scope, WrapValidator(whole)]
 WHERE = Field(description="The part of the corpus to work in; left out, the whole corpus.")
 KEPT = Field(min_length=1, max_length=25, description="Only entities of these types.")
 

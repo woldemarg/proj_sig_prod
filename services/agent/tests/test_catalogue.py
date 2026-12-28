@@ -419,8 +419,12 @@ def words(*clauses: Iterable[str], **beside: str) -> list[dict[str, Any]]:
          {"scope": {"all": words(["AB-14", "annu"], ["AB-14", "repo"])}}),
         ({"scope": {"all": [{"text": ["annual report", "the old gate"]}]}},
          {"scope": {"all": words(*product(["annu", "repo"], ["the", "old", "gate"]))}}),
-        ({"scope": {"all": [{"text": ["annual report"]}, {"in": [{"ref": "chunk:1"}]}, AB]}},  # each at its place
-         {"scope": {"all": [*words(["annu"]), CHUNK, AB, *words(["repo"])]}}),
+        ({"scope": {"all": [{"text": ["annual report"]}, {"in": [{"ref": "chunk:1"}]}, AB]}},
+         {"scope": {"all": [*words(["annu"], ["repo"]), CHUNK, AB]}}),
+        ({"scope": {"text": "House of Glass"}}, {"scope": {"all": words(["Hous"], ["Glas"])}}),  # but its small words
+        ({"scope": {"text": "синій м'яч"}}, {"scope": {"all": words(["сині"], ["м'яч"])}}),
+        ({"scope": {"all": [{"text": ["annual report"]}, *[AB] * 5]}},  # one clause more has room
+         {"scope": {"all": [*words(["annu"], ["repo"]), *[AB] * 5]}}),
     ],
 )  # fmt: skip
 def test_a_call_whose_meaning_is_plain_is_understood_whatever_its_shape(written: Any, meant: Any) -> None:
@@ -460,13 +464,35 @@ def test_a_call_whose_meaning_is_not_plain_is_refused(scope: Any) -> None:
     [
         ["what the annual report says"],  # a sentence
         ["to be"],  # no word that a scope asks for
-        ["old gate"] * 4,  # more clauses than a scope holds
+        ["old gate"] * 3,  # as many clauses as a scope holds, so that it could not be read on
         ["the old north gate"] * 20,
+        ["Phase 2"],  # without its number it is any of them
+        ["Plan B"],
+        ["AB 14.02"],
+        ["pump OR valve"],  # any of them, and not each
+        ["pump, valve"],
+        ["pump; valve"],
     ],
 )
 def test_words_that_make_no_clauses_are_refused_as_they_were_sent(items: list[str]) -> None:
-    result, _ = asked(hits(1), "search", {"query": "q", "scope": {"text": items}})
+    result, sent = asked(hits(1), "search", {"query": "q", "scope": {"text": items}})
     assert result.error["message"].startswith("scope.all[0].text[0]: should be one word, without a space; ")
+    assert not sent
+
+
+@pytest.mark.parametrize(
+    ("clauses", "told"),
+    [
+        ([{"text": ["annual report", "of"]}], ["text[0]: should be one word", "text[1]: String should have at least"]),
+        ([{"text": ["annual report"], "within": "page"}], ["text[0]: should be one word", "within: "]),
+        ([*[AB] * 6, {"text": ["annual report"]}], ["scope.all[6].text[0]: should be one word"]),  # no room to read on
+        ([*[AB] * 7, {"text": ["annual report"]}], ["scope.all[7].text[0]: should be one word"]),  # not nine
+    ],
+)
+def test_a_name_beside_what_is_wrong_is_told_of_as_it_was_sent(clauses: list[Any], told: list[str]) -> None:
+    result, sent = asked(hits(1), "search", {"query": "q", "scope": {"all": clauses}})
+    said = result.error["message"]
+    assert not sent and said.count("scope.all[") == len(told) and all(one in said for one in told)
 
 
 def test_what_a_failure_says_is_short_whatever_was_wrong() -> None:

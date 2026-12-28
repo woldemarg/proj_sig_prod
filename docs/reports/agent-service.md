@@ -1949,6 +1949,15 @@ fewer requests. What stays of the cost of the look is that 36 turns of 76 are to
 all of the difference: one chain goes from 0.80 to nothing and one profile from 0.92 to 0.42. Without the chains the
 Ukrainian mean is 0.78 where it was 0.82.
 
+Neither of the two was lost to reading together, as their records show. None of the 76 turns, before or now, had a
+hand-off, so no context was left. The profile's turn made no step of several readings and was told of one thing; it read
+the 54 passages that the turn before had read, and six more, and stated less of them. The chain's question names
+something that two texts give different parts for. Its turn took up the other one first, and once read two things in one
+step. Of the 16 passages that the answer before had cited for the parts in question it read 12, ten of them by one
+reading; the draft that followed gives other sentences of that reading in the place of the makers, and so do the later
+drafts and the answer. So both were lost in the writing. Over the 28 Ukrainian questions that have a recall the
+difference is 0.06 with a standard error of 0.04, which one pass does not tell from none; a second was not made.
+
 | Wide questions under 64k, four turns | first pass before | second pass before | now |
 |---|---|---|---|
 | planted items of which a passage was read | 0.68 | 0.66 | 0.76 |
@@ -2015,7 +2024,18 @@ the passes before the change gave 0.48.
 - *The lost link is gone.* 5 of the 115 readings with a scope were written with the clause in its own list; none was
   refused, where 22 were. Two readings with a scope were refused as made before, for another reason.
 - *More of what is told of is read.* 22 requests named two things or more, 154 in all, and the next step held 58
-  readings; the first build gave 25 to 107 things in 15 requests.
+  readings; the first build gave 25 to 107 things in 15 requests. It is after a hand-off that the request is followed
+  better than it was:
+
+  | Requests that named two things or more | requests | things named | asked for | readings in the next step |
+  |---|---|---|---|---|
+  | first build, an answer sent back | 5 | 28 | 16 | 13 |
+  | first build, a context begun again | 10 | 79 | 35 | 12 |
+  | mended, an answer sent back | 9 | 57 | 32 | 25 |
+  | mended, a context begun again | 13 | 97 | 47 | 33 |
+
+  A request asks for four readings at the most. Of the contexts begun again 3 of 13 made none in their next step, where
+  5 of 10 had.
 - *The gain is in the steps, not in the recall.* A pass takes 115 calls where it took 132, at about the same price, and what is
   read and stated lies within what two passes of one build differ by. Four questions a pass do not show more.
 
@@ -2024,10 +2044,11 @@ name of two words where a clause `text` takes single words, four steps in all. T
 
 ### A name of two words is understood (2026-12-28)
 
-Over the 2,121 turns that are kept of this model 9 calls in 5 turns were refused so; in 8 the name stood alone in its
+Over the 2,121 turns that are kept of this model 9 calls in 4 turns were refused so; in 8 the name stood alone in its
 clause, in one it stood among designations. A list of words asks for the passages that hold any of them, and a name for
 those that hold each of its words, so it is now written out as a clause for each word.
 
 Three of these names, asked of the graph again without a model, give 2, 35 and 2 passages, and the entity of that very
 name, by either link, has as many. The questions were not asked again of a model: a call that was refused is now
-answered, and nothing else is changed.
+answered, and nothing else is changed. A name with a number or a single letter, and several names in one item, are
+refused as before: without what a scope cannot ask for, it would ask for more than was meant. None of the 9 was so.
