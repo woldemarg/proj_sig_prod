@@ -1,0 +1,331 @@
+"""The agent's long research (tools/agent/long.py): its lists against the committed corpora, how a conversation is
+asked, and what is read of the records, made of the truth."""
+
+import json
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import agent_gate
+import httpx
+import long
+import pytest
+from agent_gate import Refused, Run
+from gatetest import DOCUMENT, HAIKU, SIZE, TOOK
+from planted import DESIGN, dataset, told
+from score import refs, truthful
+from test_agent_gate import Service, run, spend  # noqa: F401  (fixtures)
+
+Json = dict[str, Any]
+QUESTION = 2000  # docs/ssd/contracts/agent.openapi.yaml, the longest that is taken
+
+
+@pytest.fixture(autouse=True)
+def chatless(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("IG_CHAT_PROVIDER", "")  # a run's record says it
+
+
+@pytest.fixture(scope="module", params=["wide", "talks"])
+def what(request: pytest.FixtureRequest) -> str:
+    return str(request.param)
+
+
+def test_every_question_of_the_lists_is_one_of_the_corpus_it_names_in_its_language(what: str) -> None:
+    own, _ = long.truth(what)
+    asked = long.questions(what)
+    assert long.LONG[what]["set"] in DESIGN["committed"] and len(asked) == {"wide": 4, "talks": 48}[what]
+    for key, one in asked.items():
+        assert key == one["id"] and key.rsplit("-", 1)[0] == one["family"]  # by which the ledger tells a family
+        assert {own[part]["language"] for part in one["parts"]} <= {one["language"]} and len(one["question"]) < QUESTION
+
+
+def test_a_wide_question_asks_for_each_of_its_parts_in_their_own_words() -> None:
+    own, _ = long.truth("wide")
+    for one in long.questions("wide").values():
+        lead, empty, *points = one["question"].split("\n")
+        assert lead == long.LONG["wide"]["lead"][one["language"]] and empty == ""
+        assert points == [f"{n}. {own[part]['question']}" for n, part in enumerate(one["parts"], 1)]
+
+
+def test_a_conversation_is_one_chain_and_ends_in_questions_about_what_it_asked() -> None:
+    asked = long.questions("talks")
+    for language in ("en", "uk"):
+        chain = [one for one in asked.values() if one["language"] == language]
+        assert [one.get("after") for one in chain] == [None, *(one["id"] for one in chain[:-1])]
+        assert [one["family"] for one in chain] == ["talk"] * 18 + ["again"] * 5 + ["summary"]
+        before = [part for one in chain[:18] for part in one["parts"]]
+        assert len({*before}) == 18 and all({*one["parts"]} <= {*before} for one in chain[18:])
+        assert chain[-1]["parts"] == []  # the summary
+
+
+def test_a_conversation_is_asked_in_one_session_in_its_order_and_goes_on_where_it_stopped(
+    run: Callable[..., Run],  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "aside").mkdir()
+    service, asked = Service(tmp_path / "aside"), long.questions("talks")
+    stopped = asked["talk-5"]["question"]
+
+    def stops(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.content and json.loads(request.content)["question"] == stopped:
+            return httpx.Response(500)
+        return service(request)
+
+    def talk(of: Callable[[httpx.Request], httpx.Response]) -> Run:
+        return run(service=of, questions=asked)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        talk(stops).run(["talk-18"])  # of the English one
+    assert len(service.asked) == 4 and service.sessions == 1
+    talk(service).run(["summary-1"])  # which brings all that it follows
+    whole = [one["question"] for one in asked.values() if one["language"] == "en"]
+    assert service.asked == [("s1", question) for question in whole] and service.sessions == 1
+    talk(service).run([])
+    assert len(service.asked) == 48 and {session for session, _ in service.asked[24:]} == {"s2"}
+
+
+class Kept:
+    """The records of a run in `out`: each turn read all that was planted for it and states the truth of its parts."""
+
+    def __init__(self, what: str, out: Path) -> None:
+        self.asked, (self.own, self.names), self.arm = long.questions(what), long.truth(what), out / "agent"
+        self.arm.mkdir(parents=True)
+        facts = told(long.LONG[what]["set"])["facts"]
+        where = {fact: [f"chunk:{n}", DOCUMENT] for n, fact in enumerate(facts, 1)}
+        (out / "where.json").write_text(json.dumps(where), encoding="utf-8")
+        self.where = {fact: set(given) for fact, given in where.items()}
+        for key, one in self.asked.items():
+            self.states(key, self.true(*one["parts"]) if one["parts"] else self.summary(one["language"]))
+
+    def true(self, *parts: str) -> str:
+        told = [truthful(self.own[part], self.names, self.where)["text"] for part in parts]
+        return "\n\n".join(f"## {n}\n\n{text}" for n, text in enumerate(told, 1))
+
+    def summary(self, language: str) -> str:
+        parts = [part for one in self.asked.values() if one["language"] == language for part in one["parts"]]
+        return "\n".join(
+            f"- {self.names[name]['form']}" for part in dict.fromkeys(parts) if (name := self.own[part].get("about"))
+        )
+
+    def states(self, key: str, text: str | None, read: bool = True) -> None:
+        facts = [fact for part in self.asked[key]["parts"] for one in self.own[part]["items"] for fact in one["facts"]]
+        seen = {ref for fact in facts for ref in self.where[fact]} | {*refs(text or "")}
+        passages = [
+            {"ref": ref, "read": read, "title": None, "document": DOCUMENT}
+            for ref in sorted(seen)
+            if ref.startswith("chunk:")
+        ]
+        step = {"kind": "tool", "tool": "read", "input": {}, "error": None, "refs": passages} | SIZE
+        answer = {"text": text, "inclusions": [], "citations": [], "partial": False, "removed": 0}
+        turn = {
+            "state": "failed" if text is None else "answered",
+            "answer": None if text is None else answer,
+            "steps": [step, {"kind": "mark", "code": "handoff", "details": {}}],
+            "usage": {"model": HAIKU, "calls": 1} | TOOK,
+            "error": {"code": "upstream_error"} if text is None else None,
+            "started_at": "2026-01-01T00:00:00Z",
+            "finished_at": "2026-01-01T00:00:30Z",
+        }
+        record = {"session": "s", "turn": turn, "calls": [TOOK], "usd": 0.01, "lost": 0}
+        (self.arm / f"{key}.json").write_text(json.dumps(record), encoding="utf-8")
+
+    def scores(self, what: str) -> dict[str, Json]:
+        _, arms = long.scored(what, self.arm.parent)
+        return {key: one["score"] for key, one in arms["agent"].items()}
+
+
+@pytest.fixture
+def wide(tmp_path: Path) -> Iterator[Kept]:
+    yield Kept("wide", tmp_path / "out")
+
+
+@pytest.fixture
+def talks(tmp_path: Path) -> Iterator[Kept]:
+    yield Kept("talks", tmp_path / "out")
+
+
+def test_a_wide_answer_is_held_to_each_of_its_parts_and_what_it_read_is_told_from_what_it_says(wide: Kept) -> None:
+    planted = {key: sum(len(wide.own[part]["items"]) for part in one["parts"]) for key, one in wide.asked.items()}
+    assert list(planted.values()) == [81, 94, 81, 135]  # docs/reports/agent-service.md, issue #452
+    for key, one in wide.scores("wide").items():
+        assert one["recall"] == [planted[key]] * 2 and one["read"] == [planted[key]] * 3 and one["support"][0] > 0
+        assert one["support"][0] == one["support"][1] and len(one["each"]) == len(wide.asked[key]["parts"])
+    first, second, *others = wide.asked["wide-1"]["parts"]
+    wide.states("wide-1", wide.true(first))
+    wide.states("wide-2", None, read=False)
+    wide.states("wide-3", "", read=False)
+    wide.states("wide-4", wide.true(*wide.asked["wide-4"]["parts"]), read=False)  # listed, and never read
+    told, items = wide.scores("wide"), len(wide.own[first]["items"])
+    assert told["wide-1"]["recall"] == [items, 81] and told["wide-1"]["read"] == [81, 81, items]
+    assert [sum(part) for part in told["wide-1"]["each"]] == [items] + [0] * len([second, *others])
+    assert told["wide-2"]["recall"] == [0, 94] and told["wide-2"]["read"] == [94, 0, 0]
+    assert told["wide-3"]["recall"] == [0, 81] and told["wide-3"]["read"] == [81, 0, 0]
+    assert told["wide-4"]["recall"] == [135, 135] and told["wide-4"]["read"] == [135, 0, 0]
+
+
+@pytest.mark.parametrize(
+    ("what", "key", "part"),
+    [("wide", "wide-2", "profile-9"), ("wide", "wide-4", "profile-4"), ("talks", "talk-36", "profile-4")],
+)
+def test_an_answer_that_mixes_two_things_of_one_name_is_told_of(tmp_path: Path, what: str, key: str, part: str) -> None:
+    kept = Kept(what, tmp_path / "out")
+
+    def mixed() -> list[str]:
+        _, arms = long.scored(what, kept.arm.parent)
+        return list(agent_gate.counted(arms["agent"])["two things of one name mixed"])
+
+    assert mixed() == []  # what is true of one part is never the other thing of another
+    other = kept.names[kept.own[part]["mixed"][0]]["form"]
+    kept.states(key, f"{kept.true(*kept.asked[key]['parts'])}\n- {other}")
+    assert mixed() == [key]
+
+
+def test_a_question_about_the_conversation_is_held_to_what_that_conversation_had_told(talks: Kept) -> None:
+    assert all(one["recall"][0] == one["recall"][1] > 0 for one in talks.scores("talks").values() if one["recall"])
+    first = talks.asked["talk-1"]["parts"][0]
+    lines = talks.true(first).splitlines()
+    talks.states("talk-1", "\n".join(lines[:-2]))  # it left two things out, which is no fault of the memory
+    whole = talks.scores("talks")
+    items = len(talks.own[first]["items"])
+    assert whole["talk-1"]["recall"] == [items - 2, items] and whole["again-1"]["recall"] == [items - 2] * 2
+    talks.states("again-1", "\n".join(lines[:4]))  # the heading, an empty line and two things
+    talks.states("talk-19", None)
+    told = talks.scores("talks")
+    assert told["again-1"]["recall"] == [2, items - 2]
+    assert told["again-6"]["recall"] is None  # nothing was told that it could say again
+    [one] = told["summary-1"]["each"]
+    assert len(one) == 14 and all(one)  # of the things with a name, of its own conversation alone
+    talks.states("summary-2", talks.summary("en"))
+    assert talks.scores("talks")["summary-2"]["recall"] == [0, 14]
+
+
+def test_what_a_turn_cites_may_have_been_read_anywhere_before_it_in_the_conversation(talks: Kept) -> None:
+    _, arms = long.scored("talks", talks.arm.parent)
+    assert agent_gate.ungrounded(talks.asked, arms["agent"]) == []
+    seen = talks.true(*talks.asked["talk-1"]["parts"])
+    talks.states("again-5", seen, read=False)
+    talks.states("again-10", seen, read=False)  # the other conversation read it
+    _, arms = long.scored("talks", talks.arm.parent)
+    assert agent_gate.ungrounded(talks.asked, arms["agent"]) == ["again-10"]
+
+
+def test_the_tables_are_printed_and_kept_in_the_run_s_record(
+    wide: Kept, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    wide.states("wide-4", None, read=False)
+    agent_gate.leave(tmp_path / "out", suite="agent-wide")
+    assert long.main("read", "wide", str(tmp_path / "out")) == 0
+    told = capsys.readouterr().out
+    parts = "profile-1 roster-1 profile-5 roster-3 profile-7 roster-5"
+    [row] = [line for line in told.splitlines() if line.startswith("| wide-1 |")]
+    cells = [cell.strip() for cell in row.strip("|").split("|")]
+    assert cells[1:3] == [parts, "answered"] and cells[4:] == ["81/81", "81/81", "1", "1", "0.0100"]
+    assert cells[3] == ", ".join(
+        f"{len(wide.own[part]['items'])}/{len(wide.own[part]['items'])}" for part in parts.split()
+    )
+    assert "| wide | agent | 3/4 | 0.75 |" in told and "| wide, uk | agent | 1/2 | 0.50 |" in told
+    assert "| wide | agent | 391 | 256 | 256 |" in told and "| questions asked | 4 of 4 |" in told
+    assert "| answers that cite what was not read | none |" in told
+    assert "agent: 4 tool calls in 4 turns" in told
+    record = json.loads((tmp_path / "out" / "run.json").read_text("utf-8"))
+    assert record["metrics"]["arms"]["agent"]["recall"] == {"wide": {"en": 1.0, "uk": 0.5}} and record["usd"] == 0.04
+    found = {"planted": 391, "read": 256, "stated of the read": 256}
+    assert record["metrics"]["passages"] == {"agent": {"wide": found}}
+
+
+def test_it_is_asked_as_the_gate_is_of_the_corpus_that_the_list_names(
+    run: Callable[..., Run],  # noqa: F811
+    spend: Path,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "aside").mkdir()
+    service = Service(tmp_path / "aside")
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/corpora/c":
+            return httpx.Response(200, json={"corpus_id": "c", "profiles": {"growth": "growth:g@1"}})
+        return service(request)
+
+    run(service=answer)
+    out = tmp_path / "wide"
+    assert long.main("run", "wide", "c", HAIKU, str(spend), str(out), "agent", "wide-4") == 0
+    record = json.loads((out / "run.json").read_text("utf-8"))
+    assert (record["suite"], record["dataset"]) == ("agent-wide", dataset("dev-cases"))
+    assert [question for _, question in service.asked] == [long.questions("wide")["wide-4"]["question"]]
+    with pytest.raises(Refused, match="first is a baseline's name"):
+        long.main("run", "wide", "c", HAIKU, str(spend), str(out), "first")
+
+
+def test_a_question_of_many_is_projected_as_many_until_one_of_its_list_was_asked(
+    run: Callable[..., Run],  # noqa: F811
+    spend: Path,  # noqa: F811
+) -> None:
+    def wrote(row: str, price: float) -> None:
+        with spend.open("a", encoding="utf-8") as file:
+            file.write(f"2026-01-01,E1,{row},{HAIKU},2,{price}\n")
+
+    lists, first = {what: long.questions(what) for what in ("wide", "talks")}, DESIGN["spend"]["first"][HAIKU]["agent"]
+    wide, talks = (run(questions=questions).spend.projected for questions in lists.values())
+    gate = run().spend.projected
+    six, five, summary = lists["wide"]["wide-1"], lists["wide"]["wide-4"], lists["talks"]["summary-1"]
+    assert (wide(six), wide(five)) == (pytest.approx(6 * first), pytest.approx(5 * first))
+    assert talks(summary) == first  # one question, though it names no part
+    wrote("dev/agent/sweep-2", 0.5)
+    assert wide(six) == pytest.approx(6 * first)  # a question of the gate tells nothing of it
+    wrote("wide/agent/wide-1", 1.25)
+    assert wide(five) == 1.25 and talks(summary) == first  # in the other language too, and not a conversation's
+    assert gate({"family": "roster"}) == 0.5  # nor the gate's
+    wrote("talks/agent/talk-3", 0.02)
+    assert talks(summary) == talks(lists["talks"]["again-5"]) == 0.02
+
+
+def test_a_conversation_that_another_model_answered_in_is_begun_again(
+    run: Callable[..., Run],  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "aside").mkdir()
+    service, asked = Service(tmp_path / "aside"), long.questions("talks")
+    run(service=service, questions=asked).run(["talk-3"])
+    service.model = "another-model"
+    with pytest.raises(Refused, match="another-model answered"):
+        run(service=service, questions=asked).run(["talk-5"])
+    service.model = HAIKU
+    run(service=service, questions=asked).run(["talk-5"])
+    assert [session for session, _ in service.asked] == ["s1"] * 4 + ["s2"] * 5
+
+
+def test_what_fails_in_one_conversation_stops_the_other(
+    run: Callable[..., Run],  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "aside").mkdir()
+    service, asked = Service(tmp_path / "aside"), long.questions("talks")
+    first, second, failed = asked["talk-1"]["question"], asked["talk-19"]["question"], threading.Event()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        question = json.loads(request.content or b"{}").get("question")
+        if question == first:
+            failed.set()
+            return httpx.Response(500)
+        if question == second:
+            assert failed.wait(10)
+            time.sleep(0.2)  # the runner has seen it by then
+        return service(request)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        run(service=answer, questions=asked).run([])
+    assert [question for _, question in service.asked] == [second]  # of 24
+
+
+def test_a_turn_that_failed_is_a_record_and_the_conversation_goes_on(
+    run: Callable[..., Run],  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "aside").mkdir()
+    asked = long.questions("talks")
+    run(service=Service(tmp_path / "aside", replies=0), questions=asked).run(["talk-2"])
+    service = Service(tmp_path / "aside")
+    run(service=service, questions=asked).run(["talk-3"])
+    assert [question for _, question in service.asked] == [asked["talk-3"]["question"]]

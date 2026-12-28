@@ -347,8 +347,8 @@ Nothing of it is new code in the service: the set becomes a `jsonl` source.
 - `tools/agent/long.py`: the two runs and their scoring by `score.py`'s rule, within `agent_gate.py`'s ledger, with
   `run.json`: a port of about 200 lines, with tests on recorded turns.
 - A test that every id of `long.json` is a question of the split it names.
-- Skipped: the arms on windows of 64,000 and 32,000 tokens, which need routes of their own; added when a model of
-  a small window is measured again.
+- Skipped: arms of several windows in one run. A smaller window is the stack's (`IG_AGENT_CONTEXT_TOKENS`) and the
+  corpus's profile (E1.2), so it is a run of its own.
 - Docs: `evals/README.md`, `docs/agent/05`, `AGENTS.md`.
 
 ### E1.9 The live walk and the close

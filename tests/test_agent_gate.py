@@ -82,14 +82,16 @@ def run(tmp_path: Path, spend: Path, monkeypatch: pytest.MonkeyPatch) -> Callabl
     (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
     monkeypatch.setattr(agent_gate, "POLL", 0)
 
-    def made(arm: str = "agent", model: str = HAIKU, service: Service | None = None) -> Run:
+    def made(
+        arm: str = "agent", model: str = HAIKU, service: Service | None = None, questions: Json | None = None
+    ) -> Run:
         aside = tmp_path / "aside"
         aside.mkdir(exist_ok=True)
         transport = httpx.MockTransport(service or Service(aside))
         monkeypatch.setattr(agent_gate.httpx, "Client", partial(httpx.Client, transport=transport))
         for name, value in {"API_URL": "http://a", "API_TOKEN": "t", "AGENT_DEBUG": str(aside)}.items():
             monkeypatch.setenv(f"IG_{name}", value)
-        return Run(tmp_path, "c", model, spend, tmp_path / "out", arm)
+        return Run(tmp_path, "c", model, spend, tmp_path / "out", arm, questions)
 
     return made
 
@@ -259,12 +261,12 @@ def test_a_question_is_projected_from_what_such_questions_took(run: Callable[...
     first = DESIGN["spend"]["first"][SONNET]
     assert run("agent", SONNET).spend.projected(OTHERS[0]) == first["agent"]
     assert run("second", SONNET).spend.projected(OTHERS[0]) == first["baseline"]
-    rows = ["dev/agent/sweep-2,m,2,0.5", "dev/agent-64k/sweep-3,m,2,1.5", "dev/agent/roster-1,m,2,4", "a probe,m,2,9"]
+    rows = ["dev/agent/sweep-2,m,2,0.5", "dev/agent-64k/sweep-3,m,2,1.5", "dev/agent/profile-1,m,2,4", "a probe,m,2,9"]
     rows += ["dev/first/sweep-2,m,1,0.1", "dev/agent/sweep-4,another,2,50", "dev/agent/sweep-5,m,0,0"]
     with spend.open("a", encoding="utf-8") as file:
         file.writelines(f"2026-01-01,A5.16,{row.replace(',m,', f',{SONNET},')}\n" for row in rows)
     assert run("agent-double", SONNET).spend.projected(OTHERS[0]) == 1.0  # of its family
-    assert run("agent", SONNET).spend.projected(OTHERS[1]) == 2.0  # of every family
+    assert run("agent", SONNET).spend.projected(OTHERS[1]) == 2.0  # of every family of the list
     assert run("second", SONNET).spend.projected(OTHERS[1]) == 0.1
 
 
