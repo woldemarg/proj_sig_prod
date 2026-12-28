@@ -161,7 +161,9 @@ restart?
   uv run python tools/compose/lifelong.py table evals/demos/lifelong/set evals/runs/<run>
   ```
 
-- **Cost and time.** The stack's own models alone, no paid one: 2 h 58 min for 63 epochs, 23 minutes of them a stop.
+- **Cost and time.** On a stack without a chat provider, as the recorded run's was, no paid model: 2 h 58 min for 63
+  epochs, 23 minutes of them a stop. With a provider the domains of every epoch are described too, which is paid for and
+  does not enter the run's record.
 - **Last result** (2026-12-20): a map was served at every epoch, and one document of 3,219 failed
   ([report](../docs/reports/lifelong-demo.md)).
 

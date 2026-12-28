@@ -432,13 +432,15 @@ def run(
     documents = documents_of(folder, manifest)
     out.mkdir(parents=True, exist_ok=True)
     if begins := not (mark := out / "set.json").exists():  # with the gateway's counter as the run begins, for `table`
-        mark.write_text(json.dumps({"manifest": digest, "corpus": corpus, "tokens": reads.tokens()}), encoding="utf-8")
+        begun = json.dumps({"manifest": digest, "corpus": corpus, "tokens": reads.tokens()})
     elif (held := json.loads(mark.read_text(encoding="utf-8")))["manifest"] != digest or held["corpus"] != corpus:
         raise SystemExit(f"{out} holds the run of another set or corpus")
     api.put(f"/v1/corpora/{corpus}", json={"title": corpus}).raise_for_status()
     of = {"name": "lifelong", "version": None, "sha256": digest}
     if begins or (out / "run.json").exists():  # a run from before there was a record goes on without one
         leave(out, suite="lifelong", dataset=of, profiles=bindings(api, corpus))
+    if begins:  # after the record, so that a start that fails is begun again and not taken for a run without one
+        mark.write_text(begun, encoding="utf-8")
     rows: list[Row] = manifest["documents"]
     parts: list[list[loader.Document]] = [[] for _ in range(max(row["wave"] for row in rows))]
     for row, document in zip(rows, documents, strict=True):
