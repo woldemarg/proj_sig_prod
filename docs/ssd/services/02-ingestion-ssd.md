@@ -282,7 +282,8 @@ whose current version has no dead or cancelled job to retry; deletion of a docum
 
 - ING-2 decides a new `external_id` and ING-3 a known one: the next version of a known document is processed even when
   its content is that of another document. A duplicate points at the first document of the corpus, by registration
-  time, whose current version has the content and is `registered`, `processing` or `ready`; it gets no job. The answer
+  time, whose current version has the content and is `registered`, `processing` or `ready`; it gets no job. The API
+  names the one that is so when it is asked, or, while there is none, the one of the registration. The answer
   is `202` with state `duplicate`. A duplicate's content again changes nothing while such a document exists, and
   is its next version, processed, once none does.
 - A registration's title, media type, metadata and submission replace the document's when it creates a version; the
@@ -377,9 +378,9 @@ own; a run that stopped among them, or before their seal, is finished by the nex
 already deleted, or a duplicate, which has no chunk (section 7.4), needs nothing. One the corpus never held ends the
 load before any is deleted. Each document of the source that stays and is a duplicate is registered again after the
 deletions, so that one whose original went, as when a source gives a text a new `external_id` and retires the old, holds
-the text itself. Where the corpus's list names such a duplicate of a document that goes, and the source does not give
-it, the load ends before any is deleted, since its text would be lost. Loaded again, a source does not bring back a
-document that it retires: its content is a repeat, and the document stays deleted.
+the text itself. Where the source does not give a duplicate of a document that goes, the load ends before any is
+deleted, since its text would be lost. Loaded again, a source does not bring back a document that it retires: its
+content is a repeat, and the document stays deleted.
 
 An error of the API ends it, with the document's `external_id` when it refuses a registration. It holds no state: run
 again on an unchanged source, it registers nothing new (ING-1) and finishes what a stopped run left. The exception is a
