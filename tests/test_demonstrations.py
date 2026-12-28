@@ -428,13 +428,13 @@ def test_a_live_demonstration_loads_its_titles_from_the_article_source(
     assert asked == ["Alpha", "Beta"] and [one[0] for one in held(url)] == ["Alpha", "Beta"]
 
 
-def test_the_repository_s_demonstrations_are_sound_and_the_live_one_is_the_page_s() -> None:
+def test_the_repository_s_demonstrations_are_sound_and_the_live_one_opens_with_the_reference_titles() -> None:
     listed = {one.name: one for one in demonstrations.listed(ROOT / "evals" / "demos")}
     live = listed["wiki-150"]
     assert live.card is not None and (live.unavailable, live.card.source) == (None, "articles")
     assert "network" in live.card.about
     titles = demonstrations.declared(ROOT / "evals" / "demos", "wiki-150")
     assert len(titles) == live.card.documents == 150
-    web = ROOT / "web" / "demo"
-    assert [title for _, title in titles] == loader.titles(web / "titles.txt")
-    assert live.card.entity_types == json.loads((web / "entities.json").read_text(encoding="utf-8"))
+    assert len(set(titles)) == 150
+    reference = loader.titles(ROOT / "fixtures" / "reference" / "titles.txt")
+    assert len(reference) == 40 and [title for _, title in titles[:40]] == reference

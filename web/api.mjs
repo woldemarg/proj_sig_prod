@@ -66,13 +66,20 @@ export function client(token, corpus, fetching = fetch) {
     turn: (id, turn) => call(`${turns(id)}/${turn}`),
     cancel: (id, turn) => call(`${turns(id)}/${turn}:cancel`, { method: "POST" }),
     // the start view (PL-101): the corpora (a reader), a corpus created with the deployment's defaults (the
-    // administrator), its newest submissions, a load of article titles and a dead job's retry (an operator)
+    // administrator), its newest submissions, a dead job's retry (an operator); the demonstrations (a reader), a
+    // profile registered and a corpus's set of them bound (the administrator), a demonstration loaded (an operator)
     corpora: () => call("/v1/corpora"),
+    demonstrations: () => call("/v1/demonstrations"),
+    profile: (profile) => call("/v1/profiles", { method: "POST", body: JSON.stringify(profile) }),
     corpus: () => call(base),
     create: (title, types) => call(base, { method: "PUT", body: JSON.stringify({ title, entity_types: types }) }),
+    bind: (title, profiles) => call(base, { method: "PUT", body: JSON.stringify({ title, profiles }) }),
     submissions: (limit) => call(`${base}/submissions${query({ limit })}`),
-    load: (label, titles) =>
-      call(`${base}/submissions:load`, { method: "POST", body: JSON.stringify({ label, titles }) }),
+    load: (demonstration) =>
+      call(`${base}/submissions:load`, {
+        method: "POST",
+        body: JSON.stringify({ label: demonstration, demonstration }),
+      }),
     retry: (job) => call(`/v1/jobs/${encodeURIComponent(job)}:retry`, { method: "POST" }),
     // a corpus's documents and a submission's counts (a reader), files added under a submission (a curator), and
     // their seal (an operator)
