@@ -427,6 +427,31 @@ def test_a_run_leaves_its_record_and_the_table_writes_the_acts_into_it(tmp_path:
     assert not path.exists()
 
 
+@pytest.mark.parametrize("fault", ["no provider named", "the corpus refused", "no counter"])
+def test_a_run_whose_first_start_fails_is_begun_again_with_its_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    def broken() -> float:
+        raise SystemExit("no gateway")
+
+    folder, live = built(tmp_path, cap=3), Live()
+    with monkeypatch.context() as once:
+        if fault == "no provider named":
+            once.delenv("IG_CHAT_PROVIDER")
+        elif fault == "the corpus refused":
+            once.setattr(Stand, "__call__", lambda _, request: httpx.Response(403, request=request))
+        else:
+            once.setattr(live, "tokens", broken)
+        with pytest.raises((SystemExit, httpx.HTTPStatusError)):
+            recorded(folder, live)
+    assert not list(ran(folder).glob("wave-*.json"))
+    monkeypatch.setenv("IG_CHAT_PROVIDER", "anthropic")
+    recorded(folder, live)
+    record = json.loads((ran(folder) / "run.json").read_text(encoding="utf-8"))
+    assert record["suite"] == "lifelong" and record["provider"] == "anthropic"  # of the start that ran
+    assert json.loads((ran(folder) / "set.json").read_text(encoding="utf-8"))["tokens"] <= 200  # before any step
+
+
 def test_the_repository_s_scenario_and_its_card_name_one_set() -> None:
     home = lifelong.SCENARIO.parent
     _, acts = lifelong.scenario(json.loads(lifelong.SCENARIO.read_text(encoding="utf-8")))
