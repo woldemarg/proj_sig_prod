@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 from ig_llm_gateway import api, stub
 
 ENVIRON = {"IG_TOKEN_INGESTION": "t-ingestion", "IG_TOKEN_NAVIGATION": "t-navigation", "IG_KEY_UPSTREAM": "k"}
+ENVIRON |= {"IG_HOSTS": "one"}
 AS_INGESTION = {"Authorization": "Bearer t-ingestion", "X-Caller": "ingestion"}
 REQUEST = {"model": "emb", "input": ["a", "b"], "input_type": "query"}
 
@@ -33,7 +34,12 @@ def config(**route: Any) -> dict[str, Any]:
     """A routes file (08 §3.1): route `emb` on backend `upstream`, for `ingestion`; `route` overrides its fields."""
     return {
         "backends": {
-            "upstream": {"type": "openai", "base_url": "http://upstream/v1", "key_variable": "IG_KEY_UPSTREAM"}
+            "upstream": {
+                "type": "openai",
+                "base_url": "http://upstream/v1",
+                "key_variable": "IG_KEY_UPSTREAM",
+                "hosts_variable": "IG_HOSTS",  # a chat's alone: no embeddings request names them
+            }
         },
         "callers": {"ingestion": "IG_TOKEN_INGESTION", "navigation": "IG_TOKEN_NAVIGATION"},
         "routes": {

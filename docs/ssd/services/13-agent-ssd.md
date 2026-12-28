@@ -82,8 +82,9 @@ start (`profiles.json`), one for each size of the model's window:
 | `window-64k` | 64,000 or more |
 | `window-32k` | 32,000 or more |
 
-None is in a deployment's default set, so a corpus has no agent until an operator binds one (`PUT
-/v1/corpora/{corpus_id}`, [09
+[Proposed, PL-188] With a chat provider chosen, the Compose project's default set names one, `IG_AGENT_PROFILE`
+(`window-200k` unless set), so a new corpus has an agent; without one no set does, and a corpus made before keeps what
+it binds until an operator binds an agent to it (`PUT /v1/corpora/{corpus_id}`, [09
 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
 A turn takes its profile and the route's window as they are when it starts, and refuses a profile that this release
 cannot run (`conflict`, `details.keys` naming the keys that it cannot: `prompt.version`, or `tools` where one is not
