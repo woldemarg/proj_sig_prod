@@ -345,7 +345,18 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 .included { padding-left: 12px; border-left: 2px solid var(--line-strong); }
 @keyframes working { 50% { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { .row::before { animation: none !important; } }
-/* the start view: the corpora's table, a state as coloured text, a load's progress */
+/* the start view: the demonstrations' cards, the corpora's table, a state as coloured text, a load's progress */
+#demos { padding: 16px; border-bottom: 1px solid var(--line); }
+#demos ul {
+  margin-top: 12px; list-style: none; display: grid; gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+}
+#demos li {
+  padding: 16px; display: flex; flex-direction: column; align-items: start; gap: 8px;
+  border: 1px solid var(--line); border-radius: var(--radius-m); overflow-wrap: anywhere;
+}
+#demos h3 { font-size: 14px; line-height: 20px; font-weight: 500; color: var(--text-primary); }
+#demos li > :last-child { margin-top: auto; }
 #corpora { width: 100%; border-collapse: collapse; }
 #corpora th, #documents th {
   height: 32px; padding: 0 16px; text-align: left; background: var(--surface-raised); color: var(--text-secondary);

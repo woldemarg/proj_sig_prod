@@ -55,21 +55,27 @@ test("reads name their node, chunk and relations", async () => {
   );
 });
 
-test("the start view lists the corpora, creates one, starts and lists its loads and retries a job", async () => {
+test("the start view lists the corpora and demonstrations, creates one, loads it, lists its loads and retries a job", async () => {
   const { calls, fetching } = recorder();
   const api = client("t", "a b", fetching);
   await api.corpora();
+  await api.demonstrations();
   await api.create("A title");
+  await api.profile({ kind: "analytics", name: "own", config: {} });
+  await api.bind("A title", { analytics: "own@1" });
   await api.submissions(1);
-  await api.load("a label", ["One", "Two"]);
+  await api.load("a-set");
   await api.retry("job 1");
   assert.deepEqual(
     calls.map((c) => [c.init.method ?? "GET", c.url, c.init.body && JSON.parse(c.init.body)]),
     [
       ["GET", "/v1/corpora", undefined],
+      ["GET", "/v1/demonstrations", undefined],
       ["PUT", "/v1/corpora/a%20b", { title: "A title" }],
+      ["POST", "/v1/profiles", { kind: "analytics", name: "own", config: {} }],
+      ["PUT", "/v1/corpora/a%20b", { title: "A title", profiles: { analytics: "own@1" } }],
       ["GET", "/v1/corpora/a%20b/submissions?limit=1", undefined],
-      ["POST", "/v1/corpora/a%20b/submissions:load", { label: "a label", titles: ["One", "Two"] }],
+      ["POST", "/v1/corpora/a%20b/submissions:load", { label: "a-set", demonstration: "a-set" }],
       ["POST", "/v1/jobs/job%201:retry", undefined],
     ],
   );

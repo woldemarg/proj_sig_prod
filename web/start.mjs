@@ -1,9 +1,7 @@
-// The start view (07 §9, PL-101): the corpora's table, the demonstration and a load's progress, from the
-// corpora's listing, each corpus's newest submission and its status. Every string is set as text.
+// The start view (07 §9, PL-101): the deployment's demonstrations as cards, the corpora's table and a load's progress,
+// from the corpora's listing, each corpus's newest submission and its status. Every string is set as text.
 
 import { button, el } from "./panels.mjs";
-
-const DEMO = "demo"; // the demonstration's corpus, unless the user names another
 
 const MAP = {
   no_run: ["no map yet", "quiet"],
@@ -16,13 +14,6 @@ export const WAITING = new Set(["registered", "processing"]); // a document's st
 
 export const count = (n, word, plural = `${word}s`) => `${n} ${n === 1 ? word : plural}`;
 
-// The article titles of a titles file: one a line, blank lines left out.
-export const titles = (text) =>
-  text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
 // A size in bytes as a person reads it.
 export function size(bytes) {
   if (bytes === null || bytes === undefined) return "—";
@@ -33,17 +24,44 @@ export function size(bytes) {
 // A refusal as the page shows it: the service's code and reason.
 export const refusal = (error) => `${error.code ?? "error"}: ${error.message}`;
 
-// The demonstration's suggested id: `demo`, or the first of `demo-2`, `demo-3`, … that no corpus has.
-export function demoId(taken) {
+// The id suggested for a demonstration's corpus: its card's, or the first of it with `-2`, `-3`, … that no corpus has.
+export function demoId(taken, own) {
   for (let n = 1; ; n += 1) {
-    const id = n === 1 ? DEMO : `${DEMO}-${n}`;
+    const id = n === 1 ? own : `${own}-${n}`;
     if (!taken.includes(id)) return id;
   }
 }
 
-// A load's progress: its documents whose processing has ended, against the titles it declared, and those that failed.
-// A load whose job succeeded is whole: a title it skipped never holds a document, and the result counts it. `parts`
-// is the text in pieces, each with its tone: failed documents `bad`, skipped titles `quiet`, when there are any.
+// The demonstrations' cards: what each shows, how many documents it loads and whether from the network, and `Load`,
+// which calls `load` with it; one that cannot be loaded says why in the button's place.
+export function showDemos(list, demos, load) {
+  list.replaceChildren(
+    ...demos.map((demo) => {
+      const { name, unavailable, card } = demo;
+      const li = el("li");
+      li.append(el("h3", card?.title ?? name));
+      if (card) {
+        const live = card.source === "articles" ? " · live, from the network" : "";
+        li.append(el("p", card.about), el("p", count(card.documents, "document") + live, { className: "meta" }));
+      }
+      li.append(
+        unavailable === null
+          ? el("button", "Load", {
+              type: "button",
+              className: "button outline",
+              ariaLabel: `Load ${card.title}`, // a list of buttons tells them apart
+              onclick: () => load(demo),
+            })
+          : el("p", `Not available: ${unavailable}`, { className: "state quiet" }),
+      );
+      return li;
+    }),
+  );
+}
+
+// A load's progress: its documents whose processing has ended, against those it declared, and those that failed.
+// A load whose job succeeded is whole: one it skipped never became a document, and the result counts it. `parts`
+// is the text in pieces, each with its tone: failed documents `bad`, skipped ones `quiet`, when there are any.
 export function progress({ declared_documents: declared, documents, job }) {
   const ended = Object.entries(documents).reduce((sum, [state, n]) => sum + (WAITING.has(state) ? 0 : n), 0);
   const done = job.status === "succeeded";
@@ -51,7 +69,7 @@ export function progress({ declared_documents: declared, documents, job }) {
   const counts = done ? count(job.result.documents, "document") : `${ended} of ${count(declared, "document")}`;
   const parts = [[`load ${job.status} · ${counts}`, tone]];
   if (documents.failed) parts.push([`, ${documents.failed} failed`, "bad"]);
-  if (done) parts.push([`, ${count(job.result.skipped, "title")} skipped`, job.result.skipped ? "quiet" : tone]);
+  if (done) parts.push([`, ${job.result.skipped} skipped`, job.result.skipped ? "quiet" : tone]);
   return {
     value: done ? declared : ended,
     max: declared,

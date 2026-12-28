@@ -149,13 +149,30 @@ export async function open(api, title, types) {
   if (types || !(await exists(api))) await api.create(title, types);
 }
 
-// A corpus created for the demonstration, whose articles never go into one that existed before. `tried` holds the
+// A corpus created for a demonstration, whose documents never go into one that existed before. `tried` holds the
 // `key` of every creation asked for: one whose answer was lost is taken up again, its title set anew.
 export async function fresh(api, title, types, tried, key) {
   const there = await exists(api);
   if (there && !tried.has(key)) throw new Error("a corpus with this ID exists: choose another ID");
   tried.add(key);
   await api.create(title, there ? undefined : types);
+}
+
+// A demonstration in a corpus of its own: created, its own profiles bound, its load started. What failed is asked for
+// again whole: the steps before it change nothing the second time.
+export async function demonstrate(api, demo, title, types, tried, key) {
+  await fresh(api, title, types, tried, key);
+  await bind(api, title, demo.card.profiles);
+  await api.load(demo.name);
+}
+
+// A demonstration's own profiles registered, one that is there already as it is, and bound over the corpus's: a
+// request with entity types may not name profiles, and one with profiles names the whole set (09 §3.2).
+export async function bind(api, title, profiles) {
+  if (!profiles.length) return;
+  const own = {};
+  for (const profile of profiles) own[profile.kind] = (await api.profile(profile)).profile_id;
+  await api.bind(title, { ...(await api.corpus()).profiles, ...own });
 }
 
 // The corpus's documents, as the service lists them, the newest first: a title, a state and a size a row.

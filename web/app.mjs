@@ -5,8 +5,8 @@
 
 import { client } from "./api.mjs";
 import {
+  demonstrate,
   entityTypes,
-  fresh,
   once,
   open,
   path,
@@ -20,6 +20,7 @@ import {
 import { bounds, draw, fitted, hit, mixed, opened, palette, panned, stale, world, zoomed } from "./map.mjs";
 import {
   button,
+  el,
   entity,
   follow,
   showChunk,
@@ -34,7 +35,7 @@ import { held, read } from "./sse.mjs";
 import { epochLine, showEpochs, showTypes, STRIP } from "./epochs.mjs";
 import { around, kind, showAround, showDocument } from "./sources.mjs";
 import { shelf } from "./shelf.mjs";
-import { count, demoId, refusal, row, showCorpora, size, titles } from "./start.mjs";
+import { count, demoId, refusal, row, showCorpora, showDemos, size } from "./start.mjs";
 import { talk } from "./talk.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -220,6 +221,7 @@ async function refresh(mine) {
   if (mine !== listing) return;
   try {
     const { items } = await mine.list.corpora();
+    mine.ids = items.map((corpus) => corpus.corpus_id);
     const answers = await Promise.all(
       items.map(async (corpus) => {
         const one = client(mine.token, corpus.corpus_id);
@@ -232,7 +234,6 @@ async function refresh(mine) {
       }),
     );
     if (mine !== listing) return;
-    mine.ids = items.map((corpus) => corpus.corpus_id);
     $("status").textContent = mine.note; // an error of an earlier poll is over
     const open = (id) => (location.hash = id); // a corpus's id needs no escaping
     const documents = (id) => (location.hash = `${id}/documents`);
@@ -263,6 +264,7 @@ function header(token, corpus, shown) {
   $("corpus-id").textContent = corpus;
   $("corpus-title").textContent = "";
   $("types").replaceChildren();
+  $("chatless").hidden = true;
   for (const [id, hash] of [["tab-map", corpus], ["tab-files", `${corpus}/documents`]]) {
     $(id).href = `#${hash}`;
     if (id === shown) $(id).setAttribute("aria-current", "page");
@@ -274,6 +276,7 @@ function header(token, corpus, shown) {
     if (!here()) return;
     $("corpus-title").textContent = title;
     if (profiles.agent) $("tab-chat").hidden = false;
+    $("chatless").hidden = Boolean(profiles.agent);
   };
   one.corpus().then(record, () => {}); // the view's to show
   one.types().then(({ labels }) => here() && showTypes($("types"), labels), () => {});
@@ -296,6 +299,28 @@ function openList(token, note = "") {
   $("status").textContent = note;
   views("start");
   refresh(mine);
+  offer(mine);
+}
+
+// The deployment's demonstrations, whether or not there is a corpus; the first with entity types is the example of
+// them that the dialog of a new corpus shows.
+async function offer(mine) {
+  const cards = $("demos").querySelector("ul");
+  try {
+    const { items } = await mine.list.demonstrations();
+    if (mine !== listing) return;
+    showDemos(cards, items, creating);
+    $("demos").hidden = !items.length;
+    const types = items.find(({ card }) => card?.entity_types)?.card.entity_types;
+    $("example").hidden = !types;
+    if (types) $("example").querySelector("pre").textContent = JSON.stringify(types, null, 2);
+  } catch (error) {
+    if (mine !== listing) return;
+    if (error.status === 401) return failed(error);
+    cards.replaceChildren(el("li", refusal(error))); // the status line is the poll's
+    $("demos").hidden = false;
+    setTimeout(() => mine === listing && offer(mine), 5000);
+  }
 }
 
 function openMap(token, corpus, front) {
@@ -577,39 +602,33 @@ for (const radio of $("add").from) radio.addEventListener("change", choosing);
 for (const button of document.querySelectorAll("[data-close]")) {
   button.addEventListener("click", () => button.closest("dialog").close());
 }
-// The dialog of a new corpus, or of the demonstration's with its fields filled in, each of which the user may change.
-async function creating(demo) {
+// The dialog of a new corpus, or of a demonstration's with its fields filled in, each of which the user may change.
+function creating(demo) {
   const mine = listing;
   if (!mine) return;
   const form = $("create");
   form.reset();
   mine.demo = demo;
-  const opening = (mine.opening = {}); // another opening of the dialog drops this one's file
-  $("new-title").textContent = demo ? "Load the demonstration" : "New corpus";
+  $("new-title").textContent = demo ? "Load a demonstration" : "New corpus";
   $("create-go").textContent = demo ? "Load" : "Create";
   $("about-demo").hidden = !demo;
+  $("about-demo").textContent = demo ? `${demo.card.about} The fields below are filled in and can be changed.` : "";
   $("example").open = false;
   $("created").textContent = "";
-  $("create-go").disabled = demo; // until its file is in
-  removable();
-  $("new").showModal();
   if (demo) {
-    form.id.value = demoId(mine.ids);
-    form.title.value = "Demonstration";
-    const text = await page("demo/entities.json").catch((error) => error);
-    if (mine !== listing || opening !== mine.opening) return;
-    if (text instanceof Error) $("created").textContent = text.message;
-    else if (!form.types.files.length) {
+    const { corpus_id: own, title, entity_types: types } = demo.card;
+    form.id.value = demoId(mine.ids, own);
+    form.title.value = title;
+    if (types) {
       const filled = new DataTransfer(); // the only way a page fills a file input
-      filled.items.add(new File([text], "entities.json", { type: "application/json" }));
+      filled.items.add(new File([JSON.stringify(types, null, 2)], "entities.json", { type: "application/json" }));
       form.types.files = filled.files;
     }
-    removable();
-    $("create-go").disabled = false;
   }
+  removable();
+  $("new").showModal();
 }
-$("new-open").addEventListener("click", () => creating(false));
-$("demo-open").addEventListener("click", () => creating(true));
+$("new-open").addEventListener("click", () => creating(null));
 
 const removable = () => ($("types-clear").hidden = !$("create").types.files.length);
 $("create").types.addEventListener("change", removable);
@@ -618,47 +637,43 @@ $("types-clear").addEventListener("click", () => {
   removable();
 });
 
-// A text file of the page.
-async function page(name) {
-  const file = await fetch(name);
-  if (!file.ok) throw new Error(`${name} answered ${file.status}`);
-  return file.text();
-}
-$("example").addEventListener("toggle", async () => {
-  const shown = $("example").querySelector("pre");
-  if ($("example").open) shown.textContent = await page("demo/entities.json").catch((error) => error.message);
-});
-
 // A corpus created with the deployment's defaults, or with the entity types of a chosen file (the administrator), then
 // its documents view; an id that exists opens that corpus's documents, rather than renaming it, unless a file is given.
-// The demonstration's is always a new one: a load of the page's titles follows, and the list shows its progress.
+// A demonstration's is always a new one: its own profiles are bound to it, its load follows, and the list shows how far
+// that has come. The dialog may be closed while this runs, and opened for another: what it was sent for stays its own,
+// and what is said of it goes to the status line then.
 $("create").addEventListener("submit", async (event) => {
   event.preventDefault();
   const mine = listing;
   if (!mine) return;
+  const { demo } = mine;
   const { id, title, types } = event.target;
   const go = $("create-go");
+  const shown = () => $("new").open && mine.demo === demo;
   $("created").textContent = "";
   go.disabled = true;
   try {
     const [file] = types.files;
+    const corpus = id.value;
+    const name = title.value.trim() || corpus;
+    const one = client(mine.token, corpus);
     const text = file ? await file.text() : "";
     const given = file && entityTypes(text);
-    const one = client(mine.token, id.value);
-    const name = title.value.trim() || id.value;
-    if (!mine.demo) {
+    if (!demo) {
       await open(one, name, given);
-      if (mine === listing) location.hash = `${id.value}/documents`;
+      if (mine === listing && shown()) location.hash = `${corpus}/documents`;
       return;
     }
-    const list = titles(await page("demo/titles.txt"));
-    await fresh(one, name, given, mine.tried, JSON.stringify([id.value, text]));
-    await one.load("demonstration", list);
-    if (mine === listing) openList(mine.token);
+    await demonstrate(one, demo, name, given, mine.tried, JSON.stringify([demo.name, corpus, text]));
+    if (mine === listing && shown()) openList(mine.token);
   } catch (error) {
     if (mine !== listing) return;
     if (error.status === 401) failed(error);
-    else $("created").textContent = error.code ? refusal(error) : error.message;
+    else {
+      const said = error.code ? refusal(error) : error.message;
+      if (shown()) $("created").textContent = said;
+      else mine.note = `${demo?.card.title ?? "New corpus"}: ${said}`; // as the next poll shows it
+    }
   } finally {
     go.disabled = false;
   }

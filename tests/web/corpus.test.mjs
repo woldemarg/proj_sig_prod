@@ -3,10 +3,12 @@
 // is in processing.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
+  bind,
+  demonstrate,
   entityTypes,
   entry,
   fresh,
@@ -66,9 +68,11 @@ test("a file of entity types is read, and one that breaks the format is refused 
   }
 });
 
-test("the page's example of entity types follows the format", () => {
-  const text = readFileSync(new URL("../../web/demo/entities.json", import.meta.url), "utf8");
-  assert.ok(entityTypes(text).entities.length > 1);
+test("the entity types of the demonstrations follow the format, which the dialog checks them by", () => {
+  const demos = new URL("../../evals/demos/", import.meta.url);
+  const given = readdirSync(demos).map((name) => new URL(`${name}/entities.json`, demos)).filter(existsSync);
+  assert.ok(given.length > 1);
+  for (const file of given) assert.ok(entityTypes(readFileSync(file, "utf8")).entities.length > 1);
 });
 
 test("an answer shows a registered file, an unchanged one, a duplicate and a refusal", () => {
@@ -239,4 +243,62 @@ test("the demonstration's corpus is new, and a creation whose answer was lost is
   await fresh(api, "Title two", "types", tried, "k");
   assert.deepEqual(made, [["T", "types"], ["Title two", undefined]]); // the title alone: its types are set
   await assert.rejects(fresh(api, "T", "others", tried, "k2"), /choose another ID/); // other types need another corpus
+});
+
+test("a demonstration's own profiles are bound over those its corpus was created with", async () => {
+  const asked = [];
+  const api = {
+    profile: async (given) => (asked.push(given.name), { profile_id: `${given.kind}:${given.name}@1` }),
+    corpus: async () => ({
+      profiles: { growth: "growth:g@1", analytics: "analytics:live@3", summary: "summary:s@3", agent: "agent:a@1" },
+    }),
+    bind: async (...given) => asked.push(given),
+  };
+  await bind(api, "T", []);
+  assert.deepEqual(asked, []); // the deployment's stand
+  const own = ["analytics", "layout"].map((kind) => ({ kind, name: `own-${kind}`, config: {} }));
+  await bind(api, "T", own);
+  const bound = {
+    growth: "growth:g@1",
+    analytics: "analytics:own-analytics@1",
+    summary: "summary:s@3", // its descriptions and its agent stay
+    agent: "agent:a@1",
+    layout: "layout:own-layout@1",
+  };
+  assert.deepEqual(asked, ["own-analytics", "own-layout", ["T", bound]]);
+});
+
+test("a demonstration is created, bound and loaded in turn, and what failed on the way is sent again whole", async () => {
+  const card = { profiles: [{ kind: "layout", name: "own", config: {} }] };
+  const tried = new Set();
+  let corpus = null;
+  for (const [broken, before] of [["create", []], ["profile", ["create"]], ["load", ["create", "profile", "bind"]]]) {
+    const asked = [];
+    const step = (name, answer) => async (...given) => {
+      if (name === broken) throw new Error(`no ${name}`);
+      asked.push(name);
+      return answer?.(...given);
+    };
+    const api = (over = {}) => ({
+      corpus: async () => corpus ?? Promise.reject(Object.assign(new Error("none"), { status: 404 })),
+      create: step("create", () => (corpus ??= { profiles: {} })),
+      profile: step("profile", () => ({ profile_id: "layout:own@1" })),
+      bind: step("bind"),
+      load: step("load", (name) => assert.equal(name, "a-set")),
+      ...over,
+    });
+    await assert.rejects(demonstrate(api(), { name: "a-set", card }, "T", undefined, tried, "k"), new RegExp(`no ${broken}`));
+    assert.deepEqual(asked, before);
+  }
+  const loaded = [];
+  const whole = {
+    corpus: async () => corpus,
+    create: async () => {},
+    profile: async () => ({ profile_id: "layout:own@1" }),
+    bind: async () => {},
+    load: async (name) => loaded.push(name),
+  };
+  await assert.rejects(demonstrate(whole, { name: "b-set", card }, "T", undefined, tried, "k2"), /choose another ID/);
+  await demonstrate(whole, { name: "a-set", card }, "T", undefined, tried, "k");
+  assert.deepEqual(loaded, ["a-set"]);
 });

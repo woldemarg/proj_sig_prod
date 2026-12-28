@@ -439,8 +439,7 @@ deployment's input, not the repository's, and is never committed or copied into 
   way every other request takes. The headers are `Content-Security-Policy` (`default-src 'none'`; `'self'` for scripts,
   styles, images and connections; `'none'` for the base address, forms and framing), `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer` and `Cache-Control: no-cache`. [Proposed, PL-101] The policy gains `font-src 'self'`
-  and nothing else, for the page's own font files; the demonstration's titles file (`web/demo/titles.txt`) is a file
-  of the page like any other.
+  and nothing else, for the page's own font files.
 - [Proposed] Each token names the identity `dev-<role>`; the token itself is not passed on. Each answer of a service
   names it in `X-Upstream`, which the route tests read; development only (PL-47).
 - The API ports are no longer published; tools on the host call the APIs through the proxy, at `IG_API_URL` with
