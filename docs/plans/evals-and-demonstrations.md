@@ -34,6 +34,7 @@ gives each suite a card, and the runs that ask a model or grow a map leave one r
 |---|---|
 | The big corpus's button | the server loads the texts **in the scenario's order**, batches sealed by size, the last act's retirement at the end; not wave by wave |
 | Naming in a public repository | `env.sample` names OpenRouter and gives the open model's id as the default; **the variable that pins the host stays empty** in the repository |
+| The agent | **every demonstration's corpus has it**, whatever its card brings, on a deployment with a chat provider |
 | Texts in the live checks | all three sets may go to the open model at OpenRouter, pinned to the approved host; **cap 5 USD**, past it the run stops and asks |
 
 Taken without asking, and reversible in review:
@@ -124,7 +125,11 @@ Taken without asking, and reversible in review:
 4. **A demonstration is a folder with `demo.json`**: `title`, `about` (the short scenario, in plain words, no
    topic word), `corpus_id` (the suggested id), `documents` (their number), `source` (`type`, one of the three,
    and its file or folder), and optionally `entity_types` (a file) and `profiles` (whole profile objects,
-   registered before the corpus is created). Nothing else: no logic of its own in ingestion.
+   registered before the corpus is created). Nothing else: no logic of its own in ingestion. **A card's profiles are
+   laid over the deployment's defaults, never in their place**: bindings named when a corpus is created replace the
+   defaults whole, the agent with them, so the corpus is created without any and then bound to its own bindings with
+   the card's put over them, as `ready.py` does. A card cannot bind or leave out an `agent` or a `summary` profile:
+   the listing refuses a `demo.json` with one, and what a corpus of the deployment has, each demonstration has.
 5. **One job loads every source.** `submissions:load` takes `titles` or `demonstration`, never both. The
    documents a source declares become the submission's rows in order, each with its **external id** (a new column;
    a title of `articles` has none until it is fetched), so a row says which document it is, and a resume matches
@@ -311,8 +316,10 @@ No API changes here: the loader as a command and as a library, which everything 
   with its title, scenario, number of documents and "Load"; the live one is marked; one that is not available says
   why and has no button.
 - The dialog there is, filled from the card (id with the next free suffix, title, entity types). On submit: each
-  profile registered, the corpus created, `load` by name. The old button and `web/demo/` go; "Show an example"
-  reads the first demonstration's entity types.
+  profile registered, the corpus created on the defaults, the card's profiles put over its bindings, `load` by name. A
+  test holds that a corpus of a card with a profile of its own keeps `summary` and `agent`; where a corpus
+  has got none, since the deployment has no chat provider, the page says so and names what sets one. The old button and
+  `web/demo/` go; "Show an example" reads the first demonstration's entity types.
 - Files: `web/start.mjs`, `web/api.mjs`, `web/app.mjs`, `index.html`, `style.css`; `tools/compose/first_run.py`'s
   path. Tests: `tests/web/start.test.mjs`, `api.test.mjs`, `corpus.test.mjs`; every string set as text.
 - Docs: 07 §9, `README.md` §4, `AGENTS.md`'s row of `web`. Screenshots of the start page in the PR.
@@ -361,10 +368,10 @@ read beside them as the check. A step that the ledger's projection puts past 5 U
    only if the account answers.
 
 **What the walk has to show before the milestone closes**: each demonstration reaches a served map from its card;
-each corpus's chat gives an answer with a source; the spend is within the cap. **What it reports beside the last
-numbers of the same model, deciding nothing**: time to the first map and to the load's end, documents failed;
-descriptions written, cut and failed; the agent's tool calls by tool and the share refused or failed; the ten
-questions' recall and support.
+each of the three corpora binds an `agent` profile, and its chat gives an answer with a source; the spend is within the
+cap. **What it reports beside the last numbers of the same model, deciding nothing**: time to the first map and to the
+load's end, documents failed; descriptions written, cut and failed; the agent's tool calls by tool and the share
+refused or failed; the ten questions' recall and support.
 
 Report `docs/reports/evals-and-demonstrations.md`, counts and codes only. Every card of `evals/README.md` filled;
 `README.md`, `AGENTS.md`, the roadmap's row and percent, the matrix.
