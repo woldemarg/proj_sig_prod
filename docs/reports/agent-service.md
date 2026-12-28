@@ -1778,3 +1778,57 @@ ones once under 64k, beside the two passes there. Under 32k nothing is changed.
 | 4 | every turn ends in an answer | none fails |
 
 Reported beside them: the price, how often a turn was sent back, and the tools that were used.
+
+### The reading: three rules hold, and rule 1 misses by 6 calls (2026-12-28)
+
+80 turns, 1.90 USD. The build also has the last corrections of issue #455, which count a passage as unread where a search
+showed only a part of it.
+
+| # | Read | Holds |
+|---|---|---|
+| 1 | 697 calls where they were 813, 0.857 of them; 691 were allowed | **no, by 6 calls** |
+| 2 | mean recall 0.775 where it was 0.796 | yes |
+| 3 | mean recall of the wide ones under 64k 0.47, where the two passes before gave 0.42 and 0.54 | yes |
+| 4 | no turn fails; one of the 80 answers, to a profile, is stored as ungrounded, as one was before | yes |
+
+| 76 single questions | without the look | look, one reading at a time | look, read together |
+|---|---|---|---|
+| mean recall | 0.748 | 0.796 | 0.775 |
+| ... English | 0.86 | 0.83 | 0.85 |
+| ... Ukrainian | 0.63 | 0.76 | 0.70 |
+| calls | 442 | 813 | 697 |
+| USD | 0.99 | 2.27 | 1.55 |
+| an answer sent back | 0 | 60 times, in 31 turns | 48 times, in 36 turns |
+
+**What is told of is read.** Where a request named two things or more, the next step read 39 of 49 things. In the build
+before, 33 such requests named 113 things, and their next steps held 30 readings. Of the 708 passages that such steps
+gave, 15 were given twice, since two of the readings held the same one.
+
+**The price falls more than the calls**, by a third: a turn that comes back less often carries a shorter history through
+fewer requests. What stays of the cost of the look is that 36 turns of 76 are told of something at all.
+
+**The recall is that of one pass.** Ten questions of the 56 are answered better than before and 13 worse. Two of them make
+most of the difference: one chain goes from 0.80 to nothing and one profile from 0.92 to 0.42. Without the chains the
+Ukrainian mean is 0.78 where it was 0.82.
+
+| Wide questions under 64k, four turns | first pass before | second pass before | now |
+|---|---|---|---|
+| planted items read | 0.68 | 0.66 | 0.76 |
+| stated by the answer | 0.42 | 0.49 | 0.48 |
+| mean recall | 0.42 | 0.54 | 0.47 |
+| calls | 115 | 149 | 143 |
+| hand-offs | 4 | 7 | 10 |
+| USD | 0.27 | 0.35 | 0.35 |
+
+More is read, the context is full sooner, and it begins again from its notes more often; what the answer states is what
+it was.
+
+| Tools, calls by the model | `read` | `search` | `find_entities` | `facet` | `notes` | others | refused |
+|---|---|---|---|---|---|---|---|
+| 76 single, before | 155 | 150 | 85 | 31 | 18 | 2 | 42, 34 of them made before |
+| 76 single, now | 152 | 109 | 83 | 19 | 12 | 1 | 23, 15 of them made before |
+| 4 wide, before, a pass | 53 | 23 | 39 | 3 | 13 | 0 | 19, all made before |
+| 4 wide, now | 90 | 48 | 17 | 6 | 15 | 1 | 32, 29 of them made before |
+
+**The change stays.** The rule on the calls is missed and is not moved; three of the four rules hold, a single question
+costs a third less, and nothing was traded for it beyond what one pass differs from another by.
