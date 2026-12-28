@@ -631,22 +631,25 @@ def definitions(names: list[str], more: Mapping[str, Described] = MappingProxyTy
     return tools
 
 
-def written(more: Mapping[str, Described] = MappingProxyType({})) -> re.Pattern[str]:
-    """What finds a call that a model wrote as text: a tag of calls with a tool's name in it, or a tool's name with one
-    of its own arguments. A tool's name in a sentence is none, and neither is a call set as code inside a line."""
-    tools = [one["function"] for one in definitions([*TOOLS, *more], more)]
-    names = "|".join(one["name"] for one in tools)
-    own = [(one["name"], "|".join(one["parameters"]["properties"])) for one in tools]
+def written(tools: list[dict[str, Any]]) -> re.Pattern[str]:
+    """What finds a call of one of the `tools` that a model wrote as text: a tag of calls that opens one, a tool's name
+    with an argument of its own, a line that begins with a tool's name and an object, or an object that names a tool
+    and its arguments. A tool's name in a sentence is none."""
+    own = {one["function"]["name"]: "|".join(one["function"]["parameters"]["properties"]) for one in tools}
+    names = "|".join(own)
     called = "|".join(
-        rf"""{name}(?:\(\s*(?:{keys})\s*=|["']?\s*[:(]?\s*\{{\s*["'](?:{keys})["']\s*:)""" for name, keys in own
+        rf"""{name}(?:\(\s*(?:{keys})\s*=|["']?\s*+(?:[:(]\s*+)?\{{\s*["'](?:{keys})["']\s*:)"""
+        for name, keys in own.items()
     )
     forms = (
-        rf"(?<![\w.`])(?:{called})",
-        rf"<\|?(?:tool_call|tool_code|function_calls?)\b.{{0,60}}?\b(?:{names})\b",
-        rf"<call:\s*(?:{names})\b",
+        rf"(?<![\w.])(?:(?:default_api|functions)\.)?(?:{called})",  # as code of some models has it
+        rf"""^\s*+(?:{names})\s*+\{{\s*["']\w+["']\s*:""",  # an argument may be made up where its line is a call
+        rf"""<\|?(?:tool_calls?|tool_code|function_calls?)\|?>\s*+(?:[\[{{]\s*["'{{]|<(?!/)|(?:{names})\s*[\n({{<])""",
+        rf"\bcall:(?:{names})[({{]",
+        rf"""<(?:\w+:)?invoke name=["'](?:{names})\b""",
         rf'"name"\s*:\s*"(?:{names})"\s*,\s*"(?:arguments|parameters|input)"',
     )
-    return re.compile("|".join(forms), re.DOTALL)
+    return re.compile("|".join(forms), re.MULTILINE)
 
 
 def form(pattern: str) -> str:

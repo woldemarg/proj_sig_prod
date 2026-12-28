@@ -364,8 +364,9 @@ Rules:
   text is asked for once more.
 - **One repeat for each request with `none`.** A reply to it is no answer when it holds no text, when the cap cut it,
   or when it writes a call out as text: in each empty one that the gate saw the model had thought until the cap, and
-  five of the six written calls that were stored as answers stood in such replies. In each case the reply is left out
-  and the same request goes once more, its message still last and without reasoning, for a cut one with the higher cap
+  the six written calls that were stored as answers all stood in such replies. In each case the reply is left out
+  and the same request goes once more (but the one that writes a context's notes down is asked once, and what came of
+  it is kept), its message still last and without reasoning, for a cut one with the higher cap
   of the rule above, which a repair has from its start, since the answer it writes again may have needed it. There is no
   other repeat beside this one. It is not counted in `budget.steps`, as the repair is not (section 7.3). When the second
   reply is no answer either, an answer and a repair differ. Without an answer there is nothing to store: the turn fails

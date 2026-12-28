@@ -2060,20 +2060,26 @@ Issue [#462](https://github.com/woldemarg/proj_sig_prod/issues/462). A model som
 words. Nothing runs it, the marks before it hold, and the reply was stored as an answer. The rule was drawn from the
 answers that are kept of the readings above, without a model.
 
-| Model | answers stored | a call written as text | another answer that the rule takes |
+| Model | different answers | a call written as text | another answer that the rule takes |
 |---|---|---|---|
-| `google/gemma-4-26b-a4b-it` | 3,100 | 6 | 0 |
-| `claude-haiku-5-5` | 1,182 | 0 | 0 |
+| `google/gemma-4-26b-a4b-it` | 2,660 | 6 | 0 |
+| `claude-haiku-5-5` | 798 | 0 | 0 |
 | `claude-sonnet-5-5` | 187 | 0 | 0 |
 
 - *The six are spelt in six ways:* `<tool_call>{…}</tool_call>`, `<tool_code>{…}</tool_code>`, `name {…}` on a line,
   `<call:name(…)>`, `name(key='…')` in a block of code, and a list `[{"name": {…}}, …]`. One stands after Ukrainian
-  text. So the rule goes by what they share, a tool's name with that tool's own argument, and not by one spelling.
-- *Where they were written.* Five in the request that writes the answer once more, without tools; the sixth at a
-  budget's end, after a cut reply. Five of the six cite nothing.
+  text. Three of the six give `facet` an argument that it does not have. So the rule goes by the form and not by one
+  spelling: a tag of calls that opens one, a tool's name with that tool's own argument, a line that begins with a tool's
+  name and an object, an object that names a tool and its arguments. Some spellings that no model here used are known
+  too, as `default_api.search(…)`, `call:search{…}` and `<invoke name="search">`.
+- *Where they were written.* All six in a request without tools: five in the one that writes the answer once more; the
+  sixth at a budget's end, after a cut reply. There it was the second of two, so that turn would now fail, with
+  `upstream_error`, in place of a call for its answer. Five of the six cite nothing.
 - *A looser rule takes honest answers.* With a space allowed before a bracket, and a square bracket taken for an
   argument, it takes three answers of `claude-haiku-5-5`, in which a tool's word stands before a reference. A name with
   any bracket after it, `name()` or `name("…`, would take what a passage on software quotes, `file.read()` and
   `re.search("…")`; none of the six is spelt so, and the rule leaves these forms out. It leaves out a call set as code
-  inside a line too, by which an answer may tell what it looked for.
-- *What it does not see* is a reply of reasoning that holds no call.
+  inside a line too, by which an answer may tell what it looked for; the loop's own log and the headings of its results
+  now set a call so.
+- *What it does not see* is a reply of reasoning that holds no call. *What it takes and need not* is a block of code or
+  data in an answer that has a tool's name with one of its arguments, `search(query=…)`, as a passage on software may.

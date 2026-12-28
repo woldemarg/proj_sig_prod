@@ -59,7 +59,8 @@ WORDS = 200  # characters of a context's first message beside its parts: what is
 FRAME = 120  # characters around a result's content: its role, the id of its call
 NEAREST = 20  # passages that a turn opens with, as many as fit: what the plain retrieval that it is held against reads
 LOGGED = 200  # calls that `log.md` shows
-WRITTEN = catalogue.written({"notes": workspace.tool()})
+NOTES = {"notes": workspace.tool()}  # the one tool that is not over the graph
+CALL, QUOTED = catalogue.written(catalogue.definitions([*catalogue.TOOLS, *NOTES], NOTES)), re.compile(r"`[^`\n]+`")
 NOT_RUN = Result('{"error":{"code":"not_run"}}', error={"code": "not_run", "message": "the call was not run"})
 clock = time.monotonic
 
@@ -193,7 +194,7 @@ class Turn:
 
 
 def offered(profile: Profile) -> list[dict[str, Any]]:
-    return catalogue.definitions(profile.tools, {"notes": workspace.tool()})
+    return catalogue.definitions(profile.tools, NOTES)
 
 
 def system(profile: Profile) -> str:
@@ -207,9 +208,14 @@ def fixed(profile: Profile) -> int:
     return len(system(profile)) + len(tools) + WORDS
 
 
+def writes(text: str) -> bool:
+    """Whether a text writes out a call, which nothing runs; one that is set as code inside a line is told of."""
+    return bool(CALL.search(QUOTED.sub("", text)))
+
+
 def answers(reply: Message) -> bool:
     """Whether the reply ended by itself with a text, and none that writes out a call."""
-    return bool(reply["finish_reason"] == "stop" and reply["content"].strip() and not WRITTEN.search(reply["content"]))
+    return bool(reply["finish_reason"] == "stop" and reply["content"].strip() and not writes(reply["content"]))
 
 
 def nothing(reply: Message) -> bool:
@@ -220,7 +226,7 @@ def nothing(reply: Message) -> bool:
 def why(reply: Message) -> str:
     """Why a reply is nothing: the cap cut it, it calls for more than a step can answer, it wrote a call as text, or it
     is empty."""
-    ended = "written" if WRITTEN.search(reply["content"]) else "empty"
+    ended = "written" if writes(reply["content"]) else "empty"
     return {"length": "cut", "crowded": "crowded"}.get(reply["finish_reason"], ended)
 
 

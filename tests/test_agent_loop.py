@@ -307,12 +307,20 @@ def test_a_reply_that_names_its_passages_by_their_numbers_alone_is_taken_where_i
     _, kept = turned(Model(LOOK, READ_TWO, draft, numbered, mended), answer=of_two)
     assert [code for _, code, _ in marks(kept)] == ["again", "repair"] and kept.answer and kept.answer.grounded
     assert kept.answer.text == mended["message"]["content"]
-    for lost in (EMPTY, WROTE, says("A is so, and so is B.")):  # and where they are not, it has no source left
+    for lost in (EMPTY, says("A is so, and so is B.")):  # and where they are not, it has no source left
         _, kept = turned(Model(LOOK, READ_TWO, draft, numbered, lost), answer=of_two)
         assert kept.answer and (kept.answer.text, kept.answer.grounded) == ("A is so [chunk:1].", True)
     half = says("A is so [chunk:1], and so is B [2].")  # what it keeps is enough
     _, kept = turned(Model(LOOK, READ_TWO, draft, half, EMPTY), answer=of_two)
     assert kept.answer and (kept.answer.text, kept.answer.grounded) == ("A is so [chunk:1], and so is B.", False)
+
+
+def test_a_repair_that_ends_with_a_call_as_text_leaves_the_answer_it_was_to_mend() -> None:
+    alone, wrote = profile(context={"rewrite": False}), says('A is so [chunk:1].\n\nfind_entities {"name":"B"}')
+    model = Model(LOOK, READ_TWO, says("A is so [chunk:1], and B [chunk:77]."), wrote, wrote)
+    _, kept = turned(model, alone, answer=of_two)
+    assert marks(kept)[-1] == (4, "again", {"reason": "written"}) and len(model.sent) == 5
+    assert kept.answer and (kept.answer.text, kept.answer.removed) == ("A is so [chunk:1], and B.", 1)
 
 
 def test_an_answer_that_no_passage_was_read_for_stands_as_it_came() -> None:

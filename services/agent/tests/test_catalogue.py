@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from itertools import product
@@ -14,14 +15,17 @@ from typing import Any
 import httpx
 import pytest
 import yaml
-from ig_agent import catalogue, held, navigation, workspace
+from ig_agent import catalogue, held, loop, navigation, workspace
 from ig_agent.results import LEAST, Result
+from ig_agent.transcript import ToolStep
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "ssd" / "contracts"
 READER = navigation.Reader("reader-1", "reader", str(uuid.uuid4()))
+CALLED = ToolStep(seq=1, call=1, tool="search", input={"query": "Alpha"}, outcome="ok", counts={"results": 2})
+FACETED = held.Had(("facet", '{"by":"entity"}'), Result('{"groups":[]}'))
 BASIS = {"epoch": 3, "run_id": "00000000-0000-4000-8000-0000000000aa"}
 DOCUMENT = {"ref": f"document:{uuid.UUID(int=7)}", "title": "Notes «A»", "date": "2024-01-15", "kind": None}
 
@@ -67,10 +71,17 @@ def asked(answer: Answer, name: str, arguments: dict[str, Any], bound: int = 120
         '<|tool_call>call:describe{node_ref:<|"|>community:7<|"|>}<tool_call|>',
         'notes({"command": "view", "path": "plan.md"})',
         'search: {"query": "Alpha"}',
+        'I will look further.\n\nfacet {"text": "Alpha"}',  # with an argument that it does not have
+        '```tool_code\nprint(default_api.search(query="Alpha"))\n```',
+        'functions.search({"query": "Alpha"})',
+        "call:search{query:Alpha}",
+        '<invoke name="search">\n<parameter name="query">Alpha</parameter>',
+        '<tool_call>\n{"arguments": {"query": "a question of more words than a few, as most are"}, "name": "search"}',
+        "<tool_call>search\n<arg_key>query</arg_key>\n<arg_value>Alpha</arg_value>",
     ],
 )
 def test_a_call_that_a_text_holds_is_known(text: str) -> None:
-    assert catalogue.written({"notes": workspace.tool()}).search(text)
+    assert loop.writes(text)
 
 
 @pytest.mark.parametrize(
@@ -85,11 +96,23 @@ def test_a_call_that_a_text_holds_is_known(text: str) -> None:
         'The record is {"name": "read", "size": 4} and its neighbors: {"left": 1} [chunk:9].',
         "`re.search(query=1)` is an error [chunk:9].",
         'I looked twice, by `search(query="Alpha")` and `facet {"text": "Alpha"}`, and found nothing.',
+        '`find_entities(name="A"); search(query="A")`, then `{"name": "search", "arguments": {"query": "A"}}`.',
+        "Models mark a call with <tool_call> tags, which a server must read, and </tool_call> [chunk:7].",
+        "The text between <tool_call></tool_call> is the call; my last call: search (by words) found 3 [chunk:7].",
+        "So I looked:\n\n"
+        + workspace.entry(CALLED)
+        + "\n"
+        + held.material([FACETED]),  # as the log and a result say it
         "",
     ],
 )
 def test_a_text_that_names_a_tool_or_quotes_code_holds_no_call(text: str) -> None:
-    assert not catalogue.written({"notes": workspace.tool()}).search(text)
+    assert not loop.writes(text)
+
+
+def test_a_long_run_of_blanks_after_a_tool_s_name_costs_no_time() -> None:
+    began = time.perf_counter()
+    assert not loop.writes("search" + " " * 40_000 + "x") and time.perf_counter() - began < 1
 
 
 def found(result: Any) -> dict[str, Any]:

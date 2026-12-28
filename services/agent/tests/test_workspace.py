@@ -384,10 +384,10 @@ def test_the_index_and_the_log_are_viewed_as_notes_are() -> None:
         counts={"chars": 99},
     )
     log = did(space, "view", log=[wrote], path="log.md")["content"]
-    assert log.endswith('notes {"command":"create"}: 99 chars') and log.startswith("- 20")
+    assert log.endswith('`notes {"command":"create"}`: 99 chars') and log.startswith("- 20")
     failed = {"input": {"command": "create"}, "error": {"code": "unread", "message": "not read: chunk:5"}}
     refused = ToolStep.model_validate(wrote.model_dump() | failed | {"outcome": "error"})
-    assert workspace.entry(refused).endswith('{"command":"create"}: unread, not read: chunk:5')
+    assert workspace.entry(refused).endswith('{"command":"create"}`: unread, not read: chunk:5')
     for name in ("index.md", "log.md"):
         assert did(space, "delete", path=name)["error"]["code"] == "not_found"
 
@@ -642,7 +642,7 @@ def test_an_archive_holds_a_file_for_each_note_an_index_and_a_log() -> None:  # 
     texts = {name: packed.read(name).decode() for name in packed.namelist()}
     assert {*texts} == {"index.md", "log.md", *space.notes}
     assert yaml.safe_load(texts["index.md"].split("---\n")[1]) == {"okf_version": "0.2"}
-    assert space.index() in texts["index.md"] and texts["log.md"].endswith('search {"query":"q"}: 2 results\n')
+    assert space.index() in texts["index.md"] and texts["log.md"].endswith('`search {"query":"q"}`: 2 results\n')
     for path in space.notes:
         front, body, ends = parsed(texts[path])
         assert front["type"] and {*re.findall(r"\[\^([^\]]+)\]", body)} <= {*ends}

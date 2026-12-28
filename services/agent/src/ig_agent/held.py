@@ -42,7 +42,7 @@ def material(had: list[Had]) -> str:
     nothing read what was `glimpsed`; then each other result as it is."""
     rest = [one for one in had if one.call and one.call[0] not in ("search", "read") and not one.result.error]
     rows = catalogue.passages([*(one.result for one in had), Result("", extracts=[*glimpsed(had).values()])])
-    return "\n".join([*rows, *(f"## {' '.join(one.call or ())}\n{one.result.content}" for one in rest)])
+    return "\n".join([*rows, *(f"## `{' '.join(one.call or ())}`\n{one.result.content}" for one in rest)])
 
 
 def meant(ref: Any, known: Collection[str]) -> Any:

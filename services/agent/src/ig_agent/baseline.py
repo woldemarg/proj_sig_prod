@@ -105,8 +105,8 @@ class Asked:
         return texts
 
     def answer(self, question: Question) -> Answer:
-        """A reply that the cap cut is asked for once more, with twice the cap, as the agent's own is; an empty one the
-        gateway itself refuses."""
+        """A reply that the cap cut, or that writes out a call, is asked for once more, with twice the cap, as the
+        agent's own is; an empty one the gateway itself refuses."""
         said = [*(self.passages(question) or [NOTHING]), prompt.QUESTION.format(question=question.question)]
         messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "\n\n".join(said)}]
         for cap in (OUTPUT, 2 * OUTPUT):

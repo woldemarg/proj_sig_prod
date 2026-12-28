@@ -610,12 +610,20 @@ def test_what_was_sent_back_stands_beside_what_is_found_after_it() -> None:
     assert BOTH in last(model, 6) and kept.answer and kept.answer.text == BOTH
 
 
-@pytest.mark.parametrize(("last", "stored"), [(OF_B, BOTH), (says("Of B [chunk:2], and", "length"), "Of A [chunk:1].")])
+OF_B_CUT, OF_B_WRITTEN = says("Of B [chunk:2], and", "length"), says('Of B [chunk:2].\n\nsearch {"query": "B"}')
+
+
+@pytest.mark.parametrize(
+    ("last", "stored"), [(OF_B, BOTH), (OF_B_CUT, "Of A [chunk:1]."), (OF_B_WRITTEN, "Of A [chunk:1].")]
+)
 def test_what_a_budget_s_end_finds_beside_it_stands_with_it_too(last: Any, stored: str) -> None:
     script = (NAMED, DRAFT, ALL, MORE, says("- B [chunk:2]"), last, last)  # which does not keep what was sent back
     _, kept = turned(Model(*script), on(budget={"steps": 6}), having({"A": 3}))
     assert "budget" in [code for _, code, _ in marks(kept)]
-    assert kept.answer and (kept.answer.text, kept.answer.partial) == (stored, True)  # a cut one is no answer
+    assert kept.answer and (kept.answer.text, kept.answer.partial) == (
+        stored,
+        True,
+    )  # no answer: a cut one, a written call
 
 
 def test_what_is_put_together_is_what_a_repair_falls_back_to() -> None:
