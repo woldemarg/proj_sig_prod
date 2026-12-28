@@ -59,6 +59,7 @@ class Call:
     wait: float = 0  # seconds that a description may take to be written
     look: Callable[[], object] = lambda: None  # called before each reading of that wait: what it raises ends the call
     had: Collection[str] = ()  # the chunks whose text the model has before it
+    full: int = 0  # characters that the result of such a call has where no other shares its step
 
 
 def listed(ref: str, document: dict[str, Any] | None = None, read: bool = False, title: str | None = None) -> Any:

@@ -1871,3 +1871,184 @@ names one by its question where it had its path, and the title above the questio
 order and not that they stand in it. And an answer was shown with a mark in the place of a table that it had included,
 also where it would have fitted with the table: the room that the answers leave goes to their tables now. None of the 48
 answers of the reading included a note, so the reading says nothing of a list that is kept as one.
+
+## Long research: what is told of is read together (issue #458)
+
+### Requests asked again (2026-12-27)
+
+The turns of issue #455 were told 53 times of two things or more that had unread passages, 218 in all. In its next step
+the model read 43 of them, and 2 of those steps held more than one reading. What it had been told was how the first is
+read.
+
+18 of these requests, spread evenly over the 53, were asked again apart from the agent, with another last sentence: that
+each thing that bears on the question be read in the next step, several calls at once, up to four. 0.08 USD.
+
+| 18 requests, 58 things | as it was | asked for several at once |
+|---|---|---|
+| things read in the next step | 17 | 45 |
+| steps of several readings | 0 | 16 |
+| steps without a call | 0 | 0 |
+
+A step's bound is shared by its calls. So the loop asks for as many as it gives 5,000 characters each, some four
+passages: four under the windows of 200,000 and 64,000 tokens, and one under that of 32,000, whose step holds one
+reading and where the sentence stays as it was. A reading of a scope that has more than four times what it gave says that
+this is too many to read on. By a quarter of a step, as three others leave it, that would be said of a thing with some
+25 passages under 64k, which is read to its end by itself; so it is now judged by what a reading gives that has its step to itself.
+
+### Rules (2026-12-27, before the first paid run of the changed build)
+
+The 76 single questions of dev-cases are asked once of the changed build, beside those of issue #455, and the four wide
+ones once under 64k, beside the two passes there. Under 32k nothing is changed.
+
+| # | Rule | Holds when |
+|---|---|---|
+| 1 | single questions cost less | they take no more than 0.85 of the 813 calls |
+| 2 | and lose nothing | their mean recall is no more than 0.04 below 0.796 |
+| 3 | nor do the wide ones | the mean recall under 64k is no more than 0.05 below 0.48 |
+| 4 | every turn ends in an answer | none fails |
+
+Reported beside them: the price, how often a turn was sent back, and the tools that were used.
+
+### The first reading: three rules hold, and rule 1 misses by 6 calls (2026-12-28)
+
+80 turns, 1.90 USD. The build also has the last corrections of issue #455, which count a passage as unread where a search
+showed only a part of it.
+
+| # | Read | Holds |
+|---|---|---|
+| 1 | 697 calls where they were 813, 0.857 of them; 691 were allowed | **no, by 6 calls** |
+| 2 | mean recall 0.775 where it was 0.796 | yes |
+| 3 | mean recall of the wide ones under 64k 0.47, where the two passes before gave 0.42 and 0.54 | yes |
+| 4 | no turn fails; one of the 80 answers, to a profile, is stored as ungrounded, as one was before | yes |
+
+| 76 single questions | without the look | look, one reading at a time | look, read together |
+|---|---|---|---|
+| mean recall | 0.748 | 0.796 | 0.775 |
+| ... English | 0.86 | 0.83 | 0.85 |
+| ... Ukrainian | 0.63 | 0.76 | 0.70 |
+| calls | 442 | 813 | 697 |
+| USD | 0.99 | 2.27 | 1.55 |
+| an answer sent back | 0 | 60 times, in 31 turns | 48 times, in 36 turns |
+
+**What a single question's turn is told of is read, and a wide one's less.**
+
+| Requests that named two things or more | requests | things named | readings in the next step |
+|---|---|---|---|
+| 76 single, before | 33 | 113 | 30 |
+| 76 single, now | 17 | 49 | 39 |
+| 4 wide, now: an answer sent back | 5 | 28 | 13 |
+| 4 wide, now: a context begun again after a hand-off | 10 | 79 | 12 |
+
+Of the 313 passages that the single questions' steps of several readings gave, 15 were given twice, since two of the
+readings held the same one.
+
+**The price falls more than the calls**, by a third: a turn that comes back less often carries a shorter history through
+fewer requests. What stays of the cost of the look is that 36 turns of 76 are told of something at all.
+
+**The recall is that of one pass.** Ten questions of the 56 are answered better than before and 13 worse. Two of them make
+all of the difference: one chain goes from 0.80 to nothing and one profile from 0.92 to 0.42. Without the chains the
+Ukrainian mean is 0.78 where it was 0.82.
+
+Neither of the two was lost to reading together, as their records show. None of the 76 turns, before or now, had a
+hand-off, so no context was left. The profile's turn made no step of several readings and was told of one thing; it read
+the 54 passages that the turn before had read, and six more, and stated less of them. The chain's question names
+something that two texts give different parts for. Its turn took up the other one first, and once read two things in one
+step. Of the 16 passages that the answer before had cited for the parts in question it read 12, ten of them by one
+reading; the draft that followed gives other sentences of that reading in the place of the makers, and so do the later
+drafts and the answer. So both were lost in the writing. Over the 28 Ukrainian questions that have a recall the
+difference is 0.06 with a standard error of 0.04, which one pass does not tell from none; a second was not made.
+
+| Wide questions under 64k, four turns | first pass before | second pass before | now |
+|---|---|---|---|
+| planted items of which a passage was read | 0.68 | 0.66 | 0.76 |
+| ... given with all their names | 0.55 | 0.50 | 0.62 |
+| stated by the answer | 0.42 | 0.49 | 0.48 |
+| mean recall | 0.42 | 0.54 | 0.47 |
+| calls | 115 | 149 | 143 |
+| hand-offs | 4 | 7 | 10 |
+| USD | 0.27 | 0.35 | 0.35 |
+
+More is read, the context is full sooner, and it begins again from its notes more often; what the answer states is what
+it was. More was refused too, 32 calls where it was 19 a pass, and 19 of them stand in the last five steps of one turn.
+
+| Tools, calls by the model | `read` | `search` | `find_entities` | `facet` | `notes` | others | refused |
+|---|---|---|---|---|---|---|---|
+| 76 single, before | 155 | 150 | 85 | 31 | 18 | 2 | 42, 34 of them made before |
+| 76 single, now | 152 | 109 | 83 | 19 | 12 | 1 | 23, 15 of them made before |
+| 4 wide, before, a pass | 53 | 23 | 39 | 3 | 13 | 0 | 19, all made before |
+| 4 wide, now | 90 | 48 | 17 | 6 | 15 | 1 | 32, 29 of them made before |
+
+**The change stays.** The rule on the calls is missed and is not moved; the three others hold, and a single question
+costs a third less, for a recall that is within its rule in the one pass that was made.
+
+### What the review found in it, and what is asked again (2026-12-28, before the run)
+
+The review of the change read the refusals of the wide questions, and found two faults older than it.
+
+- **A scope lost its link.** The loop names a thing by `{"mentions": ["entity:5"], "link": "any"}`. The model often
+  writes that clause inside its own list, `{"mentions": [{"mentions": ["entity:5"], "link": "any"}]}`. Such a call was
+  understood and its `link` dropped, so that only the passages with an extracted mention were read. The thing was told of
+  again, the same call made again, and refused, since its result stood above. Of the 69 readings with a scope in the wide
+  questions 36 were so, and all 22 readings that were refused as made before; of the 91 of the single questions one.
+  The clause is now taken with what it says beside its list.
+- **Two messages said the opposite.** After a hand-off a reading said that all of a scope was read, above or in the
+  notes, and the same call once more that its passages were not read. Both now count what was noted down.
+
+A step of several readings under 32k is judged by the new measure too, which the rules above had left out; the sentence
+is unchanged there.
+
+The four wide questions are asked twice more under 64k, of the build so mended, and rule 3 is read over those two
+passes, as the two before it were. The single questions are not asked again.
+
+### The wide questions of the mended build: rule 3 holds (2026-12-28)
+
+8 turns, 0.58 USD, each ended in an answer. The mean recall is 0.51 over the two passes, where rule 3 asks for 0.43 and
+the passes before the change gave 0.48.
+
+| Wide questions under 64k, four turns a pass | before, two passes | first build, one | mended, two passes |
+|---|---|---|---|
+| planted items of which a passage was read | 0.68, 0.66 | 0.76 | 0.65, 0.73 |
+| ... given with all their names | 0.55, 0.50 | 0.62 | 0.53, 0.61 |
+| stated by the answer | 0.42, 0.49 | 0.48 | 0.44, 0.54 |
+| mean recall | 0.42, 0.54 | 0.47 | 0.48, 0.55 |
+| calls | 115, 149 | 143 | 118, 112 |
+| hand-offs | 4, 7 | 10 | 7, 6 |
+| USD | 0.27, 0.35 | 0.35 | 0.28, 0.30 |
+
+| Tools, calls by the model, a pass | `read` | `search` | `find_entities` | `facet` | `notes` | others | refused |
+|---|---|---|---|---|---|---|---|
+| before | 53 | 23 | 39 | 3 | 13 | 0 | 19, all made before |
+| first build | 90 | 48 | 17 | 6 | 15 | 1 | 32, 29 of them made before |
+| mended | 77 | 26 | 26 | 3 | 14 | 0 | 13, 8 of them made before |
+
+- *The lost link is gone.* 5 of the 115 readings with a scope were written with the clause in its own list; none was
+  refused, where 22 were. Two readings with a scope were refused as made before, for another reason.
+- *More of what is told of is read.* 22 requests named two things or more, 154 in all, and the next step held 58
+  readings; the first build gave 25 to 107 things in 15 requests. It is after a hand-off that the request is followed
+  better than it was:
+
+  | Requests that named two things or more | requests | things named | asked for | readings in the next step |
+  |---|---|---|---|---|
+  | first build, an answer sent back | 5 | 28 | 16 | 13 |
+  | first build, a context begun again | 10 | 79 | 35 | 12 |
+  | mended, an answer sent back | 9 | 57 | 32 | 25 |
+  | mended, a context begun again | 13 | 97 | 47 | 33 |
+
+  A request asks for four readings at the most. Of the contexts begun again 3 of 13 made none in their next step, where
+  5 of 10 had.
+- *The gain is in the steps, not in the recall.* A pass takes 115 calls where it took 132, at about the same price, and what is
+  read and stated lies within what two passes of one build differ by. Four questions a pass do not show more.
+
+**What stays open.** Of the 11 calls refused for another reason than a repeat 9 stand in one turn, and 6 of those give a
+name of two words where a clause `text` takes single words, four steps in all. The refusal says so and is not followed.
+
+### A name of two words is understood (2026-12-28)
+
+Over the 2,121 turns that are kept of this model 9 calls in 4 turns were refused so; in 8 the name stood alone in its
+clause, in one it stood among designations. A list of words asks for the passages that hold any of them, and a name for
+those that hold each of its words, so it is now written out as a clause for each word.
+
+Three of these names, asked of the graph again without a model, give 2, 35 and 2 passages, and the entity of that very
+name, by either link, has as many. The questions were not asked again of a model: a call that was refused is now
+answered, and nothing else is changed. A name with a number or a single letter, and several names in one item, are
+refused as before: without what a scope cannot ask for, it would ask for more than was meant. None of the 9 was so.

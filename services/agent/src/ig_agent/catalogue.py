@@ -9,16 +9,19 @@ another agent would be its second caller (§6.1).
 import json
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import partial
-from itertools import batched, zip_longest
+from itertools import batched, product, zip_longest
+from math import prod
 from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
+from ig_common.forms import CYRILLIC
 from ig_common.http import ApiError
 from ig_common.scope import CLAUSES, FORMS, REFERENCES, ChunkRef, Label, ReadRef, Scope, Strict, sendable
-from pydantic import AfterValidator, BeforeValidator, Field, StringConstraints, ValidationError
+from pydantic import AfterValidator, Field, StringConstraints, ValidationError, WrapValidator
 
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.nodes import (
@@ -88,16 +91,64 @@ DATED = (
     ' list, gives the newest value with its date and then the earlier: "As of 2024-03-05 it is 40 [chunk:1203]; a'
     ' report of 2023-01-09 gave 35 [chunk:88]."'
 )
-FAR = 4  # times what one reading gave: a scope that holds more is not read to its end
+FAR = 4  # times what a reading gives that has its step to itself: a scope with more is not read to its end
+BESIDE = ("link", "within")  # what a clause says beside the list it is known by
 SEVERAL = re.compile(r"(?:^|\s)OR(?=\s|$)")  # what stands between the things that one query looks for
 SOUGHT = 12  # of them, how many a search looks for
+TOKEN = re.compile(r"\w(?:[\w./'’-]*\w)?")  # a word, or a designation with its signs
+PHRASE = 4  # words of a name: a text with more is a sentence, and no thing to look for
 SUCH = '{"all": [{"mentions": ["entity:5512"]}]}'  # a scope, for a tool that is not told the grammar of one
 FORM = f'a scope is {{"all": [clause, ...]}}, a clause an object with one of the keys {", ".join(FORMS)}'
 
 
-def whole(given: Any) -> Any:
-    """The scope that a clause by itself stands for: models write one so, whatever the schema says."""
-    return {"all": [given]} if isinstance(given, dict) and given and "all" not in given else given
+def stem(word: str) -> str:
+    """What a `word` begins with in most of its forms: it less its last third, where the endings are, but for a short
+    one, of which a Cyrillic word changes its last letter, and a designation, which has other signs than letters."""
+    letters = re.sub("['’-]", "", word)
+    plain = len(letters) > (3 if CYRILLIC.search(word) else 4) and letters.isalpha()
+    return word[: len(word) - len(word) // 3] if plain else word
+
+
+def tiny(word: str) -> bool:
+    """Whether no scope can ask for the `word`."""
+    return sum(map(str.isalnum, word)) < 3
+
+
+def stems(name: str) -> list[str]:
+    """What the words begin with that a passage holds which speaks of this `name`: each of its own, but the tiny ones.
+    None, of a sentence."""
+    words = [word for word in TOKEN.findall(name) if not tiny(word)]
+    return [stem(word) for word in words] if len(words) <= PHRASE else []
+
+
+def apart(item: Any) -> list[str]:
+    """The stems of an item that is a name of several words and no more. A list is none, and neither is one with a tiny
+    word that says which it is, a number or a capital, since the scope would then ask for less than that."""
+    if not isinstance(item, str) or len(item.split()) < 2 or re.search("[,;]", item):
+        return []
+    return stems(item) if all(word.islower() for word in TOKEN.findall(item) if tiny(word)) else []
+
+
+def worded(clause: Any) -> list[Any]:
+    """The clauses that say what a clause `text` means which has names of several words among its items. It asks for any
+    of its items, and of a name for each word: x, or both a and b, is x or a, and x or b."""
+    items = clause.get("text") if isinstance(clause, dict) else None
+    if not isinstance(items, list):
+        return [clause]
+    each = [apart(item) or [item] for item in items]
+    return [clause | {"text": list(one)} for one in product(*each)] if prod(map(len, each)) < CLAUSES else [clause]
+
+
+def whole(given: Any, read: Callable[[Any], Scope]) -> Scope:
+    """The scope that is meant by a clause by itself, or by a list of words that has a name of several: models write
+    them so, whatever the schema says. What is wrong is told of the scope as it was sent."""
+    scope = {"all": [given]} if isinstance(given, dict) and given and "all" not in given else given
+    if isinstance(scope, dict) and isinstance(scope.get("all"), list):
+        said = [one for clause in scope["all"] for one in worded(clause)]
+        if len(said) < CLAUSES:  # so that one more has room, by which a scope is read on
+            with suppress(ValidationError):
+                return read(scope | {"all": said})
+    return read(scope)
 
 
 def mended(read: Callable[[Any], object], given: dict[str, Any]) -> dict[str, Any]:
@@ -117,18 +168,19 @@ def mended(read: Callable[[Any], object], given: dict[str, Any]) -> dict[str, An
 
 def reshaped(given: dict[str, Any], error: ValidationError) -> dict[str, Any]:
     """The arguments with each wrong shape set right that `error` found: one thing in the place of a list of it, a value
-    under its own key once more, `{"text": {"text": ["a"]}}`, a result's item for its reference, JSON written as a text,
-    and a clause that asks for nothing which the call does not ask for beside it. What is wrong otherwise is left as it
-    is."""
+    under its own key once more, `{"text": {"text": ["a"]}}`, with what a clause says beside it, a result's item for its
+    reference, JSON written as a text, and a clause that asks for nothing which the call does not ask for beside it.
+    What is wrong otherwise is left as it is."""
     given = deepcopy(given)
     for one in reversed(error.errors(include_url=False, include_context=False)):  # the last first: a list may grow
+        outer: Any = None  # what holds the `holder` of a wrong value, `held`
         holder: Any = None
         held: Any = given
         of: Any = None  # the key of the list that holds an item
         key: Any = None
         for step in one["loc"]:  # those that are not in what was sent name a form: a command, a clause
             if (isinstance(held, dict) and step in held) or (isinstance(held, list) and step in range(len(held))):
-                holder, held, of, key = held, held[step], key, step
+                outer, holder, held, of, key = holder, held, held[step], key, step
         if holder is None:
             continue
         takes = {"list_type": list, "model_type": dict, "string_type": str}.get(one["type"])
@@ -144,8 +196,10 @@ def reshaped(given: dict[str, Any], error: ValidationError) -> dict[str, Any]:
             holder[key] = [held]
         elif takes is str and isinstance(holder, list):
             inner = held.get(of, held.get("ref")) if isinstance(held, dict) else held  # a result's item has its `ref`
-            if isinstance(inner, str | list):
+            beside = {name: held[name] for name in BESIDE if name in held} if isinstance(held, dict) else {}
+            if isinstance(inner, str | list) and all(outer.get(name, one) == one for name, one in beside.items()):
                 holder[key : key + 1] = [inner] if isinstance(inner, str) else inner
+                outer |= beside
     return given
 
 
@@ -157,7 +211,7 @@ def meaning(text: Any) -> Any:
         return None
 
 
-Scoped = Annotated[Scope, BeforeValidator(whole)]
+Scoped = Annotated[Scope, WrapValidator(whole)]
 WHERE = Field(description="The part of the corpus to work in; left out, the whole corpus.")
 KEPT = Field(min_length=1, max_length=25, description="Only entities of these types.")
 
@@ -447,7 +501,8 @@ def read(call: Call, asked: Read) -> Result:
             head["cut"] = LONGER
             extracts[0]["cut"] = True
         elif alone and left:
-            then = (ONWARD if onward and left <= FAR * some else MANY).format(left=left)
+            near = left * bound <= FAR * some * (call.full or bound)
+            then = (ONWARD if onward and near else MANY).format(left=left)
         elif answer["truncated"] and roomier:
             head["cut"] = SHORT
         then = then or dated(parts, bound)
@@ -624,15 +679,16 @@ def run(
     wait: float = 0,
     look: Callable[[], object] = lambda: None,
     had: Collection[str] = (),
+    full: int = 0,
 ) -> Result:
     """A call of the tool `name` with the `arguments` a model wrote, whatever its provider enforced: its result, or its
     failure as one, within `bound` characters, which are `LEAST` at the least. `wait` is the seconds that a description
     may take to be written, and `look` is called as it waits: what it raises ends the call. `had` names the chunks whose
-    text the model has before it."""
+    text the model has before it, and `full` is the bound of such a call that shares its step with no other."""
     tool = TOOLS[name]
     try:
         asked = tool.arguments.model_validate(mended(tool.arguments.model_validate, arguments))
-        result = tool.call(Call(partial(navigation.ask, corpus, reader), bound, wait, look, had), asked)
+        result = tool.call(Call(partial(navigation.ask, corpus, reader), bound, wait, look, had, full), asked)
         return result if len(result.message()) <= bound else failed("too_large", FRAME, bound)
     except ValidationError as error:
         return failed("invalid_arguments", told(error), bound)

@@ -36,7 +36,7 @@ from agenttest import MOST as MOST_TOKENS
 from ig_agent import loop, navigation, prompt
 from ig_agent.profile import Profile
 from ig_agent.transcript import TurnDelta, WordsStep
-from ig_agent.unread import COUNTED, MOST, WHOLE, Place, follows, placed, sought, telling, unread, untouched
+from ig_agent.unread import COUNTED, MOST, WHOLE, WORTH, Place, follows, placed, sought, telling, unread, untouched
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
@@ -69,6 +69,11 @@ def linked(*entities: int, link: str = "any") -> str:
 
 
 A, B = linked(1), linked(2)
+
+
+def told_of(things: str, scope: str) -> str:
+    """What the model is told of one thing that is left."""
+    return prompt.MENTIONED.format(things=things, next=prompt.READ_ONE.format(scope=scope))
 
 
 def having(
@@ -145,8 +150,27 @@ def test_the_passages_on_a_thing_that_the_turn_was_not_given_are_counted() -> No
     assert [*untouched(left, {})[0]] == [A, linked(4)]
     assert unread(of(having({"A": 3}, match="prefix")), "c", READER, ["A"], []) == {}  # another name than was asked
     many = {f"N{n}": n + 1 for n in range(MOST + 3)}
-    [told] = telling(unread(of(having(many)), "c", READER, many, []))
+    [told] = telling(unread(of(having(many)), "c", READER, many, []), on().limits)
     assert [line.split(",")[0][2:] for line in told.split("\n") if line.startswith("- ")] == [*reversed(many)][:MOST]
+
+
+def test_as_many_things_are_read_in_one_step_as_it_gives_a_text_worth_reading() -> None:
+    left = {linked(n): (f"N{n}", 9) for n in range(1, 6)}
+    first = linked(1)
+    for window, things, at_once in (
+        ("window-200k", 5, 4),  # no more than run at once
+        ("window-200k", 2, 2),
+        ("window-64k", 5, 4),
+        ("window-200k", 1, 1),
+        ("window-32k", 5, 1),  # whose step holds one reading
+    ):
+        limits = profile(window).limits
+        [told] = telling(dict([*left.items()][:things]), limits)
+        said = (
+            prompt.READ_EACH.format(most=at_once, scope=first) if at_once > 1 else prompt.READ_ONE.format(scope=first)
+        )
+        assert told.endswith(f"\n{said}"), (window, things)
+        assert loop.shared(limits, at_once)[1] >= WORTH
 
 
 def test_what_has_nothing_unread_is_not_counted_again() -> None:
@@ -236,10 +260,12 @@ def test_a_read_follows_what_its_scope_asks_for() -> None:
     assert follows({"scope": {"all": [both, {"in": ["community:7"]}]}}, B)
     assert not follows({"scope": {"all": [both]}}, linked(3)) and not follows({"scope": {"all": [both]}}, words)
     assert follows({"scope": json.loads(words)}, words) and follows({"scope": words}, words)
+    assert follows({"scope": {"all": [{"text": ["annual report"]}]}}, words)
     assert not follows({"scope": {"all": json.loads(words)["all"][:1]}}, words)
     found = {"all": [{"mentions": ["entity:1"]}]}  # where the name was found, and not where else it stands
     assert not follows({"scope": found}, A) and follows({"scope": found}, linked(1, link="mention"))
     assert follows({"scope": {"all": [both]}}, linked(1, link="mention"))  # which has those and more
+    assert follows({"scope": {"all": [{"mentions": [both]}]}}, A)  # as a small model writes it
     assert not follows({"refs": ["chunk:1"]}, A) and not follows({"scope": 1}, A)
     assert not follows({"query": "z", "scope": A}, A)  # a search lists, and does not read
     assert not follows({"scope": {"all": [{"not": json.loads(A)["all"][0]}, {"in": ["chunk:1"]}]}}, A)
@@ -280,7 +306,7 @@ def test_what_the_graph_knows_by_no_name_is_counted_by_its_words(thing: str, cla
         on(),
         having({}, words={" ".join(clauses): 4}),
     )
-    told = prompt.MENTIONED.format(things=f"- {thing}, {place}: 4", scope=place)
+    told = told_of(f"- {thing}, {place}: 4", place)
     assert (told in last(model, 3)) if clauses else len(model.sent) == 3
 
 
@@ -289,7 +315,7 @@ def test_the_words_of_a_thing_are_counted_where_no_entity_has_that_name() -> Non
     assert unread(of(known), "c", READER, ["Annals"], []) == {A: ("Annals", 3)}
     # the call that the model is told is of the first thing, words or an entity
     both = unread(of(having({"A": 3}, words={"Anna": 9})), "c", READER, ["A", "Annals"], [])
-    assert telling(both)[0].endswith("""{"all": [{"text": ["Anna"]}]}.""")
+    assert telling(both, on().limits)[0].endswith("""{"all": [{"text": ["Anna"]}]}.""")
 
     class Refuses(navigation.Navigation):
         def ask(self, *args: Any, **more: Any) -> dict[str, Any]:
@@ -394,7 +420,7 @@ def test_an_answer_that_leaves_something_out_goes_back_with_what_is_left() -> No
     assert last(model, 2) == prompt.CHECK.format(question="Who keeps A and B, and when?", draft="Of A [chunk:1].")
     assert {one.call for one in given if isinstance(one, TurnDelta)} == {2, 4}
     parts = prompt.LACKING.format(parts="- who keeps B\n- when")
-    things = prompt.MENTIONED.format(things=f"- A, {A}: 3", scope=A)
+    things = told_of(f"- A, {A}: 3", A)
     assert last(model, 3) == prompt.UNFINISHED.format(left=f"{parts}\n\n{things}")
     assert back["messages"][:-1] == [*before["messages"], {"role": "assistant", "content": "Of A [chunk:1]."}]
     assert marks(kept) == [(3, "again", {"reason": "unfinished"})] and kept.usage.calls == 4
@@ -495,7 +521,7 @@ def test_a_call_that_failed_looked_for_nothing_and_a_passage_only_named_is_unrea
         return read
 
     turned(model := Model(looks, DRAFT, ALL, DRAFT), on(), answer)
-    left = prompt.MENTIONED.format(things=f"- A, {A}: 3", scope=A)
+    left = told_of(f"- A, {A}: 3", A)
     assert last(model, 3) == prompt.UNFINISHED.format(left=left)
 
 
@@ -698,7 +724,7 @@ def test_a_context_that_goes_on_begins_with_what_the_turn_looked_for_and_has_not
     turned(probe := Model(*script), on(), known)
     tight = {"handoff_tokens": probe(probe.sent[1])["usage"]["prompt_tokens"] + 60}  # which the second reading passes
     _, kept = turned(model := Model(*script), on(context=tight), known)
-    left = prompt.MENTIONED.format(things=f"- A, {A}: 3", scope=A)
+    left = told_of(f"- A, {A}: 3", A)
     assert last(model, 3).endswith(f"{prompt.RESUMED}\n\n{left}")
     assert left in last(model, 5) and kept.answer  # which it is told of once more where it answers all the same
     turned(model := Model(*script), on(context=tight | {"look_on": False}), known)

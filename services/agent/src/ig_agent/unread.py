@@ -6,22 +6,21 @@ import re
 from collections.abc import Collection, Iterable
 from typing import Any
 
-from ig_common.forms import CYRILLIC
 from ig_common.http import ApiError
 
 from ig_agent import catalogue, prompt
 from ig_agent.navigation import Navigation, Reader
+from ig_agent.profile import Limits
 from ig_agent.results import LEAST
 from ig_agent.workspace import references
 
 ENTITY = re.compile(r"entity:\d+")
 NONE = re.compile(r"\W*none\b", re.IGNORECASE)  # how the model says that no part of a question is without an answer
 WORD = re.compile(r"\w{4,}")  # which names a part of a question
-TOKEN = re.compile(r"\w(?:[\w./'’-]*\w)?")  # a word, or a designation with its signs
 WHOLE = 100  # passages on one thing: where there are more, a search of them serves, and not a reading of each
+WORTH = 5_000  # characters of a reading, some four passages: what a call of several in a step has to get
 MOST = 12  # things that the model is told of at once, those with the most unread
 COUNTED = 3 * MOST  # things that a look counts, a request or two each: the newest that the turn looked for
-PHRASE = 4  # words of a thing that is no name: a text with more is a sentence, and no thing to look for
 Left = dict[str, tuple[str, int]]  # by the scope that has its passages, a thing's name and how many are unread
 Place = tuple[str, list[str]]  # a thing's name and where it is spoken of: at the entities of it, or in a scope
 
@@ -43,13 +42,6 @@ def sought(tool: str, given: dict[str, Any]) -> dict[str, None]:
     return dict.fromkeys(filter(None, [*named.get(tool, []), *scope]))
 
 
-def stem(word: str) -> str:
-    """What a `word` begins with in most of its forms: it less its last third, where the endings are, but for a short
-    one, of which a Cyrillic word changes its last letter, and a designation, which has other signs than letters."""
-    plain = len(word) > (3 if CYRILLIC.search(word) else 4) and re.sub("['’-]", "", word).isalpha()
-    return word[: len(word) - len(word) // 3] if plain else word
-
-
 def scopes(at: list[str]) -> list[str]:
     """Those that have the passages of a place, the widest first: of entities by either link, since the names that were
     found in a passage are not all that stand in it, and by their mentions; or the scope that the place is."""
@@ -60,8 +52,7 @@ def scopes(at: list[str]) -> list[str]:
 
 def placed(graph: Navigation, corpus: str, reader: Reader, thing: str) -> Place:
     """Where a `thing` is spoken of: at all the entities of that very name, whose passages are largely the same, or,
-    where the graph knows none, in the passages that hold each of its words but those of one or two letters, which no
-    scope asks for."""
+    where the graph knows none, in the passages that hold each of its words."""
     if ENTITY.fullmatch(thing):
         return thing, [thing]
     try:
@@ -72,10 +63,8 @@ def placed(graph: Navigation, corpus: str, reader: Reader, thing: str) -> Place:
         items = []  # a text that is no name
     if named := [one for one in items if one["match"] == "exact"]:
         return named[0]["name"], [one["ref"] for one in named]
-    words = [word for word in TOKEN.findall(thing) if sum(map(str.isalnum, word)) > 2]
-    if not 0 < len(words) <= PHRASE:
-        return thing, []
-    return thing, [json.dumps({"all": [{"text": [stem(word)]} for word in words]}, ensure_ascii=False)]
+    clauses = [{"text": [stem]} for stem in catalogue.stems(thing)]
+    return thing, [json.dumps({"all": clauses}, ensure_ascii=False)] if clauses else []
 
 
 def unread(
@@ -142,10 +131,13 @@ def untouched(left: Left, told: dict[str, int], followed: Collection[str] = ()) 
     return things, told | counts | dict.fromkeys(own, 0)
 
 
-def telling(things: Left) -> list[str]:
-    """What the model is told of the `things`, those with the most passages."""
+def telling(things: Left, limits: Limits) -> list[str]:
+    """What the model is told of the `things`, those with the most passages: to read as many of them in one step as its
+    bound gives a text worth reading."""
     if not things:
         return []
     most = sorted(things.items(), key=lambda one: -one[1][1])[:MOST]
     lines = "\n".join(f"- {name}, {scope}: {count}" for scope, (name, count) in most)
-    return [prompt.MENTIONED.format(things=lines, scope=most[0][0])]
+    at_once = min(limits.parallel, limits.step_chars // WORTH, len(most))
+    said = prompt.READ_EACH if at_once > 1 else prompt.READ_ONE
+    return [prompt.MENTIONED.format(things=lines, next=said.format(most=at_once, scope=most[0][0]))]

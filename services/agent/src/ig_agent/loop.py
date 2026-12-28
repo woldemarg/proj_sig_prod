@@ -393,7 +393,8 @@ def read(turn: Turn, given: dict[str, Any], bound: int, had: Collection[str]) ->
     if lost and not (given.get("refs") or given.get("scope")):
         return failed("not_found", prompt.MADE_UP.format(refs=names), bound)
     said = f"{prompt.LEFT_OUT.format(refs=names)}\n\n" if lost else ""
-    found = catalogue.run(turn.navigation, "read", given, turn.corpus, turn.reader, bound - len(said), had=[*had])
+    room, full = bound - len(said), min(turn.profile.limits.read_chars, shared(turn.profile.limits, 1)[1])
+    found = catalogue.run(turn.navigation, "read", given, turn.corpus, turn.reader, room, had=[*had], full=full)
     return replace(found, then=(said + found.then).rstrip())  # what to do next stays the last
 
 
@@ -417,7 +418,7 @@ def ran(turn: Turn, call: Message, bound: int, basis: Basis | None, had: list[Ha
     elif given is None:
         result = failed("invalid_arguments", "the arguments are not a JSON object", bound)
     elif before := answered(had, (name, written), bound):
-        result = repeated(before, texts(had), bound)
+        result = repeated(before, {**turn.notes.read, **texts(had)}, bound)  # as a reading of them says
     elif of_notes(call):
         result = turn.notes.run(given, Ledger(turn.store.refs()), basis, lambda: turn.store.log(LOGGED), bound)
     elif name == "read":
@@ -585,7 +586,8 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
         onward = prompt.RESUMED if {*turn.notes.wrote} - {workspace.PLAN} else prompt.UNNOTED
-        left = telling(untouched(mentioned(turn, state | {"had": []}), {})[0])  # which this context does not have
+        things = mentioned(turn, state | {"had": []})  # which this context does not have
+        left = telling(untouched(things, {})[0], turn.profile.limits)
         lines = [*([prompt.MOVED] if newest([card], basis) != basis else []), onward, *left]
         room = turn.room - len("".join(left))
         said = reopening(turn.question, card.content, turn.notes, earlier, turn.store.log(LAST), context, room)
@@ -874,7 +876,7 @@ def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
         }
     lines = [prompt.LACKING.format(parts="\n".join(f"- {one}" for one in parts))] if parts else []
     keep(runtime, usage, state["basis"], turn.mark(usage, "again", {"reason": "unfinished"}))
-    said = prompt.UNFINISHED.format(left="\n\n".join([*lines, *telling(things)]))
+    said = prompt.UNFINISHED.format(left="\n\n".join([*lines, *telling(things, turn.profile.limits)]))
     change = onward(state | {"usage": usage}, runtime, [], [said]) | {"usage": usage}
     change |= {"draft": text if not parts or sources(turn, text) else ""}
     if "last" in change:  # the next context has not been told

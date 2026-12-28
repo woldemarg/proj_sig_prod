@@ -99,7 +99,7 @@ A new profile kind, `agent`, bound per corpus like the others
 | `limits.read_chars` | the most a result of `read` may hold, the JSON around the text included | 40,000 |
 | `limits.step_chars` | the most the results of one step may hold together, however many calls the reply made | 60,000 |
 | `limits.describe_seconds` | the longest `describe` waits for a description that is being generated; a call took about 6 seconds, a cold domain whose parts are written first about 30 ([Toolset §5.2](01-toolset-ssd.md#52-describe)) | 60 |
-| `limits.parallel` | tool calls executed at once; a reply may ask for more, and they wait their turn. The process also holds at most four requests at navigation at once, half of navigation's pool, which the page shares | 4 |
+| `limits.parallel` | tool calls executed at once, and the most readings that the loop asks for in one step (section 7.2); a reply may ask for more, and they wait their turn. The process also holds at most four requests at navigation at once, half of navigation's pool, which the page shares | 4 |
 | `limits.output_tokens` | `max_tokens` of a model call | 8,000 |
 | `context.handoff_tokens` | the prompt size at which a fresh context starts | 140,000 |
 | `context.chars_per_token` | the characters a token is estimated at, measured for the corpus's scripts and the route's model as the `summary` profile's is ([06 §3.2](../ssd/services/06-description-reconciliation-ssd.md#32-summary-profile)) | 2.2 |
@@ -554,15 +554,17 @@ looks for reasons, of two kinds:
   the turn's time, and with a call that navigation does not answer, after which the thing is asked for again at the next
   look.
 
-Where there is something, the draft goes back with it and with the call that reads it on. A thing is told of until a
-`read` has asked for it by its scope, and what that leaves unread is then the model's own choice: [measured] told of
-five things a turn read the first to its end and forgot the four others. A passage that mentions two of them, or that a
-search lists, does not count as a reading of either. Where the model was told of all that is left and was given nothing
-of it since, the look ends, as it does where the parts become no fewer, where it was just told and called no tool, and
-where the draft, put together of several, is longer than a reply that would write it again.
-The budget bounds this as it does any step. A context that opens after a hand-off is told of all that is unread, what
-the one before it read and did not come to note down among it, and an answer that comes there goes back for what no
-`read` has asked for yet.
+Where there is something, the draft goes back with it and with the call that reads it on, or, of several things, with
+the request to read those that bear on the question in one step, as many as it gives some four passages each: [measured]
+told only how the first is read, the open model read 17 of 58 things in its next step, and answered again after each;
+asked for several calls at once it read 45. A thing is told of until a `read` has asked for it by its scope, and what
+that leaves unread is then the model's own choice: [measured] told of five things a turn read the first to its end and
+forgot the four others. A passage that mentions two of them, or that a search lists, does not count as a reading of
+either. Where the model was told of all that is left and was given nothing of it since, the look ends, as it does where
+the parts become no fewer, where it was just told and called no tool, and where the draft, put together of several, is
+longer than a reply that would write it again. The budget bounds this as it does any step. A context that opens after a
+hand-off is told of all that is unread, what the one before it read and did not come to note down among it, and an
+answer that comes there goes back for what no `read` has asked for yet.
 
 **A draft that was sent back is kept to the turn's end**, through a hand-off too, since the model may come back with
 less, or not at all: the gateway may fail, or the budget end. A text that cites nothing and leaves parts of the question
@@ -677,7 +679,7 @@ Four things keep the rest small, in this order:
    ([Toolset §8](01-toolset-ssd.md#8-what-a-tool-result-looks-like-to-the-model)).
 2. **A bound on the step.** The results of one step share `limits.step_chars`, however many calls the reply made
    (section 7.6). Without it a reply of twenty calls adds twenty results, each within its own limit:
-   `limits.parallel` bounds how many run at once, not how many are asked for.
+   `limits.parallel` bounds how many run at once, not how many a reply asks for.
 3. **Notes.** What matters from a result is written down, so nothing needs to be read twice. A list gathered over
    many steps is one note that grows by a row, not a note per item
    ([Memory §5](03-working-memory-ssd.md#5-a-note)).

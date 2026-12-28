@@ -6,7 +6,8 @@ import subprocess
 import sys
 import threading
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -161,7 +162,9 @@ def test_a_call_is_one_request_of_navigation_with_the_reader_s_identity(
 
 
 def test_a_scope_that_does_not_fit_says_how_it_is_read_on() -> None:
-    def said(left: int, had: list[str], given: dict[str, Any], bound: int = 12000) -> tuple[str, dict[str, Any]]:
+    def said(
+        left: int, had: list[str], given: dict[str, Any], bound: int = 12000, full: int = 0
+    ) -> tuple[str, dict[str, Any]]:
         def answer(body: dict[str, Any]) -> httpx.Response:
             valid("navigation", "ReadRequest", body)
             texts = [] if left < 0 else ["t" * min(300, body["max_chars"] // 2)] * 2
@@ -174,7 +177,7 @@ def test_a_scope_that_does_not_fit_says_how_it_is_read_on() -> None:
         sent = list[httpx.Request]()
         transport = httpx.MockTransport(lambda request: sent.append(request) or answer(json.loads(request.content)))
         graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=transport))
-        result = catalogue.run(graph, "read", given, "c", READER, bound, had=had)
+        result = catalogue.run(graph, "read", given, "c", READER, bound, had=had, full=full)
         assert len(result.message()) <= bound and not result.error
         assert result.counts.get("left", 0) == (max(left, 0) if "refs" not in given else 0)  # of a scope alone
         return result.then, json.loads(sent[0].content)
@@ -184,6 +187,9 @@ def test_a_scope_that_does_not_fit_says_how_it_is_read_on() -> None:
     assert said(8, [], {"scope": scope})[0] == catalogue.ONWARD.format(left=8)
     assert said(8, [], {"scope": scope}, 1000)[0] == catalogue.ONWARD.format(left=8)
     assert said(9, [], {"scope": scope})[0] == catalogue.MANY.format(left=9)  # more than four times what it gave
+    # or, of a call that shares its step, than it would have given alone
+    assert said(32, [], {"scope": scope}, 3000, 12000)[0] == catalogue.ONWARD.format(left=32)
+    assert said(33, [], {"scope": scope}, 3000, 12000)[0] == catalogue.MANY.format(left=33)
     assert said(-1, ["chunk:1"], {"scope": scope})[0] == ""  # a scope that holds nothing has nothing above either
     assert said(-1, [], {"scope": scope})[0] == ""
     end, sent = said(8, ["chunk:1"], {"refs": ["chunk:1"], "scope": scope})
@@ -376,6 +382,11 @@ def test_a_clause_by_itself_is_the_scope_that_holds_it() -> None:
 
 
 AB, CHUNK, FIVE = {"text": ["AB-14"]}, {"in": ["chunk:1"]}, {"mentions": ["entity:5"], "link": "any"}
+WIDE = {"within": "document"}
+
+
+def words(*clauses: Iterable[str], **beside: str) -> list[dict[str, Any]]:
+    return [{"text": list(items), **beside} for items in clauses]
 
 
 @pytest.mark.parametrize(
@@ -390,6 +401,10 @@ AB, CHUNK, FIVE = {"text": ["AB-14"]}, {"in": ["chunk:1"]}, {"mentions": ["entit
         ({"scope": {"all": [{"in": [{"ref": "chunk:1", "rank": 1}]}]}}, {"scope": {"all": [CHUNK]}}),  # a result's item
         ({"scope": {"all": [{"in": [{"ref": "chunk:3", "in": "chunk:1"}]}]}}, {"scope": {"all": [CHUNK]}}),
         ({"scope": {"mentions": [{"mentions": [{"ref": "entity:5"}]}], "link": "any"}}, {"scope": {"all": [FIVE]}}),
+        ({"scope": {"all": [{"mentions": [FIVE]}]}}, {"scope": {"all": [FIVE]}}),  # with what stands beside it there
+        ({"scope": {"all": [{"text": [AB | WIDE]}]}}, {"scope": {"all": [AB | WIDE]}}),
+        ({"scope": {"all": [{"mentions": [FIVE, FIVE], "link": "any"}]}},
+         {"scope": {"all": [{"mentions": ["entity:5"] * 2, "link": "any"}]}}),
         ({"scope": {"all": [{"in": [["chunk:1"], "chunk:3"]}]}}, {"scope": {"all": [{"in": ["chunk:1", "chunk:3"]}]}}),
         ({"scope": {"all": AB}}, {"scope": {"all": [AB]}}),  # one for a list
         ({"scope": {"all": [{"text": "AB-14"}]}}, {"scope": {"all": [AB]}}),
@@ -398,6 +413,18 @@ AB, CHUNK, FIVE = {"text": ["AB-14"]}, {"in": ["chunk:1"]}, {"mentions": ["entit
         ({"scope": {"all": json.dumps([AB])}}, {"scope": {"all": [AB]}}),
         ({"scope": {"all": [{"text": '["AB-14"]'}]}}, {"scope": {"all": [AB]}}),
         ({"scope": {"all": [{}, AB, {"k": 5}]}, "k": 5}, {"scope": {"all": [AB]}, "k": 5}),  # clauses that ask no more
+        ({"scope": {"all": [{"text": ["annual report"]}]}}, {"scope": {"all": words(["annu"], ["repo"])}}),
+        ({"scope": {"text": "annual report"} | WIDE}, {"scope": {"all": words(["annu"], ["repo"], **WIDE)}}),
+        ({"scope": {"all": [{"text": ["AB-14", "annual report"]}]}},  # it, or both of them
+         {"scope": {"all": words(["AB-14", "annu"], ["AB-14", "repo"])}}),
+        ({"scope": {"all": [{"text": ["annual report", "the old gate"]}]}},
+         {"scope": {"all": words(*product(["annu", "repo"], ["the", "old", "gate"]))}}),
+        ({"scope": {"all": [{"text": ["annual report"]}, {"in": [{"ref": "chunk:1"}]}, AB]}},
+         {"scope": {"all": [*words(["annu"], ["repo"]), CHUNK, AB]}}),
+        ({"scope": {"text": "House of Glass"}}, {"scope": {"all": words(["Hous"], ["Glas"])}}),  # but its small words
+        ({"scope": {"text": "синій м'яч"}}, {"scope": {"all": words(["сині"], ["м'яч"])}}),
+        ({"scope": {"all": [{"text": ["annual report"]}, *[AB] * 5]}},  # one clause more has room
+         {"scope": {"all": [*words(["annu"], ["repo"]), *[AB] * 5]}}),
     ],
 )  # fmt: skip
 def test_a_call_whose_meaning_is_plain_is_understood_whatever_its_shape(written: Any, meant: Any) -> None:
@@ -415,17 +442,57 @@ def test_a_call_whose_meaning_is_plain_is_understood_whatever_its_shape(written:
         {"all": None},
         {"all": [{"in": ["entity:5"]}]},
         {"all": [{"k": 5}]},  # which the call does not say beside it
+        {"all": [{"any": [CHUNK, {"text": ["annual report"]}]}]},
+        {"all": [{"not": {"text": ["annual report"]}}]},
         {"all": [{"query": "another"}]},  # or says otherwise
         "the whole of it",
         "[1]",
         "[" * 100_000,
         {"all": [{"mentions": {"mentions": ["entity:5"], "link": "any"}, "link": "mention"}]},  # two meanings
+        {"all": [{"mentions": [FIVE], "link": "mention"}]},
+        {"all": [{"mentions": [FIVE, FIVE | {"link": "name"}]}]},
         json.dumps({"all": [{"text": [["a"]] * 2}]} | {"any": []}),
     ],
 )
 def test_a_call_whose_meaning_is_not_plain_is_refused(scope: Any) -> None:
     result, sent = asked(hits(1), "search", {"query": "q", "scope": scope})
     assert result.error["code"] == "invalid_arguments" and not sent
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        ["what the annual report says"],  # a sentence
+        ["to be"],  # no word that a scope asks for
+        ["old gate"] * 3,  # as many clauses as a scope holds, so that it could not be read on
+        ["the old north gate"] * 20,
+        ["Phase 2"],  # without its number it is any of them
+        ["Plan B"],
+        ["AB 14.02"],
+        ["pump OR valve"],  # any of them, and not each
+        ["pump, valve"],
+        ["pump; valve"],
+    ],
+)
+def test_words_that_make_no_clauses_are_refused_as_they_were_sent(items: list[str]) -> None:
+    result, sent = asked(hits(1), "search", {"query": "q", "scope": {"text": items}})
+    assert result.error["message"].startswith("scope.all[0].text[0]: should be one word, without a space; ")
+    assert not sent
+
+
+@pytest.mark.parametrize(
+    ("clauses", "told"),
+    [
+        ([{"text": ["annual report", "of"]}], ["text[0]: should be one word", "text[1]: String should have at least"]),
+        ([{"text": ["annual report"], "within": "page"}], ["text[0]: should be one word", "within: "]),
+        ([*[AB] * 6, {"text": ["annual report"]}], ["scope.all[6].text[0]: should be one word"]),  # no room to read on
+        ([*[AB] * 7, {"text": ["annual report"]}], ["scope.all[7].text[0]: should be one word"]),  # not nine
+    ],
+)
+def test_a_name_beside_what_is_wrong_is_told_of_as_it_was_sent(clauses: list[Any], told: list[str]) -> None:
+    result, sent = asked(hits(1), "search", {"query": "q", "scope": {"all": clauses}})
+    said = result.error["message"]
+    assert not sent and said.count("scope.all[") == len(told) and all(one in said for one in told)
 
 
 def test_what_a_failure_says_is_short_whatever_was_wrong() -> None:

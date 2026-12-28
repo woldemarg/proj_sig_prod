@@ -209,11 +209,21 @@ a node is called is its title or, without one, its three leading terms.
 - **A call whose meaning is plain is taken, whatever its shape**, since the smaller a model is the less it keeps to a
   schema that no provider enforces, and the more often it repeats a call that was refused. Where the schema refuses a
   call, the places its errors name are set right and the call is read again, four times at the most: one thing where a
-  list is asked for; a value under its own key once more, `{"text": {"text": [...]}}`; a list within a list; JSON
-  written as a text; an item of a result, `{"ref": "chunk:12", "rank": 1}`, where its reference is asked for. A clause
-  that asks for nothing which the call does not ask for beside it, an empty one or a facet's `labels` in its scope
-  again, is left out. A clause by itself, `{"in": [...]}`, is the scope that holds it, `{"all": [{"in": [...]}]}`. What
-  could mean two things is refused, as a `not` within a `not`.
+  list is asked for; a value under its own key once more, `{"text": {"text": [...]}}`, or a clause within its own list,
+  `{"mentions": [{"mentions": [...], "link": "any"}]}`, whose `link` stays; a list within a list; JSON written as a
+  text; an item of a result, `{"ref": "chunk:12", "rank": 1}`, where its reference is asked for. A clause that asks for
+  nothing which the call does not ask for beside it, an empty one or a facet's `labels` in its scope again, is left out.
+  A clause by itself, `{"in": [...]}`, is the scope that holds it, `{"all": [{"in": [...]}]}`. A name of two to four
+  words among the items of a clause `text` is written out as the clauses that say it, since a list asks for any of its
+  items and a name for each of its words: `{"text": ["north gate"]}` becomes a clause for `north` and one for `gate`, and
+  `{"text": ["AB-14", "north gate"]}` the same two with `AB-14` in each. The words are cut to their stems, as in the
+  scope that the loop tells the model of a thing the graph has no entity for ([§7.2](#72-the-loop)), so that the one is
+  known for the other. A word of one or two letters is left out where it is a small one, as in `House of Glass`; one
+  that says which, as in `Phase 2` or `Plan B`, no scope can ask for, and without it the scope would be wider than what
+  was meant. With `within: document` each word may stand anywhere in the document. What could mean two things is
+  refused, as a `not` within a `not`, or several things in one item, `pump OR valve` or `pump, valve`; and so is such a
+  name within a `not` or an `any`, or where the scope would have no clause left for reading on. What is refused is told
+  of as it was sent.
 - **The grammar of a scope** is the shared library's (`ig_common.scope`), with what each clause means beside its form in
   the schema. It is most of a definition's length, so of the tools of one request the first that takes a scope holds it
   and the others refer to that one, with one scope written out as an example: a model that writes its calls by the
@@ -244,16 +254,17 @@ a node is called is its title or, without one, its three leading terms.
   `scope` is read as it is.
 - **A scope is read on by the same call.** `read` with a `scope` and no `refs` leaves out the chunks whose text the
   context holds or the turn has noted down (section 7.5), and where some are left its end says how many and that the
-  same call gives those that follow. Where more than four times as many are left as it gave, it says to narrow the
-  scope or to search in it. Where none is left, the scope is asked for once more as it was written, and the result
-  gives its size and, under `already_read`, its passages by document without their text a second time, as many as the
-  call's room holds; its end says how many there are and that all of them were read, and stand above or in the notes.
-  [Measured] Told that only in a last line, beside a size of 0, the model of 26 billion parameters took the thing for
-  one that is nowhere and searched for it again ([report](../../reports/agent-service.md)). A scope that holds nothing
-  says so by its size. A chunk that was cut for its room is not yet read. One that is retired since no scope takes:
-  navigation gives it in its error's `details`, and the reading is asked for without it. ponytail: they are left out by
-  the clauses that a scope has room for, 200 chunks each; where a context holds more, the end says to narrow the scope,
-  since the same call would give the same again.
+  same call gives those that follow. Where more than four times as many are left as such a call gives that has its step
+  to itself, it says to narrow the scope or to search in it: one that shares its step with three others gives a third
+  of that and would be given up too soon. Where none is left, the scope is asked for once more as it was written, and
+  the result gives its size and, under `already_read`, its passages by document without their text a second time, as
+  many as the call's room holds; its end says how many there are and that all of them were read, and stand above or in
+  the notes. [Measured] Told that only in a last line, beside a size of 0, the model of 26 billion parameters took the
+  thing for one that is nowhere and searched for it again ([report](../../reports/agent-service.md)). A scope that
+  holds nothing says so by its size. A chunk that was cut for its room is not yet read. One that is retired since no
+  scope takes: navigation gives it in its error's `details`, and the reading is asked for without it. ponytail: they
+  are left out by the clauses that a scope has room for, 200 chunks each; where a context holds more, the end says to
+  narrow the scope, since the same call would give the same again.
 - **The bound.** A result, a failure among them, is one line of JSON, and that line after it, of at most the characters
   it is called with, which are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many
   items fit and what makes room; a page of `facet` is asked for again as long as what fits, three times at most, so that
@@ -317,18 +328,19 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   the case, is asked for without its last third, and a designation, which has other signs, as it stands. A text with
   more than four such words is a sentence and has none. A thing with more than 100 passages is passed over, and of the
   others the twelve with the most are told. The model gets its draft back with them, each by its name, its scope and its
-  count, and with the call that reads the first on (`again`, `reason` `unfinished`). A thing is told of until a `read`
-  asks for it by its scope (`followed`), and none where all were told of and no count fell since; the parts are told of
-  as long as they become fewer. A line of which neither the whole nor a word of four letters stands in the question is
-  no part of it, so that "none" ends the look in any language. The request for the parts is one of the turn's calls,
-  though it fails, and is not made where no call would be left after it. The last thing that the turn looked for is
-  counted first, the names before the entities that a scope asked for, since a name may be that of several, and no more
-  than 36 are, three times what is told; each name is looked up once in a turn and a place with nothing unread counted
-  once, and the count ends with the turn's time, with its cancel, and with a call that navigation does not answer, which
-  counts its thing as neither read nor empty: the next look asks for it again. An answer longer than a reply may be
-  (`limits.output_tokens`), as several put together may come to be, is not held against anything, since no reply would
-  write it whole again. [Measured] Asked only whether that was all, the open model of 26 billion parameters went on from
-  25 of 25 answers to wide questions and from 67 of 75 to single ones, which were done
+  count, and with the call that reads one on, or with the request to read several in one step, as many as
+  `limits.parallel` allows and as its bound gives 5,000 characters each (`again`, `reason` `unfinished`). A thing is
+  told of until a `read` asks for it by its scope (`followed`), and none where all were told of and no count fell since;
+  the parts are told of as long as they become fewer. A line of which neither the whole nor a word of four letters
+  stands in the question is no part of it, so that "none" ends the look in any language. The request for the parts is
+  one of the turn's calls, though it fails, and is not made where no call would be left after it. The last thing that
+  the turn looked for is counted first, the names before the entities that a scope asked for, since a name may be that
+  of several, and no more than 36 are, three times what is told; each name is looked up once in a turn and a place with
+  nothing unread counted once, and the count ends with the turn's time, with its cancel, and with a call that navigation
+  does not answer, which counts its thing as neither read nor empty: the next look asks for it again. An answer longer
+  than a reply may be (`limits.output_tokens`), as several put together may come to be, is not held against anything,
+  since no reply would write it whole again. [Measured] Asked only whether that was all, the open model of 26 billion
+  parameters went on from 25 of 25 answers to wide questions and from 67 of 75 to single ones, which were done
   ([report](../../reports/agent-service.md)).
 - **An answer that was sent back is kept** (`draft`) until the turn ends, through a hand-off too, and is the answer
   where the gateway fails after it (`partial`). One that cites nothing and leaves parts out is not kept. A later one

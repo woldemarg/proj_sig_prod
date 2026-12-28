@@ -144,7 +144,7 @@ def test_a_field_that_has_not_its_form_is_refused_by_its_name(field: str, value:
         ({"path": "x.md"}, "invalid_arguments", "path: should be `findings/<name>.md`, `entities/"),
         ({"resource": "The name"}, "invalid_arguments", "resource: should be a reference as a result gave it: chunk:"),
         ({"sources": [{"id": "a b", "resource": "chunk:1"}]}, "invalid_arguments", "id: should be a short id without"),
-        ({"scope": {"all": [{"text": ["two words"]}]}}, "invalid_arguments", "text[0]: should be one word, without"),
+        ({"scope": {"not": {"text": ["two words"]}}}, "invalid_arguments", "text[0]: should be one word, without"),
         ({"scope": {"all": [{"dated": {"from": "2024"}}]}}, "invalid_arguments", "from: should be a day, 2024-03-05"),
         ({"content": "\n"}, "invalid_arguments", "has a text"),
         ({"content": "It is so."}, "unsourced", "a finding cites a source"),

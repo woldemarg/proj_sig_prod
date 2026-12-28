@@ -6,8 +6,8 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from agenttest import SCOPE, Model, calls, extract, found, part, says, turned
-from ig_agent import catalogue, held, prompt
+from agenttest import MOST, READER, SCOPE, Kept, Model, calls, extract, found, graph, part, profile, says, turned
+from ig_agent import catalogue, held, loop, navigation, prompt
 from ig_agent.results import Result
 from ig_agent.transcript import ToolStep
 
@@ -125,11 +125,40 @@ def test_a_scope_that_stands_above_whole_is_told_with_its_passages_and_once() ->
     assert again["is_error"] and prompt.REPEATED in again["content"]
 
 
+def test_what_was_noted_before_a_hand_off_is_not_called_unread_after_it() -> None:
+    whole = Result("{}", refs=[{"ref": f"chunk:{n}"} for n in (1, 2, 3)])
+    above = Result("{}", extracts=[{"text": {"chunk:3": "T"}}])  # what this context has read
+    call = {"function": {"name": "read", "arguments": json.dumps({"scope": SCOPE})}}
+    client = navigation.Navigation(graph(lambda *_: part(1)))
+    turn = loop.Turn("q", "c", READER, "agent@1", profile(), 200_000, MOST, Model(), client, Kept())
+    turn.notes.read |= {"chunk:1": None}
+    had = [held.Had(("read", call["function"]["arguments"]), whole), held.Had(None, above)]
+    result, _ = loop.ran(turn, call, 1_000, None, had)
+    assert result.error and "not read chunk:2, which" in result.error["message"]
+
+
 def test_a_scope_too_wide_to_be_read_to_its_end_is_read_on_too() -> None:
     sent, pages = list[dict[str, Any]](), iter([part(1, left=900), part(2, left=899)])
     model = Model(*[calls(("read", {"scope": SCOPE}))] * 2, says("An answer."))
     turned(model, None, lambda path, body: sent.append(body) or next(pages))
     assert len(sent) == 2 and "Narrow it" in model.sent[1]["messages"][-1]["content"]
+
+
+def test_a_reading_that_shares_its_step_is_judged_by_what_it_would_give_alone() -> None:
+    scopes = [{"all": [{"text": [f"word{n}"]}]} for n in range(4)]
+    for left, said in ((10, catalogue.ONWARD), (11, catalogue.MANY)):  # of 40,000 characters it has 14,730
+        model = Model(calls(*[("read", {"scope": scope}) for scope in scopes]), says("An answer."))
+        turned(model, None, lambda *_, left=left: part(1, left=left))
+        ends = [one["content"].split("\n\n")[-1] for one in model.sent[1]["messages"][-4:]]
+        assert ends == [said.format(left=left)] * 4
+
+
+def test_a_reading_alone_in_its_step_is_judged_by_what_it_gives_there() -> None:
+    small = profile("window-32k")  # whose step holds less than a reading may
+    for left, said in ((8, catalogue.ONWARD), (9, catalogue.MANY)):
+        model = Model(calls(("read", {"scope": SCOPE})), says("An answer."))
+        turned(model, small, lambda *_, left=left: part(1, 2, left=left), window=32_000)
+        assert model.sent[1]["messages"][-1]["content"].endswith(said.format(left=left)), left
 
 
 def test_a_call_whose_result_was_cut_for_room_is_run_again_where_there_is_more() -> None:
