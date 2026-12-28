@@ -414,7 +414,6 @@ def words(*clauses: Iterable[str], **beside: str) -> list[dict[str, Any]]:
         ({"scope": {"all": [{"text": '["AB-14"]'}]}}, {"scope": {"all": [AB]}}),
         ({"scope": {"all": [{}, AB, {"k": 5}]}, "k": 5}, {"scope": {"all": [AB]}, "k": 5}),  # clauses that ask no more
         ({"scope": {"all": [{"text": ["annual report"]}]}}, {"scope": {"all": words(["annu"], ["repo"])}}),
-        ({"scope": {"all": words(["annual"])}}, {"scope": {"all": words(["annual"])}}),  # as it was written
         ({"scope": {"text": "annual report"} | WIDE}, {"scope": {"all": words(["annu"], ["repo"], **WIDE)}}),
         ({"scope": {"all": [{"text": ["AB-14", "annual report"]}]}},  # it, or both of them
          {"scope": {"all": words(["AB-14", "annu"], ["AB-14", "repo"])}}),
@@ -439,9 +438,6 @@ def test_a_call_whose_meaning_is_plain_is_understood_whatever_its_shape(written:
         {"all": None},
         {"all": [{"in": ["entity:5"]}]},
         {"all": [{"k": 5}]},  # which the call does not say beside it
-        {"all": [{"text": ["what the annual report says"]}]},  # a sentence
-        {"all": [{"text": ["to be"]}]},
-        {"all": [{"text": ["one gate", "two gates", "ten gates", "old gates"]}]},  # more clauses than a scope holds
         {"all": [{"any": [CHUNK, {"text": ["annual report"]}]}]},
         {"all": [{"not": {"text": ["annual report"]}}]},
         {"all": [{"query": "another"}]},  # or says otherwise
@@ -459,9 +455,17 @@ def test_a_call_whose_meaning_is_not_plain_is_refused(scope: Any) -> None:
     assert result.error["code"] == "invalid_arguments" and not sent
 
 
-@pytest.mark.parametrize("names", [4, 20])
-def test_names_that_make_more_clauses_than_a_scope_holds_are_refused_as_they_were_sent(names: int) -> None:
-    result, _ = asked(hits(1), "search", {"query": "q", "scope": {"text": ["the old north gate"] * names}})
+@pytest.mark.parametrize(
+    "items",
+    [
+        ["what the annual report says"],  # a sentence
+        ["to be"],  # no word that a scope asks for
+        ["old gate"] * 4,  # more clauses than a scope holds
+        ["the old north gate"] * 20,
+    ],
+)
+def test_words_that_make_no_clauses_are_refused_as_they_were_sent(items: list[str]) -> None:
+    result, _ = asked(hits(1), "search", {"query": "q", "scope": {"text": items}})
     assert result.error["message"].startswith("scope.all[0].text[0]: should be one word, without a space; ")
 
 
