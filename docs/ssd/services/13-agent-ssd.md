@@ -321,10 +321,10 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 - **A call written as text is no answer.** A small model sometimes ends a reply with a call in words, which nothing
   runs. The catalogue knows one by its form (`written`): a tag of calls with a tool's name in it, or a tool's name with
   one of that tool's own arguments. A tool's name in a sentence, a call set as code inside a line, and a function of
-  that name with arguments of its own are none. With tools the model is told so and goes on; without them it is asked once more, and then what
-  stands for an empty reply stands for this one (the draft, the answer not repaired, or the turn's failure).
-  [Measured] Of 4,469 answers that earlier runs had stored six were such texts, all of the open model of 26 billion
-  parameters, and the rule takes no other ([report](../../reports/agent-service.md)).
+  that name with arguments of its own are none. With tools the model is told so and goes on; without them it is asked
+  once more, and then what stands for an empty reply stands for this one (the draft, the answer not repaired, or the
+  turn's failure). [Measured] Of 4,469 answers that earlier runs had stored six were such texts, all of the open model
+  of 26 billion parameters, and the rule takes no other ([report](../../reports/agent-service.md)).
 - **An answer is taken where nothing is left** (`complete`). The loop names what is left by two things. A request with
   the question and the draft alone, without tools or reasoning and not streamed, asks for the parts of the question that
   have no answer; one that is cut or fails names none. And `ig_agent.unread` counts, for each thing that the turn looked
@@ -547,22 +547,22 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   told less than the same model did of those passages alone ([report](../../reports/agent-service.md)).
 - **The answer is written in a context of its own**, where the profile's `context.rewrite` is on, as the shipped ones
   have it. Where its context read passages, or began after a hand-off with several notes, of which an opening shows the
-  last that fit, the model's answer is a draft (`again`, `reason` `draft`): the question, the
-  notes, every passage of its context as plain text, by document and in the document's order, and the draft are sent
-  once more, and that reply is the answer. [Measured] At the end of a long context the model of 26 billion parameters
-  left out what stood far above, whatever it was told there; the draft keeps what it had right, the order of dated
-  values first. The draft stays where the passages do not fit beside it, where the gateway fails or is silent for
-  longer than its client waits, or where, asked for twice, the reply is no answer, cites nothing that holds or keeps
-  less than half of what the draft and its included notes cite: the same model sometimes wrote a call out as text
-  there, which is no answer (section 7.2), or what it would look for next. The second request asks for no reasoning.
-  [Measured] Of 17 such requests of long turns 13 were cut in the middle of the reasoning and 2 brought calls in words;
-  without it all 17 brought an answer ([report](../../reports/agent-service.md)). A passage and its document are one source in that count, whichever
-  of them a text names, and a passage named by its number alone, `[88]`, is that passage where the session read it:
-  such a mark fails the check of section 7.4, which has it written out. (A number that can be a year is text there and
-  here.) Where the repair does not mend them and the text is left with less than half of the draft's sources, the draft
-  is the answer after all. After a hand-off the notes hold what the contexts before it read, and the answer is written
-  from them and the passages at hand. A line of a passage that begins as a title or a reference does there is quoted
-  (`> `), so that no text of a corpus stands as another document's.
+  last that fit, the model's answer is a draft (`again`, `reason` `draft`): the question, the notes, every passage of
+  its context as plain text, by document and in the document's order, and the draft are sent once more, and that reply
+  is the answer. [Measured] At the end of a long context the model of 26 billion parameters left out what stood far
+  above, whatever it was told there; the draft keeps what it had right, the order of dated values first. The draft stays
+  where the passages do not fit beside it, where the gateway fails or is silent for longer than its client waits, or
+  where, asked for twice, the reply is no answer, cites nothing that holds or keeps less than half of what the draft and
+  its included notes cite: the same model sometimes wrote a call out as text there, which is no answer (section 7.2), or
+  what it would look for next. The second request asks for no reasoning. [Measured] Of 17 such requests of long turns 13
+  were cut in the middle of the reasoning and 2 brought calls in words; without it all 17 brought an answer
+  ([report](../../reports/agent-service.md)). A passage and its document are one source in that count, whichever of them
+  a text names, and a passage named by its number alone, `[88]`, is that passage where the session read it: such a mark
+  fails the check of section 7.4, which has it written out. (A number that can be a year is text there and here.) Where
+  the repair does not mend them and the text is left with less than half of the draft's sources, the draft is the answer
+  after all. After a hand-off the notes hold what the contexts before it read, and the answer is written from them and
+  the passages at hand. A line of a passage that begins as a title or a reference does there is quoted (`> `), so that
+  no text of a corpus stands as another document's.
 - **An answer at a budget's end** is written so too, over a draft only where one was sent back (section 7.2), and from
   as many of the passages as fit. The
   notes stand before them, within `context.notes_chars`: whole, those the turn wrote, the first one first, and after
