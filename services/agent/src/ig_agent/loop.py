@@ -25,7 +25,7 @@ from langgraph.graph import START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 
-from ig_agent import catalogue, prompt, workspace
+from ig_agent import catalogue, planning, prompt, workspace
 from ig_agent.held import Had, answered, glimpsed, grounded, material, repeated, texts
 from ig_agent.ledger import Checked, Ledger, Sources, bracketed, stands
 from ig_agent.navigation import Navigation, Reader
@@ -138,6 +138,8 @@ class Turn:
     navigation: Navigation
     store: Store
     known: dict[str, Place] = field(default_factory=dict)  # by what was looked for where it is spoken of
+    places: list[planning.Place] = field(default_factory=list)  # of the map, where the question sits
+    entered: set[str] = field(default_factory=set)  # the nodes that a call of the model named
     began: float = field(default_factory=lambda: clock())
     seq: Iterator[int] = field(default_factory=count)
 
@@ -437,6 +439,7 @@ def ran(turn: Turn, call: Message, bound: int, basis: Basis | None, had: list[Ha
     else:
         wait = min(limits.describe_seconds, turn.ends - began)
         result = catalogue.run(turn.navigation, name, given, turn.corpus, turn.reader, bound, wait, turn.store.look)
+        result = planning.into(result) if turn.profile.context.leads else result
     return result, round((clock() - began) * 1000)
 
 
@@ -565,6 +568,32 @@ def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
     return result if result.extracts else None
 
 
+def placed(runtime: Runtime[Turn], usage: Usage, read: Result | None) -> str:
+    """Where on the map the passages lie that the turn opened with, as its opening says it."""
+    turn = runtime.context
+    if not (most := turn.profile.context.places) or not read:
+        return ""
+    given = planning.asked(read.chunks(), most)
+    turn.places = planning.places(of_itself(runtime, usage, "facet", given, turn.profile.limits.result_chars))
+    return planning.block(turn.places, turn.profile.context.marked)
+
+
+def course(turn: Turn, basis: Basis | None, had: list[Had]) -> list[str]:
+    """The plan written anew with what the turn did in the places of its question, and what the model is told of them:
+    those that it has not looked into."""
+    if not turn.places:
+        return []
+
+    def count(given: dict[str, Any]) -> Result:
+        room = turn.profile.limits.result_chars
+        return catalogue.run(turn.navigation, "facet", given, turn.corpus, turn.reader, room)
+
+    if (read := planning.counts(count, [*{**turn.notes.read, **texts(had)}])) is None:
+        return []
+    turn.notes.marked(lambda body: planning.marked(body, turn.places, read, turn.entered), basis)
+    return [*filter(None, [planning.left(turn.places, read, turn.entered)])]
+
+
 def mentioned(turn: Turn, state: State) -> Left:
     """By its scope each thing that the turn looked for and how many passages speak of it that a `read` of that scope
     would give: a snippet of a search is no reading. None where the profile does not ask for it. The last that it looked
@@ -607,8 +636,12 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
         basis = newest([card], None)
         read = nearest(runtime, usage)
         lines = moved(runtime, usage, turn.notes.basis(), basis) + ([prompt.BEYOND] if read else [])
+        if lines and context.leads:
+            lines[-1] += planning.FOURTH if context.places and not context.late else planning.ANY
         passages = read.content if read else ""  # what to do next is said once, at the end
+        sits = placed(runtime, usage, read)
         said = opening(turn.question, card.content, passages, turn.notes, earlier, context)
+        said = "\n\n".join(filter(None, [said, "" if context.late else sits]))
     history = [{"role": "user", "content": "\n\n".join([said, *lines])}]
     opens = {"history": Overwrite(history), "had": Overwrite([Had(None, read)] if read else []), "last": ""}
     return opens | {
@@ -660,13 +693,20 @@ def tools(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     lines = [prompt.CROWDED] if turn.held(len(calls)) < len(calls) else []
     basis = newest(found, state["basis"])
     lines += moved(runtime, usage, before, basis)
+    if turn.profile.context.late and usage.calls == 1:
+        lines += [planning.block(turn.places, turn.profile.context.marked)]
+    turn.entered |= {ref for call in calls for ref in planning.named(parsed(call))}
     more = [told(call, result) for call, result in zip(calls, found, strict=True)]
     had = [
         Had((call["function"]["name"], call["function"]["arguments"]), result)
         for call, result in zip(calls, found, strict=True)
         if not of_notes(call)
     ]
+    if not usage.calls % planning.EVERY:
+        lines += course(turn, basis, [*state["had"], *had])
     change = onward(state | {"basis": basis}, runtime, more, lines) | {"basis": basis, "had": had, "offered": False}
+    if change.get("last"):  # the next context opens with the plan
+        course(turn, basis, [*state["had"], *had])
     ran = [call for call, result in zip(calls, found, strict=True) if not result.error]
     looks = [sought(call["function"]["name"], parsed(call) or {}) for call in ran if not of_notes(call)]
     followed = {scope for scope in state["told"] if any(follows(parsed(call) or {}, scope) for call in ran)}

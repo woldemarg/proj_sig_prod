@@ -49,6 +49,10 @@ class Context(BaseModel):
     recall_chars: PositiveInt
     nearest_chars: NonNegativeInt = 0  # of the passages nearest to the question, which a turn opens with
     rewrite: bool = False  # an answer is written once more, from the passages that its context read
+    places: NonNegativeInt = 0  # of the map that a turn is told its question sits in, and keeps its plan over
+    leads: bool = False  # the loop's lines lead to the map as well
+    late: bool = False  # the places stand after the first results in place of the opening
+    marked: bool = False  # a place of which no description is written is marked as such
     look_on: bool = False  # an answer that leaves a part of the question, or what was looked for unread, is sent back
 
 

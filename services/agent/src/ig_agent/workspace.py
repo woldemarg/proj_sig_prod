@@ -352,6 +352,12 @@ class Workspace:
             title, asked = "Plan", clipped(" ".join(question.split()), 200)
             self._put(None, self._new(PLAN, "plan", title=title, description=asked, body=PLANNED))
 
+    def marked(self, change: Callable[[str], str], basis: Basis | None) -> None:
+        """The plan with the loop's part of it changed, where it still fits a note."""
+        was = self.notes[PLAN]
+        if len(body := change(was.body)) <= NOTE:
+            self._put(was, self._changed(was, body, [], basis))
+
     def basis(self) -> Basis | None:
         """The newest that a note was written on."""
         written = [note.basis for note in self.notes.values() if note.basis]
