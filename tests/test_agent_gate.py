@@ -4,6 +4,7 @@ a baseline by script, and the gate's rules, read from records alone."""
 import contextlib
 import csv
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -114,6 +115,13 @@ def test_a_call_is_priced_by_what_was_cached_and_by_how_long_its_prompt_was() ->
     )
     assert usd(SONNET, [{"prompt_tokens": 200_000, "completion_tokens": 0}]) == pytest.approx(0.5)
     assert usd(SONNET, [{"prompt_tokens": 200_000, "completion_tokens": 0}], "input") == pytest.approx(0.4)
+
+
+def test_the_model_of_each_provider_that_the_stack_names_has_its_prices() -> None:
+    sample = (Path(__file__).parents[1] / "env.sample").read_text(encoding="utf-8")
+    named = re.findall(r"^IG_(?:ANTHROPIC|OPENROUTER)_MODEL=(\S+)$", sample, re.MULTILINE)
+    assert len(named) == 2
+    assert set(named) <= DESIGN["prices"]["usd_per_million"].keys() & DESIGN["spend"]["first"].keys()
 
 
 def test_a_follow_up_is_asked_in_its_parent_s_session_after_it(

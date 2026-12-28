@@ -32,7 +32,7 @@
     "first": {
       "claude-haiku-5-5": {"agent": 0.02, "baseline": 0.003},
       "claude-sonnet-5-5": {"agent": 0.08, "baseline": 0.05},
-      "open-26b": {"agent": 0.02, "baseline": 0.003}
+      "google/gemma-4-26b-a4b-it": {"agent": 0.02, "baseline": 0.003}
     }
   },
   "prices": {
@@ -40,7 +40,7 @@
     "usd_per_million": {
       "claude-haiku-5-5": {"input": 0.10, "written": 0.125, "output": 0.50, "cached": 0.01, "past": 100000, "past_factor": 5},
       "claude-sonnet-5-5": {"input": 2.00, "written": 2.50, "output": 10.00, "cached": 0.10},
-      "open-26b": {"date": "2026-12-26", "input": 0.10, "written": 0.10, "output": 0.36, "cached": 0.05}
+      "google/gemma-4-26b-a4b-it": {"date": "2026-12-26", "input": 0.10, "written": 0.10, "output": 0.36, "cached": 0.05}
     }
   }
 }
