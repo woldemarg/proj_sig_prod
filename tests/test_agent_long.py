@@ -66,7 +66,9 @@ def test_what_is_asked_of_the_name_beside_a_list_stands_in_a_document_of_that_li
         [name], [fact] = own[first]["bystanders"], own[last]["items"][0]["facts"]
         at = truth["facts"][fact]
         assert stated(names[name], folded(texts[at["document"]][at["start"] : at["end"]]))
-        assert at["document"] in {truth["facts"][one]["document"] for item in own[first]["items"] for one in item["facts"]}
+        assert at["document"] in {
+            truth["facts"][one]["document"] for item in own[first]["items"] for one in item["facts"]
+        }
         assert stated(names[name], folded(beside["question"])) and beside["question"] == own[last]["question"]
         assert (names[name]["form"] in beside["question"]) == (beside["language"] == "en")  # else in its own script
 
@@ -211,14 +213,14 @@ def test_what_a_name_has_to_do_with_a_thing_is_held_to_its_source(tmp_path: Path
     assert all(one["recall"][0] == one["recall"][1] > 0 for one in kept.scores("follows").values())
     [last] = kept.asked["beside-1"]["parts"]
     [passage, document] = sorted(kept.where[kept.own[last]["items"][0]["facts"][0]])
-    for text, stated in (
+    for text, held in (
         (f"It has nothing to do with it [{passage}].", 1),
         (f"It sent greetings [{document}].", 1),
         ("It has nothing to do with it.", 0),
         ("It is one of its makers [chunk:999000].", 0),
     ):
         kept.states("beside-1", text)
-        assert kept.scores("follows")["beside-1"]["recall"] == [stated, 1]
+        assert kept.scores("follows")["beside-1"]["recall"] == [held, 1]
 
 
 def test_a_call_that_was_stored_as_an_answer_states_nothing_of_any_part(wide: Kept) -> None:

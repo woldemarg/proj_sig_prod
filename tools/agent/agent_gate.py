@@ -48,7 +48,7 @@ from typing import Any
 import httpx
 from ig_agent import prompt
 from ig_agent.ledger import Ledger
-from ig_agent.loop import WRITTEN
+from ig_agent.loop import writes
 from ig_agent.transcript import StepRef
 from planted import DESIGN, dataset, told
 from score import ahead, folded, refs, score, share, whole
@@ -292,7 +292,7 @@ def kept(out: Path, questions: Records) -> dict[str, Records]:
 def said(record: Json) -> Json:
     """The answer that is scored. A turn without one states nothing, and neither does a call that was stored as one."""
     answer = record["turn"]["answer"]
-    return answer if answer and not WRITTEN.search(answer["text"]) else {"text": "", "inclusions": []}
+    return answer if answer and not writes(answer["text"]) else {"text": "", "inclusions": []}
 
 
 def scored(of: str | Path, out: Path) -> tuple[Records, dict[str, Records]]:
@@ -371,7 +371,10 @@ def places(records: list[Json]) -> list[Any]:
     return [
         sum(any(map(mapped, some[:FIRST])) for some in own),
         sum(any(within(step["input"]) for step in some) for some in own),
-        sum(bool(nodes) or any(step["tool"] == "describe" for step in some) for nodes, some in zip(read, own, strict=True)),
+        sum(
+            bool(nodes) or any(step["tool"] == "describe" for step in some)
+            for nodes, some in zip(read, own, strict=True)
+        ),
         f"{fmean(map(len, read)):.1f}",
     ]
 
@@ -397,7 +400,9 @@ def plans(questions: Records, records: Records) -> dict[str, Any]:
             continue
         before = records.get(questions[key].get("after", ""), {})
         new = [line for line in planned(one) if line not in planned(before)]
-        others = [note for note in one["notes"] if note["path"] != "plan.md" and note not in (before.get("notes") or [])]
+        others = [
+            note for note in one["notes"] if note["path"] != "plan.md" and note not in (before.get("notes") or [])
+        ]
         left["a plan" if new else "another note" if others else "nothing"] += 1
         lines.update(under for under, _ in new)
         given = ledger(questions, records, key)
@@ -612,7 +617,7 @@ def counted(records: Records) -> dict[str, Any]:
         "marks of the loop": dict(marked(records.values())),
         "requests without a reply": sum(one.get("lost", 0) for one in records.values()),
         "tool calls that failed": dict(errors),
-        "calls stored as an answer": [key for key, one in answers.items() if WRITTEN.search(one["text"])],
+        "calls stored as an answer": [key for key, one in answers.items() if writes(one["text"])],
         "answers that cite nothing": [key for key, one in answers.items() if not cited(one)],
         "answers from a part of the budget": [key for key, one in answers.items() if one["partial"]],
         "answers with a mark taken out": {key: one["removed"] for key, one in answers.items() if one["removed"]},
