@@ -1847,7 +1847,7 @@ and is missed.
 **One answer of the 48 is no answer to a reader.** The Ukrainian turn that holds those seven stored the model's own
 reasoning, with a call written as text at its end. Its marks are valid, so it counts as grounded. Of 332 answers kept
 from seven readings and two passes of single questions, two are of this kind. The loop does not see it; that is a fault
-of its own and not of this change.
+of its own and not of this change (issue #462), but such an answer is now shown to every later turn.
 
 **What it costs.** The turn's opening grows with the conversation, by 6,000 to 8,000 tokens at its end, and the turns take
 fewer calls: 377 in both conversations where they took 498, for 0.80 USD in place of 1.17. An answer was sent back 26
@@ -1868,4 +1868,6 @@ again.
 **What the review changed after it**, which no turn of the reading met. An answer could include an earlier one, which
 held those that it had included: eleven such answers in a row would come to a million characters. It includes none now,
 names one by its question where it had its path, and the title above the questions says that they are numbered in their
-order and not that they stand in it.
+order and not that they stand in it. And an answer was shown with a mark in the place of a table that it had included,
+also where it would have fitted with the table: the room that the answers leave goes to their tables now. None of the 48
+answers of the reading included a note, so the reading says nothing of a list that is kept as one.

@@ -81,7 +81,42 @@ def test_a_turn_opens_with_the_plan_the_index_and_what_was_asked_before() -> Non
     first_ = "Question 1: Which are there?\n\nAnswer 1: A and B."  # in the order they were asked
     last = "Question 2: And the second?\n\nAnswer 2: The second is B [chunk:1]."
     assert f"{prompt.EARLIER}{prompt.OPENED}\n\n3. Why did it fail? (failed)\n\n{first_}\n\n{last}" in said
-    assert "[[findings/t.md]] (Of rows)" in said and "| a |" not in said  # as its mark, with the note's title
+    assert "Here it is:\n\n\n\n| a |" in said and "(Of rows)" not in said  # with the table that it included
+
+
+@pytest.mark.parametrize("last", [False, True])
+def test_an_answer_before_is_shown_with_its_tables_where_it_fits_so_and_else_with_their_marks(last: bool) -> None:
+    table = [Inclusion(path="findings/t.md", under="findings/t.md", title="Of rows", body="| a |\n" * 100)]
+    turns = [Earlier("Which?", "answered", Answer(text=TABLE, inclusions=table))]
+    turns += [] if last else [Earlier("And then?", "answered", Answer(text="B."))]
+    said = {most: recalled(turns, most) for most in range(600, 2000)}
+    least = next(most for most, one in said.items() if one.count("| a |") == 100)
+    for most, one in said.items():
+        assert (one.count("| a |") == 100) is (most >= least) and "(cut)" not in one and len(one) <= most
+        assert ("[[findings/t.md]] (Of rows)" in one) is (most < least)
+    assert least == len(said[least]) + 80 > 600  # all that is left but the line of the rest
+
+
+def test_a_table_takes_no_room_from_an_answer_before_it() -> None:
+    table = [Inclusion(path="findings/t.md", under="findings/t.md", title="Of rows", body="| a |\n" * 100)]
+    turns = [Earlier("First?", "answered", Answer(text="A" * 500))]
+    turns += [Earlier("Which?", "answered", Answer(text=TABLE, inclusions=table))]
+    turns += [Earlier("Then?", "answered", Answer(text="C" * 500))]
+    for most in range(1500, 2500, 10):
+        said = recalled(turns, most)
+        assert "A" * 500 in said and "C" * 500 in said
+    assert "[[findings/t.md]] (Of rows)" in recalled(turns, 1500) and said.count("| a |") == 100
+
+
+def test_the_room_that_the_answers_leave_goes_to_the_last_table_first() -> None:
+    tables = {n: [Inclusion(path="findings/t.md", under="findings/t.md", title="T", body=n * 600)] for n in "xyz"}
+    turns = [Earlier("Which?", "answered", Answer(text=TABLE, inclusions=table)) for table in tables.values()]
+    shown = []
+    for most in range(700, 3000, 10):
+        said = recalled(turns, most)
+        assert len(said) <= most
+        shown.append("".join(n for n in tables if n * 600 in said))
+    assert [*dict.fromkeys(shown)] == ["", "z", "yz", "xyz"]
 
 
 def test_what_was_answered_before_is_a_note_to_read_alone() -> None:
@@ -396,7 +431,8 @@ def test_the_answers_before_are_shown_whole_as_many_as_fit_the_last_first() -> N
         said = recalled(turns, most, prompt.OPENED)
         listed, whole = [n for n in asks if f"{n}. {asks[n]}" in said], [n for n in told if told[n] in said]
         assert len(said) <= most and f"Question 6: {asks[6]}\n\nAnswer 6: 666" in said
-        assert "(cut)" not in said or 6 not in whole  # the last alone is cut, at half of what they may hold
+        assert ("(cut)" in said) is (6 not in whole)  # the last alone is cut, at half of what they may hold,
+        assert 6 in whole or most - len(said) < sizes[5] - most // 2 + 90  # and only where the others leave no more
         assert sorted({*listed, *whole, 6}) == [*asks] and not {*listed} & {*whole, 6}
         assert all(most - len(said) < sizes[n - 1] + 110 for n in listed)  # one that is not here has no room
         assert all(sizes[one - 1] < sizes[n - 1] for n in listed for one in whole if one < n)  # but for a shorter one

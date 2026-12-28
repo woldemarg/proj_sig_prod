@@ -655,8 +655,9 @@ says so. The index comes as its newest lines within `context.index_chars`, with 
 **A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`, by their numbers and in the
 order they were asked. The last that was answered comes with its answer, cut at half of the bound; of the others there
 is a line each, as many of the last as fit, with the number of those left out; and each answer that fits whole stands in
-the place of its line, the last first. An answer is given as it is stored, so a table it included stays its mark, with
-the note's title beside it: the note is in the workspace to open. So is every earlier answer, as `answers/<n>.md`
+the place of its line, the last first. What room they leave goes, the last first again, to what was cut of the last and
+to the tables that they included, each in its place; a table without room stays its mark, with the note's title beside
+it, and is in the workspace to open. So is every earlier answer, as `answers/<n>.md`
 ([Memory §4](03-working-memory-ssd.md#4-the-workspace)): one that a turn opened stands with its notes after a restart
 and where its answer is written. [Measured] Without that a conversation of 24 questions was answered as well as single
 ones and could not tell its first question; and told by a line where each answer stands, a model of modest size opened
