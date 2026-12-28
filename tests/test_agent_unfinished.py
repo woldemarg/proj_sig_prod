@@ -264,6 +264,7 @@ def test_a_read_follows_what_its_scope_asks_for() -> None:
     found = {"all": [{"mentions": ["entity:1"]}]}  # where the name was found, and not where else it stands
     assert not follows({"scope": found}, A) and follows({"scope": found}, linked(1, link="mention"))
     assert follows({"scope": {"all": [both]}}, linked(1, link="mention"))  # which has those and more
+    assert follows({"scope": {"all": [{"mentions": [both]}]}}, A)  # as a small model writes it
     assert not follows({"refs": ["chunk:1"]}, A) and not follows({"scope": 1}, A)
     assert not follows({"query": "z", "scope": A}, A)  # a search lists, and does not read
     assert not follows({"scope": {"all": [{"not": json.loads(A)["all"][0]}, {"in": ["chunk:1"]}]}}, A)

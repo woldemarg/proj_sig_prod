@@ -388,7 +388,7 @@ def read(turn: Turn, given: dict[str, Any], bound: int, had: Collection[str]) ->
     if lost and not (given.get("refs") or given.get("scope")):
         return failed("not_found", prompt.MADE_UP.format(refs=names), bound)
     said = f"{prompt.LEFT_OUT.format(refs=names)}\n\n" if lost else ""
-    room, full = bound - len(said), turn.profile.limits.read_chars
+    room, full = bound - len(said), min(turn.profile.limits.read_chars, shared(turn.profile.limits, 1)[1])
     found = catalogue.run(turn.navigation, "read", given, turn.corpus, turn.reader, room, had=[*had], full=full)
     return replace(found, then=(said + found.then).rstrip())  # what to do next stays the last
 
@@ -413,7 +413,7 @@ def ran(turn: Turn, call: Message, bound: int, basis: Basis | None, had: list[Ha
     elif given is None:
         result = failed("invalid_arguments", "the arguments are not a JSON object", bound)
     elif before := answered(had, (name, written), bound):
-        result = repeated(before, texts(had), bound)
+        result = repeated(before, {**turn.notes.read, **texts(had)}, bound)  # as a reading of them says
     elif of_notes(call):
         result = turn.notes.run(given, Ledger(turn.store.refs()), basis, lambda: turn.store.log(LOGGED), bound)
     elif name == "read":

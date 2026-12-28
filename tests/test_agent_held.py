@@ -6,8 +6,8 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from agenttest import SCOPE, Model, calls, extract, found, part, says, turned
-from ig_agent import catalogue, held, prompt
+from agenttest import MOST, READER, SCOPE, Kept, Model, calls, extract, found, graph, part, profile, says, turned
+from ig_agent import catalogue, held, loop, navigation, prompt
 from ig_agent.results import Result
 from ig_agent.transcript import ToolStep
 
@@ -123,6 +123,17 @@ def test_a_scope_that_stands_above_whole_is_told_with_its_passages_and_once() ->
     ]
     assert catalogue.READ_ALL.format(chunks=2) in first["content"] and not first["is_error"]
     assert again["is_error"] and prompt.REPEATED in again["content"]
+
+
+def test_what_was_noted_before_a_hand_off_is_not_called_unread_after_it() -> None:
+    whole = Result("{}", refs=[{"ref": "chunk:1"}, {"ref": "chunk:2"}])
+    call = {"function": {"name": "read", "arguments": json.dumps({"scope": SCOPE})}}
+    client = navigation.Navigation(graph(lambda *_: part(1)))
+    turn = loop.Turn("q", "c", READER, "agent@1", profile(), 200_000, MOST, Model(), client, Kept())
+    turn.notes.read |= {"chunk:1": None}
+    had = [held.Had(("read", call["function"]["arguments"]), whole)]
+    result, _ = loop.ran(turn, call, 1_000, None, had)
+    assert result.error and "not read chunk:2, which" in result.error["message"]
 
 
 def test_a_scope_too_wide_to_be_read_to_its_end_is_read_on_too() -> None:

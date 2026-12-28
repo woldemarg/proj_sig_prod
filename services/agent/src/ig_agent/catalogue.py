@@ -89,6 +89,7 @@ DATED = (
     ' report of 2023-01-09 gave 35 [chunk:88]."'
 )
 FAR = 4  # times what a reading gives that has its step to itself: a scope with more is not read to its end
+BESIDE = ("link", "within")  # what a clause says beside the list it is known by
 SEVERAL = re.compile(r"(?:^|\s)OR(?=\s|$)")  # what stands between the things that one query looks for
 SOUGHT = 12  # of them, how many a search looks for
 SUCH = '{"all": [{"mentions": ["entity:5512"]}]}'  # a scope, for a tool that is not told the grammar of one
@@ -117,18 +118,19 @@ def mended(read: Callable[[Any], object], given: dict[str, Any]) -> dict[str, An
 
 def reshaped(given: dict[str, Any], error: ValidationError) -> dict[str, Any]:
     """The arguments with each wrong shape set right that `error` found: one thing in the place of a list of it, a value
-    under its own key once more, `{"text": {"text": ["a"]}}`, a result's item for its reference, JSON written as a text,
-    and a clause that asks for nothing which the call does not ask for beside it. What is wrong otherwise is left as it
-    is."""
+    under its own key once more, `{"text": {"text": ["a"]}}`, with what a clause says beside it, a result's item for its
+    reference, JSON written as a text, and a clause that asks for nothing which the call does not ask for beside it.
+    What is wrong otherwise is left as it is."""
     given = deepcopy(given)
     for one in reversed(error.errors(include_url=False, include_context=False)):  # the last first: a list may grow
+        outer: Any = None  # what holds the `holder` of a wrong value, `held`
         holder: Any = None
         held: Any = given
         of: Any = None  # the key of the list that holds an item
         key: Any = None
         for step in one["loc"]:  # those that are not in what was sent name a form: a command, a clause
             if (isinstance(held, dict) and step in held) or (isinstance(held, list) and step in range(len(held))):
-                holder, held, of, key = held, held[step], key, step
+                outer, holder, held, of, key = holder, held, held[step], key, step
         if holder is None:
             continue
         takes = {"list_type": list, "model_type": dict, "string_type": str}.get(one["type"])
@@ -144,8 +146,10 @@ def reshaped(given: dict[str, Any], error: ValidationError) -> dict[str, Any]:
             holder[key] = [held]
         elif takes is str and isinstance(holder, list):
             inner = held.get(of, held.get("ref")) if isinstance(held, dict) else held  # a result's item has its `ref`
-            if isinstance(inner, str | list):
+            beside = {name: held[name] for name in BESIDE if name in held} if isinstance(held, dict) else {}
+            if isinstance(inner, str | list) and all(outer.get(name, one) == one for name, one in beside.items()):
                 holder[key : key + 1] = [inner] if isinstance(inner, str) else inner
+                outer |= beside
     return given
 
 
@@ -447,7 +451,7 @@ def read(call: Call, asked: Read) -> Result:
             head["cut"] = LONGER
             extracts[0]["cut"] = True
         elif alone and left:
-            near = left * bound <= FAR * some * max(call.full, bound)
+            near = left * bound <= FAR * some * (call.full or bound)
             then = (ONWARD if onward and near else MANY).format(left=left)
         elif answer["truncated"] and roomier:
             head["cut"] = SHORT

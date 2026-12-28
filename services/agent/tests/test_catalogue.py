@@ -395,6 +395,9 @@ AB, CHUNK, FIVE = {"text": ["AB-14"]}, {"in": ["chunk:1"]}, {"mentions": ["entit
         ({"scope": {"all": [{"in": [{"ref": "chunk:1", "rank": 1}]}]}}, {"scope": {"all": [CHUNK]}}),  # a result's item
         ({"scope": {"all": [{"in": [{"ref": "chunk:3", "in": "chunk:1"}]}]}}, {"scope": {"all": [CHUNK]}}),
         ({"scope": {"mentions": [{"mentions": [{"ref": "entity:5"}]}], "link": "any"}}, {"scope": {"all": [FIVE]}}),
+        ({"scope": {"all": [{"mentions": [FIVE]}]}}, {"scope": {"all": [FIVE]}}),  # with what stands beside it there
+        ({"scope": {"all": [{"mentions": [FIVE, FIVE], "link": "any"}]}},
+         {"scope": {"all": [{"mentions": ["entity:5"] * 2, "link": "any"}]}}),
         ({"scope": {"all": [{"in": [["chunk:1"], "chunk:3"]}]}}, {"scope": {"all": [{"in": ["chunk:1", "chunk:3"]}]}}),
         ({"scope": {"all": AB}}, {"scope": {"all": [AB]}}),  # one for a list
         ({"scope": {"all": [{"text": "AB-14"}]}}, {"scope": {"all": [AB]}}),
@@ -425,6 +428,8 @@ def test_a_call_whose_meaning_is_plain_is_understood_whatever_its_shape(written:
         "[1]",
         "[" * 100_000,
         {"all": [{"mentions": {"mentions": ["entity:5"], "link": "any"}, "link": "mention"}]},  # two meanings
+        {"all": [{"mentions": [FIVE], "link": "mention"}]},
+        {"all": [{"mentions": [FIVE, FIVE | {"link": "name"}]}]},
         json.dumps({"all": [{"text": [["a"]] * 2}]} | {"any": []}),
     ],
 )

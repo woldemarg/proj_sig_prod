@@ -209,11 +209,12 @@ a node is called is its title or, without one, its three leading terms.
 - **A call whose meaning is plain is taken, whatever its shape**, since the smaller a model is the less it keeps to a
   schema that no provider enforces, and the more often it repeats a call that was refused. Where the schema refuses a
   call, the places its errors name are set right and the call is read again, four times at the most: one thing where a
-  list is asked for; a value under its own key once more, `{"text": {"text": [...]}}`; a list within a list; JSON
-  written as a text; an item of a result, `{"ref": "chunk:12", "rank": 1}`, where its reference is asked for. A clause
-  that asks for nothing which the call does not ask for beside it, an empty one or a facet's `labels` in its scope
-  again, is left out. A clause by itself, `{"in": [...]}`, is the scope that holds it, `{"all": [{"in": [...]}]}`. What
-  could mean two things is refused, as a `not` within a `not`.
+  list is asked for; a value under its own key once more, `{"text": {"text": [...]}}`, or a clause within its own list,
+  `{"mentions": [{"mentions": [...], "link": "any"}]}`, whose `link` stays; a list within a list; JSON written as a
+  text; an item of a result, `{"ref": "chunk:12", "rank": 1}`, where its reference is asked for. A clause that asks for
+  nothing which the call does not ask for beside it, an empty one or a facet's `labels` in its scope again, is left out.
+  A clause by itself, `{"in": [...]}`, is the scope that holds it, `{"all": [{"in": [...]}]}`. What could mean two
+  things is refused, as a `not` within a `not`.
 - **The grammar of a scope** is the shared library's (`ig_common.scope`), with what each clause means beside its form in
   the schema. It is most of a definition's length, so of the tools of one request the first that takes a scope holds it
   and the others refer to that one, with one scope written out as an example: a model that writes its calls by the
