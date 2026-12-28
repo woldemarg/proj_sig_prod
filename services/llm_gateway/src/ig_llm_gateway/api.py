@@ -60,7 +60,8 @@ PROBE = "probe"  # the one input of a route's probe
 PROBE_SECONDS = 5.0  # the pace at which a route that has not passed is probed again (08 §7, rule 1)
 UNKNOWN = "_unknown"  # the route label of a request for no route: never a route key, so a caller adds no label
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")  # `${NAME}` in a string value of the routes file
-NAMES = {"key_variable", "callers"}  # values that name a variable: never expanded, so a slip cannot print a key
+# values that name a variable: never expanded, so a slip cannot print a key
+NAMES = {"key_variable", "hosts_variable", "callers"}
 BEARER = HTTPBearer(
     scheme_name="serviceToken",
     description="A service token; the token's service must equal the X-Caller header.",
@@ -73,6 +74,13 @@ class Backend(Strict):
     type: Literal["openai", "anthropic", "vertex"]
     base_url: str
     key_variable: str  # the environment variable that holds the provider key; for `vertex`, its credentials file
+    hosts_variable: str | None = None  # the one that names the hosts behind a router that may serve a chat, in order
+
+    @model_validator(mode="after")
+    def _hosts_are_of_a_router(self) -> Backend:
+        if self.hosts_variable and self.type != "openai":
+            raise ValueError("only an openai backend can be asked for its hosts")  # else it would be ignored
+        return self
 
 
 class Timeouts(Strict):
@@ -172,6 +180,11 @@ def expanded(value: Any, environ: Mapping[str, str], unset: set[str]) -> Any:
 
 
 def load(path: Path, environ: Mapping[str, str]) -> Config:
+    if not path.is_file():  # Docker mounts a folder in place of a file that the host does not have
+        raise SystemExit(
+            f"{path} is not a routes file. In the Compose project IG_EMBEDDER, `qwen3` or `gemini`, chooses it, with "
+            "IG_CHAT_PROVIDER, empty, `anthropic` or `openrouter`"
+        )
     unset: set[str] = set()
     try:
         parsed = expanded(json.loads(path.read_text(encoding="utf-8")), environ, unset)
@@ -221,10 +234,16 @@ class Gateway:
 
     def __init__(self, config: Config, environ: Mapping[str, str], transport: httpx.AsyncBaseTransport | None) -> None:
         variables = [backend.key_variable for backend in config.backends.values()] + list(config.callers.values())
-        if missing := sorted({name for name in variables if not environ.get(name, "").strip()}):
+        pins = {backend.hosts_variable for backend in config.backends.values() if backend.hosts_variable}
+        # a pin may be empty, but one that is not there is a slip that would leave the choice to the router in silence
+        if missing := sorted({name for name in variables if not environ.get(name, "").strip()} | pins - environ.keys()):
             raise SystemExit("invalid configuration: " + "; ".join(f"{name} is not set" for name in missing))
         self.config = config
         self.keys = {name: environ[backend.key_variable] for name, backend in config.backends.items()}
+        self.hosts = {
+            name: [host for part in environ.get(backend.hosts_variable or "", "").split(",") if (host := part.strip())]
+            for name, backend in config.backends.items()
+        }
         self.tokens = {caller: environ[variable].encode() for caller, variable in config.callers.items()}
         if len(set(self.tokens.values())) < len(self.tokens):  # one caller could pass for another
             raise SystemExit("invalid configuration: two callers have the same service token")
@@ -452,7 +471,8 @@ class Gateway:
         if self.config.backends[backend].type == "openai":
             base_url = self.config.backends[backend].base_url
             server = openai_chat.Server(self.client, backend, base_url, self.keys[backend], timeouts, headers)
-            sent = openai_chat.translated(model, body, route.effort if route.thinking == "adaptive" else None)
+            effort = route.effort if route.thinking == "adaptive" else None
+            sent = openai_chat.translated(model, body, effort, self.hosts[backend])
             return Attempt(
                 backend, partial(openai_chat.complete, server, sent), partial(openai_chat.streamed, server, sent)
             )

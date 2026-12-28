@@ -208,12 +208,17 @@ stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; rea
   host's GPU. The embeddings server is on the
   internal `models` network only, which has no route out; the entity process stays on its database's network.
 - **The gateway** mounts the routes file of the embedder `IG_EMBEDDER` names, `gateway.qwen3.json` ([Proposed,
-  PL-132] the default) or `gateway.gemini.json` (Vertex AI), or the file's `-chat` twin when the chat provider's
-  key is set ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's
-  substitution, the key's in the form that reads an empty value as unset (`${IG_ANTHROPIC_API_KEY:+…}`), because a
-  copied sample leaves the key's line empty. The same substitutions name the embedder's embedding and growth profiles
-  and add `summary=default` to the deployment's default profiles
+  PL-132] the default) or `gateway.gemini.json` (Vertex AI), or [Proposed, PL-188] the file's twin of the chat provider
+  that `IG_CHAT_PROVIDER` names, `-anthropic` or `-openrouter`
+  ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's substitution, in the
+  form that reads an empty value as unset (`${IG_CHAT_PROVIDER:+…}`), because a copied sample leaves the line empty. A
+  key alone chooses nothing, so both providers' may be set. The same substitutions name the embedder's embedding and
+  growth profiles and, with a chat provider, add `summary=default` and `agent=` the profile `IG_AGENT_PROFILE` names
+  (`window-200k` unless set) to the deployment's default profiles
   ([09 §3.2](09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
+  `scripts/stack.py up` reads the switch before anything starts: a provider that it does not know, or one whose key is
+  empty, stops it; a key under an empty switch, and a profile larger than the window, are said and stop nothing. A start
+  by `docker compose` alone with a mistaken name stops at the gateway.
   [Proposed, PL-117] One more, `IG_EXTRACTOR` (`multilingual` unless set, or `parity`), names both the default
   `extractor` and the model the entity process holds, so the stack binds only the extractor it runs; a corpus bound
   to the other one is served after the variable is changed and the project brought up again. A batch it received
@@ -285,14 +290,17 @@ service, installed only where it runs (its GPU image, the project's model image,
 profile pins the model's revision, and its files are read offline from a local cache, never fetched at run time
 (PL-28; [03 §3.1](../services/03-entity-ssd.md#31-extractor-profile)).
 
-[Proposed, PL-62] Chat in `dev` and `ci` is the gateway stub's; no test calls a provider. A run with the hosted chat
-provider uses the model override with the provider's key set (section 2.1). The provider's block is environment
-variables, as in the reference project: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` (default `claude-haiku-5-5`) and
-`IG_ANTHROPIC_BASE_URL`; Vertex AI's are `IG_VERTEX_PROJECT`, `IG_VERTEX_LOCATION` and `IG_VERTEX_CREDENTIALS` (PL-109).
+[Proposed, PL-62] Chat in `dev` and `ci` is the gateway stub's; no test calls a provider. A run with a hosted chat
+provider uses the model override with [Proposed, PL-188] `IG_CHAT_PROVIDER` naming it and its key set (section 2.1). A
+provider's block is environment variables, as in the reference project: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL`
+(default `claude-haiku-5-5`) and `IG_ANTHROPIC_BASE_URL`; [Proposed, PL-188] `IG_OPENROUTER_API_KEY`,
+`IG_OPENROUTER_MODEL` (default `google/gemma-4-26b-a4b-it`), `IG_OPENROUTER_BASE_URL` and `IG_OPENROUTER_HOSTS`, the
+hosts that may serve the model, empty for whichever the provider picks; Vertex AI's are `IG_VERTEX_PROJECT`, `IG_VERTEX_LOCATION` and `IG_VERTEX_CREDENTIALS` (PL-109).
 [Proposed, PL-165] The agent's model at the chat provider is `IG_AGENT_MODEL`, the summaries' unless set, and
-`IG_AGENT_CONTEXT_TOKENS` (200,000) states its window to the callers of the route `agent`. They are kept in a `.env`
+`IG_AGENT_CONTEXT_TOKENS` (200,000) states its window to the callers of the route `agent`; [Proposed, PL-188]
+`IG_AGENT_PROFILE` names the profile of a new corpus, which has to fit that window. They are kept in a `.env`
 file that is never committed, reach Compose through `--env-file`, and are named in the gateway's `environment` by the
-override file, since an environment file alone only feeds Compose's substitution. They reach the gateway and no other
+override file, since an environment file alone only feeds Compose's substitution. The providers' reach the gateway and no other
 container; the gateway's diagnostics leave the key out, as every secret (section 4), and no tool prints it.
 `env.sample`, at the repository's root, documents every variable the Compose files read, the override files' included,
 without a secret value; a test holds it to the Compose files.
@@ -398,7 +406,7 @@ deployment's input, not the repository's, and is never committed or copied into 
 | Database | per-service roles as in section 5.1; no shared superuser at run time; `navigation-api` uses a read-only role (`SELECT` on its own schema and on `*_api`); `navigation-layout` is the writer of the `navigation` schema. [Proposed] The read-only role, `navigation_reader`, arrives with the first table of that schema (Stage 9), with `EXECUTE` on the search functions navigation calls; until then `navigation-api` uses the `navigation` role, which owns no table (PL-34, PL-59). Invariant 7 of [01 §15](../01-target-architecture.md#15-invariants) is enforced by grants, not by convention. |
 | Network | only the proxy is exposed; in the Compose project, for development, PostgreSQL is published on loopback too. Workers have no inbound ports except health and metrics. Only `llm-gateway` may reach model endpoints; only `entity-extractor` may reach the model cache ([Proposed, PL-96] amended below: the embeddings server too). No component needs general outbound internet access at run time; the gateway reaches a hosted chat provider's endpoint where L-5 allows one (PL-62). [Proposed, PL-96, PL-99] On the single node the model cache is the `models` volume, which the extractor and the embeddings server mount read-only; the embeddings server is on the internal `models` network with the gateway alone; the ingestion process reaches the article source of a load (`IG_INGESTION_SOURCE_URL`), the one other outbound address. [Proposed, PL-120, PL-122] With an extractor address (`IG_EXTRACTOR_URL`) the entity process reaches that GLiNER server, another outbound address and not behind the gateway until L5; with an embedder address (`IG_EMBEDDER_URL`) the gateway reaches that Qwen3 server, as it reaches Vertex AI (section 2.1) |
 | Data protection | corpus text appears in: `ingestion` tables, the blob store, `description` summaries, and API responses. It must not appear in logs, metrics, traces, job inputs, events or error messages ([10 §7](10-contracts-and-data-models.md#7-error-model)). Encryption at rest is the platform's. |
-| Models | [Intended] the proposal assumes on-premises models. Whether a hosted provider may receive corpus text is the owner's decision (L-5 in [08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions)). Decided by the owner for chat on 2026-12-07 (L-2 and L-5; PL-62): summaries are generated by Claude Haiku through the Anthropic API, behind the gateway, so a summary's context, chunk text among it, leaves the deployment for the provider. For embeddings and entity extraction, [Proposed, PL-132] the owner decided on 2026-12-20 that the recommended placement sends their texts to the operator's own servers of the two open models (in the stack they stay local), and only `gemini` (PL-109) sends texts to a third party's embeddings. A corpus whose text may not leave binds no `summary` profile and keeps its passports, nor an `agent` one, whose turns send the provider every passage they read (PL-165). The provider's key is a secret of the gateway alone (section 3). Model weights are pulled once into a verified cache; workers do not download at run time. [Proposed, PL-96] On the single node the user fetches them before deployment and `model-init` verifies them against the manifest (section 2.1); without the key, no text leaves the deployment for a model. [Proposed, PL-120, PL-122] A model with an address sends its texts to that server: entity extraction with `IG_EXTRACTOR_URL`, Qwen3's embeddings with `IG_EMBEDDER_URL`; only both addresses empty with `IG_EMBEDDER=qwen3` and no chat key keeps every text inside |
+| Models | [Intended] the proposal assumes on-premises models. Whether a hosted provider may receive corpus text is the owner's decision (L-5 in [08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions)). Decided by the owner for chat on 2026-12-07 (L-2 and L-5; PL-62): summaries are generated by Claude Haiku through the Anthropic API, behind the gateway, so a summary's context, chunk text among it, leaves the deployment for the provider. For embeddings and entity extraction, [Proposed, PL-132] the owner decided on 2026-12-20 that the recommended placement sends their texts to the operator's own servers of the two open models (in the stack they stay local), and only `gemini` (PL-109) sends texts to a third party's embeddings. A corpus whose text may not leave binds no `summary` profile and keeps its passports, nor an `agent` one, whose turns send the provider every passage they read (PL-165). [Proposed, PL-188] Under `IG_CHAT_PROVIDER=openrouter` the same texts go to that router and to the host of the model it passes them on to; `IG_OPENROUTER_HOSTS` keeps them to the hosts that the operator names. The provider's key is a secret of the gateway alone (section 3). Model weights are pulled once into a verified cache; workers do not download at run time. [Proposed, PL-96] On the single node the user fetches them before deployment and `model-init` verifies them against the manifest (section 2.1); without a chat provider, no text leaves the deployment for a model. [Proposed, PL-120, PL-122] A model with an address sends its texts to that server: entity extraction with `IG_EXTRACTOR_URL`, Qwen3's embeddings with `IG_EMBEDDER_URL`; only both addresses empty with `IG_EMBEDDER=qwen3` and no chat provider keeps every text inside |
 | Untrusted content | uploaded files are parsed in the worker with size and type limits; parsed text is data, never instructions: it is delimited in prompts ([06 §4](../services/06-description-reconciliation-ssd.md#4-non-functional-requirements)) and rendered as plain text by the web application, under a content security policy without inline script (PL-61). |
 | Supply chain | pinned dependencies and base images; images scanned in CI; containers run as non-root with a read-only root file system where the process allows it. |
 | Audit | the event log records every pipeline action with its correlation id; operator actions through the operations API are recorded with the acting identity. |

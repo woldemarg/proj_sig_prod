@@ -11,6 +11,7 @@ from typing import Any
 
 import yaml
 from ig_agent import __main__ as agent
+from ig_agent import turns
 from ig_analytics import __main__ as analytics
 from ig_common import migrate
 from ig_coordinator import __main__ as coordinator
@@ -89,12 +90,18 @@ def test_every_service_with_a_health_probe_comes_back_after_a_host_restart() -> 
 
 
 DEFAULT = "${IG_EMBEDDER:-qwen3}"  # unset: Qwen3 (PL-132)
+PROVIDERS = ("", "anthropic", "openrouter")  # IG_CHAT_PROVIDER: empty, no chat model
 
 
-def routes_file(template: str, embedder: str, keyed: bool) -> str:
-    """The routes file a mount's `template` names for IG_EMBEDDER `embedder`, with the chat provider's key or not."""
+def routes_file(template: str, embedder: str, provider: str) -> str:
+    """The routes file a mount's `template` names for IG_EMBEDDER `embedder` and IG_CHAT_PROVIDER `provider`."""
     named = template.replace(DEFAULT, embedder)
-    return named.replace("${IG_ANTHROPIC_API_KEY:+-chat}", "-chat" if keyed else "")  # unset or empty: no key
+    return named.replace("${IG_CHAT_PROVIDER:+-}${IG_CHAT_PROVIDER:-}", f"-{provider}" if provider else "")
+
+
+def routes(name: str) -> dict[str, Any]:
+    held: dict[str, Any] = json.loads(COMPOSE.with_name(name).read_text(encoding="utf-8"))
+    return held
 
 
 def test_the_model_override_gives_the_gateway_every_variable_of_each_routes_file() -> None:
@@ -103,13 +110,47 @@ def test_the_model_override_gives_the_gateway_every_variable_of_each_routes_file
     [mount, credentials] = models["volumes"]
     assert credentials == "${IG_VERTEX_CREDENTIALS:-/dev/null}:/config/vertex.json:ro"  # a file to bind without one
     assert environment["IG_VERTEX_CREDENTIALS"] == "/config/vertex.json"
-    for embedder, keyed in itertools.product(("gemini", "qwen3"), (False, True)):
-        name = routes_file(mount.rsplit(":", 2)[0].removeprefix("./"), embedder, keyed)
+    named = set()
+    for embedder, provider in itertools.product(("gemini", "qwen3"), PROVIDERS):
+        name = routes_file(mount.rsplit(":", 2)[0].removeprefix("./"), embedder, provider)
         read = set(re.findall(r"IG_\w+", COMPOSE.with_name(name).read_text(encoding="utf-8")))
         assert read and read <= set(environment), (name, read - set(environment))
+        named.add(name)
+    others = {"gateway.gate.json"}  # the retrieval gate's own
+    assert named == {path.name for path in COMPOSE.parent.glob("gateway.*.json")} - others  # none is left unused
 
 
-def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_key() -> None:
+def test_a_routes_file_differs_from_its_twin_by_the_chat_provider_alone() -> None:
+    for embedder, provider in itertools.product(("gemini", "qwen3"), PROVIDERS[1:]):
+        plain, keyed = routes(f"gateway.{embedder}.json"), routes(f"gateway.{embedder}-{provider}.json")
+        chat = {key: keyed["routes"].pop(key) for key in ("summary", "agent")}
+        assert {route["backend"] for route in chat.values()} == {provider}
+        backend = keyed["backends"].pop(provider)
+        assert backend["key_variable"] == f"IG_{provider.upper()}_API_KEY"
+        assert [keyed["callers"].pop(who) for who in ("description", "agent")]  # who has no route is no caller
+        assert keyed == plain
+    pinned = routes("gateway.qwen3-openrouter.json")["backends"]["openrouter"]
+    assert (pinned["type"], pinned["hosts_variable"]) == ("openai", "IG_OPENROUTER_HOSTS")
+
+
+def test_a_wait_for_a_model_ends_before_the_one_that_waits_for_it() -> None:
+    process = load("compose.yaml")["services"]["description"]["environment"]
+    deadline, lease = (
+        float(process[name].removeprefix(f"${{{name}:-").removesuffix("}"))
+        for name in ("IG_DESCRIPTION_REQUEST_DEADLINE", "IG_DESCRIPTION_GENERATING_LEASE")
+    )
+    held = description.Settings.model_fields  # the process alone, without a stack, has the same two
+    assert held["description_request_deadline"].default == deadline
+    assert held["description_generating_lease"].default == lease
+    assert lease >= deadline + 60  # the difference is how long a claim waits for a free place
+    named = [f".{embedder}-{provider}" for embedder in ("gemini", "qwen3") for provider in PROVIDERS[1:]]
+    for file in ("", *named):
+        read = {k: r["timeouts"]["read"] for k, r in routes(f"gateway{file}.json")["routes"].items()}
+        assert read["summary"] < deadline, file  # else a slow answer is asked for, paid for and lost
+        assert read["agent"] < turns.CALL, file
+
+
+def test_each_stack_names_default_profiles_it_can_run_and_a_chat_model_s_only_with_a_provider() -> None:
     configs = {
         (profile["kind"], profile["name"]): profile["config"]
         for path in ROOT.glob("services/*/src/ig_*/*.json")
@@ -117,7 +158,8 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         for profile in json.loads(path.read_text(encoding="utf-8"))
     }
     base, models = (load(name)["services"] for name in ("compose.yaml", "models.yaml"))
-    variable, key = "IG_COORDINATOR_DEFAULT_PROFILES", "${IG_ANTHROPIC_API_KEY:+,summary=default}"
+    variable = "IG_COORDINATOR_DEFAULT_PROFILES"
+    with_chat = "${IG_CHAT_PROVIDER:+,summary=default,agent=${IG_AGENT_PROFILE:-window-200k}}"
     held_by = {p: load(f"extractor{p}.yaml")["services"]["entity"]["environment"]["IG_ENTITY_MODEL"] for p in PLACES}
     listed, extractor = models["coordinator"]["environment"][variable], held_by[""]
     assert held_by[".remote"] == extractor  # a remote server serves the profile the stack binds, as the GPU does
@@ -125,12 +167,14 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
     stacks = {  # each stack's defaults, the extractor its entity process holds and its gateway's routes file
         "stub": (base["coordinator"]["environment"][variable], "stub", "gateway.json"),
     } | {
-        embedder + " with a key" * keyed: (
-            listed.replace(DEFAULT, embedder).replace(key, ",summary=default" if keyed else ""),
+        f"{embedder} {provider}".strip(): (
+            listed.replace(DEFAULT, embedder).replace(
+                with_chat, ",summary=default,agent=window-200k" if provider else ""
+            ),
             extractor,
-            routes_file(mount, embedder, keyed),
+            routes_file(mount, embedder, provider),
         )
-        for embedder, keyed in itertools.product(("gemini", "qwen3"), (False, True))
+        for embedder, provider in itertools.product(("gemini", "qwen3"), PROVIDERS)
     }
     chosen = "${IG_EXTRACTOR:-multilingual}"  # one value for the extractor the coordinator binds and the process holds
     assert chosen in listed and extractor == chosen
@@ -138,28 +182,25 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         (k, v) for k in ("chunking", "extractor") for v in ("multilingual", "parity")
     } <= configs.keys()  # its values
     stacks = {
-        stack: (value.replace(chosen, "multilingual"), held.replace(chosen, "multilingual"), routes)
-        for stack, (value, held, routes) in stacks.items()
+        stack: (value.replace(chosen, "multilingual"), held.replace(chosen, "multilingual"), file)
+        for stack, (value, held, file) in stacks.items()
     }
     assert "IG_ENTITY_MODEL" not in base["entity"].get("environment", {})  # the process's default: `stub`
     defaults = {}
-    for stack, (value, held, routes) in stacks.items():
+    for stack, (value, held, file) in stacks.items():
         named = defaults[stack] = TypeAdapter(api.DefaultProfiles).validate_python(value)
         assert set(named.items()) <= configs.keys(), (stack, set(named.items()) - configs.keys())
         assert named["extractor"] == held, stack  # entity.extract refuses a job of another extractor profile
         bound = configs["extractor", held].get("max_chunk_chars", configs["chunking", named["chunking"]]["chunk_size"])
         assert configs["chunking", named["chunking"]]["chunk_size"] <= bound, stack  # else the binding refuses it
-        served = json.loads(COMPOSE.with_name(routes).read_text(encoding="utf-8"))["routes"]
+        served = routes(file)["routes"]
         wanted = {configs[pair]["route"] for pair in named.items() if "route" in configs[pair]}
         assert wanted <= served.keys(), (stack, wanted - served.keys())  # else its jobs wait for a route for ever
         if summary := configs.get(("summary", named.get("summary"))):  # the route lets its longest answer through
             assert summary["output"]["max_tokens"] <= served[summary["route"]]["max_tokens"], stack
-    assert [stack for stack, named in defaults.items() if "summary" in named] == [
-        "stub",
-        "gemini with a key",
-        "qwen3 with a key",
-    ]
-    assert not any("agent" in named for named in defaults.values())  # a corpus has an agent once an operator binds one
+    answering = [f"{embedder} {provider}" for embedder in ("gemini", "qwen3") for provider in PROVIDERS[1:]]
+    assert [stack for stack, named in defaults.items() if "summary" in named] == ["stub", *answering]
+    assert [stack for stack, named in defaults.items() if "agent" in named] == answering  # no model: none to talk to
     assert [(defaults[stack]["embedding"], defaults[stack]["growth"]) for stack in ("gemini", "qwen3")] == [
         ("gemini", "gemini-multilingual"),  # each embedder with its growth profile centred by script (PL-121)
         ("qwen3", "qwen3-multilingual"),
@@ -168,6 +209,7 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
     assert "embedding_qwen3" in beside  # a corpus bound to Qwen3 keeps its route under Gemini
     sample = (ROOT / "env.sample").read_text(encoding="utf-8").splitlines()
     assert "IG_EMBEDDER=qwen3" in sample  # the sample names the files' default (PL-132)
+    assert {"IG_CHAT_PROVIDER=", "IG_OPENROUTER_HOSTS=", "IG_AGENT_PROFILE=window-200k"} <= set(sample)
 
 
 def test_where_each_model_runs_is_its_address_and_a_remote_model_has_nothing_in_the_stack() -> None:
