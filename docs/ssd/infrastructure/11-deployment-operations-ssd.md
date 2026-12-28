@@ -417,11 +417,12 @@ deployment's input, not the repository's, and is never committed or copied into 
 - One token per role (`admin`, `operator`, `curator`, `reader`), each mapped to a fixed identity and read from the
   environment with development defaults (section 4). The proxy removes incoming identity headers and sets `X-User-Id`
   and `X-User-Roles` ([10 §9](10-contracts-and-data-models.md#9-http-api-conventions)).
-- The four APIs share the prefix `/v1/corpora/{corpus_id}/`, so the route is chosen by the path segment after it:
-  `documents`, `submissions` and `batches` go to `ingestion-api`; `nodes`, `subgraph`, `chunks`, `entities`, `search`
-  and `status`, with navigation's later sub-resources (`map`, `health-report`), to `navigation-api`; `agent` to
-  `agent-api` (PL-165); the rest of `/v1/` to the coordinator. A segment ends at `/`, at `:` or at the end of the path,
-  so a custom verb such as `batches:seal` goes with its resource.
+- `/v1/demonstrations`, which is of no corpus, goes to `ingestion-api` (PL-190). The four APIs share the prefix
+  `/v1/corpora/{corpus_id}/`, so every other route is chosen by the path segment after it: `documents`, `submissions`
+  and `batches` go to `ingestion-api`; `nodes`, `subgraph`, `chunks`, `entities`, `search` and `status`, with
+  navigation's later sub-resources (`map`, `health-report`), to `navigation-api`; `agent` to `agent-api` (PL-165); the
+  rest of `/v1/` to the coordinator. A segment ends at `/`, at `:` or at the end of the path, so a custom verb such as
+  `batches:seal` goes with its resource.
 - The proxy's own refusals (no token, no route, upstream down, timeout) use the error body of
   [10 §7](10-contracts-and-data-models.md#7-error-model) and carry `X-Correlation-Id`. [Proposed] A request without a
   role token, or with another token, is `unauthenticated`; a path without a route `not_found`; a service that cannot
@@ -574,7 +575,7 @@ proven on the latter and scale on the former; neither replaces the other.
 | Restore | a restore to a moment in the middle of a run completes the run after restart |
 | Observability | one trace links an upload to its epoch; no log line of a full run contains fixture text |
 | Security | unauthenticated requests are refused at every API; a `reader` cannot register a document; a service token of one service is refused for another's routes |
-| First run | [Proposed, PL-98, PL-99, PL-106, PL-107, PL-134] on a new deployment of the stub stack, with a stand-in article source and a batch of one chunk, the start page's walk through the API (`tools/compose/first_run.py`): the corpora's list is empty; a corpus created without profiles binds the deployment's defaults, its extractor under the entity types of the page's demonstration (PL-134); a load of a few titles, followed through the list, the newest submission and the status, ends in a served map on the epoch of its last batch, its runs coalesced onto the newest epoch, and one pre-warm for its batches; every container restarted at once, the stack comes back by itself, the corpus is listed and no job is added |
+| First run | [Proposed, PL-98, PL-99, PL-106, PL-107, PL-134, PL-190] on a new deployment of the stub stack, with a stand-in article source and a batch of one chunk, the start page's walk through the API (`tools/compose/first_run.py`): the corpora's list is empty, and the demonstrations of the repository are listed; a corpus created without profiles binds the deployment's defaults, its extractor under the entity types of the live demonstration (PL-134); a load of a few titles, followed through the list, the newest submission and the status, ends in a served map on the epoch of its last batch, its runs coalesced onto the newest epoch, and one pre-warm for its batches; every container restarted at once, the stack comes back by itself, the corpus is listed and no job is added |
 
 Acceptance criteria for the deployment as a whole:
 

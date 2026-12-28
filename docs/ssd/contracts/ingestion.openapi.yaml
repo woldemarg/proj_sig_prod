@@ -16,6 +16,7 @@ servers:
     description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
       paths are each process's own, inside the project
 tags:
+  - name: demonstrations
   - name: documents
   - name: submissions
   - name: batches
@@ -286,6 +287,25 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /v1/demonstrations:
+    get:
+      tags: [demonstrations]
+      operationId: listDemonstrations
+      description: >
+        (`reader`) The demonstrations of the deployment, by name: presets over a load (section 7.7; [Proposed, PL-190]),
+        each a corpus's settings and the source of its documents. One that cannot be loaded is listed with the reason.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The demonstrations; none where the deployment names no folder of them.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemonstrationList'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /v1/corpora/{corpus_id}/submissions:load:
     parameters:
       - $ref: '#/components/parameters/CorpusId'
@@ -293,10 +313,12 @@ paths:
       tags: [submissions]
       operationId: loadSubmission
       description: >
-        (`operator`) A load of article titles (section 7.7; PL-99): in one transaction, under the corpus's registration
-        lock, a submission declaring a document per title, its titles, and its job `ingestion.load_articles`, which
-        fetches, registers, processes and seals them. `conflict`, naming the `job_id`, while a load of the corpus is
-        queued or running, and when the corpus binds no `chunking` or no `embedding` profile.
+        (`operator`) A load of article titles, or of a demonstration's documents (section 7.7; PL-99, [Proposed,
+        PL-190]): in one transaction, under the corpus's registration lock, a submission declaring each document, its
+        rows, and its job `ingestion.load_articles`, which fetches or reads, registers, processes and seals them.
+        `not_found` for a demonstration the deployment does not have; `conflict`, naming the `job_id`, while a load of
+        the corpus is queued or running, when the corpus binds no `chunking` or no `embedding` profile, and for a
+        demonstration that cannot be loaded, with the reason.
       security:
         - userId: []
           userRoles: []
@@ -601,7 +623,8 @@ components:
           additionalProperties: { type: integer }
     LoadRequest:
       type: object
-      required: [label, titles]
+      description: Either `titles` or a `demonstration`.
+      required: [label]
       properties:
         label: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00]*$' }
         titles:
@@ -610,6 +633,71 @@ components:
           minItems: 1
           maxItems: 1000
           items: { type: string, minLength: 1, maxLength: 1000, pattern: '^[^\x00]*$' }
+        demonstration:
+          type: string
+          description: The name of one of the demonstrations, whose source gives the documents.
+          pattern: '^[a-z][a-z0-9-]*$'
+    Demonstration:
+      type: object
+      required: [name, unavailable, card]
+      properties:
+        name: { type: string }
+        unavailable:
+          type: [string, 'null']
+          description: Why it cannot be loaded; null when it can.
+        card:
+          description: What its `demo.json` says; null when that cannot be read.
+          anyOf:
+            - $ref: '#/components/schemas/Card'
+            - type: 'null'
+    Card:
+      type: object
+      required: [title, about, corpus_id, documents, source, entity_types, profiles]
+      properties:
+        title: { type: string, minLength: 1 }
+        about: { type: string, minLength: 1, description: What it shows, in a few plain sentences. }
+        corpus_id:
+          type: string
+          pattern: '^[a-z][a-z0-9-]{0,39}$'
+          description: The id suggested for its corpus.
+        documents: { type: integer, description: How many documents it loads. }
+        source:
+          type: string
+          description: >
+            The kind of its source (section 6.5): `jsonl` and `directory` give the same documents on every load,
+            `articles` is live, needs the network and gives the source's texts of that day.
+          enum: [jsonl, directory, articles]
+        entity_types:
+          description: The entity types to create its corpus with (09 §3.2); null for the deployment's own.
+          anyOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        profiles:
+          type: array
+          description: >
+            Profiles to register (09 §3.1) and to bind over those of the deployment's defaults that its corpus is
+            created with. None is of the kind `agent` or `summary`: those are the deployment's.
+          items:
+            $ref: '#/components/schemas/CardProfile'
+    CardProfile:
+      type: object
+      additionalProperties: false
+      required: [kind, name, config]
+      properties:
+        kind: { type: string }
+        name: { type: string }
+        config:
+          type: object
+          additionalProperties: true
+    DemonstrationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Demonstration'
     Load:
       type: object
       required: [submission_id, job_id]
@@ -632,8 +720,9 @@ components:
     LoadResult:
       type: object
       description: >
-        A load's result (02 §7.7): the titles that hold a document, those that do not (no article, a disambiguation
-        page, no answer after the tries, or a registration the API refused), and the batches the job sealed.
+        A load's result (02 §7.7): the rows that hold a document, those that do not (no article, a disambiguation
+        page, no answer after the tries, a document its source no longer has, or a registration the API refused), and
+        the batches the job sealed.
       required: [documents, skipped, batches]
       properties:
         documents: { type: integer }

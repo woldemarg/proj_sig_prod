@@ -88,8 +88,10 @@ services:
       IG_LLM_GATEWAY_URL: http://llm-gateway:8080
       IG_SERVICE_TOKEN: ${IG_GATEWAY_TOKEN_INGESTION:-ingestion}
       IG_INGESTION_SOURCE_USER_AGENT: ${IG_INGESTION_SOURCE_USER_AGENT:-}  # empty: the loader's default
+      IG_INGESTION_DEMONSTRATIONS: /srv/demos
     volumes:
       - blobs:/var/lib/insightgraph/blobs  # the image makes the directory the service user's, and so the new volume
+      - ../../evals/demos:/srv/demos:ro  # what the start page offers (02 §7.7); no answer of a suite lies in it
     tmpfs: [/tmp]  # an upload above 1 MiB is spooled to a file while its request is read
     restart: unless-stopped
     healthcheck:

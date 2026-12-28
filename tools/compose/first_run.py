@@ -6,9 +6,9 @@ run on the host, on a new deployment:
     uv run --no-project --with httpx python tools/compose/first_run.py
 
 On an empty database it does what a person does on the start page:
-- the corpora's list is empty;
+- the corpora's list is empty, and the deployment's demonstrations are listed, the live one as one it can load (PL-190);
 - the administrator creates corpus `demo` without profiles, so that it binds the deployment's defaults (PL-98), its
-  extractor under the entity types of the page's demonstration (PL-134), which its extractions then run under;
+  extractor under the entity types of that demonstration (PL-134), which its extractions then run under;
 - an operator loads a few titles, which the override's stand-in source answers (`submissions:load`, PL-99);
 - a reader follows the load as the page does, through the corpus's record in the list, its newest submission and
   its status, until the load's job has succeeded, the map of its run is served, the pre-warm is done and the corpus
@@ -17,11 +17,10 @@ On an empty database it does what a person does on the start page:
   asked for a run and the coalescing kept them to at most one a batch, the last on the epoch of its last batch (PL-106);
   one pre-warm (PL-107); the map has nodes.
 
-Then every container is restarted at once, as after the host's restart: the stack comes back by itself, the corpus is
-listed, its map is still served and no job is added (decision 14). A failed check exits non-zero.
+Then every running container goes down and comes up again, as after the host's restart: the stack comes back, the
+corpus is listed, its map is still served and no job is added (decision 14). A failed check exits non-zero.
 """
 
-import json
 import os
 import subprocess
 import sys
@@ -38,7 +37,6 @@ COMPOSE = ["docker", "compose", *(arg for name in FILES for arg in ("-f", str(RO
 API = f"{os.environ.get('IG_API_URL', 'http://127.0.0.1:8080')}/v1"  # the proxy, as Compose publishes it
 ROLES = ("admin", "operator", "reader")
 TOKENS = {role: os.environ.get(f"IG_PROXY_TOKEN_{role.upper()}", f"dev-{role}") for role in ROLES}
-TYPES = ROOT / "web" / "demo" / "entities.json"  # what the page's demonstration sends
 CORPUS, TITLES = "demo", ["Alpha", "Beta", "Gamma", "Delta"]
 DEADLINE = 900  # seconds for a load to reach a settled corpus; the stub stack takes about a minute
 RUN, PREWARM = "analytics.detect_communities", "description.prewarm"
@@ -85,15 +83,26 @@ def loaded() -> bool:
 
 
 def restarted() -> None:
-    """Every container restarted at once, in no order, and the stack healthy again by itself."""
-    for step in (["restart"], ["up", "--wait", "--no-build"]):
-        done = subprocess.run([*COMPOSE, *step], capture_output=True, text=True)  # `up` prints the services' logs
-        assert done.returncode == 0, (step, done.stdout[-4000:], done.stderr[-4000:])
+    """Every running container down, then up again in no order, and the stack healthy by itself. The ones that run once
+    have ended and are not among them: Docker does not start those after the host's restart either."""
+
+    def run(*command: str) -> str:
+        done = subprocess.run(command, capture_output=True, text=True)
+        assert done.returncode == 0, (command, done.stdout[-4000:], done.stderr[-4000:])
+        return done.stdout
+
+    running = run(*COMPOSE, "ps", "--quiet").split()
+    run("docker", "stop", *running)
+    run("docker", "start", *running)
+    run(*COMPOSE, "up", "--detach", "--wait", "--no-build")
 
 
 def main() -> int:
     assert call("reader", "GET", "/corpora")["items"] == [], "the walk needs an empty database"
-    types = json.loads(TYPES.read_text(encoding="utf-8"))
+    demonstrations = {one["name"]: one for one in call("reader", "GET", "/demonstrations")["items"]}
+    live = demonstrations["wiki-150"]
+    assert live["unavailable"] is None and live["card"]["source"] == "articles", live
+    types = live["card"]["entity_types"]  # as the page sends them
     call("admin", "PUT", f"/corpora/{CORPUS}", json={"title": "Demonstration", "entity_types": types})
     looked = call("reader", "GET", f"/corpora/{CORPUS}/status/entity-types")
     assert looked["labels"] == [entity["label"] for entity in types["entities"]], looked
