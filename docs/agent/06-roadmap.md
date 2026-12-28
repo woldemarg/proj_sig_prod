@@ -37,6 +37,7 @@ built system, but for increment A6 and the backlog (section 7), which are [Propo
 | A5.0 | Stored degrees of an entity | `graph`, `navigation` | no | A3 | **built** 2026-12-25 |
 | A5 | Agent service | `agent`, the page | the `agent` route | A2, A3, A4, A5.0 | **built**; gate of 2026-12-26: it holds on both models |
 | A5 follow-up | Newest value first, previews around the match | `navigation`, `agent` | the `agent` route | A5 | **built**; gate of 2026-12-27: it holds on an open model of 26 billion parameters; the two models of A5 are still to be asked |
+| A5G | The agent's plan, the map, and what is stored as an answer | `agent`, the page, the evals | the `agent` route | A5 follow-up | in work ([plan](../plans/agent-plan-and-answers.md)) |
 | A6 | Later | | | A5 | — |
 
 ```mermaid
@@ -128,6 +129,15 @@ What waits are the decisions of section 4.
 | **Why** | Two weaknesses that A5's gate showed. Of two values with different dates the agent reports a disagreement and never opens with the newest. A passage whose match stands after its first 200 characters is passed by: 67 of the 182 items missed on the configured model (TQ-11) |
 | **Gate** | five rules, whole numbers, read on a new corpus whose names change by case, with thresholds of their own for Ukrainian. Read on 2026-12-27 on an open model of 26 billion parameters with the largest profile, three passes of each build; all five hold, one of them, which asks for a person's reading, as the agent that ran the gate read it ([report](../reports/agent-service.md#results-2026-12-27)) |
 | **Told us** | [Measured] The newest value opens 7 of 8 answers, where none did. On that model A5's build stated 0.236 less than the better baseline, and this one states 0.205 more, so what A5's gate said holds for its own two models. The gain is in sweeps, profiles and chains, and small in rosters; focused questions and comparisons are answered as well by plain retrieval. A scope that was read to its end looked to the model like an empty one, and the loop counted a draft's sources wrongly: both are mended after the gate and outside its rules. Open, and listed under A6: a list that is not whole does not say so; the two models of A5 are not asked; long research is not read. Three answers of 228 were a plan and no answer, each after such a reading; Ukrainian stays behind, in looking and in writing. What `describe` adds on a corpus with written descriptions was not read |
+
+### A5G. The agent's plan, the map, and what is stored as an answer
+
+| | |
+|---|---|
+| **State** | In work since 2026-12-28 ([plan](../plans/agent-plan-and-answers.md)), issues #462 and #477 |
+| **Why** | [Measured] Of 4,469 stored answers of the recorded runs six are a tool call written as text, all on the open model. Neither model keeps `plan.md`: it was written in 1 % of the long turns of one and in 14 % of the other's. `describe` is 1 % of the calls at most, and nothing that the loop says leads to the map |
+| **Builds** | a rule by which a call written as text is no answer; then, only as a study on both models decides, a record of a long turn in the plan (`context.record`) and a plan over the places of a question on the map (`context.places`), each behind a key that is off |
+| **Gate** | read on `claude-haiku-5-5` and on an open model of 26 billion parameters; a rule holds when it holds on each, and no bound lies inside what passes of one build differ by |
 
 ### A6. Later
 
