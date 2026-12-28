@@ -848,3 +848,12 @@ def test_a_stream_without_its_message_s_start_or_stop_is_an_upstream_error(cut: 
     with pytest.raises(ApiError) as failed:
         pieces(sent[1:] if cut == "no start" else sent[:-2])
     assert failed.value.code == "upstream_error"
+
+
+@pytest.mark.parametrize("name", ["", "missing.json"])
+def test_a_routes_path_that_is_no_file_says_what_chooses_it(tmp_path: Path, name: str) -> None:
+    """Docker mounts a folder where a file of a mistaken name was asked for."""
+    with pytest.raises(SystemExit) as refused:
+        api.load(tmp_path / name, {})
+    said = str(refused.value)
+    assert "IG_EMBEDDER" in said and "IG_CHAT_PROVIDER" in said and "`anthropic` or `openrouter`" in said
