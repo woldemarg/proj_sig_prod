@@ -173,7 +173,7 @@ def test_the_listing_is_by_name_and_reads_a_file_that_begins_with_a_byte_order_m
         ({"entity_types": "absent.json"}, "absent.json", False),
         ({"entity_types": "demo.txt"}, "demo.txt", False),
         ({"profiles": [{"kind": "analytics", "name": "a", "config": {}, "colour": "red"}]}, "colour", False),
-        ({"profiles": [{"kind": "analytics", "name": "a", "config": deep(150)}]}, "depth", False),
+        ({"profiles": [{"kind": "analytics", "name": "a", "config": deep(300)}]}, "recursion limit", False),
         ({"profiles": [{"kind": "agent", "name": "a", "config": {}}]}, "the deployment's", False),
         ({"profiles": [{"kind": "summary", "name": "a", "config": {}}]}, "the deployment's", False),
     ],
