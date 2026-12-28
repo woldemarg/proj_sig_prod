@@ -95,10 +95,7 @@ def _card(root: Path, name: str) -> tuple[Card, str]:
     read = _json(folder, "demo.json", FILE)
     types = _json(folder, read.entity_types, TYPES) if read.entity_types else None
     fields: dict[str, Any] = read.model_dump() | {"source": read.source.type, "entity_types": types}
-    card = Card(**fields)
-    # what the answer cannot hold, a config nested too deep for it, is refused here, with the reason
-    DemonstrationList(items=[Demonstration(name=name, unavailable=None, card=card)]).model_dump_json()
-    return card, read.source.path
+    return Card(**fields), read.source.path
 
 
 def _source(root: Path, name: str, card: Card, path: str) -> Path:
