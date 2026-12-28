@@ -156,10 +156,12 @@ The A5 follow-up (owner, 2026-12-26) adds no stage either. Its plan:
 A5F.2 makes corpora whose Ukrainian names change by case, A5F.3 is version 2 of the instruction, with tools and a loop
 that a model of modest size can use, and A5F.4 its gate. No migration.
 
-E1 Evals and demonstrations follows (owner, 2026-12-28): it adds no stage. Its plan:
-[`docs/plans/evals-and-demonstrations.md`](../plans/evals-and-demonstrations.md).
+E1 Evals and demonstrations (owner, 2026-12-28) adds no stage either. Its plan:
+[`docs/plans/evals-and-demonstrations.md`](../plans/evals-and-demonstrations.md). E1.2 is the switch of the chat
+provider, E1.3 the loader's one record and three sources, E1.4 to E1.7 the demonstrations with their cards and data, E1.8
+the long research as a suite, and E1.9 the live walk. Migration 0048.
 
-**Status on 2026-12-27.**
+**Status on 2026-12-28.**
 
 | Stage | Milestone | Status |
 |---|---|---|
@@ -214,7 +216,9 @@ model and 0.257 on `claude-sonnet-5-5`, and it cites nothing whose text it was n
 of 26 billion parameters, the two of A5 being out of reach, and its five rules hold. The newest of two dated values opens
 7 answers of 8, none before, and on sweeps, profiles and rosters the agent states 0.205 more than plain retrieval, which
 answers focused questions and comparisons as well ([report](../reports/agent-service.md)). The two others are still to be
-asked.
+asked. E1 Evals and demonstrations adds no stage; its live walk was made on 2026-12-28 and shows what it had to: each of
+the three demonstrations reaches a served map from its card, and the chat of each corpus answers with sources, on both
+chat providers ([report](../reports/evals-and-demonstrations.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the
