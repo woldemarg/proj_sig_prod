@@ -561,7 +561,10 @@ components:
         current_version: { type: integer }
         state:
           $ref: '#/components/schemas/DocumentState'
-        duplicate_of: { type: [string, 'null'], format: uuid }
+        duplicate_of:
+          type: [string, 'null']
+          format: uuid
+          description: Of a duplicate, the original that it has now; while no document holds its content, the last one.
         submission_id: { type: [string, 'null'], format: uuid }
         registered_at: { type: string, format: date-time }
         byte_size:
