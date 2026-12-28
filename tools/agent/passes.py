@@ -13,6 +13,9 @@ median one, support by the counts of all, added up, a list's precision by the me
 counts as 0. Grounding is held to in every pass. Whether two things of one name are mixed up is told of each pass, and
 decides nothing.
 
+**What the passes of one build differ by** is printed too: the mean recall of some families and of each, between the
+least and the greatest pass, and the USD, by the ratio of the two. A bound that two builds are held to lies outside it.
+
 **What an answer calls current** no rule of words can say: "neither is current" is right, and "it was changed to" is
 not. So of the differences that have no newest value each answer is read by a person: `<after>/verdicts.json` says of
 `<arm>/<question>` whether it calls a value current or replaced. No rule is read before each has its verdict.
@@ -25,7 +28,8 @@ from collections import Counter
 from collections.abc import Iterable
 from fractions import Fraction
 from pathlib import Path
-from statistics import mean
+from statistics import fmean, mean
+from typing import Any
 
 from agent_gate import (
     BASELINES,
@@ -56,6 +60,7 @@ from planted import DESIGN, stored
 from score import folded, share, stated
 
 LANGUAGES, NUMBERS = ("en", "uk"), DESIGN["passes"]
+NAMED, WIDE = ("profile", "roster", "chain"), ("sweep", "overview")  # families that ask of a named thing, or of none
 Passes = dict[str, Records]  # by the arm
 
 
@@ -73,6 +78,29 @@ def together(passes: Passes) -> Records:
         for key in {"cited", "told", "led"} & scores[0].keys():
             one[key] = 2 * sum(score[key] for score in scores) > len(scores)
         found[question] = {"asked": record["asked"], "score": one}
+    return found
+
+
+def apart(passes: Passes) -> dict[str, Json]:
+    """What the passes of one build differ by."""
+    first = next(iter(passes.values()))
+    each = dict.fromkeys(one["asked"]["family"] for one in first.values() if one["score"]["recall"])
+    found = dict[str, Json]()
+    for families in (NAMED, WIDE, *((one,) for one in each)):
+        means = [
+            fmean(float(recall(one)) for one in records.values() if one["asked"]["family"] in families)
+            for records in passes.values()
+        ]
+        found[f"recall: {', '.join(families)}"] = {
+            "passes": [round(one, 4) for one in means],
+            "apart": round(max(means) - min(means), 4),
+        }
+    for name, families in ("USD", ()), ("USD: sweep, profile, roster, chain, overview", (*NAMED, *WIDE)):
+        sums = [
+            sum(one["usd"] for one in records.values() if not families or one["asked"]["family"] in families)
+            for records in passes.values()
+        ]
+        found[name] = {"passes": [round(one, 4) for one in sums], "apart": round(max(sums) / min(sums), 2)}
     return found
 
 
@@ -191,6 +219,7 @@ def main(corpus: str, after: str, before: str = "") -> int:
         raise Refused(f"the builds have {' and '.join(map(str, sorted(counts)))} passes: sums are held against sums")
 
     went = dict[str, dict[str, Counter[str]]]()
+    differ = {build: apart(passes) for build, (_, _, passes) in builds.items()}
     for build, (_, _, passes) in builds.items():
         every = [one for records in passes.values() for one in records.values()]
         used(build, every)
@@ -204,7 +233,7 @@ def main(corpus: str, after: str, before: str = "") -> int:
         }  # fmt: skip
         for arm, records in passes.items():
             table([f"{build}, {arm}", ""], [[key, value or "none"] for key, value in counted(records).items()])
-        recorded(outs[build], builds[build][1], [])
+        recorded(outs[build], builds[build][1], [], apart=differ[build])
     questions, arms, passes = builds["after"]
     shown: dict[str, list[Json]] = {arm: [*arms[arm].values()] for arm in BASELINES if arm in arms}
     for build, (_, _, of) in builds.items():
@@ -216,13 +245,18 @@ def main(corpus: str, after: str, before: str = "") -> int:
         [[f"{b}, {of}", *(c[how] for how in hows)] for b, by in went.items() for of, c in by.items()],
     )
 
+    differs: list[list[Any]] = [
+        [build, name, *one["passes"], one["apart"]] for build, of in differ.items() for name, one in of.items()
+    ]
+    table(["build", "of one build", *(f"pass {n}" for n, _ in enumerate(passes, 1)), "apart"], differs)
+
     read = json.loads(verdicts.read_text("utf-8")) if verdicts.exists() else {}
     judged = [newest_first(together(passes)), no_false_update(passes, read)]
     if before:
         complete(questions, arms, BASELINES)
         judged += [previews(went["before"], went["after"]), no_loss(together(builds["before"][2]), together(passes))]
         judged += first_gate(questions, passes, arms)
-    recorded(outs["after"], arms, judged)
+    recorded(outs["after"], arms, judged, apart=differ["after"])
     table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in judged])
     return 0 if all(holds for _, holds, _ in judged) else 1
 

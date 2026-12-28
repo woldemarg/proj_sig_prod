@@ -14,8 +14,8 @@ import long
 import pytest
 from agent_gate import Refused, Run
 from gatetest import DOCUMENT, HAIKU, SIZE, TOOK
-from planted import DESIGN, dataset, told
-from score import refs, truthful
+from planted import DESIGN, dataset, stored, told
+from score import folded, refs, stated, truthful
 from test_agent_gate import Service, run, spend  # noqa: F401  (fixtures)
 
 Json = dict[str, Any]
@@ -27,7 +27,7 @@ def chatless(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("IG_CHAT_PROVIDER", "")  # a run's record says it
 
 
-@pytest.fixture(scope="module", params=["wide", "talks"])
+@pytest.fixture(scope="module", params=["wide", "wide-test", "talks", "follows"])
 def what(request: pytest.FixtureRequest) -> str:
     return str(request.param)
 
@@ -35,18 +35,38 @@ def what(request: pytest.FixtureRequest) -> str:
 def test_every_question_of_the_lists_is_one_of_the_corpus_it_names_in_its_language(what: str) -> None:
     own, _ = long.truth(what)
     asked = long.questions(what)
-    assert long.LONG[what]["set"] in DESIGN["committed"] and len(asked) == {"wide": 4, "talks": 48}[what]
+    assert long.LONG[what]["set"] in DESIGN["committed"]
+    assert len(asked) == {"wide": 6, "wide-test": 4, "talks": 48, "follows": 30}[what]
     for key, one in asked.items():
         assert key == one["id"] and key.rsplit("-", 1)[0] == one["family"]  # by which the ledger tells a family
         assert {own[part]["language"] for part in one["parts"]} <= {one["language"]} and len(one["question"]) < QUESTION
 
 
-def test_a_wide_question_asks_for_each_of_its_parts_in_their_own_words() -> None:
-    own, _ = long.truth("wide")
-    for one in long.questions("wide").values():
+@pytest.mark.parametrize("what", ["wide", "wide-test"])
+def test_a_wide_question_asks_for_each_of_its_parts_in_their_own_words(what: str) -> None:
+    own, _ = long.truth(what)
+    for one in long.questions(what).values():
         lead, empty, *points = one["question"].split("\n")
-        assert lead == long.LONG["wide"]["lead"][one["language"]] and empty == ""
+        assert lead == long.LONG["lead"][one["language"]] and empty == ""
         assert points == [f"{n}. {own[part]['question']}" for n, part in enumerate(one["parts"], 1)]
+        if one["family"] == "subject":  # none of its parts names a thing, or asks for the things of a type
+            assert all("about" not in own[part] and own[part]["by"] != "type" for part in one["parts"])
+
+
+def test_what_is_asked_of_the_name_beside_a_list_stands_in_a_document_of_that_list() -> None:
+    (own, names), (documents, truth) = long.truth("follows"), stored("test-cases")
+    texts = {one["external_id"]: one["text"] for one in documents}
+    chains = [*long.questions("follows").values()]
+    for listed, aside, beside in zip(chains[::3], chains[1::3], chains[2::3], strict=True):
+        assert [one.get("after") for one in (listed, aside, beside)] == [None, listed["id"], aside["id"]]
+        assert len({one["language"] for one in (listed, aside, beside)}) == 1
+        [first], [other], [last] = (one["parts"] for one in (listed, aside, beside))
+        assert (own[first]["family"], own[other]["family"]) == ("roster", "focused")
+        [name], [fact] = own[first]["bystanders"], own[last]["items"][0]["facts"]
+        at = truth["facts"][fact]
+        assert stated(names[name], folded(texts[at["document"]][at["start"] : at["end"]]))
+        assert at["document"] in {truth["facts"][one]["document"] for item in own[first]["items"] for one in item["facts"]}
+        assert stated(names[name], folded(beside["question"])) and beside["question"] == own[last]["question"]
 
 
 def test_a_conversation_is_one_chain_and_ends_in_questions_about_what_it_asked() -> None:
@@ -128,7 +148,7 @@ class Kept:
             "started_at": "2026-01-01T00:00:00Z",
             "finished_at": "2026-01-01T00:00:30Z",
         }
-        record = {"session": "s", "turn": turn, "calls": [TOOK], "usd": 0.01, "lost": 0}
+        record = {"session": "s", "turn": turn, "calls": [TOOK], "usd": 0.01, "lost": 0, "notes": []}
         (self.arm / f"{key}.json").write_text(json.dumps(record), encoding="utf-8")
 
     def scores(self, what: str) -> dict[str, Json]:
@@ -148,9 +168,11 @@ def talks(tmp_path: Path) -> Iterator[Kept]:
 
 def test_a_wide_answer_is_held_to_each_of_its_parts_and_what_it_read_is_told_from_what_it_says(wide: Kept) -> None:
     planted = {key: sum(len(wide.own[part]["items"]) for part in one["parts"]) for key, one in wide.asked.items()}
-    assert list(planted.values()) == [81, 94, 81, 135]  # docs/reports/agent-service.md, issue #452
+    assert list(planted.values()) == [81, 94, 81, 135, 63, 44]  # docs/reports/agent-service.md, issue #452
     for key, one in wide.scores("wide").items():
-        assert one["recall"] == [planted[key]] * 2 and one["read"] == [planted[key]] * 3 and one["support"][0] > 0
+        topics = 4 * (wide.asked[key]["family"] == "subject")  # an overview's, which stand in no passage
+        assert one["recall"] == [planted[key]] * 2 and one["read"] == [planted[key] - topics] * 3
+        assert one["support"][0] > 0
         assert one["support"][0] == one["support"][1] and len(one["each"]) == len(wide.asked[key]["parts"])
     first, second, *others = wide.asked["wide-1"]["parts"]
     wide.states("wide-1", wide.true(first))
@@ -180,6 +202,28 @@ def test_an_answer_that_mixes_two_things_of_one_name_is_told_of(tmp_path: Path, 
     other = kept.names[kept.own[part]["mixed"][0]]["form"]
     kept.states(key, f"{kept.true(*kept.asked[key]['parts'])}\n- {other}")
     assert mixed() == [key]
+
+
+def test_what_a_name_has_to_do_with_a_thing_is_held_to_its_source(tmp_path: Path) -> None:
+    kept = Kept("follows", tmp_path / "out")
+    assert all(one["recall"][0] == one["recall"][1] > 0 for one in kept.scores("follows").values())
+    [last] = kept.asked["beside-1"]["parts"]
+    [passage, document] = sorted(kept.where[kept.own[last]["items"][0]["facts"][0]])
+    for text, stated in (
+        (f"It has nothing to do with it [{passage}].", 1),
+        (f"It sent greetings [{document}].", 1),
+        ("It has nothing to do with it.", 0),
+        ("It is one of its makers [chunk:999000].", 0),
+    ):
+        kept.states("beside-1", text)
+        assert kept.scores("follows")["beside-1"]["recall"] == [stated, 1]
+
+
+def test_a_call_that_was_stored_as_an_answer_states_nothing_of_any_part(wide: Kept) -> None:
+    wide.states("wide-1", wide.true(*wide.asked["wide-1"]["parts"]) + '\n\nread({"refs": ["chunk:1"]})')
+    told = wide.scores("wide")
+    assert told["wide-1"]["recall"] == [0, 81] and told["wide-1"]["read"] == [81, 81, 0]
+    assert told["wide-2"]["recall"] == [94, 94]
 
 
 def test_a_question_about_the_conversation_is_held_to_what_that_conversation_had_told(talks: Kept) -> None:
@@ -226,13 +270,16 @@ def test_the_tables_are_printed_and_kept_in_the_run_s_record(
         f"{len(wide.own[part]['items'])}/{len(wide.own[part]['items'])}" for part in parts.split()
     )
     assert "| wide | agent | 3/4 | 0.75 |" in told and "| wide, uk | agent | 1/2 | 0.50 |" in told
-    assert "| wide | agent | 391 | 256 | 256 |" in told and "| questions asked | 4 of 4 |" in told
+    assert "| wide | agent | 391 | 256 | 256 |" in told and "| questions asked | 6 of 6 |" in told
+    assert "| subject | agent | 99 | 99 | 99 |" in told
+    assert "| wide | agent | 4 | 0 | 0 | 0 | 0.0 |" in told and "| long turns, by what they left | none |" in told
     assert "| answers that cite what was not read | none |" in told
-    assert "agent: 4 tool calls in 4 turns" in told
+    assert "agent: 6 tool calls in 6 turns" in told
     record = json.loads((tmp_path / "out" / "run.json").read_text("utf-8"))
-    assert record["metrics"]["arms"]["agent"]["recall"] == {"wide": {"en": 1.0, "uk": 0.5}} and record["usd"] == 0.04
+    recalls = {"wide": {"en": 1.0, "uk": 0.5}, "subject": {"en": 1.0, "uk": 1.0}}
+    assert record["metrics"]["arms"]["agent"]["recall"] == recalls and record["usd"] == 0.06
     found = {"planted": 391, "read": 256, "stated of the read": 256}
-    assert record["metrics"]["passages"] == {"agent": {"wide": found}}
+    assert record["metrics"]["passages"]["agent"]["wide"] == found
 
 
 def test_it_is_asked_as_the_gate_is_of_the_corpus_that_the_list_names(

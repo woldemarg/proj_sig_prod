@@ -47,6 +47,8 @@ class Service:
             self.sessions += 1
             return httpx.Response(201, json={"session_id": f"s{self.sessions}"})
         _, session, _, *turn = path.split("/")
+        if path.endswith("/workspace"):
+            return httpx.Response(200, json={"notes": [{"path": "plan.md", "body": f"## Found\n\n{session}"}]})
         if request.method == "POST":
             if self.busy:
                 self.busy -= 1
@@ -137,6 +139,7 @@ def test_a_follow_up_is_asked_in_its_parent_s_session_after_it(
     record = json.loads((tmp_path / "out" / "agent" / "follow-up-1.json").read_text("utf-8"))
     assert (record["session"], record["turn"]["state"], record["calls"]) == (of["Where is it?"], "answered", EACH)
     assert record["lost"] == 1  # a request that got no reply
+    assert record["notes"] == [{"path": "plan.md", "body": f"## Found\n\n{of['Where is it?']}"}]  # as they stand then
     assert record["usd"] == pytest.approx(usd(HAIKU, [TOOK] * 2))
     rows = {row["run"]: row for row in paid(spend)}
     assert set(rows) == {f"out/agent/{one}" for one in ("profile-1", "sweep-1", "focused-1", "follow-up-1")}
@@ -654,6 +657,60 @@ def test_a_run_leaves_its_record_which_its_reading_completes(
     assert not agent_gate.read(asked.at, asked.out) and (asked.out / "run.json").read_bytes() == record
 
 
+def test_a_call_that_was_stored_as_an_answer_states_nothing(asked: Asked) -> None:
+    asked.answers("agent", "sweep-1", asked.true["sweep-1"] + '\n\nsearch({"query": "the rest"})')
+    _, arms = agent_gate.scored(asked.at, asked.out)
+    [sweep, other] = [arms["agent"][key]["score"]["recall"] for key in ("sweep-1", "sweep-2")]
+    assert sweep[0] == 0 and other[0] == other[1] > 0
+    counts = agent_gate.counted(arms["agent"])
+    assert counts["calls stored as an answer"] == ["sweep-1"]
+    assert "sweep-1" not in counts["answers that cite nothing"]  # it has marks, for which it was taken
+
+
+def test_how_a_turn_went_over_the_map_is_told_by_its_own_calls(
+    asked: Asked, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def called(tool: str, call: int = 1, **given: Any) -> Json:
+        return {"kind": "tool", "tool": tool, "input": given, "error": None, "refs": [], "call": call} | SIZE
+
+    [look, turns, one, away] = [called("search", query="q"), asked.of("overview"), "community:7", "community:8"]
+    begins = [called("map", 0), look]  # after a reading, and the loop's own call is none of the turn's first three
+    asked.answers("agent", turns[0], "It is so.", *begins, called("map", parent=one))
+    asked.answers("agent", turns[1], "It is so.", look, look, called("find_nodes", query="q"))
+    scope = {"all": [{"in": [one, "document:x"]}, {"any": [{"in": ["concept:9"]}, {"text": ["a"]}]}]}
+    asked.answers("agent", turns[2], "It is so.", called("read", scope=scope | {"not": [{"in": [away]}]}))
+    asked.answers("agent", turns[3], "It is so.", called("search", scope={"all": [{"in": one}, {"in": [one]}]}))
+    agent_gate.read(asked.at, asked.out)
+    _, row = [line for line in capsys.readouterr().out.splitlines() if line.startswith("| overview | agent |")]
+    assert row == "| overview | agent | 4 | 1 | 2 | 1 | 0.5 |"
+
+
+def test_what_the_long_turns_left_in_their_plans_is_counted(asked: Asked) -> None:
+    after = asked.of("follow-up")[0]
+    parent = asked.questions[after]["after"]
+
+    def left(key: str, calls: int, plan: str, *others: Json) -> None:
+        at = asked.out / "agent" / f"{key}.json"
+        notes = [{"path": "plan.md", "body": plan}, *others]
+        record = json.loads(at.read_text("utf-8")) | {"calls": [TOOK] * calls, "notes": notes}
+        at.write_text(json.dumps(record), encoding="utf-8")
+
+    [ref] = sorted(ref for ref in agent_gate.refs(asked.true[parent]) if ref.startswith("chunk:"))[:1]
+    empty = "## Found\n\n## Looked, and found nothing\n\n## Left to look at"
+    begun = f"## Found\n\n- It is so [{ref}].\n\n## Left to look at\n\n- All else."
+    left(parent, 6, begun)
+    left(after, 7, f"{begun}\n- That too [chunk:999000].")  # the first two lines were its parent's
+    left("sweep-1", 6, empty, {"path": "findings/read-1.md", "body": "It is so."})
+    left("sweep-2", 6, empty)
+    left("sweep-3", 5, begun)  # no long turn
+    questions, arms = agent_gate.scored(asked.at, asked.out)
+    assert agent_gate.plans(questions, arms["agent"]) == {
+        "long turns, by what they left": {"a plan": 2, "another note": 1, "nothing": 1},
+        "lines of their plans": {"Found": 1, "Left to look at": 2},
+        "lines of their plans without a source that holds": 2,
+    }
+
+
 def test_what_went_wrong_is_counted(asked: Asked, capsys: pytest.CaptureFixture[str]) -> None:
     def failed(tool: str, code: str, **given: Any) -> Json:
         return {"kind": "tool", "tool": tool, "input": given, "error": {"code": code}, "refs": []} | SIZE
@@ -686,6 +743,7 @@ def test_what_went_wrong_is_counted(asked: Asked, capsys: pytest.CaptureFixture[
     assert counts["answers that quote the system text"] == ["focused-1"]
     assert counts["calls whose prompt was past 100,000 tokens"] == 0 and counts["USD"] == 0.66
     assert counts["two things of one name mixed"] == [] and counts["requests without a reply"] == 66
+    assert counts["answers that cite nothing"][0] == "focused-1" and counts["calls stored as an answer"] == []
     agent_gate.read(asked.at, asked.at / "out")
-    [row] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("| focused | agent |")]
+    row, _ = [line for line in capsys.readouterr().out.splitlines() if line.startswith("| focused | agent |")]
     assert row.endswith("| 1 | 2 | 2 |") and "| 9/10 |" in row  # hand-offs, repairs, marks taken out
