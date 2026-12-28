@@ -59,6 +59,7 @@ WORDS = 200  # characters of a context's first message beside its parts: what is
 FRAME = 120  # characters around a result's content: its role, the id of its call
 NEAREST = 20  # passages that a turn opens with, as many as fit: what the plain retrieval that it is held against reads
 LOGGED = 200  # calls that `log.md` shows
+WRITTEN = catalogue.written({"notes": workspace.tool()})
 NOT_RUN = Result('{"error":{"code":"not_run"}}', error={"code": "not_run", "message": "the call was not run"})
 clock = time.monotonic
 
@@ -207,7 +208,8 @@ def fixed(profile: Profile) -> int:
 
 
 def answers(reply: Message) -> bool:
-    return bool(reply["finish_reason"] == "stop" and reply["content"].strip())
+    """Whether the reply ended by itself with a text, and none that writes out a call."""
+    return bool(reply["finish_reason"] == "stop" and reply["content"].strip() and not WRITTEN.search(reply["content"]))
 
 
 def nothing(reply: Message) -> bool:
@@ -216,8 +218,10 @@ def nothing(reply: Message) -> bool:
 
 
 def why(reply: Message) -> str:
-    """Why a reply is nothing: the cap cut it, it calls for more than a step can answer, or it is empty."""
-    return {"length": "cut", "crowded": "crowded"}.get(reply["finish_reason"], "empty")
+    """Why a reply is nothing: the cap cut it, it calls for more than a step can answer, it wrote a call as text, or it
+    is empty."""
+    ended = "written" if WRITTEN.search(reply["content"]) else "empty"
+    return {"length": "cut", "crowded": "crowded"}.get(reply["finish_reason"], ended)
 
 
 def counted(usage: Usage, told: dict[str, Any]) -> Usage:
@@ -634,8 +638,8 @@ def again(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "again", {"reason": reason}))
     if state["missed"]:  # nothing that it is told helps: it answers from what it has
         return {"last": "budget"}
-    lines = {"cut": [prompt.CUT], "empty": [prompt.EMPTY], "crowded": [prompt.CROWDED]}[reason]
-    change = onward(state, runtime, [], lines)
+    lines = {"cut": prompt.CUT, "empty": prompt.EMPTY, "crowded": prompt.CROWDED, "written": prompt.WRITTEN}
+    change = onward(state, runtime, [], [lines[reason]])
     kept = turn.tokens(limits.step_chars + REPAIR) + 2 * limits.output_tokens
     cap = longer(turn, change["size"], kept) if reason == "cut" else limits.output_tokens
     return change | {"missed": True, "cap": cap}

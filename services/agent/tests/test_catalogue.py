@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 import pytest
 import yaml
-from ig_agent import catalogue, held, navigation
+from ig_agent import catalogue, held, navigation, workspace
 from ig_agent.results import LEAST, Result
 from jsonschema import Draft202012Validator
 from referencing import Registry
@@ -51,6 +51,45 @@ def asked(answer: Answer, name: str, arguments: dict[str, Any], bound: int = 120
 
     graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
     return catalogue.run(graph, name, arguments, "c", READER, bound), sent
+
+
+@pytest.mark.parametrize(
+    "text",
+    [  # as models wrote them in place of an answer, and in the forms that servers know
+        '<tool_call>\n{"facet": {"text": "Alpha"}, "scope": {"all": []}}\n</tool_call>',
+        '<tool_code>\n{"facet": {"text": {"query": "Alpha"}}}\n</tool_code>',
+        'It is not whole yet.\n\nfind_entities {"name":"Alpha"}\nfind_entities {"name":"Beta"}',
+        '<call:facet(text={"query": "Alpha"})></call>',
+        "Перевірю, чи це особа [chunk:3].\n\n```python\nfind_entities(name='Альфа')\n```",
+        'I will go on.\n\n[{"search": {"query": "Alpha OR Beta"}}, {"search": {"query": "Gamma"}}]',
+        '{"name": "read", "arguments": {"refs": ["chunk:1"]}}',
+        "<tool_call>\n<function=search>\n<parameter=query>Alpha</parameter>",
+        '<|tool_call>call:describe{node_ref:<|"|>community:7<|"|>}<tool_call|>',
+        'notes({"command": "view", "path": "plan.md"})',
+        'search: {"query": "Alpha"}',
+    ],
+)
+def test_a_call_that_a_text_holds_is_known(text: str) -> None:
+    assert catalogue.written({"notes": workspace.tool()}).search(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The `read` (with a scope) gave 12 passages, and the map (its top) shows six domains.",
+        "Three trade notes ([chunk:4], [chunk:5]) and one read ([chunk:6]) name it.",
+        "Пошук (search) нічого не дав, а `facet` за сутністю дав 12.",
+        'The guide opens the file with `file.read()` and looks with `re.search("a+", text)` [chunk:8].',
+        "It calls `read()` first and `map(f, rows)` last [chunk:8].",
+        "The guide has:\n\n```python\nread(mode='rb')\nsearch(pattern=x, text=y)\n```\n\n[chunk:8]",
+        'The record is {"name": "read", "size": 4} and its neighbors: {"left": 1} [chunk:9].',
+        "`re.search(query=1)` is an error [chunk:9].",
+        'I looked twice, by `search(query="Alpha")` and `facet {"text": "Alpha"}`, and found nothing.',
+        "",
+    ],
+)
+def test_a_text_that_names_a_tool_or_quotes_code_holds_no_call(text: str) -> None:
+    assert not catalogue.written({"notes": workspace.tool()}).search(text)
 
 
 def found(result: Any) -> dict[str, Any]:

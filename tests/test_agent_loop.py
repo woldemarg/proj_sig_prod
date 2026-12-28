@@ -179,7 +179,21 @@ def test_a_reply_that_breaks_off_is_taken_back_and_asked_for_once_more() -> None
         assert (failed.value.code, len(model.sent), kept.usage.calls) == (code, sent, 1)
 
 
-@pytest.mark.parametrize("second", [CUT, EMPTY])
+WROTE = says('I look for the rest.\n\n[{"search": {"query": "the rest"}}]')  # a call as text, and no other
+
+
+def test_a_call_that_is_written_as_text_is_no_answer_and_the_model_is_told_that_nothing_was_run() -> None:
+    model = Model(LOOK, WROTE, LOOK, says("An answer."))
+    _, kept = turned(model)
+    assert model.sent[2]["messages"] == [*model.sent[1]["messages"], {"role": "user", "content": prompt.WRITTEN}]
+    assert marks(kept) == [(2, "again", {"reason": "written"})] and asked(model)[2] == ("auto", 8000)
+    assert kept.answer and (kept.answer.text, kept.answer.partial) == ("An answer.", False)
+    cut = says(WROTE["message"]["content"], "length")  # that the cap cut it says more of it
+    _, kept = turned(Model(LOOK, cut, says("An answer.")))
+    assert marks(kept) == [(2, "again", {"reason": "cut"})]
+
+
+@pytest.mark.parametrize("second", [CUT, EMPTY, WROTE])
 def test_after_a_second_in_a_row_the_turn_answers_from_what_it_has(second: Reply) -> None:
     model = Model(LOOK, CUT, second, says("From what was found."))
     _, kept = turned(model, answer=none_found)
@@ -189,7 +203,7 @@ def test_after_a_second_in_a_row_the_turn_answers_from_what_it_has(second: Reply
     assert (kept := turned(model)[1]).answer and not kept.answer.partial
 
 
-@pytest.mark.parametrize(("first", "cap"), [(CUT, MOST), (EMPTY, 8000)])
+@pytest.mark.parametrize(("first", "cap"), [(CUT, MOST), (EMPTY, 8000), (WROTE, 8000)])
 def test_an_answer_asked_for_without_tools_is_asked_for_once_more(first: Reply, cap: int) -> None:
     brief = profile(budget={"steps": 3})
     model = Model(LOOK, first, says("From what was found."))
@@ -293,7 +307,7 @@ def test_a_reply_that_names_its_passages_by_their_numbers_alone_is_taken_where_i
     _, kept = turned(Model(LOOK, READ_TWO, draft, numbered, mended), answer=of_two)
     assert [code for _, code, _ in marks(kept)] == ["again", "repair"] and kept.answer and kept.answer.grounded
     assert kept.answer.text == mended["message"]["content"]
-    for lost in (EMPTY, says("A is so, and so is B.")):  # and where they are not, it has no source left
+    for lost in (EMPTY, WROTE, says("A is so, and so is B.")):  # and where they are not, it has no source left
         _, kept = turned(Model(LOOK, READ_TWO, draft, numbered, lost), answer=of_two)
         assert kept.answer and (kept.answer.text, kept.answer.grounded) == ("A is so [chunk:1].", True)
     half = says("A is so [chunk:1], and so is B [2].")  # what it keeps is enough
@@ -316,6 +330,7 @@ def test_an_answer_that_no_passage_was_read_for_stands_as_it_came() -> None:
         ([says("", "declined")], 200_000, 5),
         ([says("I will look for the rest.\n\nfacet(by='chunk')")], 200_000, 5),
         ([says("A is so [chunk:9].")], 200_000, 5),  # which no tool gave
+        ([says('A is so [chunk:1].\n\nnotes({"command": "view"})')], 200_000, 5),  # its mark holds
         ([CUT, BROKEN, BROKEN], 200_000, 6),
         ([], 24_000, 3),  # the window has no room for the passages beside the draft
     ],
@@ -333,7 +348,12 @@ def test_the_draft_is_the_answer_where_nothing_better_comes(then: list[Reply], w
 
 @pytest.mark.parametrize(
     ("first", "reason", "cap"),
-    [(CUT, "cut", MOST), (EMPTY, "empty", 8000), (says("I will look for the rest."), "draft", 8000)],
+    [
+        (CUT, "cut", MOST),
+        (EMPTY, "empty", 8000),
+        (says("I will look for the rest."), "draft", 8000),
+        (WROTE, "written", 8000),
+    ],
 )
 def test_an_answer_that_did_not_come_of_the_passages_is_asked_for_once_more_without_reasoning(
     first: Reply, reason: str, cap: int

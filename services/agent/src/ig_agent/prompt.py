@@ -219,6 +219,7 @@ CUT = (
     " only the arguments that you need, or answer."
 )
 EMPTY = "Your last reply was empty. Go on: call a tool, or answer the question."
+WRITTEN = "Your last reply wrote a call out as text, and nothing of it was run. Call the tool, or answer the question."
 MADE_UP = (
     "No result gave you {refs}. Read what a result listed, as `search` does, or all that names an entity by a `scope`"
     ' alone: {{"all": [{{"mentions": ["entity:5512"]}}]}}.'

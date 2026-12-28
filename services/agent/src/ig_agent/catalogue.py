@@ -631,6 +631,24 @@ def definitions(names: list[str], more: Mapping[str, Described] = MappingProxyTy
     return tools
 
 
+def written(more: Mapping[str, Described] = MappingProxyType({})) -> re.Pattern[str]:
+    """What finds a call that a model wrote as text: a tag of calls with a tool's name in it, or a tool's name with one
+    of its own arguments. A tool's name in a sentence is none, and neither is a call set as code inside a line."""
+    tools = [one["function"] for one in definitions([*TOOLS, *more], more)]
+    names = "|".join(one["name"] for one in tools)
+    own = [(one["name"], "|".join(one["parameters"]["properties"])) for one in tools]
+    called = "|".join(
+        rf"""{name}(?:\(\s*(?:{keys})\s*=|["']?\s*[:(]?\s*\{{\s*["'](?:{keys})["']\s*:)""" for name, keys in own
+    )
+    forms = (
+        rf"(?<![\w.`])(?:{called})",
+        rf"<\|?(?:tool_call|tool_code|function_calls?)\b.{{0,60}}?\b(?:{names})\b",
+        rf"<call:\s*(?:{names})\b",
+        rf'"name"\s*:\s*"(?:{names})"\s*,\s*"(?:arguments|parameters|input)"',
+    )
+    return re.compile("|".join(forms), re.DOTALL)
+
+
 def form(pattern: str) -> str:
     """What a text of this pattern is, in words, since a model is to write one."""
     if kinds := [kind for kind in ("chunk", "entity", "concept", "community", "document") if kind in pattern]:

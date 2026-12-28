@@ -94,7 +94,13 @@ export function came({ outcome, error, counts, duration_ms: took }) {
   return [...sizes, seconds(took)].join(" · ");
 }
 
-const NONE = { cut: "was cut short", empty: "was empty", crowded: "made too many calls", broken: "broke off" };
+const NONE = {
+  cut: "was cut short",
+  empty: "was empty",
+  crowded: "made too many calls",
+  broken: "broke off",
+  written: "wrote a call as text",
+};
 
 // What the loop did, by its code.
 const MORE = {
