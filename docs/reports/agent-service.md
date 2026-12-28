@@ -1773,7 +1773,7 @@ grounded.
 | # | Read over both conversations | Holds |
 |---|---|---|
 | 1 | of the five questions about it, half or more is given back in 3 in English and in 4 in Ukrainian; it was 1 and 3 | in Ukrainian; in English no, by one |
-| 2 | mean recall of the ten lists and profiles 0.78 in English and 0.62 in Ukrainian, asked alone 0.79 and 0.53 | yes |
+| 2 | mean recall of the 18 lists and profiles 0.69, asked alone 0.66; English 0.76 and 0.78, Ukrainian 0.61 and 0.54 | yes |
 | 3 | each of the 48 turns ends in a grounded answer | yes |
 
 | Of what the conversation had told | English before | English now | Ukrainian before | Ukrainian now |
@@ -1808,7 +1808,7 @@ says where something is. The 24 answers of the English conversation are 17,800 c
 large window has room for them. So a turn is shown the answers themselves, each under its question, as many as fit whole,
 the last first; of those that do not fit it has the line, and they are opened as before. The bound is
 `context.recall_chars`, 40,000 characters now under a large window where it was 6,000. The two small windows keep
-theirs, of 3,000 and 2,000, which hold the last answer and few more.
+theirs, of 3,000 and 2,000, which hold the last answer, and in a short conversation one or two more.
 
 Both conversations are asked again on that build, and the rules stand as they are.
 
@@ -1819,7 +1819,7 @@ The same 48 turns on that build, 0.80 USD. No turn failed, and every answer is s
 | # | Read over both conversations | Holds |
 |---|---|---|
 | 1 | of the five questions about it, half or more is given back in 5 in English and in 3 in Ukrainian | in English; in Ukrainian no, by one |
-| 2 | mean recall of the ten lists and profiles 0.80 in English and 0.57 in Ukrainian, asked alone 0.79 and 0.53 | yes |
+| 2 | mean recall of the 18 lists and profiles 0.69, asked alone 0.66; English 0.81 and 0.78, Ukrainian 0.57 and 0.54 | yes |
 | 3 | each of the 48 turns ends in a grounded answer | yes |
 
 | Of what the conversation had told | English first | English second | Ukrainian first | Ukrainian second |
@@ -1860,6 +1860,12 @@ times where it was 35 (issue #455).
 
 No earlier answer was opened as a note: there was no need, since all of them fitted.
 
-**What stays open.** Under a small window the last answer stands there and few more, so a conversation there is
-remembered by the notes and by what `notes` opens, which this model does not use. That was not read. And a conversation of
-more than 40,000 characters, some 35 answers of this length, has the older ones by a line again.
+**What stays open.** Under a small window the last answer stands there, and in a short conversation one or two more, so
+a conversation there is remembered by the notes and by what `notes` opens, which this model does not use. That was not
+read. And a conversation of more than 40,000 characters, some 35 answers of this length, has the older ones by a line
+again.
+
+**What the review changed after it**, which no turn of the reading met. An answer could include an earlier one, which
+held those that it had included: eleven such answers in a row would come to a million characters. It includes none now,
+names one by its question where it had its path, and the title above the questions says that they are numbered in their
+order and not that they stand in it.

@@ -659,7 +659,8 @@ the place of its line, the last first. An answer is given as it is stored, so a 
 the note's title beside it: the note is in the workspace to open. So is every earlier answer, as `answers/<n>.md`
 ([Memory §4](03-working-memory-ssd.md#4-the-workspace)): one that a turn opened stands with its notes after a restart
 and where its answer is written. [Measured] Without that a conversation of 24 questions was answered as well as single
-ones and could not tell its first question; and told by a line where each answer stands, a model of modest size opened them in one turn of 46 and looked for everything anew ([report](../reports/agent-service.md)). So what fits is shown.
+ones and could not tell its first question; and told by a line where each answer stands, a model of modest size opened
+them in one turn of 46 and looked for everything anew ([report](../reports/agent-service.md)). So what fits is shown.
 The citations of an earlier answer are valid in this one, since the ledger is the session's.
 
 **A turn begins where plain retrieval would end.** Its opening holds the passages nearest to the question, whole, within

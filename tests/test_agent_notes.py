@@ -24,7 +24,7 @@ from agenttest import (
     says,
     turned,
 )  # fmt: skip
-from ig_agent import catalogue, loop, prompt
+from ig_agent import catalogue, loop, prompt, workspace
 from ig_agent.ledger import Ledger
 from ig_agent.opening import TITLED, closing, noting, opening, recalled, reopening
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION
@@ -116,22 +116,33 @@ def test_what_was_answered_before_is_a_note_to_read_alone() -> None:
     assert "is only read" in refusal["error"]["message"] and [*kept.held] == ["plan.md"]
 
 
-def test_an_answer_may_include_an_earlier_one_and_a_search_gives_the_notes_before_them() -> None:
+def test_an_earlier_answer_is_named_by_its_question_and_a_search_gives_the_notes_before_it() -> None:
     cites = [Citation(n=1, ref="chunk:1", title="T", document=None, chunk_id=1)]
     before = [Earlier("Which are there?", "answered", Answer(text="A and B [chunk:1].", citations=cites))]
     model = Model(
         calls(("notes", WRITE[1] | {"content": "A alone [chunk:1]."}), ("read", {"refs": ["chunk:1"]})),
         calls(("notes", {"command": "search", "query": "a"})),
-        says("As before:\n\n[[answers/1.md]]\n\nIt stands in [[answers/1.md]] too."),
+        says("As told in [[answers/1.md]], A is there [chunk:1].\n\n| A | [answers/1.md] |\n\nNot answers/2.md."),
     )
     _, kept = turned(model, kept=earlier(before=before))
     [hits] = results(model, 2)
     assert [one["path"] for one in hits["notes"]][-1] == "answers/1.md" and len(hits["notes"]) > 1
     answer = kept.answer
-    assert answer and answer.grounded and answer.text.endswith("It stands in answers/1.md too.")
-    [copy] = answer.inclusions
-    assert (copy.path, copy.title, copy.body) == ("answers/1.md", "Which are there?", "A and B [chunk:1].")
-    assert [one.ref for one in answer.citations] == ["chunk:1"] and "answers/1.md" not in answer.notes
+    assert answer and answer.grounded and not answer.inclusions  # a reader's list of notes has no such path
+    assert answer.text == (
+        'As told in "Which are there?", A is there [chunk:1].\n\n| A | "Which are there?" |\n\nNot answers/2.md.'
+    )
+
+
+def test_an_answer_does_not_hold_the_earlier_ones_again() -> None:
+    before = [Earlier("Which are there?", "answered", Answer(text="A and B [chunk:1]."))]
+    reads = calls(("read", {"refs": ["chunk:1"]}))
+    marked = says("A [chunk:1]. As before:\n\n[[answers/1.md]]")
+    model = Model(reads, marked, marked, says("A and B [chunk:1]."))  # as it ends its look, and as it writes again
+    _, kept = turned(model, kept=earlier(before=before))
+    asked = model.sent[-1]["messages"][-1]["content"]
+    assert f"{workspace.TOLD}: answers/1.md" in asked  # or each would hold all of those before it, twice as much
+    assert kept.answer and kept.answer.text == "A and B [chunk:1]." and not kept.answer.inclusions
 
 
 def test_an_earlier_answer_has_the_tables_that_it_included() -> None:
@@ -140,12 +151,8 @@ def test_an_earlier_answer_has_the_tables_that_it_included() -> None:
     text = "They are:\n\n[[findings/t.md]]\n\nNo more."
     before = [Earlier("Which are there?", "answered", Answer(text=text, citations=cites, inclusions=[table]))]
     views = calls(("notes", {"command": "view", "path": "answers/1.md"}))
-    reads = calls(("read", {"refs": ["chunk:1"]}))
-    _, kept = turned(model := Model(reads, views, says("[[answers/1.md]]")), kept=earlier(before=before))
-    whole = "They are:\n\n\n\n| A | [chunk:1] |\n\n\n\nNo more."
-    assert results(model, 2)[0]["content"] == whole and kept.answer
-    assert [one.body for one in kept.answer.inclusions] == [whole]
-    assert [one.ref for one in kept.answer.citations] == ["chunk:1"]
+    turned(model := Model(views, says("A.")), kept=earlier(before=before))
+    assert results(model, 1)[0]["content"] == "They are:\n\n\n\n| A | [chunk:1] |\n\n\n\nNo more."
 
 
 def test_a_request_without_tools_is_not_told_of_one() -> None:
@@ -163,12 +170,14 @@ def test_no_command_changes_an_earlier_answer(command: str) -> None:
     more = {
         "insert": {"line": 0, "content": "B"},
         "rename": {"to": "findings/a.md"},
+        "deprecate": {"reason": "B"},
         "create": {"title": "T", "content": "B [chunk:1]."},
     }
     space = Workspace([note("plan.md", "P")], "", [Earlier("Which?", "answered", Answer(text="A."))])
     ledger = Ledger([StepRef(ref="chunk:1", read=True, title="T", document=None)])
     done = space.run({"command": command, "path": "answers/1.md"} | more.get(command, {}), ledger, None, list, 1000)
     assert done.error and space.answers["answers/1.md"].body == "A." and [*space.notes] == ["plan.md"]
+    assert command == "create" or "is only read" in done.content
 
 
 def test_an_answer_is_written_beside_the_earlier_ones_that_the_turn_opened() -> None:
@@ -403,7 +412,7 @@ def test_earlier_turns_that_do_not_fit_are_left_out_the_oldest_first() -> None:
     assert len(said) <= context.recall_chars and "40. Question 40 " in said and "1. Question 1 " not in said
     listed = [int(line.partition(".")[0]) for line in said.split("\n") if line.endswith("(cancelled)")]
     assert listed == [*range(41 - len(listed), 41)] and len(listed) > 10
-    assert f"\n\n(the first {40 - len(listed)} are left out here)\n" in said
+    assert f"\n\n({40 - len(listed)} earlier ones are left out here)\n" in said
 
 
 @pytest.mark.parametrize("name", WINDOWS)

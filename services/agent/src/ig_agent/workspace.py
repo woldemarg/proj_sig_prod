@@ -56,6 +56,8 @@ MARKED = re.compile(rf"{INCLUDED.pattern}|{NAMED.pattern}", re.MULTILINE)
 SOURCES = re.compile(r"\[[^\[\]\n]*\]")
 WORDLESS = re.compile(r"(?:\d+[.)]\s)?(?:[^\w|]|_)*")  # a list's sign, emphasis, punctuation; a table's cell is not
 NO_NOTE = "no note to include"
+TOLD = "an earlier answer is not included, write out what you need of it"
+ANSWER = re.compile(r"\[?(answers/\d+\.md)\]?")  # an earlier answer by its path, which no list of the reader's has
 READ = "findings/read-"  # the notes that the loop writes, by their numbers
 Changed = dict[str, StoredNote | None]  # each path's note now, or None where there is none any more
 
@@ -427,7 +429,7 @@ class Workspace:
 
     def _included(self, path: str) -> list[StoredNote]:
         """The note that a mark stands for, and after it those that continue it; none where the mark fails."""
-        note = self.at(path)
+        note = self.notes.get(path)
         after = {one.continues: one for one in self.notes.values() if one.continues}
         if note is None or note.type == "plan":
             return []
@@ -447,7 +449,8 @@ class Workspace:
     def checked(self, text: str, ledger: Ledger) -> tuple[Checked, list[Inclusion]]:
         """An answer's `text` by the ledger's rule, and what its marks of notes stand for now. That of a note that
         cannot be included fails; one that shares its line with words names a note there, by its path, and does not
-        include it. Each note is copied once, under the first mark that reaches it, and a mark left with none goes."""
+        include it. Each note is copied once, under the first mark that reaches it, and a mark left with none goes. An
+        earlier answer is named by its question, and never included: it would hold all of those that it included."""
         found, copies, missing = ledger.checked(text), dict[str, Inclusion](), list[tuple[str, str]]()
 
         def kept(mark: re.Match[str]) -> str:
@@ -455,14 +458,17 @@ class Workspace:
                 return path if self.at(path) else mark[0]
             notes = self._included(path := mark[1])
             if not notes:
-                missing.append((path, NO_NOTE))
+                missing.append((path, TOLD if path in self.answers else NO_NOTE))
                 return ""
             new = [note for note in notes if note.path not in copies]
             for note in new:
                 copies[note.path] = Inclusion(path=note.path, under=path, title=note.title, body=cited(note))
             return mark[0] if new else ""
 
-        said = MARKED.sub(kept, "\n".join(map(self._apart, found.text.split("\n"))))
+        def asked(name: re.Match[str]) -> str:
+            return f'"{one.title}"' if (one := self.answers.get(name[1])) else name[0]
+
+        said = ANSWER.sub(asked, MARKED.sub(kept, "\n".join(map(self._apart, found.text.split("\n")))))
         return replace(found, text=said, failed=[*found.failed, *missing]), [*copies.values()]
 
     def used(self, refs: set[str], copies: list[Inclusion]) -> list[str]:
@@ -471,7 +477,7 @@ class Workspace:
         near = [path for path in {**self.wrote, **self.opened} if path in self.notes and path != PLAN]
         near = [path for path in near if self.notes[path].status != "deprecated"]
         near = [path for path in near if refs & {one.resource for one in self.notes[path].sources}]
-        used = [*dict.fromkeys([*(copy.path for copy in copies if copy.path in self.notes), *near])]
+        used = [*dict.fromkeys([*(copy.path for copy in copies), *near])]
         for path in used:
             if (note := self.notes[path]).status == "draft":
                 self.notes[path] = self.changed[path] = note.model_copy(update={"status": "stable"})
@@ -498,6 +504,8 @@ class Workspace:
                 return self._search(asked.query, bound)
             if isinstance(asked, View):
                 return self._view(asked, log, bound)
+            if asked.path in self.answers:
+                raise refused("an earlier answer is only read: write what changes in a note")
             if isinstance(asked, Insert) and asked.path not in self.notes:
                 asked = begun(asked)
             was = None if isinstance(asked, Create) else self._note(asked.path)
@@ -515,8 +523,6 @@ class Workspace:
         return Result(spelt(done | {"path": now.path, "index": clipped(line(now), bound // 2 - 150)}), counts)
 
     def _note(self, path: str) -> StoredNote:
-        if path in self.answers:
-            raise refused("an earlier answer is only read: write what changes in a note")
         if (note := self.notes.get(path)) is None:
             raise refused(f"no note {clipped(path, 100)}", "not_found")
         return note

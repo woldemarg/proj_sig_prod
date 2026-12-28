@@ -147,7 +147,7 @@ def system(version: int, tools: list[str]) -> str:
 
 
 QUESTION = "The question:\n\n{question}"
-EARLIER = "In the order they were asked."
+EARLIER = "Numbered in the order they were asked."
 OPENED = " `notes` opens an answer that is not here by its number, `answers/1.md`; `index.md` lists all."
 BEYOND = (
     "More passages may speak of the same. Next call: about something that has a name, `find_entities` with it; for all"

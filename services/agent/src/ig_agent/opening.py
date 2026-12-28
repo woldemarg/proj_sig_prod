@@ -46,8 +46,8 @@ def recalled(earlier: Sequence[Earlier], most: int, opened: str = "") -> str:
         whole[n] = ANSWERED.format(n=n, question=cut(asked, most // 4), answer=cut(said, most // 2))
         left -= len(whole[n]) + 2
         del lines[n]
-    fit = len([*filter(None, first([*lines.values()][::-1], left).split("\n"))])
-    rest = [f"(the first {len(lines) - fit} are left out here)"] if fit < len(lines) else []
+    fit = sum(end <= left for end in accumulate(len(line) + 1 for line in reversed(lines.values())))
+    rest = [f"({len(lines) - fit} earlier ones are left out here)"] if fit < len(lines) else []
     lines = {n: lines[n] for n in [*lines][len(lines) - fit :]}
     left -= sum(len(line) + 1 for line in lines.values())
     for n, (asked, said) in reversed(answers.items()):
@@ -64,7 +64,7 @@ def kept(
     earlier: Sequence[Earlier],
     log: Iterable[ToolStep],
     context: Context,
-    opened: str = prompt.OPENED,
+    opened: str,
 ) -> list[str]:
     """What every context has; `log` is the calls before it, where a turn goes on or ends in a fresh one."""
     return [
@@ -85,7 +85,7 @@ def opening(
     context: Context,
 ) -> str:
     """The first message of a turn; `card` is the top of the map, and `nearest` the passages read before it."""
-    asked, *others = kept(question, notes, earlier, [], context)
+    asked, *others = kept(question, notes, earlier, [], context, prompt.OPENED)
     top = part("The top of the map", card, context.card_chars)
     read = part("The passages nearest to the question", nearest, context.nearest_chars)
     return "\n\n".join(filter(None, [asked, top, *others, read]))
@@ -102,7 +102,7 @@ def reopening(
 ) -> str:
     """The first message of a context that goes on from the notes, within `most` characters: the notes whole, as many as
     half of the room holds, so that as much is left to read in, and the top of the map where it fits beside them."""
-    asked, *others = kept(question, notes, earlier, log, context)
+    asked, *others = kept(question, notes, earlier, log, context, prompt.OPENED)
     room = most - sum(len(one) + 2 for one in (asked, *others))
     at_hand = part("Your notes", notes.at_hand(room // 2 - TITLED), room // 2)
     top = part("The top of the map", card, context.card_chars)
