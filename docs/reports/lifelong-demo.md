@@ -7,7 +7,7 @@ not do what the act's sentence says included.
 
 The set is every text the earlier rounds saved: 3,219 documents, 48,846 chunks of the `multilingual` chunking profile,
 four genres (`g0` to `g3`), 60 topics, three languages, cut into 62 waves of at most 900 chunks in the fifteen acts of
-[`tools/compose/lifelong.json`](../../tools/compose/lifelong.json), with a retirement of 170 documents as the last
+[`scenario.json`](../../evals/demos/lifelong/scenario.json), with a retirement of 170 documents as the last
 act. The stack is the default one (the Qwen3 embedder and the extractor on their remote servers, `qwen3-multilingual`
 growth, `multilingual` analytics), without a chat key, so the captions in the frames are top terms. The run was
 recorded by `lifelong.py run`, one batch an epoch. The numbers below come from its step files, most through

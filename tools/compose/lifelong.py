@@ -2,25 +2,32 @@
 batch an epoch, each epoch's statistics and frame recorded while its run is served, and two tables made of them.
 
     uv run python tools/compose/lifelong.py build <set> --pool <code>=<folder>... [--titles <path>...]
-    IG_API_TOKEN=<admin's> IG_ADMIN_DATABASE_URL=<…> COMPOSE_PROJECT_NAME=<…> [IG_BROWSER=<a Chromium-family binary>] \
+    uv run python tools/compose/lifelong.py list <set>
+    IG_API_TOKEN=<admin's> IG_ADMIN_DATABASE_URL=<…> COMPOSE_PROJECT_NAME=<…> IG_CHAT_PROVIDER=<the stack's, or empty> \
+        [IG_BROWSER=<a Chromium-family binary>] \
         uv run python tools/compose/lifelong.py run <API URL> <corpus_id> <set> <run> [--minutes 60]
     uv run python tools/compose/lifelong.py table <set> <run>
 
-`build` reads each pool (a genre's saved texts, named `<number>-<topic>-<language>.txt`, at any depth) and the
-scenario (`lifelong.json`: the acts, each a genre's topics in some languages, topic by topic or `mixed`, and at most one
-retirement, the last act), and writes the set: the texts in load order, as the ingestion worker reads them, and
-`manifest.json` (each document's act, wave, labels, title, hash, characters and chunks under the `multilingual` chunking
-profile). A text no act or two acts select, or a repeated title, stops it before anything is written. A title comes
-from the manifests under `--titles` by the saved bytes' hash, else the file's stem; a repeated one gets its language,
-then its genre and topic, then its id. An act is cut into waves of at most the scenario's `cap` chunks, under the
-stack's seal (`IG_INGESTION_SEAL_MAX_CHUNKS`), so that a wave is one batch and one epoch.
+`<set>` is `evals/demos/lifelong/set`, which git ignores, where the demonstration of that folder reads it; `<run>` is a
+folder of the run's own under `evals/runs/`.
 
-`run` creates the corpus and loads the waves with `waves.load`: each served step's file
-(`<set>/runs/<run>/wave-<n>.json`, `retirement.json`) gains its statistics, read live from the database
-(`IG_ADMIN_DATABASE_URL`) and the gateway of the project `COMPOSE_PROJECT_NAME` names, and its frame
-(`frame-<epoch>.png`, by `frame.mjs`, when `IG_BROWSER` names a browser). A step not served within `--minutes`, its
-documents' wait included, stops the run; a step whose frame fails writes no file; either is taken again by the next
-run. `table` writes `acts.md` (one row an act, at its last epoch) and `epochs.csv`.
+`build` reads each pool (a genre's saved texts, named `<number>-<topic>-<language>.txt`, at any depth) and the scenario
+(`scenario.json` of that folder: the acts, each a genre's topics in some languages, topic by topic or `mixed`, and at
+most one retirement, the last act), and writes the set: the texts in load order, as the ingestion worker reads them,
+`manifest.json` (each document's act, wave, labels, title, hash, characters and chunks under the `multilingual` chunking
+profile) and `documents.jsonl`, the same documents and the last act's retirements as the loader's records (02 §6.5),
+which the demonstration loads and `run` too; `list` writes it for a set that was built before. A text no act or two acts
+select, or a repeated title, stops it before anything is written. A title comes from the manifests under `--titles` by
+the saved bytes' hash, else the file's stem; a repeated one gets its language, then its genre and topic, then its id. An
+act is cut into waves of at most the scenario's `cap` chunks, under the stack's seal (`IG_INGESTION_SEAL_MAX_CHUNKS`),
+so that a wave is one batch and one epoch.
+
+`run` creates the corpus and loads the waves with `waves.load`: each served step's file (`<run>/wave-<n>.json`,
+`retirement.json`) gains its statistics, read live from the database (`IG_ADMIN_DATABASE_URL`) and the gateway of the
+project `COMPOSE_PROJECT_NAME` names, and its frame (`frame-<epoch>.png`, by `frame.mjs`, when `IG_BROWSER` names a
+browser). A step not served within `--minutes`, its documents' wait included, stops the run; a step whose frame fails
+writes no file; either is taken again by the next run. `table` writes `acts.md` (one row an act, at its last epoch) and
+`epochs.csv`, and the acts' numbers into the run's record, `run.json`, which `run` began (`run.py`).
 """
 
 import argparse
@@ -48,12 +55,14 @@ import numpy as np
 import psycopg
 import waves
 from ig_ingestion import loader, worker
+from run import bindings, leave
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "topology"))  # as pytest's `pythonpath` has it
 import topology  # noqa: E402
 from corpus import chunks as counted  # noqa: E402
 
-SCENARIO, FRAME = Path(__file__).with_name("lifelong.json"), Path(__file__).with_name("frame.mjs")
+FRAME = Path(__file__).with_name("frame.mjs")
+SCENARIO = Path(__file__).resolve().parents[2] / "evals" / "demos" / "lifelong" / "scenario.json"
 NAME = re.compile(r"(?P<number>\d+)-(?P<topic>[^-]+)-(?P<language>[^-.]+)\.txt")
 Label = Literal["topic", "genre", "language"]
 LABELLINGS: tuple[Label, ...] = ("topic", "genre", "language")
@@ -293,6 +302,25 @@ def build(path: Path, pools: Mapping[str, Path], sources: Iterable[Path], out: P
         (folder := out / "texts" / f"{row['act']:02d}").mkdir(parents=True, exist_ok=True)
         (folder / f"{row['id']}.txt").write_bytes(body)
     (out / "manifest.json").write_bytes(json.dumps(manifest, ensure_ascii=False, indent=1).encode() + b"\n")
+    (out / "documents.jsonl").write_bytes(records(manifest))
+
+
+def records(manifest: dict[str, Any]) -> bytes:
+    """The set's `documents.jsonl`: the manifest's documents in their order, then its retirements."""
+    found: list[dict[str, Any]] = [
+        {"external_id": row["id"], "title": row["title"], "path": f"texts/{row['act']:02d}/{row['id']}.txt"}
+        for row in manifest["documents"]
+    ]
+    found += [{"op": "retire", "external_id": one} for one in manifest.get("retire", {}).get("ids", [])]
+    return "".join(f"{json.dumps(record)}\n" for record in found).encode()
+
+
+def documents_of(folder: Path, manifest: dict[str, Any]) -> list[loader.Document]:
+    """The documents of the set's records, which are the manifest's to the byte, or nothing is loaded."""
+    at = folder / "documents.jsonl"
+    if not at.exists() or at.read_bytes() != records(manifest):
+        raise SystemExit(f"{at} is not this manifest's: `lifelong.py list {folder}` writes it")
+    return [one for one in loader.jsonl(at) if isinstance(one, loader.Document)]
 
 
 def flat(prefix: str, value: Any) -> dict[str, Any]:
@@ -392,26 +420,29 @@ def run(
     api: httpx.Client,
     corpus: str,
     folder: Path,
-    name: str,
+    out: Path,
     reads: Reads,
     sleep: loader.Sleep = time.sleep,
     polls: int = waves.POLLS,
 ) -> None:
-    """The set in `folder` loaded into `corpus` wave by wave, each step recorded into `<folder>/runs/<name>`; a run
-    folder holds one set's run (`set.json`, with the gateway's token counter at its start), and a re-run resumes it."""
+    """The set in `folder` loaded into `corpus` wave by wave, each step recorded into `out`; a run's folder holds one
+    set's run (`set.json`, with the gateway's token counter at its start), and a re-run resumes it."""
     data = (folder / "manifest.json").read_bytes()
     manifest, digest = json.loads(data), hashlib.sha256(data).hexdigest()
-    (out := folder / "runs" / name).mkdir(parents=True, exist_ok=True)
-    if not (mark := out / "set.json").exists():  # with the gateway's counter as the run begins, for `table`
+    documents = documents_of(folder, manifest)
+    out.mkdir(parents=True, exist_ok=True)
+    if begins := not (mark := out / "set.json").exists():  # with the gateway's counter as the run begins, for `table`
         mark.write_text(json.dumps({"manifest": digest, "corpus": corpus, "tokens": reads.tokens()}), encoding="utf-8")
     elif (held := json.loads(mark.read_text(encoding="utf-8")))["manifest"] != digest or held["corpus"] != corpus:
         raise SystemExit(f"{out} holds the run of another set or corpus")
-    api.put(f"/v1/corpora/{corpus}", json={"title": folder.name}).raise_for_status()
+    api.put(f"/v1/corpora/{corpus}", json={"title": corpus}).raise_for_status()
+    of = {"name": "lifelong", "version": None, "sha256": digest}
+    if begins or (out / "run.json").exists():  # a run from before there was a record goes on without one
+        leave(out, suite="lifelong", dataset=of, profiles=bindings(api, corpus))
     rows: list[Row] = manifest["documents"]
     parts: list[list[loader.Document]] = [[] for _ in range(max(row["wave"] for row in rows))]
-    for row in rows:
-        text = (folder / "texts" / f"{row['act']:02d}" / f"{row['id']}.txt").read_bytes()
-        parts[row["wave"] - 1].append(loader.Document(row["id"], row["title"], text, "text/plain"))
+    for row, document in zip(rows, documents, strict=True):
+        parts[row["wave"] - 1].append(document)
     titles = {row["id"]: row["title"] for row in rows}
     retire = (len(parts), [titles[i] for i in manifest["retire"]["ids"]]) if "retire" in manifest else None
     waves.load(api, corpus, parts, out, sleep, polls, retire, recorder(manifest, corpus, out, reads))
@@ -431,6 +462,18 @@ HEADER = [
     " | Topic purity of the groups, % | Language split, % · centring moves |",
     "|---|---:|---:|---:|---:|---:|---:|---:|",
 ]
+SHOWN = (  # the statistics of the table's columns, beside the tokens read
+    "labels.documents",
+    "latent.concepts",
+    "latent.related_edges",
+    "supergraph.communities_l2",
+    "supergraph.communities_l1",
+    "supergraph.share_max_l2",
+    "shape.single",
+    "labels.l1.topic.purity",
+    "labels.language_split",
+    "latent.centring_shift_count",
+)
 DEFINITIONS = [
     "**Tokens read** is cumulative: the tokens the embedding model reported for the corpus's chunks since the run"
     " began, the overlap two neighbouring chunks share counted in both; a retirement lowers the documents, not them.",
@@ -455,10 +498,9 @@ def percent(value: Any, digits: int = 0) -> str:
     return "–" if value is None else f"{100 * value:.{digits}f}"
 
 
-def table(folder: Path, name: str) -> tuple[Path, Path]:
-    """`acts.md` and `epochs.csv` of run `name` from its step files, in `<folder>/runs/<name>`."""
+def table(folder: Path, out: Path) -> tuple[Path, Path]:
+    """`acts.md` and `epochs.csv` of the run in `out`, from its step files."""
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    out = folder / "runs" / name
     files = sorted(out.glob("wave-*.json"), key=lambda path: int(path.stem.split("-")[1]))
     files += [out / "retirement.json"] if (out / "retirement.json").exists() else []
     lines: list[dict[str, Any]] = []
@@ -477,22 +519,29 @@ def table(folder: Path, name: str) -> tuple[Path, Path]:
         writer.writeheader()
         writer.writerows(lines)
     last = {line["act"]: line for line in lines}
-    rows = []
+    rows, kept = [], []
     for act in manifest["acts"]:
-        if (s := last.get(act["act"])) is None:
+        if (line := last.get(act["act"])) is None:
             continue
+        s: dict[str, Any] = {key: line.get(key) for key in ("act", "tokens_read", *SHOWN)}
+        kept.append(s)
         cells = [
             f"{act['act']} · {act['arrives']} — {act['shows']}",
-            f"{number(s.get('labels.documents'))} · {s['tokens_read'] / 1e6:.2f}",
-            f"{number(s.get('latent.concepts'))} · {number(s.get('latent.related_edges'))}",
-            f"{number(s.get('supergraph.communities_l2'))} · {number(s.get('supergraph.communities_l1'))}",
-            percent(s.get("supergraph.share_max_l2")),
-            percent(s.get("shape.single")),
-            percent(s.get("labels.l1.topic.purity")),
-            f"{percent(s.get('labels.language_split'), 1)} · {number(s.get('latent.centring_shift_count'))}",
+            f"{number(s['labels.documents'])} · {s['tokens_read'] / 1e6:.2f}",
+            f"{number(s['latent.concepts'])} · {number(s['latent.related_edges'])}",
+            f"{number(s['supergraph.communities_l2'])} · {number(s['supergraph.communities_l1'])}",
+            percent(s["supergraph.share_max_l2"]),
+            percent(s["shape.single"]),
+            percent(s["labels.l1.topic.purity"]),
+            f"{percent(s['labels.language_split'], 1)} · {number(s['latent.centring_shift_count'])}",
         ]
         rows.append("| " + " | ".join(cells) + " |")
-    text = ["# The lifelong demonstration: the acts", "", f"Run `{name}`; one row an act, read at its last epoch.", ""]
+    if (record := out / "run.json").exists() and files:  # a run from before there was one has none
+        began = datetime.fromisoformat(json.loads(record.read_text(encoding="utf-8"))["started"])
+        ended = datetime.fromisoformat(json.loads(files[-1].read_text(encoding="utf-8"))["epoch"]["run"]["finished_at"])
+        leave(out, seconds=round((ended - began).total_seconds()), metrics={"acts": kept})
+    text = ["# The lifelong demonstration: the acts", ""]
+    text += [f"Run `{out.name}`; one row an act, read at its last epoch.", ""]
     (acts := out / "acts.md").write_text("\n".join([*text, *HEADER, *rows, "", *DEFINITIONS, ""]), encoding="utf-8")
     return acts, epochs
 
@@ -531,27 +580,32 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     built = commands.add_parser("build", help="the set from the saved pools")
-    built.add_argument("out", type=Path, help="the set's folder, new: corpora/lifelong-<date>")
+    built.add_argument("out", type=Path, help="the set's folder, new")
     built.add_argument("--pool", action="append", required=True, metavar="CODE=FOLDER", help="a genre's saved texts")
     built.add_argument("--titles", action="append", type=Path, default=[], help="manifests naming texts by hash")
     built.add_argument("--scenario", type=Path, default=SCENARIO)
+    wrote = commands.add_parser("list", help="the set's file of records, for one that was built before")
+    wrote.add_argument("folder", type=Path, help="the set's folder")
     ran = commands.add_parser("run", help="the set loaded wave by wave, each epoch recorded")
     ran.add_argument("api", help="the API's base URL, the edge proxy's, which serves the page too")
     ran.add_argument("corpus_id")
     ran.add_argument("folder", type=Path, help="the set's folder")
-    ran.add_argument("name", help="the run's name, its folder under runs/")
+    ran.add_argument("out", type=Path, help="the run's folder, under evals/runs/")
     ran.add_argument(
         "--minutes", type=float, default=waves.POLL * waves.POLLS / 60, help="a step's deadline: its every wait"
     )
     tabled = commands.add_parser("table", help="acts.md and epochs.csv of a run")
     tabled.add_argument("folder", type=Path)
-    tabled.add_argument("name")
+    tabled.add_argument("out", type=Path)
     args = parser.parse_args()
     if args.command == "build":
         pools = {code: Path(folder) for code, _, folder in (pool.partition("=") for pool in args.pool)}
         build(args.scenario, pools, args.titles, args.out)
+    elif args.command == "list":
+        manifest = json.loads((args.folder / "manifest.json").read_text(encoding="utf-8"))
+        (args.folder / "documents.jsonl").write_bytes(records(manifest))
     elif args.command == "table":
-        print(*table(args.folder, args.name), sep="\n")
+        print(*table(args.folder, args.out), sep="\n")
     else:
         token, url = os.environ.get("IG_API_TOKEN", "").strip(), os.environ.get("IG_ADMIN_DATABASE_URL", "")
         if not token or not url or not os.environ.get("COMPOSE_PROJECT_NAME"):  # the stack's gateway counts the tokens
@@ -559,7 +613,7 @@ def main() -> None:
         reads = Reads(database(url), gateway, framer(args.api, args.corpus_id))
         polls = max(1, round(args.minutes * 60 / waves.POLL))
         with httpx.Client(base_url=args.api, headers={"Authorization": f"Bearer {token}"}, timeout=60) as api:
-            run(api, args.corpus_id, args.folder, args.name, reads, polls=polls)
+            run(api, args.corpus_id, args.folder, args.out, reads, polls=polls)
 
 
 if __name__ == "__main__":

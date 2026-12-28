@@ -1,5 +1,8 @@
 # Lifelong demonstration — plan
 
+> Milestone E1 moved the set to `evals/demos/lifelong/set/`, its scenario beside it and a run's records to `evals/runs/`
+> ([plan](evals-and-demonstrations.md), E1.7); `lifelong.py` takes the run's folder in place of its name.
+
 ## Context
 
 The first-run demonstration (README §4) loads 150 article titles in one go: it shows a map appearing, not a graph
@@ -45,7 +48,7 @@ eight topics each, mostly in English.
 
 ## The scenario
 
-[`tools/compose/lifelong.json`](../../tools/compose/lifelong.json), by codes only. An act is a selector (a genre, its
+[`scenario.json`](../../evals/demos/lifelong/scenario.json), by codes only. An act is a selector (a genre, its
 topics, its languages), an order (`topics`: topic by topic; `mixed`: one document of each topic-and-language group in
 turn) and one sentence on what it shows. The last act retires every second document of a genre, by topic and
 language; it is the only retirement and must be last.

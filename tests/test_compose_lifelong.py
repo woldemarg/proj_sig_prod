@@ -10,13 +10,14 @@ from typing import Any
 import httpx
 import lifelong
 import pytest
-from ig_ingestion import splitter
+from ig_ingestion import demonstrations, loader, splitter
 from navigationtest import BATCH, EPOCH, planted, written
 from pgtest import connect, needs_database
 from test_compose_waves import Stack
 
 # the `multilingual` chunking profile's, as ig_ingestion/live.json registers it
 CHUNKING = (960, 128, ["\n\n", "\n", " ", ""])
+FINISHED = "2026-12-20T10:00:42Z"  # each stand-in run's end
 RETIRE = {"act": 5, "part": "V", "genre": "g1", "every": 2, "shows": "forgetting"}
 
 
@@ -145,7 +146,7 @@ def test_an_act_s_order_is_topic_by_topic_or_one_of_each_group_in_turn() -> None
 def test_two_builds_of_the_same_pools_give_the_same_bytes(tmp_path: Path) -> None:
     one, two = built(tmp_path, "one"), built(tmp_path, "two")
     files = sorted(p.relative_to(one) for p in one.rglob("*") if p.is_file())
-    assert files == sorted(p.relative_to(two) for p in two.rglob("*") if p.is_file()) and len(files) == 14 + 1
+    assert files == sorted(p.relative_to(two) for p in two.rglob("*") if p.is_file()) and len(files) == 14 + 2
     assert all((one / f).read_bytes() == (two / f).read_bytes() for f in files)
 
 
@@ -237,12 +238,14 @@ class Stand(Stack):
         if request.method == "PUT" and request.url.path == "/v1/corpora/c":
             self.asked.append("PUT /")
             return httpx.Response(200, json={"corpus_id": "c"})
+        if request.method == "GET" and request.url.path == "/v1/corpora/c":
+            return httpx.Response(200, json={"corpus_id": "c", "profiles": {"embedding": "a-model"}})
         answer, path = super().__call__(request), request.url.path
         if path.endswith("/status/epochs"):
             body = answer.json()
             for item in body["items"]:
                 item["batch"] = {"batch_seq": item["through_batch_seq"], "sealed_at": "2026-12-20T10:00:00Z"}
-                item["run"] |= {"finished_at": "2026-12-20T10:00:42Z"}
+                item["run"] |= {"finished_at": FINISHED}
             return httpx.Response(200, json=body)
         if path.endswith("/map"):
             node = {"node_ref": "community:1", "level": 2, "x": 0.1 * self.sealed, "y": 0.0, "r": 0.5}
@@ -285,8 +288,19 @@ class Live:
 def recorded(folder: Path, live: Live, stack: Stand | None = None, corpus: str = "c") -> Stand:
     stack = stack or Stand()
     with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
-        lifelong.run(api, corpus, folder, "r1", lifelong.Reads(live.query, live.tokens, live.frame), lambda _: None)
+        reads = lifelong.Reads(live.query, live.tokens, live.frame)
+        lifelong.run(api, corpus, folder, ran(folder), reads, lambda _: None)
     return stack
+
+
+@pytest.fixture(autouse=True)
+def chatless(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("IG_CHAT_PROVIDER", "")  # a run's record says it
+
+
+def ran(folder: Path) -> Path:
+    """The run's folder, beside the set: a service sees the set alone."""
+    return folder.parent / "runs" / "r1"
 
 
 def test_the_recorder_writes_each_epoch_s_statistics_and_frame_then_the_retirement_s(tmp_path: Path) -> None:
@@ -295,11 +309,17 @@ def test_the_recorder_writes_each_epoch_s_statistics_and_frame_then_the_retireme
     rows, count = found["documents"], max(r["wave"] for r in found["documents"])
     stack = recorded(folder, live)
     assert stack.asked[0] == "PUT /"
-    out = folder / "runs" / "r1"
+    out = ran(folder)
     steps = [json.loads((out / f"wave-{n}.json").read_text(encoding="utf-8")) for n in range(1, count + 1)]
     last = json.loads((out / "retirement.json").read_text(encoding="utf-8"))
     assert live.frames == list(range(1, count + 2)) and (out / "frame-001.png").read_bytes() == b"png"
     first, wave = steps[0]["statistics"], [r for r in rows if r["wave"] == 1]
+    arrived = [(r["id"], hashlib.sha256(body).hexdigest()) for r, (_, body) in zip(rows, stack.given, strict=True)]
+    assert [known for known, _ in stack.given] == [r["id"] for r in rows]  # each wave's own, in the scenario's order
+    assert arrived == [(r["id"], r["sha256"]) for r in rows]
+    assert [step["documents"] for step in steps] == [
+        {"processed": sum(r["wave"] == n for r in rows)} for n in range(1, count + 1)
+    ]
     assert first["act"] == 1 and first["epoch"] == 1 and first["frame"] == "frame-001.png"
     assert first["arrived.documents"] == len(wave) and first["arrived.chunks"] == sum(r["chunks"] for r in wave)
     assert first["corpus.documents"] == first["corpus.documents.g0"] == first["corpus.documents.en"] == len(wave)
@@ -327,7 +347,7 @@ def test_a_step_whose_frame_fails_has_no_file_and_is_taken_again_the_steps_befor
     stack = Stand()
     with pytest.raises(SystemExit, match="epoch 2"):
         recorded(folder, Live(fails=2), stack)
-    out = folder / "runs" / "r1"
+    out = ran(folder)
     assert (out / "wave-1.json").exists() and not (out / "wave-2.json").exists()
     registered, live, count = len(stack.titles), Live(), max(r["wave"] for r in rows)
     live.counted = 5000.0  # a gateway that has read since
@@ -336,6 +356,83 @@ def test_a_step_whose_frame_fails_has_no_file_and_is_taken_again_the_steps_befor
     assert len(stack.titles) - registered == sum(r["wave"] >= 2 for r in rows)
     assert json.loads((out / "set.json").read_text(encoding="utf-8"))["tokens"] == 100  # kept from the run's start
     # (the stand-in seals wave 2's documents again; the API registers nothing new for them, ING-1, and seals nothing)
+
+
+def test_the_set_s_records_are_the_manifest_s_documents_in_their_order_then_its_retirements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = built(tmp_path, more=[RETIRE])
+    found = manifest(folder)
+    records = list(loader.jsonl(folder / "documents.jsonl"))  # what the demonstration's button loads
+    documents = [one for one in records if isinstance(one, loader.Document)]
+    assert [(one.external_id, one.title) for one in documents] == [(r["id"], r["title"]) for r in found["documents"]]
+    for one, row in zip(documents, found["documents"], strict=True):
+        assert isinstance(one.content, Path) and hashlib.sha256(one.content.read_bytes()).hexdigest() == row["sha256"]
+    assert records[len(documents) :] == [loader.Retirement(one) for one in found["retire"]["ids"]] != []
+    # a set that was built before there were records: one command writes the same file from its manifest
+    written = (folder / "documents.jsonl").read_bytes()
+    (folder / "documents.jsonl").unlink()
+    with pytest.raises(SystemExit, match=r"lifelong\.py list"):  # and the run says so
+        recorded(folder, Live())
+    monkeypatch.setattr("sys.argv", ["lifelong.py", "list", str(folder)])
+    lifelong.main()
+    assert (folder / "documents.jsonl").read_bytes() == written
+
+
+@pytest.mark.parametrize("change", ["a title", "a document", "a text", "a retirement", "the order"])
+def test_records_of_another_manifest_load_nothing(tmp_path: Path, change: str) -> None:
+    folder = built(tmp_path, more=[RETIRE])
+    lines = (folder / "documents.jsonl").read_text(encoding="utf-8").splitlines(keepends=True)
+    changed = {
+        "a title": [json.dumps(json.loads(lines[0]) | {"title": "Another"}) + "\n", *lines[1:]],
+        "a document": lines[1:],
+        "a text": [json.dumps(json.loads(lines[0]) | {"path": json.loads(lines[1])["path"]}) + "\n", *lines[1:]],
+        "a retirement": lines[:-1],
+        "the order": [lines[1], lines[0], *lines[2:]],
+    }[change]
+    (folder / "documents.jsonl").write_text("".join(changed), encoding="utf-8")
+    stack = Stand()
+    with pytest.raises(SystemExit, match="not this manifest's"):
+        recorded(folder, Live(), stack)
+    assert stack.asked == [] and not ran(folder).exists()
+
+
+def test_a_run_leaves_its_record_and_the_table_writes_the_acts_into_it(tmp_path: Path) -> None:
+    folder = built(tmp_path, cap=3)
+    recorded(folder, Live())
+    path = ran(folder) / "run.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    digest = hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()
+    assert record["suite"] == "lifelong" and record["dataset"] == {
+        "name": "lifelong",
+        "version": None,
+        "sha256": digest,
+    }
+    assert record["profiles"] == {"embedding": "a-model"} and record["metrics"] is record["seconds"] is None
+    path.write_text(json.dumps(record | {"started": "2026-12-20T09:00:00+00:00"}), encoding="utf-8")
+    last = max(ran(folder).glob("wave-*.json"), key=lambda one: int(one.stem.split("-")[1]))
+    step = json.loads(last.read_text(encoding="utf-8"))
+    step["epoch"]["run"]["finished_at"] = "2026-12-20T10:30:00+00:00"
+    last.write_text(json.dumps(step), encoding="utf-8")
+    lifelong.table(folder, ran(folder))
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["seconds"] == 5400  # to the last step's run, whenever the table is made
+    acts = record["metrics"]["acts"]
+    assert [act["act"] for act in acts] == [1, 2, 3, 4] and acts[0]["tokens_read"] > 0
+    assert acts[-1]["supergraph.communities_l2"] == 2.0 and acts[-1]["shape.single"] == pytest.approx(1 / 3)
+    path.unlink()  # a run from before there was a record keeps its tables and gains none
+    lifelong.table(folder, ran(folder))
+    assert not path.exists()
+    recorded(folder, Live())  # nor when it goes on
+    assert not path.exists()
+
+
+def test_the_repository_s_scenario_and_its_card_name_one_set() -> None:
+    home = lifelong.SCENARIO.parent
+    _, acts = lifelong.scenario(json.loads(lifelong.SCENARIO.read_text(encoding="utf-8")))
+    [one] = [one for one in demonstrations.listed(home.parent) if one.name == home.name]
+    assert one.card is not None and one.card.source == "jsonl" and acts[-1].every == 2
+    assert one.unavailable is None or "set/documents.jsonl" in one.unavailable  # where no one has built the set
 
 
 def test_a_run_folder_belongs_to_one_set(tmp_path: Path) -> None:
@@ -484,7 +581,7 @@ def step(n: int, act: int, tokens: float, nodes: list[tuple[str, float]], emptie
 
 def test_the_tables_take_each_act_s_last_epoch_add_up_the_tokens_and_measure_the_moves(tmp_path: Path) -> None:
     folder = built(tmp_path, more=[RETIRE])
-    out = folder / "runs" / "r1"
+    out = ran(folder)
     out.mkdir(parents=True)
     (out / "set.json").write_text(json.dumps({"tokens": 0.4e6}), encoding="utf-8")  # read before the run
     steps = [
@@ -498,7 +595,7 @@ def test_the_tables_take_each_act_s_last_epoch_add_up_the_tokens_and_measure_the
         (out / f"wave-{n}.json").write_text(json.dumps(found), encoding="utf-8")
     retired = step(6, 5, 1.5e6, [("community:3", 0.4)], emptied=1)
     (out / "retirement.json").write_text(json.dumps(retired), encoding="utf-8")
-    acts_md, epochs_csv = lifelong.table(folder, "r1")
+    acts_md, epochs_csv = lifelong.table(folder, out)
     with epochs_csv.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
     assert [r["epoch"] for r in rows] == ["1", "2", "3", "4", "5", "6"]
@@ -520,7 +617,7 @@ def test_a_run_is_refused_before_any_call_without_the_stack_s_project_name(
 ) -> None:
     ran: list[str] = []
     monkeypatch.setattr(lifelong, "run", lambda api, corpus, *_, **__: ran.append(corpus))
-    monkeypatch.setattr("sys.argv", ["lifelong.py", "run", "http://stack", "c", str(tmp_path), "r1"])
+    monkeypatch.setattr("sys.argv", ["lifelong.py", "run", "http://stack", "c", str(tmp_path), str(tmp_path / "r1")])
     monkeypatch.setenv("IG_API_TOKEN", "token")
     monkeypatch.setenv("IG_ADMIN_DATABASE_URL", "postgresql://stand-in")
     monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
