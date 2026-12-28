@@ -165,6 +165,23 @@ def test_a_wide_answer_is_held_to_each_of_its_parts_and_what_it_read_is_told_fro
     assert told["wide-4"]["recall"] == [135, 135] and told["wide-4"]["read"] == [135, 0, 0]
 
 
+@pytest.mark.parametrize(
+    ("what", "key", "part"),
+    [("wide", "wide-2", "profile-9"), ("wide", "wide-4", "profile-4"), ("talks", "talk-36", "profile-4")],
+)
+def test_an_answer_that_mixes_two_things_of_one_name_is_told_of(tmp_path: Path, what: str, key: str, part: str) -> None:
+    kept = Kept(what, tmp_path / "out")
+
+    def mixed() -> list[str]:
+        _, arms = long.scored(what, kept.arm.parent)
+        return list(agent_gate.counted(arms["agent"])["two things of one name mixed"])
+
+    assert mixed() == []  # what is true of one part is never the other thing of another
+    other = kept.names[kept.own[part]["mixed"][0]]["form"]
+    kept.states(key, f"{kept.true(*kept.asked[key]['parts'])}\n- {other}")
+    assert mixed() == [key]
+
+
 def test_a_question_about_the_conversation_is_held_to_what_that_conversation_had_told(talks: Kept) -> None:
     assert all(one["recall"][0] == one["recall"][1] > 0 for one in talks.scores("talks").values() if one["recall"])
     first = talks.asked["talk-1"]["parts"][0]
