@@ -29,7 +29,18 @@ from ig_agent.catalogue import Described, Scoped
 from ig_agent.ledger import FORMED, UNKNOWN, Checked, Ledger, bracketed
 from ig_agent.profile import NOTE
 from ig_agent.results import Result, clipped, failed, fitted, spelt
-from ig_agent.transcript import Basis, Generated, Inclusion, NoteType, Source, StepRef, StoredNote, ToolStep
+from ig_agent.transcript import (
+    Answer,
+    Basis,
+    Earlier,
+    Generated,
+    Inclusion,
+    NoteType,
+    Source,
+    StepRef,
+    StoredNote,
+    ToolStep,
+)
 
 PLAN, INDEX, LOG = "plan.md", "index.md", "log.md"
 FOLDERS: dict[str, NoteType] = {"findings": "finding", "entities": "entity", "nodes": "node"}  # the type of its notes
@@ -45,6 +56,8 @@ MARKED = re.compile(rf"{INCLUDED.pattern}|{NAMED.pattern}", re.MULTILINE)
 SOURCES = re.compile(r"\[[^\[\]\n]*\]")
 WORDLESS = re.compile(r"(?:\d+[.)]\s)?(?:[^\w|]|_)*")  # a list's sign, emphasis, punctuation; a table's cell is not
 NO_NOTE = "no note to include"
+TOLD = "an earlier answer is not included, write out what you need of it"
+ANSWER = re.compile(r"\[?(answers/\d+\.md)\]?")  # an earlier answer by its path, which no list of the reader's has
 READ = "findings/read-"  # the notes that the loop writes, by their numbers
 Changed = dict[str, StoredNote | None]  # each path's note now, or None where there is none any more
 
@@ -92,7 +105,8 @@ class View(Strict):
     path: Annotated[
         Path,
         Field(description="`findings/<name>.md`, `entities/<name>.md` or `nodes/<name>.md`, a name of lower-case words"
-              " and hyphens; `plan.md`; to view also `index.md`, as without a path, and `log.md`, your last calls."),
+              " and hyphens; `plan.md`; to view also `index.md`, as without a path, `log.md`, your last calls, and"
+              " `answers/3.md`, what you answered to the third question of this conversation."),
     ] = INDEX  # fmt: skip
     line: Passed = 0
 
@@ -256,6 +270,12 @@ def gist(note: StoredNote) -> str:
     return note.title if first[:1] in "#|" else clipped(re.sub(rf"\s*{SOURCES.pattern}", "", first), 200)
 
 
+def told(answer: Answer) -> str:
+    """An answer's text for a later turn: a note that it included as its mark, with the note's title."""
+    titles = {one.path: one.title for one in answer.inclusions}
+    return INCLUDED.sub(lambda mark: f"{mark[0]} ({titles.get(mark[1], 'a note')})", answer.text)
+
+
 def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
     """The note as it is kept, each reference that its body cites among its sources, or the rule it breaks (03 §6)."""
     body = note.body.rstrip("\n")  # so that a row added at the end is the next line
@@ -301,12 +321,24 @@ def unrepeated(text: str) -> str:
 
 
 class Workspace:
-    def __init__(self, kept: Iterable[StoredNote], by: str) -> None:
+    def __init__(self, kept: Iterable[StoredNote], by: str, earlier: Iterable[Earlier] = ()) -> None:
         self.notes = {note.path: note for note in kept}
         self.by = by  # who writes them now: `agent:` and its profile
+        self.answers = dict[str, StoredNote]()  # what the session's turns answered, by their numbers: only read
+        for n, turn in enumerate(earlier, 1):
+            if turn.answer:
+                asked, path = clipped(" ".join(turn.question.split()), 200), f"answers/{n}.md"
+                of = [Source(id=one.ref, resource=one.ref, title=one.title) for one in turn.answer.citations]
+                body = whole(turn.answer.text, turn.answer.inclusions)
+                note = self._new(path, "finding", title=asked, description="", body=body, sources=of)
+                self.answers[path] = note.model_copy(update={"description": gist(note), "status": "stable"})
         self.wrote, self.opened = dict[str, None](), dict[str, None]()  # in this turn, the last one last
         self.read = dict[str, None]()  # the chunks that this turn's contexts read before they were left, noted down
         self.changed: Changed = {}
+
+    def at(self, path: str) -> StoredNote | None:
+        """The note or the earlier answer of that path."""
+        return self.notes.get(path) or self.answers.get(path)
 
     def taken(self) -> Changed:
         """What changed since the last call."""
@@ -328,8 +360,8 @@ class Workspace:
         return sorted(self.notes.values(), key=lambda note: (note.path != PLAN, note.generated.at, note.path))
 
     def index(self, most: int | None = None) -> str:
-        """A line for each note under its folder, the newest last. Within `most` characters: the newest that fit, and
-        the number of the older ones by folder."""
+        """A line for each note under its folder, the newest last, and for each earlier answer. Within `most` characters
+        the newest notes that fit, and the number of the older ones by folder; a context lists the answers apart."""
         notes = self.in_order()
         ends = accumulate(len(line(note)) + 1 for note in reversed(notes))
         fit = len(notes) if most is None else sum(end <= most - 120 for end in ends)  # 120 for the lines around them
@@ -340,6 +372,8 @@ class Workspace:
                 rows += [f"## {folder}", *of]
         if older := [f"{n} in {folder}" for folder, kind in FOLDERS.items() if (n := sum(o.type == kind for o in old))]:
             rows.append(f"Older: {', '.join(older)}.")
+        if most is None and self.answers:
+            rows += ["## answers", *map(line, self.answers.values())]
         return "\n".join(rows)
 
     def at_hand(self, most: int, oldest: bool = False) -> str:
@@ -347,9 +381,9 @@ class Workspace:
         many as `most` characters hold, and then the names of the others."""
         rows, left, room = list[str](), list[str](), most - 500
         for path in dict.fromkeys([*(self.wrote if oldest else reversed(self.wrote)), *reversed(self.opened)]):
-            text = spelt(shown(self.notes[path], self.notes[path].body))
-            if path == PLAN:
+            if path == PLAN or not (note := self.at(path)):
                 continue
+            text = spelt(shown(note, note.body))
             if len(text) < room:
                 room -= len(text) + 1
                 rows.append(text)
@@ -395,7 +429,8 @@ class Workspace:
 
     def _included(self, path: str) -> list[StoredNote]:
         """The note that a mark stands for, and after it those that continue it; none where the mark fails."""
-        note, after = self.notes.get(path), {one.continues: one for one in self.notes.values() if one.continues}
+        note = self.notes.get(path)
+        after = {one.continues: one for one in self.notes.values() if one.continues}
         if note is None or note.type == "plan":
             return []
         chain = [note]
@@ -414,28 +449,32 @@ class Workspace:
     def checked(self, text: str, ledger: Ledger) -> tuple[Checked, list[Inclusion]]:
         """An answer's `text` by the ledger's rule, and what its marks of notes stand for now. That of a note that
         cannot be included fails; one that shares its line with words names a note there, by its path, and does not
-        include it. Each note is copied once, under the first mark that reaches it, and a mark left with none goes."""
+        include it. Each note is copied once, under the first mark that reaches it, and a mark left with none goes. An
+        earlier answer is named by its question, and never included: it would hold all of those that it included."""
         found, copies, missing = ledger.checked(text), dict[str, Inclusion](), list[tuple[str, str]]()
 
         def kept(mark: re.Match[str]) -> str:
             if path := mark[2]:
-                return path if path in self.notes else mark[0]
+                return path if self.at(path) else mark[0]
             notes = self._included(path := mark[1])
             if not notes:
-                missing.append((path, NO_NOTE))
+                missing.append((path, TOLD if path in self.answers else NO_NOTE))
                 return ""
             new = [note for note in notes if note.path not in copies]
             for note in new:
                 copies[note.path] = Inclusion(path=note.path, under=path, title=note.title, body=cited(note))
             return mark[0] if new else ""
 
-        said = MARKED.sub(kept, "\n".join(map(self._apart, found.text.split("\n"))))
+        def asked(name: re.Match[str]) -> str:
+            return f'"{one.title}"' if (one := self.answers.get(name[1])) else name[0]
+
+        said = ANSWER.sub(asked, MARKED.sub(kept, "\n".join(map(self._apart, found.text.split("\n")))))
         return replace(found, text=said, failed=[*found.failed, *missing]), [*copies.values()]
 
     def used(self, refs: set[str], copies: list[Inclusion]) -> list[str]:
         """The notes that an answer used: those it included, and those written or opened in its turn that rest on a
         source it cites. A draft among them becomes stable."""
-        near = [path for path in {**self.wrote, **self.opened} if path != PLAN]
+        near = [path for path in {**self.wrote, **self.opened} if path in self.notes and path != PLAN]
         near = [path for path in near if self.notes[path].status != "deprecated"]
         near = [path for path in near if refs & {one.resource for one in self.notes[path].sources}]
         used = [*dict.fromkeys([*(copy.path for copy in copies), *near])]
@@ -465,6 +504,8 @@ class Workspace:
                 return self._search(asked.query, bound)
             if isinstance(asked, View):
                 return self._view(asked, log, bound)
+            if asked.path in self.answers:
+                raise refused("an earlier answer is only read: write what changes in a note")
             if isinstance(asked, Insert) and asked.path not in self.notes:
                 asked = begun(asked)
             was = None if isinstance(asked, Create) else self._note(asked.path)
@@ -568,7 +609,7 @@ class Workspace:
 
     def _search(self, query: str, bound: int) -> Result:
         words, found = query.casefold().split(), list[dict[str, Any]]()
-        for note in self.in_order():
+        for note in [*self.in_order(), *self.answers.values()]:
             rows = [note.title, note.description, *note.tags, *note.body.split("\n")]
             if all(word in "\n".join(rows).casefold() for word in words):
                 first = next((row for row in rows if any(word in row.casefold() for word in words)), note.title)
@@ -578,7 +619,7 @@ class Workspace:
 
     def _view(self, asked: View, log: Callable[[], Iterable[ToolStep]], bound: int) -> Result:
         """A file after so many of its lines, as many whole ones as fit; one that alone is too long is cut."""
-        if note := None if asked.path in (INDEX, LOG) else self._note(asked.path):
+        if note := None if asked.path in (INDEX, LOG) else self.at(asked.path) or self._note(asked.path):
             text = note.body
         else:
             text = self.index() if asked.path == INDEX else "\n".join(map(entry, log()))

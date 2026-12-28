@@ -8,7 +8,7 @@
       "tools": ["search", "read", "find_entities", "find_nodes", "facet", "map", "describe", "neighbors", "notes"],
       "budget": {"steps": 40, "seconds": 1800, "tokens": 2000000, "notice": 0.8},
       "limits": {"result_chars": 12000, "read_chars": 40000, "step_chars": 60000, "describe_seconds": 60, "parallel": 4, "output_tokens": 8000},
-      "context": {"handoff_tokens": 140000, "chars_per_token": 2.2, "card_chars": 30000, "index_chars": 20000, "notes_chars": 160000, "recall_chars": 6000, "nearest_chars": 20000, "rewrite": true, "look_on": true}
+      "context": {"handoff_tokens": 140000, "chars_per_token": 2.2, "card_chars": 30000, "index_chars": 20000, "notes_chars": 160000, "recall_chars": 40000, "nearest_chars": 20000, "rewrite": true, "look_on": true}
     }
   },
   {

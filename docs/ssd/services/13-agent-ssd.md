@@ -91,10 +91,10 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Version 1 is the
 text that the third gate was read under, and the rule holds from there. Every profile offers `notes`: what a turn leaves
-a context with is in them. The two for the larger windows offer all nine tools, which take 21,353 characters with
-version 2 of the text, or 9,706 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
-`search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,130 characters,
-5,968 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-32k`, 104 tokens, and
+a context with is in them. The two for the larger windows offer all nine tools, which take 21,431 characters with
+version 2 of the text, or 9,741 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
+`search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,208 characters,
+6,004 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-32k`, 69 tokens, and
 past that is paid for with another part. A corpus stays on the profile that it is bound to. One of version 1 fits too,
 and its text is the same to the letter, and its answer is the one that the model ends its look with, as before; the
 tools and the rest of the loop are those of this release, so its turns differ from those of the release before. Version
@@ -500,8 +500,9 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   turns, each within what the window's rules count for it (section 3.1). The top is what the tool `map` gives without a
   `parent`, read once in a turn and kept as its first step, so that an answer may cite what it named; where it could not
   be read, its place says why and the turn goes on. Of the index the newest lines that fit, and the number of the older
-  notes by folder. Of the earlier turns the last one answered, its question cut at a quarter of the bound and its answer
-  at half, and a line for each other, the newest first. After a hand-off come the last calls, ten at the most and as
+  notes by folder. The earlier turns are numbered in the order they were asked: the last one answered, its question cut
+  at a quarter of the bound and its answer at half; a line for each other, as many of the last as fit; and in the place
+  of its line each answer that fits whole, the last first. After a hand-off come the last calls, ten at the most and as
   many as 1,000 characters hold, a line each: what was asked, and what it came to or why it was refused. Then come the
   notes that the turn wrote and those it opened, whole, as many as half of the room beside a full step holds, and the
   names of the rest. The top of the map gives way where it does not fit beside them.
@@ -555,6 +556,12 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   left to stand for, fails as a source's does. A mark that shares its line is given one of its own where the line says
   nothing else, but for a list's sign, emphasis, punctuation and sources, which go to the next line. Beside words, or in
   a table's cell, it names the note and includes nothing: it is left as its path, which the page's list of notes has.
+- **An earlier answer is a note to read alone**, `answers/<n>.md`, by the number of its question in the session. A turn
+  makes them from the stored turns as it begins, the notes that one included in their places. `view`, `search`, after
+  the notes, and the whole index have them; an opened one is among the notes that a new context and the writing of an
+  answer hold, and a command that would change one is refused. An answer includes none, since each would hold those
+  before it again: a mark of one that has a line of its own fails, and the repair writes out what is needed. Beside
+  words its path gives way to its question, since the page's list of notes has no such path.
 - **A note that an answer used is `stable`**: one it included, and one that its turn wrote or opened and that rests on a
   source the answer cites. The answer names them in `notes`.
 - **As files** ([the Open Knowledge Format's](../../agent/03-working-memory-ssd.md) layout): a note is Markdown under
