@@ -3,24 +3,16 @@ within the characters that the profile's rules count for it (§3.2), its title a
 
 from collections.abc import Iterable, Sequence
 from itertools import accumulate
-from typing import NamedTuple
 
 from ig_agent import prompt
 from ig_agent.catalogue import DATED
 from ig_agent.profile import LOG_TAIL, NOTE, Context
-from ig_agent.transcript import Answer, State, ToolStep
-from ig_agent.workspace import INCLUDED, PLAN, Workspace, entry
+from ig_agent.transcript import Earlier, ToolStep
+from ig_agent.workspace import PLAN, Workspace, entry, told
 
 LAST = 10  # calls of the log that a fresh context is shown, as many of them as fit
 TITLED = 40  # characters of a part that its title takes
-
-
-class Earlier(NamedTuple):
-    """A turn of the session before this one."""
-
-    question: str
-    state: State
-    answer: Answer | None
+ANSWERED = "Question {n}: {question}\n\nAnswer {n}: {answer}"
 
 
 def cut(text: str, most: int) -> str:
@@ -37,31 +29,49 @@ def first(rows: Sequence[str], most: int) -> str:
     return "\n".join(row for row, end in zip(rows, ends, strict=True) if end <= most)
 
 
-def recalled(earlier: Iterable[Earlier], most: int) -> str:
-    """The session's turns before this one, the last first: of the last that was answered the question and the answer,
-    cut at half of `most`, and of the others a line each, as many as fit."""
-    turns = [*earlier]
-    last = next((turn for turn in turns if turn.answer), None)
-    rows = []
-    if last and last.answer:
-        titles = {one.path: one.title for one in last.answer.inclusions}
-        text = INCLUDED.sub(lambda mark: f"{mark[0]} ({titles.get(mark[1], 'a note')})", last.answer.text)
-        rows += [f"Asked: {cut(last.question, most // 4)}", f"Answered: {cut(text, most // 2)}"]
-    left = most - sum(len(row) + 2 for row in rows) - 60  # the titles of the two parts
-    lines = [f"- {cut(' '.join(turn.question.split()), 160)} ({turn.state})" for turn in turns if turn is not last]
-    others = first(lines, left)
-    return "\n\n".join([*rows, *([f"Asked too:\n{others}"] if others else [])])
+def recalled(earlier: Sequence[Earlier], most: int, opened: str = "") -> str:
+    """The session's turns before this one, by their numbers: of the last that was answered the question and the answer,
+    cut at half of `most`; a line for each of the others, as many of the last ones as fit; and in the place of its line
+    each answer that fits whole, the last first. A request with tools is told how one that is not here is `opened`."""
+    if not earlier:
+        return ""
+    title, lines = prompt.EARLIER + opened, dict[int, str]()
+    for n, turn in enumerate(earlier, 1):
+        state = "" if turn.answer else f" ({turn.state})"
+        lines[n] = f"{n}. {cut(' '.join(turn.question.split()), 160)}{state}"
+    answers = {n: (turn.question, told(turn.answer)) for n, turn in enumerate(earlier, 1) if turn.answer}
+    left, whole = most - len(title) - 80, dict[int, str]()  # less the line of the rest
+    if answers:
+        n, (asked, said) = answers.popitem()
+        whole[n] = ANSWERED.format(n=n, question=cut(asked, most // 4), answer=cut(said, most // 2))
+        left -= len(whole[n]) + 2
+        del lines[n]
+    fit = sum(end <= left for end in accumulate(len(line) + 1 for line in reversed(lines.values())))
+    rest = [f"({len(lines) - fit} earlier ones are left out here)"] if fit < len(lines) else []
+    lines = {n: lines[n] for n in [*lines][len(lines) - fit :]}
+    left -= sum(len(line) + 1 for line in lines.values())
+    for n, (asked, said) in reversed(answers.items()):
+        text = ANSWERED.format(n=n, question=asked, answer=said)
+        if n in lines and len(text) + 1 - len(lines[n]) <= left:
+            left -= len(text) + 1 - len(lines.pop(n))
+            whole[n] = text
+    return "\n\n".join(filter(None, [title, "\n".join([*rest, *lines.values()]), *(whole[n] for n in sorted(whole))]))
 
 
 def kept(
-    question: str, notes: Workspace, earlier: Iterable[Earlier], log: Iterable[ToolStep], context: Context
+    question: str,
+    notes: Workspace,
+    earlier: Sequence[Earlier],
+    log: Iterable[ToolStep],
+    context: Context,
+    opened: str,
 ) -> list[str]:
     """What every context has; `log` is the calls before it, where a turn goes on or ends in a fresh one."""
     return [
         prompt.QUESTION.format(question=question),
         part("Your notes, index.md", notes.index(context.index_chars - TITLED), context.index_chars),
         part("Your plan, plan.md", notes.notes[PLAN].body, NOTE),
-        part("Earlier in this conversation", recalled(earlier, context.recall_chars), context.recall_chars),
+        part("Earlier in this conversation", recalled(earlier, context.recall_chars, opened), context.recall_chars),
         part("Your last calls", first([*map(entry, log)], LOG_TAIL - TITLED), LOG_TAIL),
     ]
 
@@ -71,11 +81,11 @@ def opening(
     card: str,
     nearest: str,
     notes: Workspace,
-    earlier: Iterable[Earlier],
+    earlier: Sequence[Earlier],
     context: Context,
 ) -> str:
     """The first message of a turn; `card` is the top of the map, and `nearest` the passages read before it."""
-    asked, *others = kept(question, notes, earlier, [], context)
+    asked, *others = kept(question, notes, earlier, [], context, prompt.OPENED)
     top = part("The top of the map", card, context.card_chars)
     read = part("The passages nearest to the question", nearest, context.nearest_chars)
     return "\n\n".join(filter(None, [asked, top, *others, read]))
@@ -85,14 +95,14 @@ def reopening(
     question: str,
     card: str,
     notes: Workspace,
-    earlier: Iterable[Earlier],
+    earlier: Sequence[Earlier],
     log: Iterable[ToolStep],
     context: Context,
     most: int,
 ) -> str:
     """The first message of a context that goes on from the notes, within `most` characters: the notes whole, as many as
     half of the room holds, so that as much is left to read in, and the top of the map where it fits beside them."""
-    asked, *others = kept(question, notes, earlier, log, context)
+    asked, *others = kept(question, notes, earlier, log, context, prompt.OPENED)
     room = most - sum(len(one) + 2 for one in (asked, *others))
     at_hand = part("Your notes", notes.at_hand(room // 2 - TITLED), room // 2)
     top = part("The top of the map", card, context.card_chars)
@@ -100,7 +110,7 @@ def reopening(
     return "\n\n".join(filter(None, [asked, top, *others, at_hand]))
 
 
-def noting(question: str, earlier: Iterable[Earlier], given: str, context: Context) -> str:
+def noting(question: str, earlier: Sequence[Earlier], given: str, context: Context) -> str:
     """The message that a context's notes are written from: what the tools gave it, and nothing else of it."""
     before = part("Earlier in this conversation", recalled(earlier, context.recall_chars), context.recall_chars)
     asked = prompt.QUESTION.format(question=question)
@@ -110,7 +120,7 @@ def noting(question: str, earlier: Iterable[Earlier], given: str, context: Conte
 def closing(
     question: str,
     notes: Workspace,
-    earlier: Iterable[Earlier],
+    earlier: Sequence[Earlier],
     log: Iterable[ToolStep],
     context: Context,
     passages: str = "",
@@ -120,7 +130,7 @@ def closing(
     `draft` is what the model wrote with all of it far above. Where the notes outgrow their room, the first of them
     stay: the last were written from the passages that stand beside them."""
     at_hand = part("Your notes", notes.at_hand(context.notes_chars - TITLED, oldest=True), context.notes_chars)
-    parts = [*kept(question, notes, earlier, log, context), at_hand]
+    parts = [*kept(question, notes, earlier, log, context, ""), at_hand]
     if not passages and not draft:
         return "\n\n".join(filter(None, [*parts, prompt.ANSWER]))
     keeping = ", and keep what your draft has right" if draft else ", and say what is missing in it"
