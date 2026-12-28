@@ -170,6 +170,18 @@ def test_a_line_of_no_json_or_of_another_encoding_is_named_after_the_good_ones(t
         next(records)
 
 
+def test_the_files_of_several_lines_are_looked_up_at_once_and_their_records_keep_the_file_s_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    several = threading.Barrier(4)  # broken after its time when the look-ups come one after another
+    inside = loader.inside
+    monkeypatch.setattr(loader, "inside", lambda *asked: several.wait(10) >= 0 and inside(*asked))
+    (tmp_path / "a.txt").write_bytes(b"text")
+    said = [{"external_id": str(number), "title": "A", "path": "a.txt"} for number in range(40)]
+    records = list(loader.jsonl(lines(tmp_path / "set.jsonl", *said)))
+    assert [record.external_id for record in records] == [str(number) for number in range(40)]
+
+
 def test_a_link_that_leaves_the_file_s_folder_is_refused_as_a_path_that_does(tmp_path: Path) -> None:
     (tmp_path / "set").mkdir()
     (tmp_path / "out.txt").write_bytes(b"text")

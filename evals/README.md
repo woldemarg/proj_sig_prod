@@ -36,7 +36,7 @@ written by the package that brings the suite here.
 | Several passes | do two builds of the agent differ, over passes of the same questions | `suites/agent-cases` | [below](#several-passes) |
 | Long research | wide questions of many parts, and conversations of 24 questions | `suites/agent-cases/long.json` | E1.8 |
 | The first run | does the start page's path lead from titles to a map | four made-up titles and a source that stands in for the article source; the entity types of `demos/wiki-150` | [below](#the-first-run) |
-| The lifelong corpus | does a map hold through growth, change of subject and a retirement | `demos/lifelong` | E1.7 |
+| The lifelong corpus | does a map hold through growth, change of subject and a retirement | `demos/lifelong` | [below](#the-lifelong-corpus) |
 
 These stay beside their programs, with data and rules of their own, and get this line in place of a card:
 
@@ -118,6 +118,28 @@ restart?
 - **Last result** (2026-12-28): four batches, a run at most for each, one pre-warm, a served map; after the restart the
   same map, and no job added. The parity workflow repeats it on every change.
 
+### The lifelong corpus
+
+- **Data.** 3,219 saved texts of four genres in three languages, 48,846 chunks, in `demos/lifelong/set/`. They are not
+  distributed: a set is built from one's own saved texts, whose names follow the pattern that `lifelong.py` gives, by
+  the scenario there or another; the number and the words of its card are the recorded set's. No questions: each epoch
+  of the map is measured against the texts' own genre, topic and language.
+- **Commands**, on a stack with the models:
+
+  ```text
+  uv run python tools/compose/lifelong.py build evals/demos/lifelong/set --pool <code>=<folder> … --titles <manifest> …
+  IG_API_TOKEN=<an administrator's> IG_ADMIN_DATABASE_URL=<administrator> COMPOSE_PROJECT_NAME=<the stack's> \
+      IG_CHAT_PROVIDER=<the stack's, or empty> \
+      uv run python tools/compose/lifelong.py run <the proxy> <corpus> evals/demos/lifelong/set evals/runs/<run>
+  uv run python tools/compose/lifelong.py table evals/demos/lifelong/set evals/runs/<run>
+  ```
+
+- **Cost and time.** On a stack without a chat provider, as the recorded run's was, no paid model: 2 h 58 min for 63
+  epochs, 23 minutes of them a stop. With a provider the domains of every epoch are described too, which is paid for and
+  does not enter the run's record.
+- **Last result** (2026-12-20): a map was served at every epoch, and one document of 3,219 failed
+  ([report](../docs/reports/lifelong-demo.md)).
+
 ## A run's record
 
 The agent's gate, the long research and the lifelong corpus have runs to compare. Each writes into a folder of its own
@@ -129,7 +151,7 @@ leave none.
 | `suite` | the suite's name |
 | `dataset` | the set's `name`, `version` and `sha256` |
 | `commit` | the checkout's commit, with `-dirty` when its files differ from it, or null outside one |
-| `provider`, `model`, `hosts` | the chat provider and the hosts the stack was started with, and the model that answered or wrote the descriptions; null where the stack has no chat model |
+| `provider`, `model`, `hosts` | the chat provider and the hosts the stack was started with, and the model that answered or wrote the descriptions; null where the stack has no chat model, the model also where the run asked none |
 | `profiles` | the corpus's bindings, by kind |
 | `started`, `seconds`, `usd` | when it began (UTC), how long it took, what it cost |
 | `metrics` | the suite's aggregates: the numbers that the table of its report holds |

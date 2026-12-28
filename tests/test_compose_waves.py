@@ -68,6 +68,7 @@ class Stack:
         self.pending, self.sealed, self.reads, self.serves_at, self.state = False, 0, 0, serves_at, state
         self.asked: list[str] = []
         self.titles: dict[str, bytes] = {}  # each document's title by its id, in registration order
+        self.given: list[tuple[str, bytes]] = []  # what was registered: its external id and its text
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path.removeprefix("/v1/corpora/c"), request.method
@@ -76,7 +77,11 @@ class Stack:
             return httpx.Response(201, json={"submission_id": "s"})
         if method == "POST" and path == "/documents":
             self.pending, document = True, f"d{len(self.asked)}"
-            [self.titles[document]] = re.findall(rb'name="title"\r\n\r\n(.*?)\r\n', request.read())
+            sent = request.read()
+            [self.titles[document]] = re.findall(rb'name="title"\r\n\r\n(.*?)\r\n', sent)
+            [known] = re.findall(rb'name="external_id"\r\n\r\n(.*?)\r\n', sent)
+            [text] = re.findall(rb'name="file".*?\r\n\r\n(.*)\r\n--', sent, re.S)
+            self.given.append((known.decode(), text))
             return httpx.Response(201, json={"document_id": document, "state": self.state})
         if method == "GET" and path.startswith("/documents/"):
             return httpx.Response(200, json={"state": self.state})

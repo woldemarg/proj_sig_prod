@@ -31,6 +31,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple
 
@@ -152,20 +153,31 @@ def told(error: Exception) -> str:
 def jsonl(path: Path) -> Iterator[Record]:
     """The records of a UTF-8 file of JSON lines, in its order, blank ones skipped; a line that is none, or a second
     document of one external id, is a `ValueError` with its number and without the values it holds."""
+
+    def wrong(number: int, said: str) -> ValueError:
+        return ValueError(f"{path.name}, line {number}: {said}")
+
+    def read(numbered: tuple[int, bytes]) -> Record | None:
+        number, line = numbered
+        line = line.removeprefix(b"\xef\xbb\xbf") if number == 1 else line
+        if not line.strip():
+            return None
+        try:
+            return _Line.model_validate_json(line).record(path.parent)
+        except ValueError as error:
+            raise wrong(number, told(error)) from None
+
     seen = set[str]()
-    with path.open("rb") as file:  # decoded a line at a time, so that a line of another encoding is named too
-        for number, line in enumerate(file, 1):
-            line = line.removeprefix(b"\xef\xbb\xbf") if number == 1 else line
-            if not line.strip():
+    # The file is decoded a line at a time, so that a line of another encoding is named too; and several lines at once,
+    # since in a folder mounted from the host the look-up of one record's file takes about 10 ms
+    with path.open("rb") as file, ThreadPoolExecutor(8) as pool:
+        for number, record in enumerate(pool.map(read, enumerate(file, 1), buffersize=32), 1):
+            if record is None:
                 continue
-            try:
-                record = _Line.model_validate_json(line).record(path.parent)
-                if isinstance(record, Document):
-                    if record.external_id in seen:
-                        raise ValueError("a second document of its external_id")
-                    seen.add(record.external_id)
-            except ValueError as error:
-                raise ValueError(f"{path.name}, line {number}: {told(error)}") from None
+            if isinstance(record, Document):
+                if record.external_id in seen:
+                    raise wrong(number, "a second document of its external_id")
+                seen.add(record.external_id)
             yield record
 
 

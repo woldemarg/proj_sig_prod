@@ -1,0 +1,7 @@
+{
+  "title": "A corpus that changes as it grows",
+  "about": "Saved texts of four genres in three languages, in the order of a scenario of six parts: single topics, each an island of its own; many new topics of one genre; three new genres in one language; the other languages on ground that is known by then; one topic alone, and a return to the first genre; and at the end every second text of one genre is taken out. The map grows with each part, and then it forgets. The texts are not distributed: this one can be loaded where someone has built its set.",
+  "corpus_id": "lifelong",
+  "documents": 3219,
+  "source": { "type": "jsonl", "path": "set/documents.jsonl" }
+}
