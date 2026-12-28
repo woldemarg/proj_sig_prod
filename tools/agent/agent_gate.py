@@ -2,18 +2,21 @@
 and of its two baselines, what each cost, which tools it used, and the gate's rules read from the answers that were
 stored. Those of several passes over two builds are read by `passes.py`.
 
+    IG_CHAT_PROVIDER=<the stack's> IG_<PROVIDER>_HOSTS=<the stack's> \\
     IG_API_URL=<proxy> IG_API_TOKEN=<reader's> IG_AGENT_DEBUG=<the agent's folder> IG_AGENT_BASELINE=<command> \\
-        python agent_gate.py run <directory> <corpus> <model> <spend.csv> <out> <arm> [<family or question> ...]
-    python agent_gate.py read <directory> <out>
+        python agent_gate.py run <set> <corpus> <model> <spend.csv> <out> <arm> [<family or question> ...]
+    python agent_gate.py read <set> <out>
 
-`<directory>` is what `planted.py` wrote and `ready.py check` read; `<out>` takes one model's records on that corpus, a
-folder an arm and a file a question, and with them the corpus's texts: it stays outside the repository.
+`<set>` is a committed corpus of the design by its name, or the directory that `planted.py` wrote; `<out>` is the run's
+folder, a new one under `evals/runs/`, into which `ready.py check` wrote where that corpus's facts stand. It takes one
+model's records, a folder an arm and a file a question, and `run.json`, the record that two runs are compared by.
 
-**An arm** is `first` or `second`, the baselines, or any other name: the agent as it is bound and configured now, which
-is the operator's to change between arms. `IG_AGENT_BASELINE` runs `ig_agent.baseline` in the agent's container. Every
-question has a session of its own, but a follow-up is asked in its parent's, after it; a baseline is given the two
-together. A run that stopped goes on where it was: a question with a record is not asked again, and a turn that was
-begun is read to its end. A turn of the agent that failed is a record, a baseline's is not: it is asked again.
+**An arm** is `first` or `second`, the baselines, or any other name: the agent as it is configured now, which is the
+operator's to change between arms; under other bindings of the corpus it is another run's. `IG_AGENT_BASELINE` runs
+`ig_agent.baseline` in the agent's container. Every question has a session of its own, but a follow-up is asked in its
+parent's, after it; a baseline is given the two together. A run that stopped goes on where it was: a question with a
+record is not asked again, and a turn that was begun is read to its end. A turn of the agent that failed is a record, a
+baseline's is not: it is asked again.
 
 **The spend** is one file for every paid request of the increment (`date,package,run,model,requests,usd`), a line a
 question here, priced by `design.json`: what the cache did not hold of a prompt at the price of writing it there, and a
@@ -46,8 +49,11 @@ import httpx
 from ig_agent import prompt
 from ig_agent.ledger import Ledger
 from ig_agent.transcript import StepRef
-from planted import DESIGN
+from planted import DESIGN, dataset, told
 from score import ahead, folded, refs, score, share, whole
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "compose"))  # as pytest's `pythonpath` has it
+from run import bindings, leave  # noqa: E402
 
 Json = dict[str, Any]
 Records = dict[str, Json]  # of an arm, by the question's id
@@ -86,6 +92,8 @@ class Spend:
 
     def __init__(self, path: Path, model: str, arm: str) -> None:
         self.path, self.model, self.arm, self.lock = path, model, arm, threading.Lock()
+        if not path.exists():
+            path.write_text("date,package,run,model,requests,usd\n", encoding="utf-8")
 
     def projected(self, question: Json) -> float:
         """The mean of what such questions took that a model was called for: of its family where any was asked, else of
@@ -127,8 +135,8 @@ class Spend:
 class Run:
     """One arm asked of one model over one corpus."""
 
-    def __init__(self, directory: Path, corpus: str, model: str, spend: Path, out: Path, arm: str) -> None:
-        truth = json.loads((directory / "truth.json").read_text("utf-8"))
+    def __init__(self, of: str | Path, corpus: str, model: str, spend: Path, out: Path, arm: str) -> None:
+        truth = told(of)
         self.questions: Records = {one["id"]: one for one in truth["questions"]}
         self.names, self.corpus, self.model, self.arm, self.at = truth["names"], corpus, model, arm, out / arm
         self.at.mkdir(parents=True, exist_ok=True)
@@ -242,9 +250,9 @@ class Run:
         return dict(turn)
 
 
-def scored(directory: Path, out: Path) -> tuple[Records, dict[str, Records]]:
+def scored(of: str | Path, out: Path) -> tuple[Records, dict[str, Records]]:
     """The questions, and every arm's records with what `score` reads in them: no answer states nothing."""
-    truth, where = (json.loads((directory / f"{name}.json").read_text("utf-8")) for name in ("truth", "where"))
+    truth, where = told(of), json.loads((out / "where.json").read_text("utf-8"))
     given = {key: set(refs) for key, refs in where.items()}
     questions, arms = {one["id"]: one for one in truth["questions"]}, dict[str, Records]()
     for at in sorted(one for one in out.iterdir() if one.is_dir()):
@@ -409,6 +417,7 @@ def seconds(turn: Json) -> float:
     ).total_seconds()
 
 
+TOKENS = ("prompt", "cached_prompt", "completion")
 HEADS = "family|arm|answered|recall|support|tool calls|model calls|seconds|prompt|cached|out|USD|handoff|repair|removed"
 
 
@@ -506,26 +515,74 @@ def tables(arms: dict[str, list[Json]]) -> None:
         table(HEADS.split("|"), rows)
 
 
-def read(directory: Path, out: Path) -> bool:
-    """Prints the tables and the rules, and says whether every rule holds."""
-    questions, arms = scored(directory, out)
+def summed(records: list[Json]) -> Json:
+    """An arm's aggregates for the run's record: the tables' numbers over all its questions, recall by the family and
+    the language."""
+    recalls = defaultdict[str, defaultdict[str, list[float]]](lambda: defaultdict(list))
+    for one in records:
+        if one["score"]["recall"]:
+            recalls[one["asked"]["family"]][one["asked"]["language"]].append(float(recall(one)))
+    calls, turns = tools(records), [one["turn"] for one in records]
+    began, ended = min(one["started_at"] for one in turns), max(one["finished_at"] for one in turns)
+    return {
+        "turns": len(records),
+        "answered": sum(one["state"] == "answered" for one in turns),
+        "seconds": round(seconds({"started_at": began, "finished_at": ended})),
+        "seconds_a_turn": round(median(map(seconds, turns)), 1),
+        "recall": {by: {of: round(fmean(some), 4) for of, some in spoken.items()} for by, spoken in recalls.items()},
+        "support": round(float(pooled(one["score"]["support"] for one in records)), 4),
+        "tool_calls": dict(Counter(step["tool"] for step in calls)),
+        "tool_calls_failed": sum(bool(step["error"]) for step in calls),
+        "model_calls": sum(len(one["calls"]) for one in records),
+        "tokens": {key: sum(one["usage"][f"{key}_tokens"] for one in turns) for key in TOKENS},
+        "usd": round(sum(one["usd"] for one in records), 4),
+    }
+
+
+def recorded(out: Path, arms: dict[str, Records], judged: list[Rule]) -> None:
+    """What the answers tell of the run, written into the record that `run` began; an older run has none. The run took
+    what its arms took: another build's may lie between them."""
+    if not any(arms.values()) or not (out / "run.json").exists():
+        return
+    sums = {arm: summed([*records.values()]) for arm, records in arms.items() if records}
+    leave(
+        out,
+        started=min(one["turn"]["started_at"] for records in arms.values() for one in records.values()),
+        seconds=sum(of["seconds"] for of in sums.values()),
+        usd=round(sum(of["usd"] for of in sums.values()), 4),
+        metrics={
+            "arms": sums,
+            "rules": {name: {"holds": holds, "read": said} for name, holds, said in judged},
+        },
+    )
+
+
+def read(of: str | Path, out: Path) -> bool:
+    """Prints the tables and the rules, keeps their numbers in the run's record, and says whether every rule holds."""
+    questions, arms = scored(of, out)
     tables({arm: [*records.values()] for arm, records in arms.items()})
     for arm, records in arms.items():
         table([arm, ""], [[key, value or "none"] for key, value in counted(records).items()])
         if arm not in BASELINES and records:
             used(arm, [*records.values()])
+    recorded(out, arms, [])  # of a run that is not whole too, whose rules are not read
     if "agent" not in arms:
         return False
     judged = rules(questions, arms)
+    recorded(out, arms, judged)
     table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in judged])
     return all(holds for _, holds, _ in judged)
 
 
-def main(what: str, directory: str, *more: str) -> int:
+def main(what: str, of: str, *more: str) -> int:
     if what == "read":
-        return 0 if read(Path(directory), Path(*more)) else 1
+        return 0 if read(of, Path(*more)) else 1
     corpus, model, spend, out, arm, *chosen = more
-    Run(Path(directory), corpus, model, Path(spend), Path(out), arm).run(chosen)
+    asked = Run(of, corpus, model, Path(spend), Path(out), arm)
+    headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
+    with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as api:
+        leave(Path(out), suite="agent-gate", dataset=dataset(of), model=model, profiles=bindings(api, corpus))
+    asked.run(chosen)
     return 0
 
 

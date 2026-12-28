@@ -32,8 +32,8 @@ written by the package that brings the suite here.
 
 | Suite | Asks | Data | Card |
 |---|---|---|---|
-| The agent's gate | does the agent state more of what was planted than plain retrieval, 76 questions in two languages | `suites/agent-cases` | E1.5 |
-| Several passes | do two builds of the agent differ, over passes of the same questions | `suites/agent-cases` | E1.5 |
+| The agent's gate | does the agent state more of what was planted than plain retrieval, 76 questions in two languages | `suites/agent-cases` | [below](#the-agents-gate) |
+| Several passes | do two builds of the agent differ, over passes of the same questions | `suites/agent-cases` | [below](#several-passes) |
 | Long research | wide questions of many parts, and conversations of 24 questions | `suites/agent-cases/long.json` | E1.8 |
 | The first run | does the start page's path lead from titles to a map | four made-up titles and a source that stands in for the article source; the entity types of `demos/wiki-150` | [below](#the-first-run) |
 | The lifelong corpus | does a map hold through growth, change of subject and a retirement | `demos/lifelong` | E1.7 |
@@ -48,6 +48,56 @@ These stay beside their programs, with data and rules of their own, and get this
 | Tool calling | does a chat provider take part in exchanges of tool calls | `tools/gateway`, [report](../docs/reports/scope-and-tool-calling.md) |
 | The reference flows | do the agent's tools carry a question's steps over a served corpus, without a model | `tools/agent/flows.py`, [report](../docs/reports/agent-service.md) |
 | The scope's operations | does every count, search and extract of a scope equal one made from the read contracts | `tools/compose/scope_gate.py`, [report](../docs/reports/scope-operations.md) |
+
+### The agent's gate
+
+One pass of the 76 questions of a synthetic corpus, asked of the agent and of plain retrieval, once and twice over.
+
+- **Data.** `dev-cases` to tune on, `test-cases` to judge on, each 800 documents in English and Ukrainian that a program
+  wrote: the documents of the first are the demonstration `agent-cases-dev`, the rest is in `suites/agent-cases/`. Each
+  question is in `questions.md`, with how many items its answer has. The two are version 1, held to `SHA256SUMS`: a
+  change of the generator that would change their bytes is a new version under a new name. The two corpora of the
+  earlier gate are not here: `planted.py dev <directory>` and `planted.py test <directory>` write them again.
+- **Commands.** The corpus loaded, as a demonstration or by the first of these; then where its facts stand; then an arm
+  at a time, into a new folder, `evals/runs/<run>`; the folder keeps one set, one model and one set of the corpus's
+  profiles:
+
+  ```text
+  IG_API_URL=<the proxy> IG_API_TOKEN=<an administrator's> uv run python tools/agent/ready.py load <corpus> dev-cases
+  IG_ADMIN_DATABASE_URL=<administrator> uv run python tools/agent/ready.py check <corpus> dev-cases evals/runs/<run>
+  IG_CHAT_PROVIDER=<the stack's, or empty> IG_<PROVIDER>_HOSTS=<the stack's, if it names them> \
+      IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> \
+      IG_AGENT_DEBUG=<the folder the agent writes its exchanges into> \
+      IG_AGENT_BASELINE="docker compose <the project's files> exec -T agent python -m ig_agent.baseline" \
+      uv run python tools/agent/agent_gate.py run dev-cases <corpus> <model> <spend.csv> evals/runs/<run> <arm>
+  uv run python tools/agent/agent_gate.py read dev-cases evals/runs/<run>
+  ```
+
+  An arm is `first` or `second`, the baselines, or `agent`, on which the rules are read; one of another name has its
+  tables and no rule. The corpus has the deployment's chat provider, and `<model>` has its prices in
+  `tools/agent/design.json`. The spend file is made when it is not there, goes on from run to run, and is held to the
+  cap of that file.
+- **Cost and time**, on the open model of 26 billion parameters: 14 minutes to load the corpus to a served map, on the
+  stack's own models; a pass of the agent 38 minutes and 1.55 USD (2026-12-28; of the build of the result below, 22 to 28
+  minutes and 1.09 USD); both baselines 18 minutes and 0.24 USD.
+- **Last result** (2026-12-27, that model, the three passes of the card below): a gain of 0.205 in recall over the
+  better baseline where one search is not enough, no loss on a focused question, every citation given
+  ([report](../docs/reports/agent-service.md#results-2026-12-27)).
+
+### Several passes
+
+One pass is not a result: three of one build gained 0.117, 0.234 and 0.202. So two builds are compared by three passes
+of each, asked in turn.
+
+- **Data.** `test-cases`, and a person's verdict on each answer to a difference that has no newest value: does it
+  call one of the values current (`verdicts.json` in the run's folder).
+- **Commands.** The gate's, each build's from its own checkout, with an arm `agent-1`, `agent-2`, `agent-3` in a run's
+  folder for each build, the baselines in the later one's; then
+  `uv run python tools/agent/passes.py test-cases evals/runs/<later> [evals/runs/<earlier>]`, which completes the record
+  of each and keeps the rules in the later one's.
+- **Cost and time**, on the same model: 2 h 27 min and 8.5 USD for three passes of two builds and the baselines.
+- **Last result** (2026-12-27): all five rules hold; the later build's recall on wide questions is 0.507 above the
+  earlier one's ([report](../docs/reports/agent-service.md#results-2026-12-27)).
 
 ### The first run
 
@@ -78,7 +128,7 @@ leave none.
 |---|---|
 | `suite` | the suite's name |
 | `dataset` | the set's `name`, `version` and `sha256` |
-| `commit` | the checkout's commit, or null outside one |
+| `commit` | the checkout's commit, with `-dirty` when its files differ from it, or null outside one |
 | `provider`, `model`, `hosts` | the chat provider and the hosts the stack was started with, and the model that answered or wrote the descriptions; null where the stack has no chat model |
 | `profiles` | the corpus's bindings, by kind |
 | `started`, `seconds`, `usd` | when it began (UTC), how long it took, what it cost |

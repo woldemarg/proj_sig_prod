@@ -4,8 +4,10 @@ a baseline by script, and the gate's rules, read from records alone."""
 import contextlib
 import csv
 import json
+import shutil
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
@@ -16,7 +18,8 @@ import httpx
 import pytest
 from agent_gate import Refused, Run, usd
 from gatetest import DOCUMENT, HAIKU, SIZE, SONNET, TOOK, Asked, Truth
-from planted import DESIGN, WORDS, built
+from planted import DESIGN, WORDS, built, dataset
+from run import leave
 
 Json = dict[str, Any]
 PARENT = {"id": "profile-1", "family": "profile", "question": "What of Orvel?", "about": "n1", "items": []}
@@ -131,6 +134,31 @@ def test_a_follow_up_is_asked_in_its_parent_s_session_after_it(
     assert float(rows["out/agent/sweep-1"]["usd"]) == pytest.approx(record["usd"], abs=1e-6)
     run(service=service).run([])  # a second run finds nothing left
     assert len(service.asked) == 4 and len(paid(spend)) == 4
+
+
+def test_a_run_begins_its_record_before_its_first_question(
+    run: Callable[..., Run], tmp_path: Path, spend: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "aside").mkdir()
+    (tmp_path / "documents.jsonl").write_text("", encoding="utf-8")
+    service = Service(tmp_path / "aside")
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/corpora/c":
+            assert not service.asked and request.headers["Authorization"] == "Bearer t"
+            return httpx.Response(200, json={"corpus_id": "c", "profiles": {"growth": "growth:g@1"}})
+        return service(request)
+
+    run(service=answer)
+    monkeypatch.setenv("IG_CHAT_PROVIDER", "openrouter")
+    monkeypatch.setenv("IG_OPENROUTER_HOSTS", " one, ,two")
+    spend.unlink()  # the first run has none
+    arguments = [str(tmp_path), "c", HAIKU, str(spend), str(tmp_path / "out"), "agent", "focused-1"]
+    assert agent_gate.main("run", *arguments) == 0
+    record = json.loads((tmp_path / "out" / "run.json").read_text("utf-8"))
+    assert (record["suite"], record["model"], record["profiles"]) == ("agent-gate", HAIKU, {"growth": "growth:g@1"})
+    assert (record["provider"], record["hosts"], record["dataset"]) == ("openrouter", ["one", "two"], dataset(tmp_path))
+    assert len(service.asked) == 1 and record["metrics"] is None and len(paid(spend)) == 1
 
 
 def test_a_run_that_stopped_goes_on_with_the_turn_it_had_begun(
@@ -574,6 +602,46 @@ def test_the_tools_that_a_run_used_are_counted_by_turn_family_and_language(
     assert "| calls a turn | read | search | facet |" in told and "| focused | 1.0 | 0.3 | 0.1 |" in told
     uk = sum(one["language"] == "uk" for one in asked.questions.values())
     assert f"| uk | 1.0 | {2 / uk:.1f} | {1 / uk:.1f} |" in told
+
+
+def test_a_run_leaves_its_record_which_its_reading_completes(
+    asked: Asked, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("IG_CHAT_PROVIDER", "")
+    agent_gate.read(asked.at, asked.out)
+    assert not (asked.out / "run.json").exists()  # a run from before there was one: this checkout is not its own
+    leave(asked.out, suite="agent-gate")
+    asked.answers("agent", "focused-1", None)  # it failed, and used its tool all the same
+    asked.answers("agent", "focused-2", asked.true["focused-2"], partial=True)
+    last = asked.out / "agent" / "focused-2.json"
+    last.write_text(last.read_text("utf-8").replace("00:00:30Z", "00:01:10Z"), encoding="utf-8")
+    agent_gate.read(asked.at, asked.out)
+    record = json.loads((asked.out / "run.json").read_text("utf-8"))
+    assert (record["suite"], record["seconds"], record["started"]) == ("agent-gate", 130, "2026-01-01T00:00:00Z")
+    asks = len(asked.questions)
+    agent = record["metrics"]["arms"]["agent"]
+    assert (agent["turns"], agent["answered"], agent["model_calls"]) == (asks, asks - 1, asks)
+    assert (agent["tool_calls"], agent["tool_calls_failed"]) == ({"read": asks}, 0)
+    assert (agent["recall"]["sweep"], agent["support"]) == ({"en": 1.0, "uk": 1.0}, 1.0)
+    focused = Counter(asked.questions[key]["language"] for key in asked.of("focused"))
+    lost = asked.questions["focused-1"]["language"]
+    assert agent["recall"]["focused"] == {of: round(1 - (of == lost) / n, 4) for of, n in focused.items()}
+    assert (agent["seconds"], agent["seconds_a_turn"]) == (70, 30.0)  # an arm's turns stand side by side here
+    assert agent["tokens"] == {"prompt": asks * 50_000, "cached_prompt": asks * 40_000, "completion": asks * 1_000}
+    assert record["metrics"]["arms"]["first"]["recall"]["sweep"] == {"en": 0.0, "uk": 0.0}
+    assert record["usd"] == pytest.approx(sum(arm["usd"] for arm in record["metrics"]["arms"].values()))
+    assert record["metrics"]["rules"]["1 sweep, profile, roster"]["holds"] is True
+    (asked.out / "second" / "roster-1.json").unlink()
+    with pytest.raises(Refused):  # a run that is not whole has its numbers, and no rule
+        agent_gate.read(asked.at, asked.out)
+    record = json.loads((asked.out / "run.json").read_text("utf-8"))
+    assert record["metrics"]["rules"] == {} and record["metrics"]["arms"]["agent"] == agent
+    shutil.rmtree(asked.out / "agent")
+    assert not agent_gate.read(asked.at, asked.out)  # the baselines alone hold no rule
+    record = (asked.out / "run.json").read_bytes()
+    for arm in ("first", "second"):
+        shutil.rmtree(asked.out / arm)
+    assert not agent_gate.read(asked.at, asked.out) and (asked.out / "run.json").read_bytes() == record
 
 
 def test_what_went_wrong_is_counted(asked: Asked, capsys: pytest.CaptureFixture[str]) -> None:

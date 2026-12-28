@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 import ready
-from planted import DESIGN, built
+from planted import DESIGN, EVALS, built
 from score import score
 
 NAMES = {
@@ -78,10 +78,14 @@ def test_a_scorer_that_is_wrong_is_found_on_the_questions_it_is_wrong_on(monkeyp
         assert set(ready.scored(truth, given)) == wrong
 
 
-def test_a_document_goes_in_with_its_day_and_kind_and_the_map_is_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
-    documents = [
+def test_a_document_goes_in_with_its_day_and_kind_and_the_map_is_waited_for(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    lines = [
         {"external_id": f"d{n}", "title": f"T{n}", "text": f"Text {n}", "metadata": {"kind": "letter"}} for n in (1, 2)
     ]
+    documents = tmp_path / "documents.jsonl"
+    documents.write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
     asked, waited = list[tuple[str, str, bytes]](), list[float]()
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -117,12 +121,26 @@ def test_a_document_goes_in_with_its_day_and_kind_and_the_map_is_waited_for(monk
     assert len(waited) == 1  # for the map
 
 
+def test_a_corpus_of_the_repository_is_loaded_by_its_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded = list[Any]()
+    monkeypatch.setattr(ready, "load", lambda api, corpus, documents: loaded.extend((corpus, documents)))
+    monkeypatch.setenv("IG_API_URL", "http://a")
+    monkeypatch.setenv("IG_API_TOKEN", "t")
+    assert ready.main("load", "c", "dev-cases") == 0
+    assert loaded == ["c", EVALS / "demos" / "agent-cases-dev" / "documents.jsonl"] and loaded[1].exists()
+
+
 def test_the_check_reads_the_database_and_keeps_what_gives_each_sentence(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     truth = {"names": NAMES, "facts": {"f1": FACTS["f1"]}, "questions": []}
-    for name, held in (("documents", [{"external_id": "one", "text": TEXT}]), ("truth", truth)):
-        (tmp_path / f"{name}.json").write_text(json.dumps(held), encoding="utf-8")
+
+    def documents(*names: str) -> None:
+        held = "\n".join(json.dumps({"external_id": name, "text": TEXT}) for name in names)
+        (tmp_path / "documents.jsonl").write_text(held, encoding="utf-8")
+
+    documents("one")
+    (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
     answers: dict[str, Any] = {
         ready.CURRENT: [("one", "d", 1, 0, 42)], ready.LINKED: [(1, "Orvel Works")], ready.DOMAINS: [(4,)],
     }  # fmt: skip
@@ -141,28 +159,27 @@ def test_the_check_reads_the_database_and_keeps_what_gives_each_sentence(
             return self.rows
 
     monkeypatch.setattr(ready.psycopg, "connect", lambda url: Connection())
-    assert ready.check("url", "c", tmp_path)
-    assert json.loads((tmp_path / "where.json").read_text()) == {"f1": ["chunk:1", "document:d"]}
+    assert ready.check("url", "c", tmp_path, tmp_path / "run")
+    assert json.loads((tmp_path / "run" / "where.json").read_text()) == {"f1": ["chunk:1", "document:d"]}
     assert "Orvel" not in capsys.readouterr().out
     earlier = [("one", "d", 1, 0, 42), ("zero", "e", 2, 0, 9)]  # a document of an earlier draw
     for query, rows in ((ready.DOMAINS, [(3,)]), (ready.LINKED, []), (ready.CURRENT, []), (ready.CURRENT, earlier)):
         kept, answers[query] = answers[query], rows
-        assert not ready.check("url", "c", tmp_path)
+        assert not ready.check("url", "c", tmp_path, tmp_path / "run")
         answers[query] = kept
     monkeypatch.setattr(ready, "scored", lambda *_: ["sweep-1"])
-    assert not ready.check("url", "c", tmp_path)
+    assert not ready.check("url", "c", tmp_path, tmp_path / "run")
     monkeypatch.setattr(ready, "scored", lambda *_: [])
-    lost = [{"external_id": name, "text": TEXT} for name in ("one", "two")]  # a document that did not come through
-    (tmp_path / "documents.json").write_text(json.dumps(lost), encoding="utf-8")
-    assert not ready.check("url", "c", tmp_path)
-    (tmp_path / "documents.json").write_text(json.dumps(lost[:1]), encoding="utf-8")
+    documents("one", "two")  # one that did not come through
+    assert not ready.check("url", "c", tmp_path, tmp_path / "run")
+    documents("one")
     truth["facts"]["f2"] = {"document": "one", "start": 36, "end": 42}  # a sentence that states no name
     (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
-    assert ready.check("url", "c", tmp_path)
+    assert ready.check("url", "c", tmp_path, tmp_path / "run")
     kept, answers[ready.CURRENT] = answers[ready.CURRENT], [("one", "d", 1, 0, 30)]
-    assert not ready.check("url", "c", tmp_path)
+    assert not ready.check("url", "c", tmp_path, tmp_path / "run")
     answers[ready.CURRENT] = kept
     for count in ("cyrillic", "apart"):  # the latter decides nothing
         told = {"latin": [4, 4], count: [3, 4]}
         monkeypatch.setattr(ready, "linked", lambda *_, told=told: told)
-        assert ready.check("url", "c", tmp_path) == (count == "apart")
+        assert ready.check("url", "c", tmp_path, tmp_path / "run") == (count == "apart")

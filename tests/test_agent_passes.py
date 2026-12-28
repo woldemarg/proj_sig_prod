@@ -11,6 +11,7 @@ import pytest
 from agent_gate import Refused
 from gatetest import DOCUMENT, SIZE, Asked, Json, Truth
 from planted import DESIGN, built
+from run import leave
 
 AGENTS = ("agent-1", "agent-2", "agent-3")
 Read = Callable[[], dict[str, tuple[bool, str]]]
@@ -27,8 +28,11 @@ def corpus() -> tuple[list[Json], Truth]:
 def runs(tmp_path: Path, corpus: tuple[list[Json], Truth]) -> tuple[Asked, Asked]:
     """What the later and the earlier build answered: the truth, a dated difference with its newest value first."""
     documents, truth = corpus
-    (tmp_path / "documents.json").write_text(json.dumps(documents), encoding="utf-8")
-    after, before = (Asked(tmp_path, truth, out, AGENTS) for out in ("after", "before"))
+    (tmp_path / "documents.jsonl").write_text("\n".join(map(json.dumps, documents)), encoding="utf-8")
+    told, where = truth
+    away = {key: [f"chunk:{key_at + len(where)}", *refs[1:]] for key_at, (key, refs) in enumerate(where.items(), 1)}
+    after = Asked(tmp_path, truth, "after", AGENTS)
+    before = Asked(tmp_path, (told, away), "before", AGENTS)  # another deployment, whose chunks have other numbers
     for run in (after, before):
         for key in run.of("comparison", "dated"):
             newest = max(run.questions[key]["sides"], key=lambda side: str(side["date"]))
@@ -175,24 +179,23 @@ def previewed(run: Asked, arm: str, key: str, facts: list[str], where: dict[str,
 
 
 def test_what_was_missed_after_a_preview_falls_by_half_in_each_language(
-    runs: tuple[Asked, Asked], corpus: tuple[list[Json], Truth], capsys: pytest.CaptureFixture[str]
+    runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str]
 ) -> None:
     after, before = runs
-    where = corpus[1][1]
     for n, count in ((0, 4), (1, 4)):  # a roster in each language, four members of which were in a listing alone
         key = before.of("roster")[n]
         facts = [fact for item in before.questions[key]["items"][:count] for fact in item["facts"]]
-        previewed(before, "agent-1", key, facts, where, ("search", "facet")[n])
+        previewed(before, "agent-1", key, facts, before.where, ("search", "facet")[n])
     found = rules(runs, capsys)
     assert failed(found) == [] and re.fullmatch("missed after a preview en [4-9] to 0, uk [4-9] to 0", found["3"][1])
     english, ukrainian = after.of("roster")[:2]
     was = {of: int(re.search(rf"{of} (\d+) to", found["3"][1])[1]) for of in ("en", "uk")}  # type: ignore[index]
     own = [item["facts"] for item in after.questions[ukrainian]["items"]]
     assert was["uk"] >= 4
-    previewed(after, "agent-1", ukrainian, own[0][:1], where, "search")
+    previewed(after, "agent-1", ukrainian, own[0][:1], after.where, "search")
     fewer = rules(runs, capsys)
     assert fewer["3"][0] and fewer["3"][1].endswith("to 1")
-    previewed(after, "agent-2", ukrainian, [fact for facts in own[:3] for fact in facts], where, "search")
+    previewed(after, "agent-2", ukrainian, [fact for facts in own[:3] for fact in facts], after.where, "search")
     holds, said = rules(runs, capsys)["3"]
     now = int(said.rsplit(" ", 1)[1])
     assert not holds and was["uk"] < 2 * now <= was["en"] + was["uk"]  # both languages together fell by half
@@ -295,6 +298,18 @@ def test_the_first_gate_is_read_with_the_counts_of_this_corpus(
     for arm in AGENTS[:2]:
         after.answers(arm, after.of("comparison", "undated")[0], "They differ.")
     assert failed(rules(runs, capsys)) == ["5.5"]
+
+
+def test_each_build_s_record_gets_its_passes_and_the_later_one_s_the_rules(
+    runs: tuple[Asked, Asked], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("IG_CHAT_PROVIDER", "")
+    for run in runs:
+        leave(run.out, suite="agent-gate")
+    found = rules(runs, capsys)
+    after, before = (json.loads((run.out / "run.json").read_text("utf-8"))["metrics"] for run in runs)
+    assert {*AGENTS} <= after["arms"].keys() and {*AGENTS} <= before["arms"].keys()
+    assert len(after["rules"]) == len(found) and before["rules"] == {}
 
 
 def test_an_even_number_of_passes_or_an_unasked_question_is_not_read(runs: tuple[Asked, Asked]) -> None:

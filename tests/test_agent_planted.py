@@ -7,35 +7,30 @@ import random
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import planted
 import pytest
 from ig_common.forms import lemma
+from ig_ingestion import demonstrations
 from ig_ingestion.splitter import split
 from planted import CASES, DESIGN, WORDS, World, built
 from score import folded, stated
 
 Built = tuple[list[dict[str, Any]], dict[str, Any]]
-DIGESTS = {  # SHA-256 of `documents.json` and of `truth.json`, as the gate was read on them
+DIGESTS = {  # SHA-256 of `documents.jsonl` and of `truth.json` of the corpora that are written again from their seed
     "dev": (
-        "fc80d6038a68d6d5a920d089bfe78a91c17d818270e98c1d7df3a7e917d79018",
+        "21dff8da8a72586bb3e08966cf42b54ada1859d52ad89e2a370a6a3c698f37a8",
         "9d866c1dc1a1f030bcd4edbcb0be683dc5c454156239a1e97b217c71d1ff23c0",
     ),
     "test": (
-        "5da7f1fa16fd200dcd4e962d87ec444d88f90d4133c3cbfd150176f2d8f5afe2",
+        "f43a204cbcd79a579d6f65e60fdc549a1483c867ffc208b0f4322f3d9881728d",
         "0749f26cb974cb85bf22176e6d51f98354771dc5d9bea6fe254b0131add800f8",
     ),
-    "dev-cases": (
-        "2dc963b523cdc381f964040050d9e545029fa09e18f98d8e0a04ebf138e3a146",
-        "41907541b4d79c9b6e75790ab493bd3dfcfc9055c2df545d68947ce4a332bdbd",
-    ),
-    "test-cases": (
-        "6ea04a7b2653a8f035ad92c3a0e07ed8053efedcce7f8e3c5f3af45dfc08d7a9",
-        "2b7ed24b6b67f770cd2b98b8858e055eae19eab1a64402b40b3019c98c674dd6",
-    ),
 }
+SUMS = planted.EVALS / "suites" / "agent-cases" / "SHA256SUMS"
 
 
 @pytest.fixture(scope="module", params=DESIGN["corpora"].values(), ids=DESIGN["corpora"])
@@ -307,8 +302,57 @@ def test_two_variants_have_a_value_each_and_the_later_one_replaces_nothing(infle
             )
 
 
-@pytest.mark.parametrize("name", DIGESTS)
-def test_the_files_are_the_same_bytes_on_any_host(name: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", DESIGN["corpora"])
+def test_the_files_are_the_same_bytes_on_any_host_and_those_of_a_frozen_corpus(name: str, tmp_path: Path) -> None:
+    """A change of the generator that fails here for a frozen corpus writes a new version of it, under a new name."""
     planted.main(name, str(tmp_path))
-    held = [(tmp_path / f"{part}.json").read_bytes() for part in ("documents", "truth")]
-    assert tuple(hashlib.sha256(one).hexdigest() for one in held) == DIGESTS[name]
+    written = [(tmp_path / part).read_bytes() for part in ("documents.jsonl", "truth.json", "questions.md")]
+    if name in DIGESTS:
+        assert tuple(hashlib.sha256(one).hexdigest() for one in written[:2]) == DIGESTS[name]
+    else:
+        documents, folder = planted.placed(name)
+        assert written == [one.read_bytes() for one in (documents, folder / "truth.json", folder / "questions.md")]
+
+
+def test_the_frozen_corpora_are_those_that_the_sums_name() -> None:
+    sums = dict(line.split("  ")[::-1] for line in SUMS.read_text("utf-8").splitlines())
+    held = {(SUMS.parent / name).resolve(): digest for name, digest in sums.items()}
+    parts = ("truth.json", "questions.md")
+    frozen = {
+        path
+        for documents, folder in map(planted.placed, DESIGN["committed"])
+        for path in (documents, *(folder / part for part in parts))
+    }
+    assert held.keys() == frozen
+    assert {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in held} == held
+
+
+def test_a_run_s_set_is_named_by_its_version_and_by_the_hash_of_its_documents_and_truth(tmp_path: Path) -> None:
+    documents, folder = planted.placed("dev-cases")
+    digest = hashlib.sha256(documents.read_bytes() + (folder / "truth.json").read_bytes()).hexdigest()
+    assert planted.dataset("dev-cases") == {"name": "dev-cases", "version": 1, "sha256": digest}
+    for part in ("documents.jsonl", "truth.json"):
+        (tmp_path / part).write_text(part, encoding="utf-8")
+    assert planted.dataset(tmp_path)["version"] is None  # a corpus of one's own
+
+
+def test_a_question_s_row_says_how_much_an_answer_has_to_state() -> None:
+    _, truth = planted.stored("dev-cases")
+    rows = dict(re.findall(r"^\| `([^`]+)` \| .* \| (\d+) \|$", planted.listed("dev-cases", truth), re.M))
+    assert len(rows) == len(truth["questions"]) == 76
+    of = {one["id"]: one for one in truth["questions"]}
+    assert rows["profile-1"] == str(len(of["profile-1"]["items"])) and rows["comparison-1"] == "2"
+
+
+def test_the_demonstration_s_corpus_is_the_one_the_gate_is_read_on() -> None:
+    """Its card in `evals/demos` holds what `ready.py load` reads from the design and from the shipped profile."""
+    [one] = [one for one in demonstrations.listed(planted.EVALS / "demos") if one.name == "agent-cases-dev"]
+    assert one.unavailable is None and one.card is not None
+    assert one.card.entity_types == {"entities": [{"label": label} for label in DESIGN["entity_types"]]}
+    [shipped] = json.loads(files("ig_analytics").joinpath("live.json").read_text("utf-8"))
+    [profile] = one.card.profiles
+    assert (profile.kind, profile.name) == ("analytics", "agent-gate")
+    assert profile.config == shipped["config"] | DESIGN["analytics"]
+    documents, _ = planted.stored("dev-cases")
+    declared = demonstrations.declared(planted.EVALS / "demos", "agent-cases-dev")
+    assert declared == [(doc["external_id"], doc["title"]) for doc in documents] and len(declared) == one.card.documents
