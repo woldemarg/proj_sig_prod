@@ -65,7 +65,7 @@ def test_the_profile_sets_are_registered_and_both_workers_started_before_the_ser
     monkeypatch.setattr(process, "register", lambda conn, package: calls.append(f"register {package}"))
     monkeypatch.setattr(process.logs, "configure", lambda service: None)
     monkeypatch.setattr(process.uvicorn, "run", lambda *args, **kwargs: calls.append("serve"))
-    monkeypatch.setattr(process.loader, "handler", lambda *given: handed.append(given) or (lambda task: None))
+    monkeypatch.setattr(process.loader, "handler", lambda *given, records: handed.append(given) or (lambda task: None))
     process.main()
     # 02 §3.1, before the listener
     assert calls == ["connect", "connect", "register ig_ingestion", "start", "start", "serve", "release", "release"]

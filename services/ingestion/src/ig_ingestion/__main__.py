@@ -8,7 +8,8 @@ stopped part-way rolls back.
 `IG_DATABASE_URL` connects as role `ingestion`; `IG_BLOB_STORE_URL` is a `file://` URL of the blob directory;
 `IG_LLM_GATEWAY_URL` and `IG_SERVICE_TOKEN` reach the LLM gateway as caller `ingestion`. A load fetches its titles
 from `IG_INGESTION_SOURCE_URL` with the user agent `IG_INGESTION_SOURCE_USER_AGENT` (empty: the loader's own) and calls
-the API it serves over the loopback. ponytail: one document worker thread, one job at a time
+the API it serves over the loopback. `IG_INGESTION_DEMONSTRATIONS` is the folder of the deployment's demonstrations,
+which it only reads; unset, there are none. ponytail: one document worker thread, one job at a time
 (`IG_INGESTION_WORKER_CONCURRENCY` when one is not enough); one process runs both, and a flag that runs either alone
 comes when a deployment splits them.
 """
@@ -28,7 +29,7 @@ from ig_common.profiles import register
 from ig_common.worker import Worker, serving
 from pydantic import Field, PositiveInt
 
-from ig_ingestion import api, loader, worker
+from ig_ingestion import api, demonstrations, loader, worker
 
 log = logging.getLogger("ig_ingestion")
 
@@ -47,6 +48,7 @@ class Settings(settings.Settings):
     ingestion_http_port: settings.Port = 8081
     ingestion_source_url: str = loader.SOURCE
     ingestion_source_user_agent: str = ""  # a deployment names a contact there, as the source asks
+    ingestion_demonstrations: Path | None = None  # the folder of the deployment's demonstrations (02 §7.7)
 
 
 def directory(url: str) -> Path:
@@ -70,7 +72,9 @@ def main() -> None:
     source = httpx.Client(headers={"User-Agent": config.ingestion_source_user_agent or loader.USER_AGENT}, timeout=60)
     own = httpx.Client(base_url=f"http://127.0.0.1:{config.ingestion_http_port}", headers=loader.IDENTITY, timeout=60)
     listening = loader.Listening(own)
-    load = loader.handler(own, source, config.ingestion_source_url, listening)
+    demos = config.ingestion_demonstrations
+    records = functools.partial(demonstrations.records, demos)
+    load = loader.handler(own, source, config.ingestion_source_url, listening, records=records)
     try:  # a database out of reach at the start ends the process, so that it is restarted with its workers
         loop = Worker(config.database_url, "ingestion", {worker.JOB: process})
         loads = Worker(config.database_url, "ingestion", {loader.JOB: load})
@@ -89,6 +93,7 @@ def main() -> None:
         media_types,
         max_chunks,
         routes,
+        demos,
     )
     with serving(loop, loads):  # on SIGTERM the server returns; the jobs being run go back to the queue (11 §9)
         uvicorn.run(app, host=config.ingestion_http_host, port=config.ingestion_http_port, log_config=None)

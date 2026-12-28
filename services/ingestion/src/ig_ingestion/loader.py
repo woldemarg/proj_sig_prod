@@ -14,10 +14,11 @@ run left. It calls the API through the edge proxy (11 §6) with the proxy's toke
 `operator` or `admin`, and sends no identity header.
 
 Its functions are the load job's too (`ingestion.load_articles`, 02 §7.7: `handler`), which the ingestion process runs
-on a worker thread of its own. The job fetches its submission's titles that hold no document yet, registers each
-through the service's own API over the loopback with an operator's identity, records on the title's row its document
-or why it has none, waits until no document job of the submission is queued or running, and seals what is left (its
-documents seal as they finish, 02 §7.3); it completes with `ingestion.load.completed.v1`.
+on a worker thread of its own. The job takes its submission's rows that hold no document yet, fetches the article of
+each title or finds the document in the source of the demonstration that the load names, registers it through the
+service's own API over the loopback with an operator's identity, records on the row its document or why it has none,
+waits until no document job of the submission is queued or running, and seals what is left (its documents seal as they
+finish, 02 §7.3). What the source retires follows. It completes with `ingestion.load.completed.v1`.
 """
 
 import argparse
@@ -31,7 +32,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple
 
 import httpx
 from ig_common.worker import JobFailed, LeaseLost, Released, Task
@@ -55,12 +56,12 @@ MEDIA_TYPES = {".txt": "text/plain", ".md": "text/markdown"}
 JOB, LOADED = "ingestion.load_articles", "ingestion.load.completed.v1"
 IDENTITY = {"X-User-Id": JOB, "X-User-Roles": "operator"}  # the load job's, which the proxy would otherwise set
 Sleep = Callable[[float], None]
-# The load job's reads and writes of its submission (02 §7.7): the titles that hold no document yet, in order; a title's
+# The load job's reads and writes of its submission (02 §7.7): the rows that hold no document yet, in order; a row's
 # document or why it has none; the documents whose current version's job is still to run (one an operator cancelled
-# is finished, for the load); the titles that hold a document and those that do not.
+# is finished, for the load); the rows that hold a document and those that do not.
 UNFETCHED = (
-    "SELECT ordinal, title FROM ingestion.submission_titles WHERE submission_id = %s AND document_id IS NULL"
-    " ORDER BY ordinal"
+    "SELECT ordinal, title, external_id FROM ingestion.submission_titles"
+    " WHERE submission_id = %s AND document_id IS NULL ORDER BY ordinal"
 )
 RECORD = (
     "UPDATE ingestion.submission_titles SET document_id = %s, skipped = %s WHERE submission_id = %s AND ordinal = %s"
@@ -98,6 +99,7 @@ class Retirement(NamedTuple):
 
 
 Record = Document | Retirement
+Title = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\x00]*$")]  # a document's
 
 
 class _Line(BaseModel):
@@ -136,7 +138,9 @@ def inside(folder: Path, name: str) -> Path:
 
 
 def told(error: Exception) -> str:
-    """What is wrong with a file, without the values it holds."""
+    """What is wrong with a file, without the values it holds or the folder it lies in."""
+    if isinstance(error, OSError) and error.filename:
+        return f"{Path(error.filename).name}: {error.strerror}"
     if not isinstance(error, ValidationError):
         return str(error)
     said = (
@@ -171,6 +175,11 @@ def directory(path: Path) -> Iterator[Document]:
     for file in sorted(path.rglob("*")):
         if (media_type := MEDIA_TYPES.get(file.suffix.lower())) and file.is_file():
             yield Document(file.relative_to(path).as_posix(), file.stem, file, media_type)
+
+
+def titles(path: Path) -> list[str]:
+    """The article titles of a UTF-8 file, one a line, blank ones skipped."""
+    return [line.strip() for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
 
 
 def _asked(response: httpx.Response) -> float:
@@ -265,11 +274,12 @@ def retire(api: httpx.Client, corpus_id: str, external_ids: list[str], given: Co
     nothing changes. The next seal retires their chunks (02 §7.4). Returns the duplicates that stay, of those `given`
     and in that order, for the caller to register again: the corpus may have held their text only through a deleted one
     (ING-2), and a duplicate names the original it had when it was registered, not the one it has now. A `ValueError`
-    before any is deleted: for an id that the corpus never held, and for a duplicate of one of them that stays and is
-    not `given`, whose text would be lost."""
+    before any is deleted: for an id that the corpus never held and is not `given`, which a registration refused is,
+    and for a duplicate of one of them that stays and is not `given`, whose text would be lost."""
     held = {one["external_id"]: one for one in listed(api, corpus_id)}
-    if unknown := [name for name in external_ids if name not in held]:
+    if unknown := [name for name in external_ids if name not in held and name not in given]:
         raise ValueError(f"the corpus never held {unknown!r}, which the source retires")
+    external_ids = [name for name in external_ids if name in held]
     going = {held[name]["document_id"] for name in external_ids}
     copies = [k for k, one in held.items() if one["state"] == "duplicate" and one["document_id"] not in going]
     if lost := [name for name in copies if held[name]["duplicate_of"] in going and name not in given]:
@@ -373,9 +383,11 @@ def handler(
     url: str,
     ready: Listening,
     wait: Callable[[Task, float], None] = pause,
+    records: Callable[[str], Iterable[Record]] = lambda _: (),
 ) -> Callable[[Task], None]:
     """The `ingestion.load_articles` handler (02 §7.7) on the API `api` and the article source at `url`; `ready` is the
-    load worker's readiness, which a load that finds the API gone clears; `wait` is its every wait, a 429's included."""
+    load worker's readiness, which a load that finds the API gone clears; `wait` is its every wait, a 429's included;
+    `records` gives those of a demonstration by its name."""
 
     def load_articles(task: Task) -> None:
         submission, corpus = task.job["input"]["submission_id"], task.job["corpus_id"]
@@ -383,9 +395,33 @@ def handler(
         chain = {"X-Correlation-Id": task.job["correlation_id"]}  # its documents and batches are the load's (10 §2)
         if task.job.get("traceparent"):
             chain["traceparent"] = task.job["traceparent"]
-        for number, (ordinal, title) in enumerate(task.conn.execute(UNFETCHED, (submission,)).fetchall()):
+        given, retiring = dict[str, Document](), list[str]()
+
+        def settle() -> None:
+            # ponytail: no deadline while a document job waits (its route away, say); an operator who wants the corpus
+            # free cancels the load (`jobs/{id}:cancel`); a deadline when loads run unattended for long
+            while task.conn.execute(UNPROCESSED, (submission,)).fetchall() != [(0,)]:
+                sleep(POLL)
+            with _own(ready):
+                seal(api, corpus, chain)
+
+        if name := task.job["input"].get("demonstration"):
+            try:
+                for one in records(name):
+                    if isinstance(one, Retirement):
+                        retiring.append(one.external_id)
+                    else:
+                        given[one.external_id] = one
+            except (OSError, LookupError, ValueError) as error:  # it was sound when the load was asked for
+                read = isinstance(error, OSError)  # a disk's own failure may pass
+                raise JobFailed("not_found", f"demonstration {name}: {told(error)}", retryable=read) from error
+        for number, (ordinal, title, known) in enumerate(task.conn.execute(UNFETCHED, (submission,)).fetchall()):
             task.check()  # before the fetch: a registration is recorded whoever holds the job now
-            fetched = fetch(source, title, sleep, url, first=number == 0)
+            fetched: Document | Exception
+            if known is None:
+                fetched = fetch(source, title, sleep, url, first=number == 0)
+            else:
+                fetched = given.get(known) or LookupError("its source no longer has it")
             document, reason = None, fetched if isinstance(fetched, Exception) else None
             if not isinstance(fetched, Exception):
                 try:
@@ -395,16 +431,24 @@ def handler(
                     if not refused.response.is_client_error:
                         raise
                     reason = refused
+                except OSError as lost:  # its file, which is read only now
+                    reason = LookupError(told(lost))
             task.conn.execute(RECORD, (document, None if reason is None else str(reason), submission, ordinal))
         [(documents, skipped)] = task.conn.execute(COUNTS, (submission,)).fetchall()
         if not documents:  # a machine without a route to the source: a dead job, which an operator retries
             raise JobFailed("not_found", f"no title of submission {submission} holds a document", retryable=False)
-        # ponytail: no deadline while a document job waits (its route away, say); an operator who wants the corpus
-        # free cancels the load (`jobs/{id}:cancel`); a deadline when loads run unattended for long
-        while task.conn.execute(UNPROCESSED, (submission,)).fetchall() != [(0,)]:
-            sleep(POLL)
-        with _own(ready):
-            seal(api, corpus, chain)
+        settle()
+        if retiring:
+            task.check()  # a load that was cancelled meanwhile deletes nothing
+            with _own(ready):
+                try:
+                    left = retire(api, corpus, retiring, given)
+                except ValueError as error:
+                    raise JobFailed("not_found", str(error), retryable=False) from error
+                for copy in left:
+                    task.check()
+                    _register(api, corpus, submission, given[copy], chain)
+            settle()
         sealed = task.conn.execute(SEALED, (corpus, task.job["correlation_id"])).fetchall()
         result = {"documents": documents, "skipped": skipped, "batches": [seq for (seq,) in sealed]}
         with task.finish([(LOADED, f"job:{task.job['job_id']}", result)]):  # [Proposed, PL-107] the load's end
@@ -444,8 +488,7 @@ def main() -> None:
             elif args.directory:
                 records = directory(args.directory)
             else:
-                lines = args.titles.read_text(encoding="utf-8-sig").splitlines()
-                records = articles(source, [line.strip() for line in lines if line.strip()], url=args.source)
+                records = articles(source, titles(args.titles), url=args.source)
             states, sealed = load(api, args.corpus_id, given.name or given.anchor, records)
     except (httpx.HTTPError, OSError, ValueError) as error:  # the last: a line that is no record, a retirement of none
         sys.exit(str(error))

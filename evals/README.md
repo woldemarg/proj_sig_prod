@@ -35,7 +35,7 @@ written by the package that brings the suite here.
 | The agent's gate | does the agent state more of what was planted than plain retrieval, 76 questions in two languages | `suites/agent-cases` | E1.5 |
 | Several passes | do two builds of the agent differ, over passes of the same questions | `suites/agent-cases` | E1.5 |
 | Long research | wide questions of many parts, and conversations of 24 questions | `suites/agent-cases/long.json` | E1.8 |
-| The first run | does the start page's path lead from titles to a map | four made-up titles and a source that stands in for the article source; the entity types of `demos/wiki-150` | E1.4 |
+| The first run | does the start page's path lead from titles to a map | four made-up titles and a source that stands in for the article source; the entity types of `demos/wiki-150` | [below](#the-first-run) |
 | The lifelong corpus | does a map hold through growth, change of subject and a retirement | `demos/lifelong` | E1.7 |
 
 These stay beside their programs, with data and rules of their own, and get this line in place of a card:
@@ -48,6 +48,25 @@ These stay beside their programs, with data and rules of their own, and get this
 | Tool calling | does a chat provider take part in exchanges of tool calls | `tools/gateway`, [report](../docs/reports/scope-and-tool-calling.md) |
 | The reference flows | do the agent's tools carry a question's steps over a served corpus, without a model | `tools/agent/flows.py`, [report](../docs/reports/agent-service.md) |
 | The scope's operations | does every count, search and extract of a scope equal one made from the read contracts | `tools/compose/scope_gate.py`, [report](../docs/reports/scope-operations.md) |
+
+### The first run
+
+Does the start page's path lead from a list of titles to a served map, and is the map still there after the host's
+restart?
+
+- **Data.** Four made-up titles, answered by a source that stands in for the article source, under the entity types of
+  `demos/wiki-150`.
+- **Commands**, on the stub stack and an empty database, whose earlier volumes the first of them deletes:
+
+  ```text
+  docker compose -f deploy/compose/compose.yaml down -v
+  docker compose -f deploy/compose/compose.yaml -f deploy/compose/first_run.yaml up --wait --build
+  uv run --no-project --with httpx python tools/compose/first_run.py
+  ```
+
+- **Cost and time.** No model: 16 seconds to a settled corpus, 40 seconds with the restart.
+- **Last result** (2026-12-28): four batches, a run at most for each, one pre-warm, a served map; after the restart the
+  same map, and no job added. The parity workflow repeats it on every change.
 
 ## A run's record
 

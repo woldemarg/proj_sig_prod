@@ -58,6 +58,19 @@ def test_the_proxy_serves_the_web_application_read_only() -> None:
     assert (COMPOSE.parents[2] / "web" / "index.html").is_file()
 
 
+def test_ingestion_alone_reads_the_demonstrations_and_no_service_reads_an_answer() -> None:
+    services = load("compose.yaml")["services"]
+    others = [one.name for one in COMPOSE.parent.glob("*.yaml") if one.name != "compose.yaml"]
+    assert others and not [name for name in others if "evals" in (COMPOSE.parent / name).read_text(encoding="utf-8")]
+    mounts = {
+        name: [v for v in service.get("volumes", []) if "evals" in v or v.startswith("../..:")]
+        for name, service in services.items()
+    }
+    folder = services["ingestion"]["environment"]["IG_INGESTION_DEMONSTRATIONS"]
+    assert mounts.pop("ingestion") == [f"../../evals/demos:{folder}:ro"] and not any(mounts.values())
+    assert not list((ROOT / "evals" / "demos").rglob("truth.json"))
+
+
 def test_every_credential_a_process_loads_is_a_secret_its_diagnostics_leave_out() -> None:
     credentials = ("database_url", "token", "password", "secret", "key")
     for process in PROCESSES:

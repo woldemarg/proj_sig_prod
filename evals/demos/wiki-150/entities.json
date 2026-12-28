@@ -1,0 +1,15 @@
+{
+  "threshold": 0.5,
+  "entities": [
+    { "label": "person" },
+    { "label": "organization" },
+    { "label": "location" },
+    { "label": "theory" },
+    { "label": "algorithm" },
+    { "label": "scientific field" },
+    { "label": "programming language" },
+    { "label": "chemical substance" },
+    { "label": "organism" },
+    { "label": "award" }
+  ]
+}
