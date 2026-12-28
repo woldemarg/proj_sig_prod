@@ -381,6 +381,7 @@ def test_a_clause_by_itself_is_the_scope_that_holds_it() -> None:
 
 
 AB, CHUNK, FIVE = {"text": ["AB-14"]}, {"in": ["chunk:1"]}, {"mentions": ["entity:5"], "link": "any"}
+WIDE = {"within": "document"}
 
 
 @pytest.mark.parametrize(
@@ -396,6 +397,7 @@ AB, CHUNK, FIVE = {"text": ["AB-14"]}, {"in": ["chunk:1"]}, {"mentions": ["entit
         ({"scope": {"all": [{"in": [{"ref": "chunk:3", "in": "chunk:1"}]}]}}, {"scope": {"all": [CHUNK]}}),
         ({"scope": {"mentions": [{"mentions": [{"ref": "entity:5"}]}], "link": "any"}}, {"scope": {"all": [FIVE]}}),
         ({"scope": {"all": [{"mentions": [FIVE]}]}}, {"scope": {"all": [FIVE]}}),  # with what stands beside it there
+        ({"scope": {"all": [{"text": [AB | WIDE]}]}}, {"scope": {"all": [AB | WIDE]}}),
         ({"scope": {"all": [{"mentions": [FIVE, FIVE], "link": "any"}]}},
          {"scope": {"all": [{"mentions": ["entity:5"] * 2, "link": "any"}]}}),
         ({"scope": {"all": [{"in": [["chunk:1"], "chunk:3"]}]}}, {"scope": {"all": [{"in": ["chunk:1", "chunk:3"]}]}}),

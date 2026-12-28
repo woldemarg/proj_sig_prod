@@ -152,6 +152,14 @@ def test_a_reading_that_shares_its_step_is_judged_by_what_it_would_give_alone() 
         assert ends == [said.format(left=left)] * 4
 
 
+def test_a_reading_alone_in_its_step_is_judged_by_what_it_gives_there() -> None:
+    small = profile("window-32k")  # whose step holds less than a reading may
+    for left, said in ((8, catalogue.ONWARD), (9, catalogue.MANY)):
+        model = Model(calls(("read", {"scope": SCOPE})), says("An answer."))
+        turned(model, small, lambda *_, left=left: part(1, 2, left=left), window=32_000)
+        assert model.sent[1]["messages"][-1]["content"].endswith(said.format(left=left)), left
+
+
 def test_a_call_whose_result_was_cut_for_room_is_run_again_where_there_is_more() -> None:
     one = calls(("search", {"query": "q", "k": 50}))
     crowd = calls(*[("search", {"query": "q", "k": 50})], *[("search", {"query": f"q{n}"}) for n in range(5)])
