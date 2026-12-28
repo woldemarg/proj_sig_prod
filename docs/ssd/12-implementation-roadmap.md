@@ -64,6 +64,7 @@ flowchart LR
 | **A3–A4 Scope and tool calling** (after A1–A2; owner, 2026-12-25) | no roadmap stage: increments A3 and A4 of the [agent's roadmap](../agent/06-roadmap.md), side by side: one way to say which chunks a read works on, with the five read operations and the scoped search that take it; tool calling in the gateway's chat, on the `anthropic` backend and on OpenAI-compatible servers | on a copy of the lifelong demonstration's corpus every count, search and extract of a scope equals one made from the read contracts; the provider accepts every replayed turn of the recorded tool exchanges and reads their history from its cache | — |
 | **A5 Agent service** (after A3–A4; owner, 2026-12-25) | no roadmap stage: increment A5 of the [agent's roadmap](../agent/06-roadmap.md): a ninth service, `agent`, that answers a question over a corpus by calling navigation's operations through a chat model, with sessions, notes and a check of every citation; a chat on the map's page that shows each step and the answer in one canvas; the gateway's chat with tools, streamed | on a synthetic corpus the agent recalls more than plain retrieval by the margin its plan fixes before the first run, on the questions that take many steps, and cites nothing whose text it was not given | proposal Phase 4 (part) |
 | **A5 follow-up** (after A5; owner, 2026-12-26) | no roadmap stage: the two weaknesses that A5's gate showed ([plan](../plans/agent-followup.md)): a preview of a passage cut around what it was found by, and an answer that opens with the newest of several dated values; both proven in Ukrainian, on names that change by case | five rules read on a new synthetic corpus, three passes of each build, with thresholds of their own for Ukrainian | — |
+| **E1 Evals and demonstrations** (after the A5 follow-up; owner, 2026-12-28) | no roadmap stage: the data and the lists of the evals in one folder ([plan](../plans/evals-and-demonstrations.md)); a switch of the chat provider, with which a new corpus has descriptions and the agent; three demonstrations on the start page, presets over one loader | each demonstration reaches a served map from its card, and each corpus's chat gives an answer with a source | — |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
@@ -154,6 +155,9 @@ The A5 follow-up (owner, 2026-12-26) adds no stage either. Its plan:
 [`docs/plans/agent-followup.md`](../plans/agent-followup.md). A5F.1 cuts a preview around what a passage was found by,
 A5F.2 makes corpora whose Ukrainian names change by case, A5F.3 is version 2 of the instruction, with tools and a loop
 that a model of modest size can use, and A5F.4 its gate. No migration.
+
+E1 Evals and demonstrations follows (owner, 2026-12-28): it adds no stage. Its plan:
+[`docs/plans/evals-and-demonstrations.md`](../plans/evals-and-demonstrations.md).
 
 **Status on 2026-12-27.**
 
