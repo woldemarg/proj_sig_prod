@@ -50,6 +50,9 @@ Before each PR an independent read-only review of its diff.
 
 **1. Written calls are more frequent and more varied than #462 says.** In 4,469 stored answers of the recorded runs
 (3,100 on the open model, 1,182 on Haiku, 187 on Sonnet) six are a call written as text; the issue knew two of 332.
+Some runs' folders hold copies of an earlier run's records: 3,645 of the answers are different ones (2,660, 798, 187),
+the six among them. The shares of measurements 2 and 4 are of records too: of the open model's 1,138 long turns 1,022
+are different ones.
 
 - All six are on the open model. Five were written by the step that writes the answer again without tools (the mark
   before it is `again: draft`); the sixth at a budget's end (`again: cut`): a sentence of intent, then a JSON list of
@@ -70,8 +73,8 @@ Before each PR an independent read-only review of its diff.
 | Gemma 4 26B | 1,138 | 160 (14 %) | 321 (28 %) | 698 (61 %) |
 
 Where a plan was written it is a record of what was found, half of the time late in the turn, and never a list of
-what to do. The paid models' turns are of the build of 2026-12-26: **Haiku has not been asked since the loop was
-rebuilt** (the README says so).
+what to do. The paid models' turns are of the build of 2026-12-26: **Haiku has not been measured since the loop was
+rebuilt** (three questions apart, the README says).
 
 **3. The loop already knows most of a plan without asking the model:** the parts of the question that a draft leaves
 out (`lacking`), the things with passages unread (`mentioned`), the calls that found nothing (the turn's steps), what
@@ -187,16 +190,16 @@ Six tasks, each an issue, a branch `a5g/a5g.<n>-<slug>` and a PR into `develop`.
 
 ### A5G.1. A call written as text is no answer (#462)
 
-- **One rule, in one place.** `catalogue.py` owns the tools' names and gets `written(text)`. A text is a written call
-  when it holds one of:
-  - a call tag (`<tool_call`, `<tool_code`, `<function_call`, `<call:name`);
-  - a tool's name with a bracket right after it, no space, and inside it a `key=`, a quote, a brace, or nothing
-    (`name(key=…`, `name("…`, `name({…`, `name()`);
-  - a line that begins with a tool's name and goes on with an object, or an object whose key is a tool's name and
-    whose value is an object.
+- **One rule, in one place.** `catalogue.py` owns the tools' names and gets `written(tools)`. A text is a written call
+  when it holds one of (as built; the first form of the rule took `name()`, `name("…` and any call tag too):
+  - a call tag that opens a call: an object, another tag or a tool's name right after it (`<tool_call>{…`,
+    `<call:name(…`, `<invoke name="name"`);
+  - a tool's name with an argument of its own (`name(key=…`, `name {"key": …`, `"name": {"key": …`);
+  - a line that begins with a tool's name and goes on with an object, or an object that names a tool and its arguments.
 
-  A tool's word in a sentence, with a space before a bracket or a reference in it, is prose. No list of phrases, no
-  language, no kind of question.
+  A tool's word in a sentence, with a space before a bracket or a reference in it, is prose. So is a call set as code
+  inside a line, by which an answer tells what it looked for, and `name()` or `name("…`, which a passage on software
+  may hold. No list of phrases, no language, no kind of question.
 - **Three places of `loop.py`, about five lines.** Changing `answers()` alone would be wrong: such a reply would then
   count as nothing, and `again` would tell the model that its reply was empty.
   - `answers()` asks the rule: a written call is no answer.
@@ -216,7 +219,7 @@ Six tasks, each an issue, a branch `a5g/a5g.<n>-<slug>` and a PR into `develop`.
   before a bracketed reference) is an answer; with tools, the model is told `prompt.WRITTEN` and not `prompt.EMPTY`,
   and the turn goes on; without tools, asked again and then the draft stays; a cut reply is still told that it was
   cut.
-- **Model-free rule, read before the PR:** of the 4,469 recorded answers the rule flags the six known and no other,
+- **Model-free rule, read before the PR:** of the recorded answers the rule flags the six known and no other,
   and each flagged text is read by eye. The report gets the counts by model.
 
 ### A5G.3. Evals: checked, extended, and the first reading on both models
@@ -392,7 +395,7 @@ questions of one fact, follow-ups and comparisons are asked once in an arm, the 
 
 | # | Rule, read for each model | Key | Holds when |
 |---|---|---|---|
-| 1 | no written call is stored | — | of all turns of both arms, none is flagged; the marks `again: written` are counted |
+| 1 | no written call is stored | — | of all turns of both arms, none has one, by a looser pattern than the service's own, which each stored answer has passed (any call tag, any tool's name before a bracket or a brace), what it finds read by eye, and by eye the answers that cite nothing; the marks `again: written` are counted |
 | 2 | a continuation gains | `record` | of the ten, on states the fact in more than off; or in no fewer than off less one, with fewer calls in the third turn at the median. The languages are printed apart and not ruled apart |
 | 3 | the control does not lose | `record` | of the six follow-ups, on is no more than one below off |
 | 4 | a conversation does not lose | either | of the 36 questions of the corpus in the two conversations: the 18 profiles and lists (nine in each language): no loss; the 8 of one fact: no more than one fact fewer than off; the 8 comparisons and 2 chains are printed. Of the ten questions about the conversation (`again`, five in each language), no more than one fewer than off states at least half of what the earlier answers stated; the two summaries are printed |
@@ -460,7 +463,7 @@ is reported as missed, and the owner decides.
 
 | Risk | Answer |
 |---|---|
-| The rule takes an honest answer for a call | 0 of 4,469 with the narrowed rule, 3 with the looser one, which is why a space or a square bracket is no call; prose is tested; each flagged text is read |
+| The rule takes an honest answer for a call | 0 of 3,645 with the narrowed rule, 3 with the looser one, which is why a space or a square bracket is no call; prose is tested; each flagged text is read |
 | A text of reasoning without a call is still stored | out of #462's scope; the tables count answers that cite nothing, so it is seen |
 | A line for the map becomes a script for a kind of question | the lines are the same for every question and stand where the loop already speaks; six questions of one fact in S5, S6 and rule 5b show whether they pull a short turn into the map |
 | `find_nodes` does not put a question where its answer is | S0, before any model is asked; the nearest passages grouped by community are read beside it |

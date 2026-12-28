@@ -135,7 +135,7 @@ What waits are the decisions of section 4.
 | | |
 |---|---|
 | **State** | In work since 2026-12-28 ([plan](../plans/agent-plan-and-answers.md)), issues #462 and #477 |
-| **Why** | [Measured] Of 4,469 stored answers of the recorded runs six are a tool call written as text, all on the open model. Neither model keeps `plan.md`: it was written in 1 % of the long turns of one and in 14 % of the other's. `describe` is 1 % of the calls at most, and nothing that the loop says leads to the map |
+| **Why** | [Measured] Of 3,645 stored answers of the recorded runs six are a tool call written as text, all on the open model. Neither model keeps `plan.md`: it was written in 1 % of the long turns of one and in 14 % of the other's. `describe` is 1 % of the calls at most, and nothing that the loop says leads to the map |
 | **Builds** | a rule by which a call written as text is no answer; then, only as a study on both models decides, a record of a long turn in the plan (`context.record`) and a plan over the places of a question on the map (`context.places`), each behind a key that is off |
 | **Gate** | read on `claude-haiku-5-5` and on an open model of 26 billion parameters; a rule holds when it holds on each, and no bound lies inside what passes of one build differ by |
 
