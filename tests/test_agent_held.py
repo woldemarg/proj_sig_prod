@@ -126,12 +126,13 @@ def test_a_scope_that_stands_above_whole_is_told_with_its_passages_and_once() ->
 
 
 def test_what_was_noted_before_a_hand_off_is_not_called_unread_after_it() -> None:
-    whole = Result("{}", refs=[{"ref": "chunk:1"}, {"ref": "chunk:2"}])
+    whole = Result("{}", refs=[{"ref": f"chunk:{n}"} for n in (1, 2, 3)])
+    above = Result("{}", extracts=[{"text": {"chunk:3": "T"}}])  # what this context has read
     call = {"function": {"name": "read", "arguments": json.dumps({"scope": SCOPE})}}
     client = navigation.Navigation(graph(lambda *_: part(1)))
     turn = loop.Turn("q", "c", READER, "agent@1", profile(), 200_000, MOST, Model(), client, Kept())
     turn.notes.read |= {"chunk:1": None}
-    had = [held.Had(("read", call["function"]["arguments"]), whole)]
+    had = [held.Had(("read", call["function"]["arguments"]), whole), held.Had(None, above)]
     result, _ = loop.ran(turn, call, 1_000, None, had)
     assert result.error and "not read chunk:2, which" in result.error["message"]
 
