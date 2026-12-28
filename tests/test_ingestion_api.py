@@ -237,6 +237,22 @@ def test_content_of_another_current_document_is_a_duplicate_of_the_first_and_is_
     assert register(client, "c", b"shared").status_code == 200
 
 
+def test_a_duplicate_names_the_original_that_it_has_now_in_its_own_corpus(client: TestClient, url: str) -> None:
+    with connect(url) as conn:
+        conn.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('d', 't')")
+    bind(url, "d", chunking=CHUNKING, embedding=EMBEDDING)
+    register(client, "a", b"shared", corpus="d")
+    first = register(client, "a", b"shared").json()
+    duplicate = f"{DOCUMENTS}/{register(client, 'b', b'shared').json()['document_id']}"
+    assert client.delete(f"{DOCUMENTS}/{first['document_id']}", headers=CURATOR).status_code == 202
+    assert client.get(duplicate, headers=READER).json()["duplicate_of"] == first["document_id"]  # none is left
+    second = register(client, "c", b"shared").json()
+    assert second["state"] == "registered"
+    assert client.get(duplicate, headers=READER).json()["duplicate_of"] == second["document_id"]
+    [listed] = client.get(DOCUMENTS, params={"state": "duplicate"}, headers=READER).json()["items"]
+    assert listed["duplicate_of"] == second["document_id"]
+
+
 def test_the_error_cases_of_registration(client: TestClient, url: str, blobs: Path) -> None:
     files = {"file": ("upload.bin", b"x", "text/plain")}
     assert error(client.post(DOCUMENTS, data={"external_id": "a", "title": "t"}, headers=CURATOR)) == (

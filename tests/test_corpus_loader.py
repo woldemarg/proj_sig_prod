@@ -287,7 +287,10 @@ def test_a_document_keeps_the_text_that_it_shares_with_one_the_source_retires(
         after = held()
         assert after[0] == ("again", "duplicate", 0) and after[2:4] == [("new", "ready", 1), ("old", "deleted", 0)]
         assert loaded(*renamed) == ({"ready": 1, "duplicate": 1, "deleted": 1}, []) and held() == after
-        assert loaded(renamed[1], *gone("new")) == ({"ready": 1, "deleted": 1}, [3])  # though it names `old` still
+        with pytest.raises(ValueError, match="'again'"):  # its original is `new` by now, not `old`
+            loaded(*gone("new"))
+        assert held() == after
+        assert loaded(renamed[1], *gone("new")) == ({"ready": 1, "deleted": 1}, [3])
         # a duplicate has nothing to delete, and does not come back in place of the original that goes with it
         assert loaded(text("copy", "two"), *gone("copy", "other")) == ({"deleted": 2}, [4])
         assert held() == [
