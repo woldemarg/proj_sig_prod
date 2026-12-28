@@ -60,7 +60,8 @@ FRAME = 120  # characters around a result's content: its role, the id of its cal
 NEAREST = 20  # passages that a turn opens with, as many as fit: what the plain retrieval that it is held against reads
 LOGGED = 200  # calls that `log.md` shows
 NOTES = {"notes": workspace.tool()}  # the one tool that is not over the graph
-CALL, QUOTED = catalogue.written(catalogue.definitions([*catalogue.TOOLS, *NOTES], NOTES)), re.compile(r"`[^`\n]+`")
+CALL = catalogue.written(catalogue.definitions([*catalogue.TOOLS, *NOTES], NOTES))
+QUOTED = re.compile(r"(?<!`)`{1,2}[^`\n]+`{1,2}(?!`)")  # code inside a line, and no block of it
 NOT_RUN = Result('{"error":{"code":"not_run"}}', error={"code": "not_run", "message": "the call was not run"})
 clock = time.monotonic
 

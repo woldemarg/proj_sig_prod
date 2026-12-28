@@ -2081,5 +2081,7 @@ answers that are kept of the readings above, without a model.
   `re.search("…")`; none of the six is spelt so, and the rule leaves these forms out. It leaves out a call set as code
   inside a line too, by which an answer may tell what it looked for; the loop's own log and the headings of its results
   now set a call so.
-- *What it does not see* is a reply of reasoning that holds no call. *What it takes and need not* is a block of code or
-  data in an answer that has a tool's name with one of its arguments, `search(query=…)`, as a passage on software may.
+- *What it does not see* is a reply of reasoning that holds no call, and a call whose every argument is made up where
+  neither a tag nor the form of its line tells it, `facet(text="…")` in a block of code. *What it takes and need not* is
+  a block of code or data in an answer that has a tool's name with one of its arguments, `search(query=…)`, or a tag of
+  calls with any call in it, as a passage on software may.

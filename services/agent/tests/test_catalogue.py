@@ -73,6 +73,7 @@ def asked(answer: Answer, name: str, arguments: dict[str, Any], bound: int = 120
         'search: {"query": "Alpha"}',
         'I will look further.\n\nfacet {"text": "Alpha"}',  # with an argument that it does not have
         '```tool_code\nprint(default_api.search(query="Alpha"))\n```',
+        '```tool_code print(default_api.search(query="Alpha"))```',
         'functions.search({"query": "Alpha"})',
         "call:search{query:Alpha}",
         '<invoke name="search">\n<parameter name="query">Alpha</parameter>',
@@ -94,7 +95,7 @@ def test_a_call_that_a_text_holds_is_known(text: str) -> None:
         "It calls `read()` first and `map(f, rows)` last [chunk:8].",
         "The guide has:\n\n```python\nread(mode='rb')\nsearch(pattern=x, text=y)\n```\n\n[chunk:8]",
         'The record is {"name": "read", "size": 4} and its neighbors: {"left": 1} [chunk:9].',
-        "`re.search(query=1)` is an error [chunk:9].",
+        "`re.search(query=1)` is an error, and so is ``search(query=`x`)`` [chunk:9].",
         'I looked twice, by `search(query="Alpha")` and `facet {"text": "Alpha"}`, and found nothing.',
         '`find_entities(name="A"); search(query="A")`, then `{"name": "search", "arguments": {"query": "A"}}`.',
         "Models mark a call with <tool_call> tags, which a server must read, and </tool_call> [chunk:7].",
@@ -110,9 +111,10 @@ def test_a_text_that_names_a_tool_or_quotes_code_holds_no_call(text: str) -> Non
     assert not loop.writes(text)
 
 
-def test_a_long_run_of_blanks_after_a_tool_s_name_costs_no_time() -> None:
-    began = time.perf_counter()
-    assert not loop.writes("search" + " " * 40_000 + "x") and time.perf_counter() - began < 1
+def test_a_long_run_of_blanks_or_of_empty_lines_costs_no_time() -> None:
+    for run in ("search" + " " * 40_000 + "x", "a" + " \n\n" * 13_000, "\n" * 40_000):
+        began = time.perf_counter()
+        assert not loop.writes(run) and time.perf_counter() - began < 1
 
 
 def found(result: Any) -> dict[str, Any]:

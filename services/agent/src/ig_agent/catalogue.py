@@ -632,9 +632,9 @@ def definitions(names: list[str], more: Mapping[str, Described] = MappingProxyTy
 
 
 def written(tools: list[dict[str, Any]]) -> re.Pattern[str]:
-    """What finds a call of one of the `tools` that a model wrote as text: a tag of calls that opens one, a tool's name
-    with an argument of its own, a line that begins with a tool's name and an object, or an object that names a tool
-    and its arguments. A tool's name in a sentence is none."""
+    """What finds a call of one of the `tools` that a model wrote as text: a tool's name with an argument of its own, a
+    line that begins with a tool's name and an object, or an object that names a tool and its arguments; and a tag of
+    calls that opens any, since a model makes tools up too. A tool's name in a sentence is none."""
     own = {one["function"]["name"]: "|".join(one["function"]["parameters"]["properties"]) for one in tools}
     names = "|".join(own)
     called = "|".join(
@@ -643,7 +643,7 @@ def written(tools: list[dict[str, Any]]) -> re.Pattern[str]:
     )
     forms = (
         rf"(?<![\w.])(?:(?:default_api|functions)\.)?(?:{called})",  # as code of some models has it
-        rf"""^\s*+(?:{names})\s*+\{{\s*["']\w+["']\s*:""",  # an argument may be made up where its line is a call
+        rf"""^[ \t]*+(?:{names})\s*+\{{\s*["']\w+["']\s*:""",  # an argument may be made up where its line is a call
         rf"""<\|?(?:tool_calls?|tool_code|function_calls?)\|?>\s*+(?:[\[{{]\s*["'{{]|<(?!/)|(?:{names})\s*[\n({{<])""",
         rf"\bcall:(?:{names})[({{]",
         rf"""<(?:\w+:)?invoke name=["'](?:{names})\b""",
