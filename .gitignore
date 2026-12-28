@@ -9,7 +9,10 @@ __pycache__/
 .ruff_cache/
 # the model files, fetched before deployment; never committed
 /models/
-# the demonstration's local text sets, built from saved texts; never committed
+# the big demonstration's texts, built from saved ones, and what the runs leave; never committed
+/evals/demos/lifelong/set/
+/evals/runs/
+# where such sets lay before: a folder that is still there is no new file
 /corpora/
 # notes kept on one machine; never committed
 /docs/local/
