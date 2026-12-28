@@ -285,9 +285,9 @@ def retire(api: httpx.Client, corpus_id: str, external_ids: list[str], given: Co
     """The documents of `external_ids` deleted: for one that is already, or that is a duplicate and has no chunk,
     nothing changes. The next seal retires their chunks (02 §7.4). Returns the duplicates that stay, of those `given`
     and in that order, for the caller to register again: the corpus may have held their text only through a deleted one
-    (ING-2), and a duplicate names the original it had when it was registered, not the one it has now. A `ValueError`
-    before any is deleted: for an id that the corpus never held and is not `given`, which a registration refused is,
-    and for a duplicate of one of them that stays and is not `given`, whose text would be lost."""
+    (ING-2). A `ValueError` before any is deleted: for an id that the corpus never held and is not `given`, which a
+    registration refused is, and for a duplicate of one of them that stays and is not `given`, whose text would be
+    lost."""
     held = {one["external_id"]: one for one in listed(api, corpus_id)}
     if unknown := [name for name in external_ids if name not in held and name not in given]:
         raise ValueError(f"the corpus never held {unknown!r}, which the source retires")
