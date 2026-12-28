@@ -114,10 +114,13 @@
         "properties": { "from_corpus_id": { "$ref": "common.schema.json#/$defs/corpus_id" } }
       },
       "ingestion.load_articles": {
-        "description": "A load of the submission's titles, which ingestion stores with it (02 §7.7); the job's scope id is the submission_id.",
+        "description": "A load of the submission's documents, whose titles ingestion stores with it (02 §7.7); the job's scope id is the submission_id. With a demonstration, its source gives them.",
         "type": "object",
         "required": ["submission_id"],
-        "properties": { "submission_id": { "$ref": "common.schema.json#/$defs/uuid" } }
+        "properties": {
+          "submission_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "demonstration": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }
+        }
       },
       "graph.grow_latent": {
         "description": "A regrow replay job carries its campaign in the job's campaign_id and emits no event and no pending change; the job of its last batch has switch = true.",
