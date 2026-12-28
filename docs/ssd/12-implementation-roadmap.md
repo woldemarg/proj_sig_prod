@@ -215,10 +215,10 @@ model and 0.257 on `claude-sonnet-5-5`, and it cites nothing whose text it was n
 ([report](../reports/agent-service.md)). The A5 follow-up adds no stage; its gate was read on 2026-12-27 on an open model
 of 26 billion parameters, the two of A5 being out of reach, and its five rules hold. The newest of two dated values opens
 7 answers of 8, none before, and on sweeps, profiles and rosters the agent states 0.205 more than plain retrieval, which
-answers focused questions and comparisons as well ([report](../reports/agent-service.md)). The two others are still to be
-asked. E1 Evals and demonstrations adds no stage; its live walk was made on 2026-12-28 and shows what it had to: each of
-the three demonstrations reaches a served map from its card, and the chat of each corpus answers with sources, on both
-chat providers ([report](../reports/evals-and-demonstrations.md)).
+answers focused questions and comparisons as well ([report](../reports/agent-service.md)). The gate's questions are
+still to be asked of the two others. E1 Evals and demonstrations adds no stage; its live walk was made on 2026-12-28 and
+shows what it had to: each of the three demonstrations reaches a served map from its card, and the chat of each corpus
+answers with sources, on both chat providers ([report](../reports/evals-and-demonstrations.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the

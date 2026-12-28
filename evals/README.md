@@ -76,8 +76,9 @@ One pass of the 76 questions of a synthetic corpus, asked of the agent and of pl
   `tools/agent/design.json`. The spend file is made when it is not there, goes on from run to run, and is held to the
   cap of that file.
 - **Cost and time**, on the open model of 26 billion parameters: 2 minutes from the card to a map and 3 to a settled
-  corpus, on the stack's own models ([report](../docs/reports/evals-and-demonstrations.md#the-three-cards)); a pass of
-  the agent 38 minutes and 1.55 USD (2026-12-28; of the build of the result below, 22 to 28 minutes and 1.09 USD); both
+  corpus, with the embedder and the extractor on remote servers
+  ([report](../docs/reports/evals-and-demonstrations.md#the-three-cards)); 14 minutes on another stack the same day, for a
+  reason that was not looked for; a pass of the agent 38 minutes and 1.55 USD (2026-12-28; of the build of the result below, 22 to 28 minutes and 1.09 USD); both
   baselines 18 minutes and 0.24 USD.
 - **Last result** (2026-12-27, that model, the three passes of the card below): a gain of 0.205 in recall over the
   better baseline where one search is not enough, no loss on a focused question, every citation given

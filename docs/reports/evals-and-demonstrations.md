@@ -9,7 +9,8 @@ only: no text, question or answer of a corpus that is not in the repository.
 **Run.** 2026-12-28, one new Compose project started by `scripts/stack.py up` from an empty database, with the embedder
 `qwen3` and the extractor on remote model servers. The provider was `openrouter` with the model that `env.sample` names,
 `google/gemma-4-26b-a4b-it`, on one host named in `IG_OPENROUTER_HOSTS`; then the same project was started again with
-`anthropic` and `claude-haiku-5-5`. The machine ran other work beside the walk, so the times are upper ones.
+`anthropic` and `claude-haiku-5-5`. The machine ran other work beside the walk, and the ten questions and the folder of
+one's own were asked and loaded while `lifelong` was still being built, so the times are upper ones.
 
 ## Answer
 
@@ -17,10 +18,10 @@ only: no text, question or answer of a corpus that is not in the repository.
 |---|---|
 | each demonstration reaches a served map from its card | yes, all three: the first map after 226, 121 and 639 seconds |
 | each corpus's chat gives an answer with a source | yes, on both providers |
-| the spend is within the cap | yes: 0.34 USD for the walk, 0.45 with the live checks of the switch (E1.2), of 5 USD |
+| the spend is within the cap | yes: 0.34 USD for the walk, about 0.40 with the live checks of the switch (E1.2), of 5 USD |
 
-A new corpus was bound to `agent:window-200k` and `summary:default` without being asked: the chat is there from the
-first map, and the descriptions of the widest nodes by the end of the load.
+A new corpus was bound to `agent:window-200k` and `summary:default` without being asked. The descriptions of its domains
+are written after the load, once the last map is served; the chats were tried after that.
 
 ## The three cards
 
@@ -38,27 +39,33 @@ first map, and the descriptions of the widest nodes by the end of the load.
 | domains, groups on the map | 5, 26 | 6, 12 | 29, 65 |
 | descriptions written in advance, failed | 5, 0 | 6, 0 | 25, 0 |
 
-- **Both failed documents were refused by the remote embedding server**, or the firewall before it, with a 502. The rest
-  of each load went on, and the documents' states name the cause.
-- **`lifelong` waits longer for its first map, and half of the wait is a queue.** Its first epoch was ready to be
-  published after 290 seconds. The graph service takes its jobs in the order of their arrival, and the growth of later
-  batches stood before that one, so it began 337 seconds later. From there the first map took 12 seconds.
-- **`lifelong` from its card is not the recorded run.** Batches are sealed by size, 52 where the scenario has 62 waves
-  and an epoch for each, and epochs that wait together get one map. The recorded run ended with 1,193 concepts, 20
-  domains and 63 groups after the same retirement ([report](lifelong-demo.md)); this one has 1,277, 29 and 65. The card
-  loads in 22 minutes and settles in 51, where the recording took 2 h 58 min with a frame and statistics for each epoch.
+- **For each failed document the gateway answered 502, not to be tried again**: by the
+  [earlier run's reading](lifelong-demo.md#the-runs-controls), the remote server's refusal of that text. The rest of each
+  load went on. The document's state gives the gateway's code and not the server's.
+- **The first map of `lifelong` waits for one long job and then in a queue.** The growth of the first batch took 253
+  seconds; on `wiki-150` it is 153 of the 226. Then the first epoch could be published, and that job of a tenth of a
+  second waited 337 seconds: the graph service takes its jobs in the order of their arrival, and the growth and the
+  structural layer of later batches stood before it.
+- **`lifelong` from its card is not the recorded run.** Batches are sealed by size, 52 where the recorded run had 63, and
+  epochs that wait together get one map. The recorded run ended with 1,193 concepts, 20 domains and 63 groups after the
+  same retirement ([report](lifelong-demo.md)); this one has 1,277, 29 and 65. The card loads in 22 minutes and settles in
+  51, where the recording took 2 h 58 min, 23 minutes of them a stop, with a frame and statistics for each epoch.
+- **No description failed.** 3 of the 45 written in the walk took a second request; the default summary profile is used
+  as it is.
 - **`agent-cases-dev` is what the gate loads.** `ready.py check` over the corpus that the card made finds 1,192 of 1,192
   planted sentences, and the scorer is wrong on none of the 76 questions.
 
 ## Ten questions of the gate
 
 Five questions in each language, of all families but the follow-ups, on `dev-cases`, by `agent_gate.py run` with an arm
-of a name of its own, so no rule was read. All ten were answered; 0.20 USD, 51 seconds a turn. Beside them stands the
-last full reading of the same model, three passes on `test-cases` ([report](agent-service.md#results-2026-12-27)):
-another corpus and four to ten questions of a family, so one or two questions here show that a stock stack does what the
-measured one did, and no more.
+of a name of its own, so no rule was read. All ten were answered, for 0.20 USD; a turn took 51 seconds at the median, and
+397 at the longest. Beside them stands the last reading of three passes of the same model
+([report](agent-service.md#results-2026-12-27)), on another corpus, of an earlier build, with four to ten questions of a
+family. One or two questions here show that a stock stack answers as the measured one did, and no more. The last whole
+pass on this corpus, on 2026-12-28, has a mean recall of 0.775
+([report](agent-service.md#the-first-reading-three-rules-hold-and-rule-1-misses-by-6-calls-2026-12-28)).
 
-| Family | asked | recall, English / Ukrainian | the last reading, English / Ukrainian |
+| Family | asked | recall, English / Ukrainian | three passes on `test-cases`, English / Ukrainian |
 |---|---|---|---|
 | sweep | 2 | 0.88 / 0.86 | 0.57 / 0.43 |
 | profile | 1 | 1.00 / – | 0.82 / 0.63 |
@@ -80,32 +87,32 @@ citations each.
 |---|---|---|---|---|---|
 | `wiki-150` | `google/gemma-4-26b-a4b-it` | 3 | 79, 142, 34 | 22, 16, 5 | 0.048 |
 | `lifelong` | `google/gemma-4-26b-a4b-it` | 3 | 194, 12, 43 | 13, 1, 8 | 0.027 |
-| `wiki-150`, `agent-cases-dev`, `lifelong` | `claude-haiku-5-5` | 1 in each | 91, 38, 49 | 49, 17, 18 | 0.047 |
+| `wiki-150`, `agent-cases-dev`, `lifelong` | `claude-haiku-5-5` | 1 in each | 91, 38, 49 | 49, 17, 18 | 0.046 |
 
 ## The tools that were used
 
-Calls by the model, over the 16 turns of the open model and the three of `claude-haiku-5-5`:
+Calls that the model made itself, over the 16 turns of the open model and the three of `claude-haiku-5-5`. The loop opens
+each turn with three more: `map`, a search and a reading.
 
 | Tool | ten questions | chats, open model | chats, `claude-haiku-5-5` |
 |---|---|---|---|
-| `map` | 10 | 6 | 3 |
-| `search` | 20 | 10 | 10 |
-| `read` | 28 | 19 | 17 |
+| `search` | 10 | 4 | 7 |
+| `read` | 18 | 13 | 14 |
 | `find_entities` | 14 | 0 | 1 |
 | `facet` | 3 | 2 | 2 |
 | `describe` | 0 | 8 | 0 |
 | `find_nodes` | 0 | 1 | 0 |
 | `neighbors` | 1 | 0 | 0 |
 | `notes` | 0 | 0 | 3 |
-| all; a turn | 76; 7.6 | 46; 7.7 | 36; 12.0 |
+| all; a turn | 46; 4.6 | 28; 4.7 | 27; 9.0 |
 | refused | 1 | 3 | 0 |
 | asked twice | 3 | 0 | 0 |
 
 - `describe` was called in the chats alone: their questions are about the map and its parts, and the gate's are about
   single facts.
 - Two refusals in the chats are one form, a clause `any` that holds a single item, and the third gives a topic where an
-  entity is asked for. The refusal says what is expected, and each turn went on to its answer. `claude-haiku-5-5` made
-  none.
+  entity is asked for. That of the ten questions is a `facet` by label that names a list of labels. The refusal says what
+  is expected, and each turn went on to its answer.
 
 ## A corpus of one's own
 
@@ -118,11 +125,12 @@ Calls by the model, over the 16 turns of the open model and the three of `claude
 |---|---|
 | ten questions of the gate | 0.199 |
 | chats, open model | 0.075 |
-| chats, `claude-haiku-5-5` | 0.047 |
-| descriptions, open model, 45 stored | 0.018 |
+| chats, `claude-haiku-5-5` | 0.046 |
+| 45 descriptions, open model: 36 in advance, 3 asked for by a chat, 6 of the two corpora of one's own | 0.020 |
 | **the walk** | **0.34** |
 
-The ledger is the gateway's own counters, by route, at the list prices of the host and of the provider. The provider's
+The costs are counted from the usage that is stored with each turn and each description, at the list prices of the host
+and of the provider. The gateway's counters by route agree with it to the token wherever they were read. The provider's
 figure for the key, which the plan names as the check, counts more than this walk and could not serve as one.
 
 ## What the walk found
@@ -130,17 +138,18 @@ figure for the key, which the plan names as the check, counts more than this wal
 1. **The gate did not run on a stock stack.** `tools/agent/design.json` priced the open model under an alias of the
    measured deployment, while the stack reports the model by its id, so the runner stopped before the first question.
    The prices now stand under the id that `env.sample` gives, and a test holds each provider's model to have them.
-2. **On a big load the first map waits behind growth**: 337 of its 639 seconds, above.
-3. **The page shows a formula as it was written.** An answer about a subject with formulas holds LaTeX, and the chat
-   shows its source. Nothing is lost, and it reads badly.
+2. **The page shows a formula as it was written.** An answer about a subject with formulas holds LaTeX, and the chat shows
+   its source.
+3. **The first map of a big load waits in a queue**, as [above](#the-three-cards).
 
 ## Left open
 
-- A published epoch could go before the growth of later batches in the graph service's queue. Every big corpus would
-  have its first map sooner, whether it comes from a card or not. It is a change of how jobs are claimed, so a package
-  of its own.
+- The publication of an epoch could go before the growth of later batches in the graph service's queue. Every big corpus
+  would have its first map sooner, by about five and a half minutes here, whether it comes from a card or not. It is a
+  change of how jobs are claimed, so a package of its own.
 - `any` with one item could be read as the item itself, as a name of two words is now. It is a change of the agent's
   tools, so a package of its own too.
 - Whether formulas are worth a renderer on the page is the owner's to say.
-- The wide questions and the conversations (`long.json`) were not asked again: their build is the one of the [last
-  reading](agent-service.md#the-wide-questions-of-the-mended-build-rule-3-holds-2026-12-28).
+- The wide questions and the conversations (`long.json`) were not asked again. The build has changed since
+  [their last reading](agent-service.md#the-wide-questions-of-the-mended-build-rule-3-holds-2026-12-28) in how a name of
+  several words is read and in what is shown of earlier answers.
