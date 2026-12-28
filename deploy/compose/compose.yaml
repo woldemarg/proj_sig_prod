@@ -155,6 +155,10 @@ services:
       IG_LLM_GATEWAY_URL: http://llm-gateway:8080  # summaries; without the gateway a held text is still answered
       IG_SERVICE_TOKEN: ${IG_GATEWAY_TOKEN_DESCRIPTION:-description}
       IG_DESCRIPTION_NAVIGATION_TOKEN: ${IG_GATEWAY_TOKEN_NAVIGATION:-navigation}  # the token navigation presents
+      # Seconds for one summary, its retry included, and for its claim. The first is above the read timeout of the
+      # gateway's route `summary`; the second above the first, by the wait for a free place (06 §9).
+      IG_DESCRIPTION_REQUEST_DEADLINE: ${IG_DESCRIPTION_REQUEST_DEADLINE:-60}
+      IG_DESCRIPTION_GENERATING_LEASE: ${IG_DESCRIPTION_GENERATING_LEASE:-120}
     restart: unless-stopped
     healthcheck:
       <<: *probe

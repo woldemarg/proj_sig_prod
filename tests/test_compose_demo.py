@@ -14,9 +14,11 @@ import pytest
     [
         ("gateway.json", "IG_EMBEDDING_STUB_KEY"),
         ("gateway.gemini.json", "None"),
-        ("gateway.gemini-chat.json", "IG_ANTHROPIC_API_KEY"),
+        ("gateway.gemini-anthropic.json", "IG_ANTHROPIC_API_KEY"),
+        ("gateway.gemini-openrouter.json", "IG_OPENROUTER_API_KEY"),
         ("gateway.qwen3.json", "None"),
-        ("gateway.qwen3-chat.json", "IG_ANTHROPIC_API_KEY"),
+        ("gateway.qwen3-anthropic.json", "IG_ANTHROPIC_API_KEY"),
+        ("gateway.qwen3-openrouter.json", "IG_OPENROUTER_API_KEY"),
     ],
 )
 def test_model_mode_knows_the_providers_summary_route_from_the_stubs(

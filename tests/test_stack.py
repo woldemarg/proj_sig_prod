@@ -21,7 +21,7 @@ BOTH = {"embeddings", "entity"}
         ([], {}, True, ["compose.yaml", "models.yaml"], BOTH),
         ([], {}, False, ["compose.yaml", "models.yaml", "cpu.yaml"], BOTH),
         (["--cpu"], {}, None, ["compose.yaml", "models.yaml", "cpu.yaml"], BOTH),
-        (["--stub"], {}, None, ["compose.yaml"], set()),
+        (["--stub"], {"IG_CHAT_PROVIDER": "openrouter"}, None, ["compose.yaml"], set()),  # it needs no key
         ([], URLS, None, ["compose.yaml", "models.yaml"], set()),
         (["--cpu"], URLS, None, ["compose.yaml", "models.yaml"], set()),
         ([], URLS | {"IG_EMBEDDER_URL": ""}, True, ["compose.yaml", "models.yaml"], {"embeddings"}),
@@ -35,6 +35,7 @@ def test_up_takes_the_files_of_the_host_and_of_the_models_places(
     fetched: set[str],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     calls: list[list[str]] = []
     asked: list[set[str]] = []
@@ -55,6 +56,8 @@ def test_up_takes_the_files_of_the_host_and_of_the_models_places(
     assert stack.up(tmp_path / ".env", args) == 0
     assert [Path(part).name for part in calls[-1] if part.endswith(".yaml")] == files
     assert asked == [fetched]
+    said = capsys.readouterr().out.count("no chat model")
+    assert said == (0 if "--stub" in args else 2)  # again at the end: Compose's own lines are many
     assert (tmp_path / ".env").read_bytes() == (stack.ROOT / "env.sample").read_bytes()
 
 
@@ -130,3 +133,53 @@ def test_fetch_downloads_only_what_is_missing_and_keeps_no_other_file(
 
 def test_the_script_parses_on_the_oldest_python_it_names() -> None:
     ast.parse(Path(stack.__file__).read_text(encoding="utf-8"), feature_version=(3, 9))
+
+
+KEYS = {"IG_ANTHROPIC_API_KEY": "secret-a", "IG_OPENROUTER_API_KEY": "secret-o"}
+
+
+@pytest.mark.parametrize(
+    ("env", "said"),
+    [
+        ({}, "in any corpus\n"),  # no key, so nothing to hint at
+        (KEYS, "IG_CHAT_PROVIDER is empty, so no key is used"),
+        (KEYS | {"IG_CHAT_PROVIDER": "openrouter", "IG_OPENROUTER_MODEL": "org/m"}, "openrouter, org/m"),
+        (KEYS | {"IG_CHAT_PROVIDER": "anthropic", "IG_ANTHROPIC_MODEL": "a", "IG_AGENT_MODEL": "b"}, "anthropic, a; b"),
+        (KEYS | {"IG_CHAT_PROVIDER": "anthropic", "IG_AGENT_CONTEXT_TOKENS": "64000"}, "may refuse its turns"),
+        (KEYS | {"IG_CHAT_PROVIDER": "openrouter", "IG_OPENROUTER_HOSTS": " , "}, "the provider picks a host"),
+    ],
+)
+def test_up_says_which_chat_model_it_starts_with_and_never_a_key(env: dict[str, str], said: str) -> None:
+    out = stack.chat(env)
+    assert said in out and "secret" not in out
+
+
+def test_a_profile_that_fits_the_window_and_hosts_that_are_named_are_not_remarked_on() -> None:
+    given = {"IG_CHAT_PROVIDER": "openrouter", "IG_AGENT_CONTEXT_TOKENS": "64000", "IG_AGENT_PROFILE": "window-64k"}
+    assert stack.chat(KEYS | given | {"IG_OPENROUTER_HOSTS": "one"}).count("\n") == 1
+
+
+@pytest.mark.parametrize(
+    ("env", "said"),
+    [
+        (KEYS | {"IG_CHAT_PROVIDER": "secret-a"}, "IG_CHAT_PROVIDER names no provider"),  # a key on the wrong line
+        ({"IG_CHAT_PROVIDER": "openrouter", "IG_ANTHROPIC_API_KEY": "secret-a"}, "IG_OPENROUTER_API_KEY is empty"),
+        ({"IG_CHAT_PROVIDER": "anthropic", "IG_ANTHROPIC_API_KEY": " "}, "IG_ANTHROPIC_API_KEY is empty"),
+    ],
+)
+def test_a_provider_that_cannot_answer_stops_the_start_before_anything_runs(
+    env: dict[str, str], said: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[list[str]] = []
+
+    def call(command: list[str]) -> int:
+        calls.append(command)
+        return 0
+
+    monkeypatch.setattr(stack.subprocess, "call", call)
+    monkeypatch.setattr(stack, "variables", lambda _: env)
+    monkeypatch.setattr(stack, "gpu", lambda: pytest.fail("asked for a GPU"))
+    with pytest.raises(SystemExit) as refused:
+        stack.up(tmp_path / ".env", [])
+    assert said in str(refused.value) and "secret" not in str(refused.value)
+    assert [command[:2] for command in calls] == [["docker", "info"]]

@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "deploy" / "compose"
 MODELS = ROOT / "models"
 HUB = "https://huggingface.co"
+PROVIDERS = ("anthropic", "openrouter")  # of the chat model, each with a routes file of its name
 
 
 def main(argv: list[str]) -> int:
@@ -65,6 +66,8 @@ def up(env_file: Path, args: list[str]) -> int:
         shutil.copyfile(ROOT / "env.sample", env_file)
         print(f"created {env_file} from env.sample")
     env = variables(env_file)
+    model = "" if options.stub else chat(env)
+    print(model, end="", flush=True)
     local = set() if options.stub else in_stack(env)
     processor = bool(local) and (options.cpu or not gpu())
     if local:
@@ -78,7 +81,7 @@ def up(env_file: Path, args: list[str]) -> int:
         print("the stack did not start; the reason is above or in `stack.py logs <service>`", file=sys.stderr)
         return code
     page = f"http://127.0.0.1:{env.get('IG_PROXY_PORT') or 8080}/"
-    print(f"ready: {page} (sign in with IG_PROXY_TOKEN_ADMIN of {env_file})")
+    print(f"{model}ready: {page} (sign in with IG_PROXY_TOKEN_ADMIN of {env_file})")
     return 0
 
 
@@ -90,6 +93,32 @@ def variables(env_file: Path) -> dict[str, str]:
     if done.returncode:
         sys.exit("Docker Compose 2.30 or newer is needed, and a variables' file it can read")
     return dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+
+
+def chat(env: dict[str, str]) -> str:
+    """Lines that say which chat model the stack starts with, never a value that may be a key; a provider it does not
+    know, or one without its key, stops the start. What only looks like a slip is a hint: both keys may be there on
+    purpose, and the agent itself refuses a profile that its model's window does not hold."""
+    provider, one = env.get("IG_CHAT_PROVIDER", ""), " or ".join(PROVIDERS)
+    if provider and provider not in PROVIDERS:
+        sys.exit(f"IG_CHAT_PROVIDER names no provider: leave it empty, for no chat model, or name {one}")
+    if not provider:
+        keyed = any(env.get(f"IG_{name.upper()}_API_KEY", "").strip() for name in PROVIDERS)
+        hint = f"; IG_CHAT_PROVIDER is empty, so no key is used: name {one}" if keyed else ""
+        return f"no chat model: no description is written and no agent answers, in any corpus{hint}\n"
+    prefix = f"IG_{provider.upper()}"
+    if not env.get(f"{prefix}_API_KEY", "").strip():
+        sys.exit(f"IG_CHAT_PROVIDER is `{provider}`, and {prefix}_API_KEY is empty")
+    model, agent = env.get(f"{prefix}_MODEL") or "its default model", env.get("IG_AGENT_MODEL")
+    said = f"the chat model: {provider}, {model}" + (f"; {agent} for the agent" if agent else "") + "\n"
+    if provider == "openrouter" and not env.get("IG_OPENROUTER_HOSTS", "").strip(" ,"):
+        said += "IG_OPENROUTER_HOSTS is empty: the provider picks a host for each request\n"
+    profile, window = env.get("IG_AGENT_PROFILE") or "window-200k", env.get("IG_AGENT_CONTEXT_TOKENS") or "200000"
+    named = re.fullmatch(r"window-(\d+)k", profile)
+    if named and window.isdigit() and int(named[1]) * 1000 > int(window):
+        said += f"IG_AGENT_PROFILE is for a window of {named[1]},000 tokens and IG_AGENT_CONTEXT_TOKENS is {window}: "
+        said += "the agent may refuse its turns\n"
+    return said
 
 
 def in_stack(env: dict[str, str]) -> set[str]:
