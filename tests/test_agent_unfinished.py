@@ -260,6 +260,7 @@ def test_a_read_follows_what_its_scope_asks_for() -> None:
     assert follows({"scope": {"all": [both, {"in": ["community:7"]}]}}, B)
     assert not follows({"scope": {"all": [both]}}, linked(3)) and not follows({"scope": {"all": [both]}}, words)
     assert follows({"scope": json.loads(words)}, words) and follows({"scope": words}, words)
+    assert follows({"scope": {"all": [{"text": ["annual report"]}]}}, words)
     assert not follows({"scope": {"all": json.loads(words)["all"][:1]}}, words)
     found = {"all": [{"mentions": ["entity:1"]}]}  # where the name was found, and not where else it stands
     assert not follows({"scope": found}, A) and follows({"scope": found}, linked(1, link="mention"))

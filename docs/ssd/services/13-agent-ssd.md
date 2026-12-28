@@ -213,8 +213,13 @@ a node is called is its title or, without one, its three leading terms.
   `{"mentions": [{"mentions": [...], "link": "any"}]}`, whose `link` stays; a list within a list; JSON written as a
   text; an item of a result, `{"ref": "chunk:12", "rank": 1}`, where its reference is asked for. A clause that asks for
   nothing which the call does not ask for beside it, an empty one or a facet's `labels` in its scope again, is left out.
-  A clause by itself, `{"in": [...]}`, is the scope that holds it, `{"all": [{"in": [...]}]}`. What could mean two
-  things is refused, as a `not` within a `not`.
+  A clause by itself, `{"in": [...]}`, is the scope that holds it, `{"all": [{"in": [...]}]}`. A name of two to four
+  words among the items of a clause `text` is written out as the clauses that say it, since a list asks for any of its
+  items and a name for each of its words: `{"text": ["north gate"]}` becomes a clause for `north` and one for `gate`, and
+  `{"text": ["AB-14", "north gate"]}` the same two with `AB-14` in each. The words are cut to their stems, as in the
+  scope that the loop tells the model of a thing the graph has no entity for ([§7.2](#72-the-loop)), so that the one is
+  known for the other. What could mean two things is refused, as a `not` within a `not`; and so is such a name within a
+  `not` or an `any`, or where the clauses would be more than a scope holds.
 - **The grammar of a scope** is the shared library's (`ig_common.scope`), with what each clause means beside its form in
   the schema. It is most of a definition's length, so of the tools of one request the first that takes a scope holds it
   and the others refer to that one, with one scope written out as an example: a model that writes its calls by the

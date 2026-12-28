@@ -1891,3 +1891,13 @@ the passes before the change gave 0.48.
 
 **What stays open.** Of the 11 calls refused for another reason than a repeat 9 stand in one turn, and 6 of those give a
 name of two words where a clause `text` takes single words, four steps in all. The refusal says so and is not followed.
+
+### A name of two words is understood (2026-12-28)
+
+Over the 2,121 turns that are kept of this model 9 calls in 5 turns were refused so; in 8 the name stood alone in its
+clause, in one it stood among designations. A list of words asks for the passages that hold any of them, and a name for
+those that hold each of its words, so it is now written out as a clause for each word.
+
+Three of these names, asked of the graph again without a model, give 2, 35 and 2 passages, and the entity of that very
+name, by either link, has as many. The questions were not asked again of a model: a call that was refused is now
+answered, and nothing else is changed.

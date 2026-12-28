@@ -6,7 +6,8 @@ import subprocess
 import sys
 import threading
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -384,6 +385,10 @@ AB, CHUNK, FIVE = {"text": ["AB-14"]}, {"in": ["chunk:1"]}, {"mentions": ["entit
 WIDE = {"within": "document"}
 
 
+def words(*clauses: Iterable[str], **beside: str) -> list[dict[str, Any]]:
+    return [{"text": list(items), **beside} for items in clauses]
+
+
 @pytest.mark.parametrize(
     ("written", "meant"),
     [
@@ -408,6 +413,14 @@ WIDE = {"within": "document"}
         ({"scope": {"all": json.dumps([AB])}}, {"scope": {"all": [AB]}}),
         ({"scope": {"all": [{"text": '["AB-14"]'}]}}, {"scope": {"all": [AB]}}),
         ({"scope": {"all": [{}, AB, {"k": 5}]}, "k": 5}, {"scope": {"all": [AB]}, "k": 5}),  # clauses that ask no more
+        ({"scope": {"all": [{"text": ["annual report"]}]}}, {"scope": {"all": words(["annu"], ["repo"])}}),
+        ({"scope": {"text": "annual report"} | WIDE}, {"scope": {"all": words(["annu"], ["repo"], **WIDE)}}),
+        ({"scope": {"all": [{"text": ["AB-14", "annual report"]}]}},  # it, or both of them
+         {"scope": {"all": words(["AB-14", "annu"], ["AB-14", "repo"])}}),
+        ({"scope": {"all": [{"text": ["annual report", "the old gate"]}]}},
+         {"scope": {"all": words(*product(["annu", "repo"], ["the", "old", "gate"]))}}),
+        ({"scope": {"all": [{"text": ["annual report"]}, {"in": [{"ref": "chunk:1"}]}, AB]}},  # each at its place
+         {"scope": {"all": [*words(["annu"]), CHUNK, AB, *words(["repo"])]}}),
     ],
 )  # fmt: skip
 def test_a_call_whose_meaning_is_plain_is_understood_whatever_its_shape(written: Any, meant: Any) -> None:
@@ -425,6 +438,11 @@ def test_a_call_whose_meaning_is_plain_is_understood_whatever_its_shape(written:
         {"all": None},
         {"all": [{"in": ["entity:5"]}]},
         {"all": [{"k": 5}]},  # which the call does not say beside it
+        {"all": [{"text": ["what the annual report says"]}]},  # a sentence
+        {"all": [{"text": ["to be"]}]},
+        {"all": [{"text": ["one gate", "two gates", "ten gates", "old gates"]}]},  # more clauses than a scope holds
+        {"all": [{"any": [CHUNK, {"text": ["annual report"]}]}]},
+        {"all": [{"not": {"text": ["annual report"]}}]},
         {"all": [{"query": "another"}]},  # or says otherwise
         "the whole of it",
         "[1]",

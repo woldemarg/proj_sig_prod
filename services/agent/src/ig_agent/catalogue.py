@@ -12,10 +12,12 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import partial
-from itertools import batched, zip_longest
+from itertools import batched, product, zip_longest
+from math import prod
 from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
+from ig_common.forms import CYRILLIC
 from ig_common.http import ApiError
 from ig_common.scope import CLAUSES, FORMS, REFERENCES, ChunkRef, Label, ReadRef, Scope, Strict, sendable
 from pydantic import AfterValidator, BeforeValidator, Field, StringConstraints, ValidationError
@@ -92,13 +94,44 @@ FAR = 4  # times what a reading gives that has its step to itself: a scope with 
 BESIDE = ("link", "within")  # what a clause says beside the list it is known by
 SEVERAL = re.compile(r"(?:^|\s)OR(?=\s|$)")  # what stands between the things that one query looks for
 SOUGHT = 12  # of them, how many a search looks for
+TOKEN = re.compile(r"\w(?:[\w./'’-]*\w)?")  # a word, or a designation with its signs
+PHRASE = 4  # words of a name: a text with more is a sentence, and no thing to look for
 SUCH = '{"all": [{"mentions": ["entity:5512"]}]}'  # a scope, for a tool that is not told the grammar of one
 FORM = f'a scope is {{"all": [clause, ...]}}, a clause an object with one of the keys {", ".join(FORMS)}'
 
 
+def stem(word: str) -> str:
+    """What a `word` begins with in most of its forms: it less its last third, where the endings are, but for a short
+    one, of which a Cyrillic word changes its last letter, and a designation, which has other signs than letters."""
+    plain = len(word) > (3 if CYRILLIC.search(word) else 4) and re.sub("['’-]", "", word).isalpha()
+    return word[: len(word) - len(word) // 3] if plain else word
+
+
+def stems(name: str) -> list[str]:
+    """What the words begin with that a passage holds which speaks of this `name`: each of its own, but those of one or
+    two letters, which no scope asks for. None, of a sentence."""
+    words = [word for word in TOKEN.findall(name) if sum(map(str.isalnum, word)) > 2]
+    return [stem(word) for word in words] if len(words) <= PHRASE else []
+
+
+def worded(clause: Any) -> list[Any]:
+    """The clauses that say what a clause `text` means which has names of several words among its items. It asks for any
+    of its items, and of a name for each word: x, or both a and b, is x or a, and x or b."""
+    items = clause.get("text") if isinstance(clause, dict) else None
+    if not isinstance(items, list):
+        return [clause]
+    each = [stems(item) or [item] if isinstance(item, str) and len(item.split()) > 1 else [item] for item in items]
+    return [clause | {"text": list(one)} for one in product(*each)] if prod(map(len, each)) <= CLAUSES else [clause]
+
+
 def whole(given: Any) -> Any:
-    """The scope that a clause by itself stands for: models write one so, whatever the schema says."""
-    return {"all": [given]} if isinstance(given, dict) and given and "all" not in given else given
+    """The scope that is meant by a clause by itself, or by a list of words that has a name of several: models write
+    them so, whatever the schema says."""
+    scope = {"all": [given]} if isinstance(given, dict) and given and "all" not in given else given
+    if not isinstance(scope, dict) or not isinstance(scope.get("all"), list):
+        return scope
+    said = [worded(clause) for clause in scope["all"]]  # what is more than was sent stands last: an error names a place
+    return scope | {"all": [one for one, *_ in said] + [one for _, *more in said for one in more]}
 
 
 def mended(read: Callable[[Any], object], given: dict[str, Any]) -> dict[str, Any]:
