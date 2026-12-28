@@ -1808,7 +1808,7 @@ gave, 15 were given twice, since two of the readings held the same one.
 fewer requests. What stays of the cost of the look is that 36 turns of 76 are told of something at all.
 
 **The recall is that of one pass.** Ten questions of the 56 are answered better than before and 13 worse. Two of them make
-most of the difference: one chain goes from 0.80 to nothing and one profile from 0.92 to 0.42. Without the chains the
+all of the difference: one chain goes from 0.80 to nothing and one profile from 0.92 to 0.42. Without the chains the
 Ukrainian mean is 0.78 where it was 0.82.
 
 | Wide questions under 64k, four turns | first pass before | second pass before | now |
