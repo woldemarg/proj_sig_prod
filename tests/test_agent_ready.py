@@ -82,7 +82,7 @@ def test_a_document_goes_in_with_its_day_and_kind_and_the_map_is_waited_for(monk
     documents = [
         {"external_id": f"d{n}", "title": f"T{n}", "text": f"Text {n}", "metadata": {"kind": "letter"}} for n in (1, 2)
     ]
-    asked, left, waited = list[tuple[str, str, bytes]](), [2, 0, 0], list[float]()
+    asked, waited = list[tuple[str, str, bytes]](), list[float]()
 
     def answer(request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/v1/corpora/c")
@@ -96,9 +96,9 @@ def test_a_document_goes_in_with_its_day_and_kind_and_the_map_is_waited_for(monk
         if path == "/batches:seal":
             sealed = sum(one[1] == path for one in asked) == 1
             return httpx.Response(200, json={"batch_seq": 1}) if sealed else httpx.Response(204)
-        if request.method == "GET":
-            return httpx.Response(200, json={"total": left.pop(0) if left else 0})
-        return httpx.Response(201, json={})
+        if path == "/submissions":
+            return httpx.Response(201, json={"submission_id": "s"})
+        return httpx.Response(201, json={"document_id": f"{len(asked)}", "state": "processed"})
 
     served = iter([None, {"epoch": 1}])
     monkeypatch.setattr(ready.time, "sleep", waited.append)
@@ -112,9 +112,9 @@ def test_a_document_goes_in_with_its_day_and_kind_and_the_map_is_waited_for(monk
     [shipped] = json.loads(files("ig_analytics").joinpath("live.json").read_text("utf-8"))
     assert profile["config"] == shipped["config"] | DESIGN["analytics"] != shipped["config"]
     assert json.loads(bound[2]) == {"title": "C", "profiles": {"growth": "g@1", "analytics": "analytics:gate@2"}}
-    assert [one[1] for one in posted] == ["/documents"] * 2 + ["/batches:seal"] * 2
-    assert b'{"kind": "letter"}' in posted[0][2] and b"Text 1" in posted[0][2]
-    assert len(waited) == 2
+    assert [one[1] for one in posted] == ["/submissions"] + ["/documents"] * 2 + ["/batches:seal"] * 2
+    assert b'{"kind": "letter"}' in posted[1][2] and b"Text 1" in posted[1][2]
+    assert len(waited) == 1  # for the map
 
 
 def test_the_check_reads_the_database_and_keeps_what_gives_each_sentence(

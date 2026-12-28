@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import pytest
 import waves
+from ig_ingestion import loader
 
 
 def test_a_directory_is_cut_into_contiguous_parts_in_path_order() -> None:
@@ -108,7 +109,7 @@ class Stack:
 
 def test_each_wave_is_loaded_then_waits_for_the_served_run_on_its_newest_batch(tmp_path: Path) -> None:
     stack, slept = Stack(), []
-    documents = [(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(5)]
+    documents = [loader.Document(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(5)]
     with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
         waves.load(api, "c", waves.parts(documents, 2), tmp_path, slept.append)
     for n, count in ((1, 2), (2, 3)):
@@ -128,7 +129,7 @@ def test_a_wave_whose_run_is_not_served_in_time_stops_the_load(tmp_path: Path) -
         httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api,
         pytest.raises(SystemExit, match="wave 1"),
     ):
-        waves.load(api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, guarded([]), polls=2)
+        waves.load(api, "c", [[loader.Document("a.txt", "a", b"text", "text/plain")]], tmp_path, guarded([]), polls=2)
     assert not (tmp_path / "wave-1.json").exists()
 
 
@@ -140,7 +141,9 @@ def test_a_retirement_whose_run_is_not_served_in_time_stops_the_load(tmp_path: P
         httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api,
         pytest.raises(SystemExit, match="retirement: not served within"),
     ):
-        waves.load(api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, guarded([]), 2, (1, ["a"]))
+        waves.load(
+            api, "c", [[loader.Document("a.txt", "a", b"text", "text/plain")]], tmp_path, guarded([]), 2, (1, ["a"])
+        )
     assert "DELETE /documents/d1" in stack.asked and not (tmp_path / "retirement.json").exists()
 
 
@@ -150,7 +153,9 @@ def test_a_wave_whose_documents_are_never_processed_stops_the_load_within_the_sa
         httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api,
         pytest.raises(SystemExit, match="wave 1: not served within 0.5 minutes"),
     ):
-        waves.load(api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, guarded(slept), polls=3)
+        waves.load(
+            api, "c", [[loader.Document("a.txt", "a", b"text", "text/plain")]], tmp_path, guarded(slept), polls=3
+        )
     assert 0 < sum(slept) <= 3 * waves.POLL and not any(ask.endswith("/status/epochs") for ask in stack.asked)
     assert not (tmp_path / "wave-1.json").exists()
 
@@ -158,7 +163,7 @@ def test_a_wave_whose_documents_are_never_processed_stops_the_load_within_the_sa
 def test_a_re_run_resumes_at_the_first_wave_without_its_file(tmp_path: Path) -> None:
     (tmp_path / "wave-1.json").write_text("{}", encoding="utf-8")  # read before a stop in wave 2
     stack = Stack()
-    documents = [(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(4)]
+    documents = [loader.Document(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(4)]
     with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
         waves.load(api, "c", waves.parts(documents, 2), tmp_path, lambda _: None)
     assert (tmp_path / "wave-1.json").read_text(encoding="utf-8") == "{}"  # not overwritten by a later state
@@ -170,7 +175,7 @@ def test_a_retirement_after_a_wave_deletes_its_titles_seals_them_as_one_batch_an
     tmp_path: Path,
 ) -> None:
     stack = Stack()
-    documents = [(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(5)]
+    documents = [loader.Document(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(5)]
     with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
         waves.load(api, "c", waves.parts(documents, 2), tmp_path, lambda _: None, retire=(1, ["01", "00"]))
     found = json.loads((tmp_path / "retirement.json").read_text(encoding="utf-8"))
@@ -188,7 +193,7 @@ def test_a_retirement_after_a_wave_deletes_its_titles_seals_them_as_one_batch_an
 
 def test_a_retirement_after_a_later_wave_finds_its_titles_on_every_page_of_the_list(tmp_path: Path) -> None:
     stack = Stack()
-    documents = [(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(5)]
+    documents = [loader.Document(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(5)]
     with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
         waves.load(api, "c", waves.parts(documents, 2), tmp_path, lambda _: None, retire=(2, ["04", "00"]))
     ids = list(stack.titles)
@@ -203,7 +208,7 @@ def test_a_title_with_no_single_document_stops_the_retirement_before_any_deletio
     tmp_path: Path, names: list[str], titles: list[str], wrong: str
 ) -> None:
     stack = Stack()
-    documents = [(f"{n}.txt", name, b"text", "text/plain") for n, name in enumerate(names)]
+    documents = [loader.Document(f"{n}.txt", name, b"text", "text/plain") for n, name in enumerate(names)]
     with (
         httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api,
         pytest.raises(SystemExit, match=f"'{wrong}'"),
@@ -234,7 +239,7 @@ def test_each_served_step_is_handed_to_each_before_its_file_is_written(tmp_path:
         seen.append((found["wave"], found["epoch"]["epoch"], found["map"]["read"]))  # what the step read, all of it
         return {"statistics": {"wave": found["wave"]}}
 
-    documents = [(f"{n}.txt", f"{n}", b"text", "text/plain") for n in range(4)]
+    documents = [loader.Document(f"{n}.txt", f"{n}", b"text", "text/plain") for n in range(4)]
     with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
         waves.load(api, "c", waves.parts(documents, 2), tmp_path, lambda _: None, each=each)
     assert seen == [(1, 1, "/map"), (2, 2, "/map")]
@@ -249,7 +254,9 @@ def test_a_step_whose_each_fails_writes_no_file(tmp_path: Path) -> None:
         httpx.Client(base_url="http://stack", transport=httpx.MockTransport(Stack())) as api,
         pytest.raises(SystemExit, match="no frame"),
     ):
-        waves.load(api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, lambda _: None, each=broken)
+        waves.load(
+            api, "c", [[loader.Document("a.txt", "a", b"text", "text/plain")]], tmp_path, lambda _: None, each=broken
+        )
     assert not (tmp_path / "wave-1.json").exists()
 
 

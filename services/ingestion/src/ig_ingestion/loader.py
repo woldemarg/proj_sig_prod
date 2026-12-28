@@ -1,8 +1,13 @@
-"""The corpus loader (02 §6.5): a directory of text files, or a list of article titles fetched as the prototype fetches
-them, registered as uploads through the ingestion API under one submission; once none of those documents is waiting
-for the worker, the corpus is sealed until nothing is pending.
+"""The corpus loader (02 §6.5): the records of one source, registered as uploads through the ingestion API under one
+submission; once none of those documents is waiting for the worker, the corpus is sealed until nothing is pending.
+What the source retires is then deleted, and the corpus sealed again.
 
-    IG_API_TOKEN=<token> python -m ig_ingestion.loader <API URL> <corpus_id> (--directory DIR | --titles FILE)
+    IG_API_TOKEN=<token> python -m ig_ingestion.loader <API URL> <corpus_id> \
+        (--jsonl FILE | --directory DIR | --titles FILE)
+
+A source is a function that gives records, a `Document` to register or a `Retirement` of one: `jsonl`, a file of JSON
+lines; `directory`, a folder's text files; `articles`, titles fetched as the prototype fetches them. The first two give
+the same on every run; the third needs the network, and gives the source's text of that day.
 
 It holds no state: run again on an unchanged source, it registers nothing new (ING-1), and it finishes what a stopped
 run left. It calls the API through the edge proxy (11 §6) with the proxy's token of a role that registers and seals,
@@ -24,12 +29,13 @@ import os
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, NamedTuple
 
 import httpx
 from ig_common.worker import JobFailed, LeaseLost, Released, Task
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 SOURCE = "https://en.wikipedia.org/w/api.php"  # the prototype's article source, a MediaWiki API
 QUERY = {
@@ -48,7 +54,6 @@ POLL, WAITING = 2.0, {"registered", "processing"}  # seconds between two reads o
 MEDIA_TYPES = {".txt": "text/plain", ".md": "text/markdown"}
 JOB, LOADED = "ingestion.load_articles", "ingestion.load.completed.v1"
 IDENTITY = {"X-User-Id": JOB, "X-User-Roles": "operator"}  # the load job's, which the proxy would otherwise set
-Document = tuple[str, str, bytes, str]  # external id, title, content, media type
 Sleep = Callable[[float], None]
 # The load job's reads and writes of its submission (02 §7.7): the titles that hold no document yet, in order; a title's
 # document or why it has none; the documents whose current version's job is still to run (one an operator cancelled
@@ -76,12 +81,96 @@ SEALED = (
 )
 
 
+class Document(NamedTuple):
+    """A document to register."""
+
+    external_id: str
+    title: str
+    content: bytes | Path  # a file is read when its document is registered: a source may be larger than the memory
+    media_type: str
+    metadata: dict[str, Any] | None = None
+
+
+class Retirement(NamedTuple):
+    """A document of the corpus to delete."""
+
+    external_id: str
+
+
+Record = Document | Retirement
+
+
+class _Line(BaseModel):
+    """A line of a file of records: a document with its `text`, or with a `path` to its file; or `op: retire`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    external_id: str = Field(min_length=1)
+    op: Literal["retire"] | None = None
+    title: str | None = Field(None, min_length=1)
+    text: str | None = None
+    path: str | None = None
+    metadata: dict[str, Any] | None = None
+
+    def record(self, root: Path) -> Record:
+        """What the line of a file in the folder `root` says; the file it names lies inside that folder, links
+        followed."""
+        if self.op:
+            if self.model_fields_set != {"op", "external_id"}:
+                raise ValueError("a retirement names its external_id alone")
+            return Retirement(self.external_id)
+        if self.title is None or (self.text is None) == (self.path is None):
+            raise ValueError("a document has a title, and a `text` or a `path`")
+        if self.path is None:
+            return Document(self.external_id, self.title, (self.text or "").encode(), "text/plain", self.metadata)
+        file = inside(root, self.path)
+        if not (media_type := MEDIA_TYPES.get(file.suffix.lower())) or not file.is_file():
+            raise ValueError(f"no file of {' or '.join(MEDIA_TYPES)} at its path")
+        return Document(self.external_id, self.title, file, media_type, self.metadata)
+
+
+def inside(folder: Path, name: str) -> Path:
+    """The file or folder `name` of `folder`; a `ValueError` when it lies outside, links followed."""
+    if not (found := (folder / name).resolve()).is_relative_to(folder.resolve()):
+        raise ValueError(f"{name} is outside its folder")
+    return found
+
+
+def told(error: Exception) -> str:
+    """What is wrong with a file, without the values it holds."""
+    if not isinstance(error, ValidationError):
+        return str(error)
+    said = (
+        (".".join(map(str, one["loc"])), one["msg"].replace("at line 1 column", "at column")) for one in error.errors()
+    )
+    return "; ".join(f"{field}: {message}" if field else message for field, message in said)
+
+
+def jsonl(path: Path) -> Iterator[Record]:
+    """The records of a UTF-8 file of JSON lines, in its order, blank ones skipped; a line that is none, or a second
+    document of one external id, is a `ValueError` with its number and without the values it holds."""
+    seen = set[str]()
+    with path.open("rb") as file:  # decoded a line at a time, so that a line of another encoding is named too
+        for number, line in enumerate(file, 1):
+            line = line.removeprefix(b"\xef\xbb\xbf") if number == 1 else line
+            if not line.strip():
+                continue
+            try:
+                record = _Line.model_validate_json(line).record(path.parent)
+                if isinstance(record, Document):
+                    if record.external_id in seen:
+                        raise ValueError("a second document of its external_id")
+                    seen.add(record.external_id)
+            except ValueError as error:
+                raise ValueError(f"{path.name}, line {number}: {told(error)}") from None
+            yield record
+
+
 def directory(path: Path) -> Iterator[Document]:
     """Its `.txt` and `.md` files, at any depth, in path order: the path below `path` as external id, the file name
     without its suffix as title."""
     for file in sorted(path.rglob("*")):
         if (media_type := MEDIA_TYPES.get(file.suffix.lower())) and file.is_file():
-            yield file.relative_to(path).as_posix(), file.stem, file.read_bytes(), media_type
+            yield Document(file.relative_to(path).as_posix(), file.stem, file, media_type)
 
 
 def _asked(response: httpx.Response) -> float:
@@ -116,7 +205,7 @@ def fetch(
         except (httpx.HTTPError, ValueError, LookupError) as error:
             failure = error
         else:
-            return page["title"], page["title"], page["extract"].encode(), "text/plain"
+            return Document(page["title"], page["title"], page["extract"].encode(), "text/plain")
     return failure
 
 
@@ -144,9 +233,11 @@ def _register(
     api: httpx.Client, corpus_id: str, submission: str, document: Document, chain: dict[str, str] | None = None
 ) -> Any:
     """The registration's answer for `document` under `submission`; `chain`, the headers of a causal chain."""
-    external_id, title, content, media_type = document
-    fields = {"external_id": external_id, "title": title, "submission_id": submission}
-    files = {"file": ("source", content, media_type)}
+    fields = {"external_id": document.external_id, "title": document.title, "submission_id": submission}
+    if document.metadata is not None:
+        fields["metadata"] = json.dumps(document.metadata, ensure_ascii=False)
+    content = document.content.read_bytes() if isinstance(document.content, Path) else document.content
+    files = {"file": ("source", content, document.media_type)}
     return _call(api, "POST", f"/v1/corpora/{corpus_id}/documents", data=fields, files=files, headers=chain)
 
 
@@ -158,30 +249,89 @@ def seal(api: httpx.Client, corpus_id: str, chain: dict[str, str] | None = None)
     return sealed
 
 
+def listed(api: httpx.Client, corpus_id: str) -> Iterator[dict[str, Any]]:
+    """Every document of the corpus, those deleted included, as its list gives them, the newest first."""
+    params: dict[str, Any] = {"limit": 500}
+    while True:
+        page = _call(api, "GET", f"/v1/corpora/{corpus_id}/documents", params=params)
+        yield from page["items"]
+        if not page["next_cursor"]:
+            return
+        params["cursor"] = page["next_cursor"]
+
+
+def retire(api: httpx.Client, corpus_id: str, external_ids: list[str], given: Collection[str]) -> list[str]:
+    """The documents of `external_ids` deleted: for one that is already, or that is a duplicate and has no chunk,
+    nothing changes. The next seal retires their chunks (02 §7.4). Returns the duplicates that stay, of those `given`
+    and in that order, for the caller to register again: the corpus may have held their text only through a deleted one
+    (ING-2), and a duplicate names the original it had when it was registered, not the one it has now. A `ValueError`
+    before any is deleted: for an id that the corpus never held, and for a duplicate of one of them that stays and is
+    not `given`, whose text would be lost."""
+    held = {one["external_id"]: one for one in listed(api, corpus_id)}
+    if unknown := [name for name in external_ids if name not in held]:
+        raise ValueError(f"the corpus never held {unknown!r}, which the source retires")
+    going = {held[name]["document_id"] for name in external_ids}
+    copies = [k for k, one in held.items() if one["state"] == "duplicate" and one["document_id"] not in going]
+    if lost := [name for name in copies if held[name]["duplicate_of"] in going and name not in given]:
+        raise ValueError(f"{lost!r} share the text of a document that the source retires, and the source lacks them")
+    for name in external_ids:
+        if held[name]["state"] != "duplicate":
+            _call(api, "DELETE", f"/v1/corpora/{corpus_id}/documents/{held[name]['document_id']}")
+    return [name for name in given if name in copies]
+
+
 def load(
     api: httpx.Client,
     corpus_id: str,
     label: str,
-    documents: Iterable[Document],
+    records: Iterable[Record],
     sleep: Sleep = time.sleep,
 ) -> tuple[dict[str, int], list[int]]:
-    """Registers `documents` under a new submission labelled `label` and waits until none of them is `registered` or
-    `processing`, one an earlier run registered included; then seals the corpus until nothing is pending. Returns the
-    documents by state and the numbers of the batches sealed."""
+    """Registers the documents of `records` under a new submission labelled `label` and waits until none of them is
+    `registered` or `processing`, one an earlier run registered included; then seals the corpus until nothing is
+    pending. What the records retire, wherever they stand, is deleted after that, and the corpus sealed again. Returns
+    the documents by state, those retired as `deleted`, and the numbers of the batches sealed."""
     corpus = f"/v1/corpora/{corpus_id}"
     submission = _call(api, "POST", f"{corpus}/submissions", json={"label": label})["submission_id"]
-    states = {}
-    for given in documents:
-        answer = _register(api, corpus_id, submission, given)
-        states[answer["document_id"]] = answer["state"]
-    # ponytail: no bound while a document is not processed (the worker down, its job cancelled); add a deadline when
-    # the loader runs unattended
-    while waiting := [document for document, state in states.items() if state in WAITING]:
-        print(f"waiting for {len(waiting)} of {len(states)} documents", file=sys.stderr)
-        sleep(POLL)
-        for document in waiting:
-            states[document] = _call(api, "GET", f"{corpus}/documents/{document}")["state"]
-    return dict(Counter(states.values())), seal(api, corpus_id)
+    states, copies, retiring = dict[str, str](), dict[str, Document](), list[str]()
+
+    def documents() -> Iterator[Document]:
+        for one in records:
+            if isinstance(one, Retirement):
+                retiring.append(one.external_id)
+            else:
+                yield one
+
+    def register(given: Iterable[Document]) -> None:
+        waiting = dict[str, str]()
+        for one in given:
+            try:
+                answer = _register(api, corpus_id, submission, one)
+            except httpx.HTTPStatusError as refused:  # which of them it is, the API does not say
+                message = f"document {one.external_id!r}: {refused}"
+                raise httpx.HTTPStatusError(message, request=refused.request, response=refused.response) from None
+            states[one.external_id] = answer["state"]  # one that is deleted stays so: its content is a repeat
+            if answer["state"] in WAITING:
+                waiting[one.external_id] = answer["document_id"]
+            elif answer["state"] == "duplicate":
+                copies[one.external_id] = one
+        # ponytail: no bound while a document is not processed (the worker down, its job cancelled); add a deadline
+        # when the loader runs unattended
+        while waiting:
+            print(f"waiting for {len(waiting)} of {len(states)} documents", file=sys.stderr)
+            sleep(POLL)
+            for name, document in waiting.items():
+                states[name] = _call(api, "GET", f"{corpus}/documents/{document}")["state"]
+            waiting = {name: document for name, document in waiting.items() if states[name] in WAITING}
+
+    register(documents())
+    sealed = seal(api, corpus_id)
+    if retiring:
+        left = retire(api, corpus_id, retiring, copies)
+        states |= dict.fromkeys(retiring, "deleted")
+        register(copies[name] for name in left)
+        sealed += seal(api, corpus_id)
+    return dict(Counter(states.values())), sealed
 
 
 def pause(task: Task, seconds: float) -> None:
@@ -268,6 +418,7 @@ def main() -> None:
     parser.add_argument("api", help="the API's base URL: the edge proxy's")
     parser.add_argument("corpus_id")
     sources = parser.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--jsonl", type=Path, help="a UTF-8 file of JSON lines, a document or a retirement each")
     sources.add_argument("--directory", type=Path, help="loads its .txt and .md files")
     sources.add_argument(
         "--titles", type=Path, help=f"a UTF-8 file of article titles, one a line, fetched from {SOURCE}"
@@ -277,21 +428,26 @@ def main() -> None:
     args = parser.parse_args()
     if args.directory and not args.directory.is_dir():
         parser.error(f"no directory {args.directory}")
+    if args.jsonl and not args.jsonl.is_file():  # before the load opens a submission for it
+        parser.error(f"no file {args.jsonl}")
     if not (token := os.environ.get("IG_API_TOKEN", "").strip()):
         parser.error("IG_API_TOKEN is not set: the proxy's token of a role that registers and seals")
-    given = (args.directory or args.titles).resolve()
+    given = (args.jsonl or args.directory or args.titles).resolve()
     try:
         with (
             httpx.Client(base_url=args.api, headers={"Authorization": f"Bearer {token}"}, timeout=60) as api,
             httpx.Client(headers={"User-Agent": args.user_agent}, timeout=60) as source,
         ):
-            if args.directory:
-                documents = directory(args.directory)
+            records: Iterator[Record]
+            if args.jsonl:
+                records = jsonl(args.jsonl)
+            elif args.directory:
+                records = directory(args.directory)
             else:
                 lines = args.titles.read_text(encoding="utf-8-sig").splitlines()
-                documents = articles(source, [line.strip() for line in lines if line.strip()], url=args.source)
-            states, sealed = load(api, args.corpus_id, given.name or given.anchor, documents)
-    except (httpx.HTTPError, OSError) as error:
+                records = articles(source, [line.strip() for line in lines if line.strip()], url=args.source)
+            states, sealed = load(api, args.corpus_id, given.name or given.anchor, records)
+    except (httpx.HTTPError, OSError, ValueError) as error:  # the last: a line that is no record, a retirement of none
         sys.exit(str(error))
     print(json.dumps({"corpus_id": args.corpus_id, "documents": states, "sealed_batches": sealed}))
 
