@@ -1860,3 +1860,34 @@ is unchanged there.
 
 The four wide questions are asked twice more under 64k, of the build so mended, and rule 3 is read over those two
 passes, as the two before it were. The single questions are not asked again.
+
+### The wide questions of the mended build: rule 3 holds (2026-12-28)
+
+8 turns, 0.58 USD, each ended in an answer. The mean recall is 0.51 over the two passes, where rule 3 asks for 0.43 and
+the passes before the change gave 0.48.
+
+| Wide questions under 64k, four turns a pass | before, two passes | first build, one | mended, two passes |
+|---|---|---|---|
+| planted items of which a passage was read | 0.68, 0.66 | 0.76 | 0.65, 0.73 |
+| ... given with all their names | 0.55, 0.50 | 0.62 | 0.53, 0.61 |
+| stated by the answer | 0.42, 0.49 | 0.48 | 0.44, 0.54 |
+| mean recall | 0.42, 0.54 | 0.47 | 0.48, 0.55 |
+| calls | 115, 149 | 143 | 118, 112 |
+| hand-offs | 4, 7 | 10 | 7, 6 |
+| USD | 0.27, 0.35 | 0.35 | 0.28, 0.30 |
+
+| Tools, calls by the model, a pass | `read` | `search` | `find_entities` | `facet` | `notes` | others | refused |
+|---|---|---|---|---|---|---|---|
+| before | 53 | 23 | 39 | 3 | 13 | 0 | 19, all made before |
+| first build | 90 | 48 | 17 | 6 | 15 | 1 | 32, 29 of them made before |
+| mended | 77 | 26 | 26 | 3 | 14 | 0 | 13, 8 of them made before |
+
+- *The lost link is gone.* 5 of the 115 readings with a scope were written with the clause in its own list; none was
+  refused, where 22 were. Two readings with a scope were refused as made before, for another reason.
+- *More of what is told of is read.* 22 requests named two things or more, 154 in all, and the next step held 58
+  readings; the first build gave 25 to 107 things in 15 requests.
+- *The gain is in the steps, not in the recall.* A pass takes 115 calls where it took 132, at about the same price, and what is
+  read and stated lies within what two passes of one build differ by. Four questions a pass do not show more.
+
+**What stays open.** Of the 11 calls refused for another reason than a repeat 9 stand in one turn, and 6 of those give a
+name of two words where a clause `text` takes single words, four steps in all. The refusal says so and is not followed.
