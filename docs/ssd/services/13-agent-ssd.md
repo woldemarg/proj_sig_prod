@@ -611,7 +611,7 @@ turn runs the tab says so.
   epoch it read, whether its look was ended for it, and how many of its marks did not hold and were taken out.
 - **Two drawers** hang over the canvas. Conversations lists the reader's sessions, the latest hundred, each to open or
   to delete, and says that everyone with the same token shares the list, since a role's token is one user (O-5). Notes
-  shows the session's notes, to read.
+  shows the session's notes, to read, and the plan among them once a line stands in it.
 
 The session a corpus's chat was last on is kept for the browser's session under the corpus's name, once it was read: an
 address that names one the service does not know leaves it. Signing out clears it. Stop works once the service has given
