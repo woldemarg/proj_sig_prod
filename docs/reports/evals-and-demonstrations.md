@@ -17,11 +17,13 @@ one's own were asked and loaded while `lifelong` was still being built, so the t
 | What the walk had to show | Shown |
 |---|---|
 | each demonstration reaches a served map from its card | yes, all three: the first map after 226, 121 and 639 seconds |
+| each of the three corpora binds an `agent` profile | yes: `wiki-150`, `agent-cases-dev` and `lifelong` each bind `window-200k`, by default |
 | each corpus's chat gives an answer with a source | yes, on both providers |
 | the spend is within the cap | yes: 0.34 USD for the walk, about 0.40 with the live checks of the switch (E1.2), of 5 USD |
 
-A new corpus was bound to `agent:window-200k` and `summary:default` without being asked. The descriptions of its domains
-are written after the load, once the last map is served; the chats were tried after that.
+None of the three cards names an `agent` or a `summary` profile: with a chat provider chosen, the stack binds both to
+every new corpus. The descriptions of a corpus's domains are written after the load, once the last map is served; the
+chats were tried after that.
 
 ## The three cards
 
@@ -37,6 +39,7 @@ are written after the load, once the last map is served; the chats were tried af
 | maps served on the way, the last one included | 9 | 3 | 8 |
 | concepts | 527 | 64 | 1,277 |
 | domains, groups on the map | 5, 26 | 6, 12 | 29, 65 |
+| `agent` profile, `summary` profile | `window-200k`, `default` | `window-200k`, `default` | `window-200k`, `default` |
 | descriptions written in advance, failed | 5, 0 | 6, 0 | 25, 0 |
 
 - **For each failed document the gateway answered 502, not to be tried again**: by the
