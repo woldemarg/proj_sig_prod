@@ -179,26 +179,29 @@ Reader = Annotated[str, Depends(http.role("reader"))]
 Curator = Annotated[str, Depends(http.role("curator"))]
 Operator = Annotated[str, Depends(http.role("operator"))]
 BATCH = sql.SQL(", ").join(map(sql.Identifier, Batch.model_fields))
+# The first document of the corpus whose current version has this content and is, or will be, ready (ING-2);
+# the caller says which corpus and content
+ORIGINAL = """
+SELECT d.document_id
+FROM ingestion.documents d
+JOIN ingestion.document_versions v ON (v.document_id, v.document_version) = (d.document_id, d.current_version)
+WHERE d.corpus_id = {} AND v.content_hash = {} AND v.state IN ('registered', 'processing', 'ready')
+ORDER BY d.registered_at, d.document_id
+LIMIT 1"""
 # A document of the corpus with its current version, whose state is the document's (IM-36); the caller adds its
-# conditions
+# conditions. A duplicate names the original that it has now: the recorded one may have gone, or hold other content
+FIELDS = sql.SQL(", ").join(sql.Identifier(name) for name in Document.model_fields if name != "duplicate_of")
 DOCUMENTS = sql.SQL(
-    "SELECT {} FROM ingestion.documents JOIN ingestion.document_versions USING (document_id)"
+    "SELECT {}, CASE state WHEN 'duplicate' THEN coalesce(({}), duplicate_of) END AS duplicate_of"
+    " FROM ingestion.documents JOIN ingestion.document_versions USING (document_id)"
     " WHERE document_version = current_version AND corpus_id = %(corpus)s"
-).format(sql.SQL(", ").join(map(sql.Identifier, Document.model_fields)))
+).format(FIELDS, sql.SQL(ORIGINAL.format("documents.corpus_id", "document_versions.content_hash")))
 # The same, for a registration or a retry; the caller adds the last condition
 CURRENT = """
 SELECT d.document_id, d.current_version AS document_version, v.state, v.content_hash, v.chunking_profile
 FROM ingestion.documents d
 JOIN ingestion.document_versions v ON (v.document_id, v.document_version) = (d.document_id, d.current_version)
 WHERE d.corpus_id = %s AND """
-# The first document of the corpus whose current version has this content and is, or will be, ready (ING-2)
-ORIGINAL = """
-SELECT d.document_id
-FROM ingestion.documents d
-JOIN ingestion.document_versions v ON (v.document_id, v.document_version) = (d.document_id, d.current_version)
-WHERE d.corpus_id = %s AND v.content_hash = %s AND v.state IN ('registered', 'processing', 'ready')
-ORDER BY d.registered_at, d.document_id
-LIMIT 1"""
 # A new document at version 1, or the next version of a known one; a registration's fields replace the document's
 REGISTER = """
 WITH document AS (
@@ -345,7 +348,7 @@ def register_document(
         current = conn.execute(CURRENT + "d.external_id = %s", (corpus, external_id)).fetchone() or {}
 
         def found() -> uuid.UUID | None:
-            row = conn.execute(ORIGINAL, (corpus, digest)).fetchone()
+            row = conn.execute(ORIGINAL.format("%s", "%s"), (corpus, digest)).fetchone()
             return None if row is None else row["document_id"]
 
         repeat, original = decide(current, digest, found)

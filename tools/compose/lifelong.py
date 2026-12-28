@@ -411,7 +411,7 @@ def run(
     parts: list[list[loader.Document]] = [[] for _ in range(max(row["wave"] for row in rows))]
     for row in rows:
         text = (folder / "texts" / f"{row['act']:02d}" / f"{row['id']}.txt").read_bytes()
-        parts[row["wave"] - 1].append((row["id"], row["title"], text, "text/plain"))
+        parts[row["wave"] - 1].append(loader.Document(row["id"], row["title"], text, "text/plain"))
     titles = {row["id"]: row["title"] for row in rows}
     retire = (len(parts), [titles[i] for i in manifest["retire"]["ids"]]) if "retire" in manifest else None
     waves.load(api, corpus, parts, out, sleep, polls, retire, recorder(manifest, corpus, out, reads))

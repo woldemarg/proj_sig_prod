@@ -206,8 +206,8 @@ never sealed, of a version deleted, superseded or failed before its seal, is nev
 [Proposed, PL-149] Two keys of a document's `metadata` have a meaning to readers, and a loader that knows them writes
 them: `date`, the day the document gives for itself or, failing that, its file's, as `YYYY-MM-DD`; and `kind`, one short
 word of the loader's choosing for what sort of document it is, of 1 to 32 characters. Ingestion checks neither: a value
-of another form is none to the operations that read it ([07 §7.5](07-navigation-ssd.md#75-the-scope)). No loader writes
-them yet. They stand on the document and not on its version, so a registration changes them at once, before the batch
+of another form is none to the operations that read it ([07 §7.5](07-navigation-ssd.md#75-the-scope)). [Proposed,
+PL-189] The corpus loader writes them from a file of records (section 6.5). They stand on the document and not on its version, so a registration changes them at once, before the batch
 that seals its chunks.
 
 A `token_count` counts with the chunking profile's `tokenizer`; under a profile without one, such as
@@ -282,7 +282,8 @@ whose current version has no dead or cancelled job to retry; deletion of a docum
 
 - ING-2 decides a new `external_id` and ING-3 a known one: the next version of a known document is processed even when
   its content is that of another document. A duplicate points at the first document of the corpus, by registration
-  time, whose current version has the content and is `registered`, `processing` or `ready`; it gets no job. The answer
+  time, whose current version has the content and is `registered`, `processing` or `ready`; it gets no job. The API
+  names the one that is so when it is asked, or, while there is none, the one of the registration. The answer
   is `202` with state `duplicate`. A duplicate's content again changes nothing while such a document exists, and
   is its next version, processed, once none does.
 - A registration's title, media type, metadata and submission replace the document's when it creates a version; the
@@ -344,9 +345,17 @@ exposes `position`), and three functions:
 ### 6.5 Corpus loader (tool)
 
 [Proposed] A command-line tool, not a service, for development and acceptance corpora:
-`IG_API_TOKEN=<token> python -m ig_ingestion.loader <API URL> <corpus_id>`, through the edge proxy, with one of two
-sources (IM-30).
+`IG_API_TOKEN=<token> python -m ig_ingestion.loader <API URL> <corpus_id>`, through the edge proxy, with one of three
+sources (IM-30, [Proposed, PL-189] the first of them). A source is a function that gives **records**: a document to
+register (`external_id`, title, content, media type and, when it has any, `metadata`), or the retirement of one by its
+`external_id`. The first two give the same records on every run; the third is live, since it needs the network and
+gives the source's text of that day.
 
+- `--jsonl`: a UTF-8 file of JSON lines, one record each, blank lines skipped. A document is `external_id`, `title`,
+  optionally `metadata`, and either its `text`, a `text/plain` upload, or the `path` of its `.txt` or `.md` file,
+  relative to the folder of the file of records and, links followed, inside it. A retirement is
+  `{"op": "retire", "external_id": …}`. A line of another form, an unknown field or a second document of one
+  `external_id` ends the load with the line's number, and without the values it holds.
 - `--directory`: the directory's `.txt` and `.md` files at any depth, the suffix in any case, as `text/plain` and
   `text/markdown` uploads; `external_id` is the file's path below the directory, the title its name without the
   suffix.
@@ -362,11 +371,23 @@ then reads the documents its registrations answered for, those an earlier run re
 them is `registered` or `processing`. It calls `batches:seal` until it answers `204`, and reports those documents by
 state and the batches it sealed itself; [Proposed, PL-105] the full batches were sealed as its documents finished
 (section 7.3).
-An error of the API ends it. It holds no state: run again on an unchanged source, it registers nothing new (ING-1)
-and finishes what a stopped run left. The exception is a duplicate whose original failed: the next run registers
-it as a version of its own (IM-27). It calls the API through the edge proxy with the proxy's token of a role that
-registers and seals, read from `IG_API_TOKEN`, and sends no identity header (PL-47). Other sources get their own loader
-on the same API.
+
+[Proposed, PL-189] The retirements of a source, wherever they stand in it, come after that: the documents they name are
+found in the corpus's list and deleted, and the corpus is sealed until `204` once more, so they are a batch of their
+own; a run that stopped among them, or before their seal, is finished by the next. They are reported as `deleted`. One
+already deleted, or a duplicate, which has no chunk (section 7.4), needs nothing. One the corpus never held ends the
+load before any is deleted. Each document of the source that stays and is a duplicate is registered again after the
+deletions, so that one whose original went, as when a source gives a text a new `external_id` and retires the old, holds
+the text itself. Where the source does not give a duplicate of a document that goes, the load ends before any is
+deleted, since its text would be lost. Loaded again, a source does not bring back a document that it retires: its
+content is a repeat, and the document stays deleted.
+
+An error of the API ends it, with the document's `external_id` when it refuses a registration. It holds no state: run
+again on an unchanged source, it registers nothing new (ING-1) and finishes what a stopped run left. The exception is a
+duplicate whose original failed: the next run registers it as a version of its own (IM-27). It calls the API through the
+edge proxy with the proxy's token of a role that registers and seals, read from `IG_API_TOKEN`, and sends no identity
+header (PL-47). [Proposed, PL-189] Another format of document, or another source, is one more function that gives
+records, not a loader of its own; the tools that load a corpus from the host register through this one.
 
 [Proposed, PL-99] The loader's functions also run inside the service, as the load job (section 7.7); its wait on
 `429` and the source's address and user agent hold for the command line too.
