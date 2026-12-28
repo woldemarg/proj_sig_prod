@@ -114,6 +114,8 @@ test("what the loop did is said in words, and a mark this page does not know by 
   const again = { cut: "that reply was cut short", empty: "that reply was empty", crowded: "that reply made too many calls", broken: "that reply broke off" };
   for (const [reason, why] of Object.entries(again)) assert.equal(said("again", { reason }), `${why}: asked for once more`);
   assert.equal(said("again", { reason: "draft" }), "the answer is written once more, from the passages that were read");
+  assert.equal(said("again", { reason: "unfinished" }), "that is not all yet: it looks for what is left");
+  assert.equal(said("again", { reason: "nothing" }), "nothing came of it: it answers with what it has");
   assert.equal(said("again", { reason: "later" }), "that reply was no answer: asked for once more");
   assert.equal(said("repair", { failed: 2 }), "2 of its sources did not hold: the answer is written once more");
   assert.equal(said("basis", { before: 7, epoch: 8 }), "the graph moved on while it worked: epoch 7 to 8");

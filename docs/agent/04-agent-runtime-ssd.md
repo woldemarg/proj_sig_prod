@@ -92,7 +92,7 @@ A new profile kind, `agent`, bound per corpus like the others
 | `prompt.version` | the system text, which the service holds by version, so that a corpus's profile cannot carry another | 2, section 7.2 |
 | `tools` | the tools offered | all nine |
 | `budget.steps` | model calls per turn | 40 |
-| `budget.seconds` | a turn's time | 600 |
+| `budget.seconds` | a turn's time: a guard against one that hangs, since `steps` is what a long question uses up ([measured] the open model takes up to 854 for them) | 1,800 |
 | `budget.tokens` | prompt and completion tokens per turn, as the gateway reports them | 2,000,000 |
 | `budget.notice` | the share of a budget at which the model is told | 0.8 |
 | `limits.result_chars` | the most a tool result may hold, `read` excepted | 12,000 |
@@ -109,18 +109,19 @@ A new profile kind, `agent`, bound per corpus like the others
 | `context.recall_chars` | the most the session's earlier turns may hold in an opening, and in the context an answer is written from (section 7.4) | 6,000 |
 | `context.nearest_chars` | the most the passages nearest to the question may hold in the opening of a turn; 0 leaves them out (section 7.4) | 20,000 |
 | `context.rewrite` | whether an answer is written once more in a context of its own (section 7.5); a profile without the key keeps the answer that the look ended with | `true` |
+| `context.look_on` | whether a reply without a call is held against what is left before it ends the look (section 7.2); a profile without the key takes it as it comes | `true` |
 
 ```json
 {
   "route": "agent",
   "prompt": {"version": 2},
   "tools": ["search", "read", "find_entities", "find_nodes", "facet", "map", "describe", "neighbors", "notes"],
-  "budget": {"steps": 40, "seconds": 600, "tokens": 2000000, "notice": 0.8},
+  "budget": {"steps": 40, "seconds": 1800, "tokens": 2000000, "notice": 0.8},
   "limits": {"result_chars": 12000, "read_chars": 40000, "step_chars": 60000, "describe_seconds": 60,
              "parallel": 4, "output_tokens": 8000},
   "context": {"handoff_tokens": 140000, "chars_per_token": 2.2, "card_chars": 30000, "index_chars": 20000,
               "notes_chars": 160000, "recall_chars": 6000, "nearest_chars": 20000,
-              "rewrite": true}
+              "rewrite": true, "look_on": true}
 }
 ```
 
@@ -182,6 +183,7 @@ first answered the questions of the second and the third inner gate, the two oth
 | `context.card_chars` | 30,000 | 11,600 | 2,380 |
 | `context.nearest_chars` | 20,000 | 0 | 0 |
 | `context.rewrite` | `true` | `true` | `true` |
+| `context.look_on` | `true` | `true` | `true` |
 | `context.index_chars` | 20,000 | 8,000 | 2,000 |
 | `context.recall_chars` | 6,000 | 3,000 | 2,000 |
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
@@ -346,10 +348,10 @@ Rules:
   after it, and at a step after a line that asks for a shorter one: what a model repeats without end it repeats under
   any cap. A finished turn may be empty, with no text and no call: the loop leaves it out and asks on with a message of
   its own. At a step with `auto` such a repeat, of a cut turn or of an empty one, asks for no reasoning, which may be
-  what filled the reply, and is a step of `budget.steps`; a second reply in a row that is no answer fails the turn,
-  retryable, and the notes it wrote stay. [Reference] Current models check that a replayed history was not edited, and a
-  thinking block is valid only in the conversation that produced it; this is why the loop is append-only (AR-9) and why
-  a turn stays on one route (AR-12).
+  what filled the reply, and is a step of `budget.steps`; after a second reply in a row that is no answer the turn
+  answers from what it has, as at a budget's end. [Reference] Current models check that a replayed history was not
+  edited, and a thinking block is valid only in the conversation that produced it; this is why the loop is append-only
+  (AR-9) and why a turn stays on one route (AR-12).
 - **No forced tool.** `tool_choice` takes `auto` and `none` only. [Reference] Current models of the chat provider
   refuse a request that forces a tool; the loop steers by its prompt and ends a turn with `none`.
 - **`none` is said, not only set.** A request with `none` ends in a message that says that no tool can be called and asks
@@ -439,7 +441,7 @@ server is named yet, and the first one is tried with two rounds of tools before 
 stateDiagram-v2
     [*] --> running: question accepted
     running --> answered: final text, sources checked
-    running --> answered: a budget ended, answer from the notes (partial)
+    running --> answered: a budget ended or two replies were lost, answer from the notes (partial)
     running --> failed: gateway unavailable, model declined, no answer twice, lease ended
     running --> cancelled: the owner cancelled
     answered --> [*]
@@ -456,7 +458,7 @@ A failed turn says why in its `error`, by the catalogue's codes
 | the gateway stays out of reach for the turn's time | `dependency_unavailable` | — | yes |
 | the gateway's own error | its code: `upstream_error`, `upstream_timeout`, `rate_limited`, or `content_rejected` where the model declined, or wrote no text twice in answer to a request without tools, which the gateway tells by one code | — | as the gateway says |
 | a server that counts no tokens of a request: a turn is bounded by them | `upstream_error` | — | no |
-| two replies in a row that are no answer | `upstream_error` | `no_answer` | yes |
+| an answer asked for without tools that did not come, twice | `upstream_error` | `no_answer` | yes |
 | the lease ended: the process that ran the turn stopped | `internal_error` | `interrupted` | yes |
 | anything else | `internal_error` | — | yes |
 
@@ -483,15 +485,20 @@ turn(question):
                or makes more calls than a step can answer             # section 7.6
       if not void:  history += reply                                # unchanged, with its replay value; else left out
       if reply finished with text and no call:                      # the answer, or a draft of it
-          if context.rewrite, passages were read in this context, and they fit beside the reply:
+          reply := it and the draft kept so far, as one answer       # said below
+          if a tool was called since a draft was last sent back, context.look_on, a budget lasts, and something is left:
+              keep reply as the draft
+              history += what is left; continue                     # or last := handoff, where the context is full
+          if context.rewrite, this context read passages or began with the last of several notes, and they fit
+             beside the reply:
               reply := gateway.chat(prefix + [question, plan.md, the index, the earlier turns, the notes, every passage
                                     read, by document, the reply as a draft, "write the answer now"], no tools),
                        and once more without reasoning, where that brings no answer or less than half of the draft's
                        sources; or the draft, where that does not either
           break
       if void:
-          the second in a row fails the turn, retryable; the next step asks again: with a line of the loop's own,
-          and after a cut reply with a higher cap
+          the next step asks again: with a line of the loop's own, and after a cut reply with a higher cap;
+          after the second in a row  last := budget
       else:
           results := execute every call, read-only ones in parallel,    # section 7.6
                      the results together within limits.step_chars
@@ -507,14 +514,68 @@ turn(question):
       if last = budget, or budget.steps leaves no more than two calls:          # the answer, from the notes
           history := prefix + [question, plan.md, the index, the earlier turns, the notes the turn wrote or
                                changed and then those it opened, within context.notes_chars, as many of the
-                               passages read as fit, "no tool can be called: answer now, and say what is missing"]
+                               passages read as fit, the draft where one was kept,
+                               "no tool can be called: answer now, and say what is missing"]
           reply := gateway.chat(history, no tools); break                       # no answer: once more, 6.3
       history := prefix + [question, the card where it fits, the index, plan.md, the earlier turns, the log's tail,
-                           the notes the turn wrote or changed and then those it opened, "go on from them"]
+                           the notes the turn wrote or changed and then those it opened, "go on from them",
+                           what the turn looked for and has unread passages of]                    # said below
       last := none
   check the answer's sources; one repair                            # section 7.5
   store the answer; mark the notes it used stable
 ```
+
+**What is left** is held against a reply before it ends the look, where the profile says so (`context.look_on`).
+[Measured] A model of modest size ends a wide question early: with what it would look for next, or with a few facts of
+each thing. Asked only whether that is all it goes on from any answer, a complete one too
+([report](../reports/agent-service.md#long-research-a-turn-looks-on-while-something-is-left-issue-455)). So the loop
+looks for reasons, of two kinds:
+
+- **The parts of the question that the draft leaves without an answer.** A request of its own names them: it holds the
+  question and the draft alone, has no tools and asks for no reasoning, and nothing of it is streamed or kept as a row.
+  A reply that is cut, or that fails, names none, and neither does a line that is not in the question's words. It is a
+  call as any other, and is not made where none would be left after it.
+- **The passages that the graph has and the turn did not read**, on each thing that it looked for: those that `read`
+  would give, which leaves out what the context holds whole and what was noted down of a context before it. A snippet of
+  a search is no reading, nor is a passage that was cut for its room, though either may be cited. A thing is a name or a
+  phrase in a search or in `find_entities`, or an entity in a scope. Where the name is an entity's own they are those
+  linked to it by either link ([Toolset §4.2](01-toolset-ssd.md#42-belonging)), its mentions and the places where a
+  known name of it stands, and where several entities have that name, those of any of them: [measured] over the recorded
+  long turns the passages unread by mention held 390 of the planted items that the turns had missed, and those by either
+  link, half as many again, 851. A name that is a common word too stands in many more, so where that leaves more than
+  100 the mentions alone are counted, and are for the rest of the turn once the model was told of them. Where the graph
+  knows none, they are those that hold each of its words, by their beginning, as a scope finds them, a Cyrillic word of
+  four letters among those that are cut, since its case is in the last one: [measured] a question for all things of one
+  kind was searched for once by the kind's name, which gave ten passages of the fifty that hold the word, and the turn
+  ended there. A word of one or two letters is left out, and a text of five words or more is a sentence and no thing to
+  look for. Navigation counts them, as `read` tells of a scope what is left of it, those of the last thing looked for
+  first, and of 36 things at the most; a name is looked up once in a turn. A thing of more than 100 is passed over,
+  since no question asks to have each one read, and of the others the twelve with the most are told. The count ends with
+  the turn's time, and with a call that navigation does not answer, after which the thing is asked for again at the next
+  look.
+
+Where there is something, the draft goes back with it and with the call that reads it on. A thing is told of until a
+`read` has asked for it by its scope, and what that leaves unread is then the model's own choice: [measured] told of
+five things a turn read the first to its end and forgot the four others. A passage that mentions two of them, or that a
+search lists, does not count as a reading of either. Where the model was told of all that is left and was given nothing
+of it since, the look ends, as it does where the parts become no fewer, where it was just told and called no tool, and
+where the draft, put together of several, is longer than a reply that would write it again.
+The budget bounds this as it does any step. A context that opens after a hand-off is told of all that is unread, what
+the one before it read and did not come to note down among it, and an answer that comes there goes back for what no
+`read` has asked for yet.
+
+**A draft that was sent back is kept to the turn's end**, through a hand-off too, since the model may come back with
+less, or not at all: the gateway may fail, or the budget end. A text that cites nothing and leaves parts of the question
+out is no draft: a plan of what to look for next is worth less than an answer that found nothing. What comes later takes
+its place where it keeps the draft's sources, by the rule of section 7.5;
+where it tells only of what was missing, the two stand together; where it adds no source, the draft stands alone. At a
+budget's end the answer is written over it by the same rule: the draft was sent back long before, and an answer with
+other sources only is what was found since.
+
+**A fresh context is told what is unread.** What stands in the notes is what was found, and a model that goes on from
+them does not know where it stopped: [measured] under the 32k profile it had begun to read all that names a thing, was
+handed off after five passages of 36, and searched by other words from there. So the opening after a hand-off ends with
+the same list of passages, of whatever the turn has looked for.
 
 **The system text** is the service's own, held by version (`ig_agent.prompt`). Its paragraphs on the map, the ways in
 and the tools are the tool catalogue's, and those on notes, sources and the answer are the loop's ([Toolset
@@ -552,8 +613,8 @@ it asks of the model:
 | `budget.seconds` | time since the turn began | the same, with the time left | the same two calls follow; a call in flight is waited for within the route's timeout |
 | `budget.tokens` | the sum of the gateway's reported usage | the same | the same two calls follow |
 
-A turn that ends on a budget is `answered` with `partial: true`, and the answer says what was not covered, from
-`plan.md`. The steps budget, counted so, is never passed. Time and tokens may be passed by five calls at the most: the
+A turn that ends on a budget is `answered` with `partial: true`, and so is one that ends on a second reply in a row
+which is none (section 6.3); the answer says what was not covered, from `plan.md`. The steps budget, counted so, is never passed. Time and tokens may be passed by five calls at the most: the
 two kept back, the repair, and a repeat of the answer and of the repair. An answer that has a draft is written past
 a budget too: that call, the repair and a repeat of each are four. What a context read is asked for once: where no text
 comes, or the cap cuts it, the answer is written, or the fresh context opened, from the notes there are. A repeat at a
@@ -859,7 +920,7 @@ offers the graph tools to outside agents, is foreseen and not built ([Toolset
 
 | Level | Expectation |
 |---|---|
-| Unit | the loop against a scripted model: every request with `tool_choice = none` ends in the message of section 6.3, and a reply to it that is empty or that the cap cut is asked for once more and no more, after which an answer's request fails the turn and a repair's leaves the first answer, stored ungrounded; at a step with `auto` a cut or an empty reply is left out and asked again as a step of the budget, and a second in a row fails the turn; one with two calls left is followed by the notes and the answer, so `budget.steps` holds; what a context read is asked for once; tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off comes by the estimate, writes down what the context read whatever the model asks for, and starts a fresh history that holds the notes and room for a step; a scope is read on after it from where it was left, and from its beginning where nothing could be written; a budget's end writes down the same and answers from a context that holds it; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, one whose mark names a note that is missing or deprecated, one that includes the first of two table notes and shows both in their order, and one whose note gains a row and is then deleted by a later step, which still shows the body it was stored with; an answer that includes a chain at the workspace's bound, stored and streamed whole; an import test: the tool catalogue loads with the loop, the workspace and the graph library absent |
+| Unit | the loop against a scripted model: every request with `tool_choice = none` ends in the message of section 6.3, and a reply to it that is empty or that the cap cut is asked for once more and no more, after which an answer's request fails the turn and a repair's leaves the first answer, stored ungrounded; at a step with `auto` a cut or an empty reply is left out and asked again as a step of the budget, and after a second in a row the turn answers from what it has; a draft that leaves something out goes back with it, once for each thing and for the parts as long as they become fewer, and not past a budget; one with two calls left is followed by the notes and the answer, so `budget.steps` holds; what a context read is asked for once; tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off comes by the estimate, writes down what the context read whatever the model asks for, and starts a fresh history that holds the notes and room for a step; a scope is read on after it from where it was left, and from its beginning where nothing could be written; a budget's end writes down the same and answers from a context that holds it; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, one whose mark names a note that is missing or deprecated, one that includes the first of two table notes and shows both in their order, and one whose note gains a row and is then deleted by a later step, which still shows the body it was stored with; an answer that includes a chain at the workspace's bound, stored and streamed whole; an import test: the tool catalogue loads with the loop, the workspace and the graph library absent |
 | Integration | a turn against a fixture corpus with the stub model: steps and ledger stored, notes written, answer cited; two replicas, one turn per session; a cancelled turn stops |
 | Contract | the API and its stream against `agent.openapi.yaml`; the gateway's chat with tools against its contract, with the stub and with the provider's adapter |
 | Failure | navigation down, the gateway down, rate-limited and refusing; a tool error mid-turn; a process stopped mid-turn |
@@ -923,6 +984,6 @@ Whether the answers are good is judged on the reference flows against a baseline
 | RQ-4 | The tools for outside clients. | The direction is AG-16; what is open is TQ-12 of the [Toolset](01-toolset-ssd.md#12-open-questions). |
 | RQ-5 | A check that a cited chunk supports its statement. | Open. A second model call per answer; decided by the support rate the reference flows measure. |
 | RQ-6 | Profiles for small windows. | Measured on 2026-12-26 with the route capped at each size, twelve questions each on `claude-haiku-5-5` ([report](../reports/agent-service.md#results-on-test-2026-12-26)). At 64,000 tokens the recall is that of the largest window, for three fifths of the cost, with three hand-offs in the twelve turns. At 32,000 it is 0.49 where the largest window has 0.74: lists that a search finds and focused questions hold, sweeps and profiles do not. A reading returned two passages at the mean and a search showed seven at the most, and none of the four tools lists the rest, though the counts are given; the tools and the size of a step changed together, so the measurement does not part them. So that profile is for short questions. Still open: a model that has such a window, not one capped at it; none was run. |
-| RQ-7 | One budget for short and long questions. | One serves both, at the size measured. On the synthetic corpora of 800 documents no turn met the end of its budget: the most that one took was 73% of its tokens on `claude-haiku-5-5`, 55% of its steps on `claude-sonnet-5-5` and 14% of its seconds. Twice the budget changed no result beyond chance ([report](../reports/agent-service.md#results-on-test-2026-12-26)). Not measured: a list of hundreds of rows. Computed from the profile's bounds, 200 rows are about 40 steps and over two million tokens, and 600 seconds give those steps 15 seconds each ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)). A corpus that is asked such questions binds a profile with a higher budget. |
+| RQ-7 | One budget for short and long questions. | One serves both, at the size measured. On the synthetic corpora of 800 documents no turn met the end of its budget: the most that one took was 73% of its tokens on `claude-haiku-5-5`, 55% of its steps on `claude-sonnet-5-5` and 14% of its seconds, which were 600. Twice the budget changed no result beyond chance ([report](../reports/agent-service.md#results-on-test-2026-12-26)). Not measured: a list of hundreds of rows. Computed from the profile's bounds, 200 rows are about 40 steps and over two million tokens, and 1,800 seconds give those steps 45 seconds each ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)). A corpus that is asked such questions binds a profile with a higher budget. |
 | RQ-8 | A stored state of a running turn. | Open; not in the first version ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)). [Reference, S6] The library's saver for PostgreSQL writes a graph's state after every step into four tables of its own, which its own setup creates and migrates; by its documentation it writes the whole value of every key at each step, and it has no expiry: deleting is the caller's. To decide before it is used: (1) What is saved. The history is corpus text. Kept out of the saver it cannot be resumed (run, [Loop §1](07-loop-library.md#1-the-loops-runtime-library)), so a turn that is resumed either stores its history, encrypted and deleted when the turn ends, or starts again from its notes as a hand-off does, which needs no saver. (2) Who creates the tables: a schema change here is a migration in the one global order, so the saver's tables come as a migration of the `agent` schema and its own setup is not run. (3) How long: a turn's saved state is deleted when the turn ends, and with its session at the latest. Opened by a turn that must wait for its reader, or by turns long enough that losing one matters. |
 | RQ-9 | The back end of traces. | Open; the owner's, who on 2026-12-25 decided that increment A5 builds none: a failed run of its gate is read from a debug switch's files, for synthetic corpora only (section 4). MLflow is the candidate ([Loop §2](07-loop-library.md#2-a-turns-trace-and-mlflow)). To decide: whether the deployment runs an MLflow server behind the telemetry collector, which is a deployable with a store of its own; and whether any corpus's text may be held in its traces. A yes amends the data-protection rule of [11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security), which has no exception today, and names its bound: which corpora, and who sets it. Until then the filter has no switch. |

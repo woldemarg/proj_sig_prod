@@ -266,6 +266,11 @@ class Facet(Strict):
     cursor: Annotated[str | None, Field(description="The `next_cursor` of the page before.")] = None
 
 
+def things(query: str) -> list[str]:
+    """What a query looks for: the things that an `OR` stands between, or the whole of it."""
+    return [*dict.fromkeys(filter(None, map(str.strip, SEVERAL.split(query))))] or [query]
+
+
 def one_thing(query: str) -> str:
     """A reader's words as one thing to look for: the `OR` that stands between several is the model's way to say so."""
     return SEVERAL.sub(" or", query)
@@ -282,19 +287,19 @@ def search(call: Call, asked: Search) -> Result:
     """Each of the things that a query names is looked for by itself, since one search for all of them finds what is
     near to none; the best of each come first, and each result says what it was found `for`."""
     body = asked.model_dump(by_alias=True, exclude_none=True)
-    things = [*dict.fromkeys(filter(None, map(str.strip, SEVERAL.split(asked.query))))] or [asked.query]
-    several = len(things) > 1
+    named_in = things(asked.query)
+    several = len(named_in) > 1
     if asked.scope is None or asked.mode != "bridge":  # where it means nothing and is refused
         body.pop("reach", None)
     if several:
-        body["k"] = max(2, asked.k // len(things))
+        body["k"] = max(2, asked.k // len(named_in))
     answers = []
-    for thing in things[:SOUGHT]:
+    for thing in named_in[:SOUGHT]:
         call.look()
         answers.append(call.ask("search", body | {"query": thing}))
     found = dict[int, dict[str, Any]]()
     for at in zip_longest(*[answer["results"] for answer in answers]):
-        for thing, one in zip(things, at, strict=False):
+        for thing, one in zip(named_in, at, strict=False):
             if one and one["chunk_id"] not in found:
                 found[one["chunk_id"]] = one | ({"for": thing} if several else {})
     results = [
@@ -303,7 +308,7 @@ def search(call: Call, asked: Search) -> Result:
         | {"document": named(one["document"]), "snippet": one["snippet"]}
         for one in found.values()
     ]
-    left: dict[str, Any] = {"not_looked_for": things[SOUGHT:]} if things[SOUGHT:] else {}
+    left: dict[str, Any] = {"not_looked_for": named_in[SOUGHT:]} if named_in[SOUGHT:] else {}
     told = listing(call, answers[0], "results", results, then=way_on("chunk", results), **left)
     of = [{"document": one["document"], "text": {one["ref"]: one["snippet"]}} for one in results]
     return replace(told, excerpts=of[: told.counts["results"]])
@@ -598,6 +603,15 @@ def told(error: ValidationError) -> str:
     if any("scope" in one["loc"][:2] for one in found):  # of `notes` a command's name comes first
         said.append(FORM)
     return "; ".join(said)
+
+
+def meant(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """The `arguments` as a call of the tool `name` reads them; none, where it would refuse them."""
+    try:
+        asked = TOOLS[name].arguments.model_validate(mended(TOOLS[name].arguments.model_validate, arguments))
+    except ValidationError:
+        return {}
+    return asked.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 def run(

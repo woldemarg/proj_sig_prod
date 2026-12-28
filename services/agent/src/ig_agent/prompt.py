@@ -178,6 +178,26 @@ UNNOTED = (
     "You have looked for this question before, and nothing of it is in your notes: your last calls stand above. Go on"
     " from them, in other words or in another part of the collection."
 )
+CHECKING = (  # the system text of the request that holds a draft against its question
+    "You check a draft answer against the question that it was written for. You know nothing of the subject and add"
+    " nothing to it."
+)
+CHECK = (
+    "The question:\n\n{question}\n\n# The draft\n\n{draft}\n\n"
+    "Which parts of the question does the draft leave without an answer? A part counts as answered where the"
+    " draft tells anything about it, or says that the collection holds nothing of it. It is without an answer"
+    " where the draft does not speak of it, or only says that it will look for it. Name each such part in a line"
+    " of its own, in the words of the question. Where there is none, reply with the one word: none"
+)
+UNFINISHED = (
+    "That is not taken as the answer yet: it called no tool, and this is left.\n\n{left}\n\nCall the tools for it now."
+    " Where none of it can bear on the question, write your whole answer again."
+)
+LACKING = "Parts of the question without an answer:\n{parts}"
+MENTIONED = (
+    "Passages with the name or the words of what you looked for, and that you have not been given:\n{things}\nNext"
+    " call: `read` with a `scope` of the one you need, {scope}."
+)
 ANSWER = "No tool can be called any more. Answer the question now, and say what is missing in the answer."
 WHOLE = (
     "No tool can be called any more. Write the answer now{keeping}. Go through {what} one by one. Each thing that"

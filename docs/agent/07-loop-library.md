@@ -36,10 +36,15 @@ flowchart LR
     MD -->|"no answer"| AG["again<br/>once: a higher cap,<br/>or a line of the loop's own"]
     AG --> MD
     TL -->|"the context is full,<br/>or a budget ends"| FD["findings<br/>what it read, written down"]
-    AG -->|"the same"| FD
+    AG -->|"the same,<br/>or twice in a row"| FD
     FD -->|"hand-off"| OP
     FD -->|"a budget's end,<br/>or two calls left"| AN["answer<br/>from the notes, no tools"]
-    MD -->|"text that finished,<br/>no tool calls"| CK["check<br/>the sources, against the ledger"]
+    MD -->|"text that finished,<br/>no tool calls"| CO["complete<br/>what is left of the question,<br/>and of what was looked for"]
+    CO -->|"something is"| MD
+    CO -->|"the context is full"| FD
+    CO -->|"nothing is"| RW["rewrite<br/>from the passages and the draft, no tools"]
+    CO -->|"the same, and it<br/>read no passage"| CK
+    RW --> CK["check<br/>the sources, against the ledger"]
     AN --> CK
     CK -->|"a mark fails, once"| RP["repair<br/>the answer again, no tools"]
     RP --> CK
@@ -51,7 +56,7 @@ What carries each part in the first version:
 | Part of the design | Carried by | Whose code |
 |---|---|---|
 | a step: one model call, its reply kept unchanged with `replay` (Runtime §7.2 and §6.3) | a node that calls the gateway through the service's client. The history is a key of the graph's state and holds the gateway's own messages, as they were sent and received | this service. No message class, chat-model class or provider integration of the library stands between the loop and the gateway: it is the only path to a model ([ADR 0008](../ssd/adr/0008-llm-gateway.md)), and criterion 4 is checked on bytes the service wrote itself. [Reference, S6] The library's stock client for an OpenAI-shaped endpoint keeps a message's standard fields only, by its own documentation, so `replay` would not pass through it. ponytail: no chat-model class of the library; one is written when a part that needs it is taken: the final text's stream did not, since a node emits the pieces the gateway's client gives it (RQ-3); with it a model call is also traced as one with no mark ([section 2](#2-a-turns-trace-and-mlflow)) |
-| the history grows and is never edited (AR-9) | the history key is given a rule that appends; no node returns an edited history | the library's state; the rule is one line |
+| the history grows and is never edited (AR-9) | the history key is given a rule that appends. No request with tools is sent of an edited history: an answer put together of two (Runtime §7.2) takes the place of the last message for its repair alone, which nothing but the answer follows | the library's state; the rule is one line |
 | the hand-off, and the context of a budget's end (Runtime §7.4) | a node writes the history key anew, whole: the prefix and an opening built from the workspace | the library's write that replaces a key's value whatever its rule (`Overwrite`); a returned list alone would be appended. No rule of this service's own is written for it |
 | tool execution: validation, reads in parallel, the bound a step's results share, the ledger (Runtime §7.6, AR-5, AR-6) | one node | this service. The library's ready tool node is not used: it gives a wrapper one call at a time, and the bound is on a step's calls together. The node calls the tool catalogue ([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)), which knows nothing of the library |
 | budgets (Runtime §7.3) | counters in the state, read by the edges. The library's own limit on a graph's steps is set above what `budget.steps` allows: a backstop, never the bound | this service; the library's limit |

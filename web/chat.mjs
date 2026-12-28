@@ -97,6 +97,11 @@ export function came({ outcome, error, counts, duration_ms: took }) {
 const NONE = { cut: "was cut short", empty: "was empty", crowded: "made too many calls", broken: "broke off" };
 
 // What the loop did, by its code.
+const MORE = {
+  draft: "the answer is written once more, from the passages that were read",
+  unfinished: "that is not all yet: it looks for what is left",
+  nothing: "nothing came of it: it answers with what it has",
+};
 const DID = {
   notice: (left) => {
     const said = Object.entries(left).map(([name, n]) => `${thousands(n)} ${name.replace("_left", "")}`);
@@ -104,10 +109,7 @@ const DID = {
   },
   budget: ({ budget }) => `its budget of ${budget} has ended: the answer is written from the notes and what was read`,
   handoff: () => "a fresh context, started again from the notes",
-  again: ({ reason }) =>
-    reason === "draft"
-      ? "the answer is written once more, from the passages that were read"
-      : `that reply ${NONE[reason] ?? "was no answer"}: asked for once more`,
+  again: ({ reason }) => MORE[reason] ?? `that reply ${NONE[reason] ?? "was no answer"}: asked for once more`,
   repair: ({ failed }) => `${failed} of its sources did not hold: the answer is written once more`,
   basis: ({ before, epoch }) => `the graph moved on while it worked: epoch ${before} to ${epoch}`,
 };

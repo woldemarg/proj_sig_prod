@@ -84,7 +84,15 @@ def test_a_repeated_call_is_told_the_first_of_what_it_listed_and_the_context_did
     assert "not read chunk:1, chunk:3, chunk:4, chunk:5, chunk:6, chunk:7, which" in said.content
 
 
-@pytest.mark.parametrize("given", [{}, {"refs": ["chunk:1"]}, {"refs": ["chunk:5"]}])  # read before, or made up
+def test_a_repeated_call_that_listed_no_passage_is_told_again_how_to_go_on() -> None:
+    then = "Next call: `read` with a `scope`."
+    entities = Result("{}", refs=[{"ref": "entity:3"}], then=then)
+    assert held.repeated(entities, [], 1_000).content.count(f"{prompt.REPEATED} {then}") == 1
+    read = Result("{}", refs=[{"ref": "chunk:1"}], then=then)  # which was to read what it listed
+    assert prompt.OTHERWISE in held.repeated(read, ["chunk:1"], 1_000).content
+
+
+@pytest.mark.parametrize("given", [{}, {"refs": ["chunk:1"]}, {"refs": ["chunk:5"]}, {"from": "chunk:3"}])
 def test_a_scope_is_read_on_by_the_same_call_until_nothing_of_it_is_left(given: dict[str, Any]) -> None:
     sent, pages = list[dict[str, Any]](), iter([part(1, 2, left=2), part(3, left=1), part(4, left=0)])
     again = calls(("read", {"scope": SCOPE} | given))
@@ -92,7 +100,7 @@ def test_a_scope_is_read_on_by_the_same_call_until_nothing_of_it_is_left(given: 
     turned(model, None, lambda path, body: sent.append(body) or next(pages))
     above = [{"not": {"in": [f"chunk:{n}" for n in range(1, most)]}} for most in (3, 4)]
     assert [body["scope"]["all"][1:] for body in sent] == [[], above[:1], above[1:]]
-    assert not any("refs" in body for body in sent)
+    assert not any({"refs", "from"} & {*body} for body in sent)
     told = [body["messages"][-1]["content"] for body in model.sent[1:]]
     assert ["Not finished: 2 passages" in told[0], "Not finished: 1 passages" in told[1]] == [True, True]
     assert "Not finished" not in told[2] and prompt.REPEATED in told[3]

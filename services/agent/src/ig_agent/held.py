@@ -59,8 +59,8 @@ def grounded(given: dict[str, Any], known: Collection[str], had: Collection[str]
     scope those that the context `had` go too: the scope is what is left to read. One without a clause holds the whole
     corpus, which nobody means who names what to read."""
     given = catalogue.mended(catalogue.Read.model_validate, given)  # so that each reference is seen as one
-    if not isinstance(refs := given.get("refs"), list):
-        return given, []
+    if not isinstance(refs := given.get("refs"), list):  # a scope goes on by itself, from what is left of it
+        return {key: value for key, value in given.items() if key != "from"}, []
     if refs and given.get("scope") == {"all": []}:
         given = {key: value for key, value in given.items() if key != "scope"}
     refs = [ref for one in refs for ref in (BETWEEN.sub(" ", one).split() if isinstance(one, str) else []) or [one]]
@@ -83,8 +83,12 @@ def answered(had: list[Had], call: tuple[str, str], bound: int) -> Result | None
 
 
 def repeated(before: Result, had: Collection[str], bound: int) -> Result:
-    """What is said of a call whose result stands `before`: which of the passages it named are still to be read. A small
-    model that is only told to do another thing asks for the same on and on."""
-    unread = [ref for ref in before.chunks() if ref not in had][:LISTED]
-    onward = prompt.UNREAD.format(refs=", ".join(unread)) if unread else prompt.OTHERWISE
+    """What is said of a call whose result stands `before`: which of the passages it named are still to be read, or the
+    way on from what it listed where that was no passage. A small model that is only told to do another thing asks for
+    the same on and on."""
+    listed = before.chunks()
+    if unread := [ref for ref in listed if ref not in had][:LISTED]:
+        onward = prompt.UNREAD.format(refs=", ".join(unread))
+    else:
+        onward = before.then if before.then and not listed else prompt.OTHERWISE
     return failed("repeated", f"{prompt.REPEATED} {onward}", bound)

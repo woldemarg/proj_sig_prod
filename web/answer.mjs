@@ -57,7 +57,7 @@ export function answered(turn, go) {
     return copies.length ? box("section", shown, { className: "included" }) : null;
   };
   const warned = [];
-  if (partial) warned.push("Its budget ended: it is written from what was found by then.");
+  if (partial) warned.push("The look ended early: it is written from what was found by then.");
   if (!grounded) warned.push(`Marks that did not hold were taken out of it: ${removed}.`);
   return [
     box("div", written(text, go, citations, placed), { className: "answer md" }),

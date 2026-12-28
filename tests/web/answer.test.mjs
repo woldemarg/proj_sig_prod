@@ -81,7 +81,7 @@ test("an answer is shown before its turn has ended, and one without sources or a
 
 test("an answer cut by its budget, or with sources taken out, says so", () => {
   const said = (rest) => texts(answered({ ...TURN, answer: { ...TURN.answer, ...rest } }, {}))[1];
-  assert.deepEqual(said({ partial: true }), ["warned", "Its budget ended: it is written from what was found by then."]);
+  assert.deepEqual(said({ partial: true }), ["warned", "The look ended early: it is written from what was found by then."]);
   assert.deepEqual(said({ grounded: false, removed: 2 }), ["warned", "Marks that did not hold were taken out of it: 2."]);
   assert.equal(said({ partial: true, grounded: false, removed: 1 })[1].match(/\./g).length, 2);
 });

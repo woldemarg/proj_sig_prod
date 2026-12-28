@@ -477,8 +477,8 @@ components:
       description: >
         A question and what became of it. `steps` is the turn's transcript in order; a stored turn and a stream hold
         the same rows. `answer` stands with the state `answered`, `error` with `failed`: its `details.reason` tells
-        apart what one code covers, `no_answer` (two replies in a row that were none) and `interrupted` (the process
-        that ran the turn stopped).
+        apart what one code covers, `no_answer` (the request for the answer and its repeat brought none, and no answer
+        had been sent back before) and `interrupted` (the process that ran the turn stopped).
       required: [turn_id, session_id, question, state, agent_profile, budget, basis, steps, answer, usage, error,
         started_at, finished_at]
       properties:
@@ -649,15 +649,17 @@ components:
             The mark's numbers, such as `steps_left` of a notice or `failed` of a repair; of `again`, the `reason`: the
             reply was `cut` by its cap, `empty` or `crowded` with calls, the gateway's stream was `broken` off, or it was
             the `draft` of an answer, or a writing of it that kept less than the draft does, and the answer is now written
-            from the passages that were read.
+            from the passages that were read, or it was an answer that left something of the question or of what was
+            looked for (`unfinished`), and the look goes on, or `nothing` came of it: a second reply in a row was none,
+            or the gateway failed after an answer was sent back, and the turn ends with what it has.
     Answer:
       type: object
       description: >
         The stored answer and the data of an `answer` event. `text` is Markdown and holds the references where the model
         wrote them, each in square brackets, one or several separated by a comma and a space; a line that holds only a
         note's path in double square brackets stands for the copies of `inclusions` from that path on. `grounded` is
-        false when marks that failed the check were removed, `removed` of them; `partial` says that a budget ended the
-        turn.
+        false when marks that failed the check were removed, `removed` of them; `partial` says that the
+        look was ended for the model, by a budget or after two replies in a row that were no answer.
       required: [text, citations, inclusions, notes, grounded, removed, partial]
       properties:
         text: { type: string }
