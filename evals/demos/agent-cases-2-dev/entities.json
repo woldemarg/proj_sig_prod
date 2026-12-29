@@ -1,0 +1,28 @@
+{
+  "entities": [
+    {
+      "label": "organization"
+    },
+    {
+      "label": "person"
+    },
+    {
+      "label": "location"
+    },
+    {
+      "label": "device"
+    },
+    {
+      "label": "vessel"
+    },
+    {
+      "label": "festival"
+    },
+    {
+      "label": "award"
+    },
+    {
+      "label": "publication"
+    }
+  ]
+}

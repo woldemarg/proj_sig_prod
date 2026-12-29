@@ -15,7 +15,9 @@
   },
   "committed": {
     "dev-cases": {"version": 1, "documents": "demos/agent-cases-dev", "truth": "suites/agent-cases/dev"},
-    "test-cases": {"version": 1, "documents": "suites/agent-cases/test", "truth": "suites/agent-cases/test"}
+    "test-cases": {"version": 1, "documents": "suites/agent-cases/test", "truth": "suites/agent-cases/test"},
+    "dev-cases-2": {"version": 2, "documents": "demos/agent-cases-2-dev", "truth": "suites/agent-cases-2/dev"},
+    "test-cases-2": {"version": 2, "documents": "suites/agent-cases-2/test", "truth": "suites/agent-cases-2/test"}
   },
   "places": {"primer": "ranked", "outside": 0.04, "outside_by": 0.1, "analytics": {"resolution_l1": 4}},
   "documents": 800,

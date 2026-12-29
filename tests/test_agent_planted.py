@@ -32,7 +32,7 @@ DIGESTS = {  # SHA-256 of `documents.jsonl` and of `truth.json` of the corpora t
         "0749f26cb974cb85bf22176e6d51f98354771dc5d9bea6fe254b0131add800f8",
     ),
 }
-SUMS = planted.EVALS / "suites" / "agent-cases" / "SHA256SUMS"
+SUMS = [planted.EVALS / "suites" / suite / "SHA256SUMS" for suite in ("agent-cases", "agent-cases-2")]
 
 
 @cache
@@ -449,8 +449,8 @@ def test_the_files_are_the_same_bytes_on_any_host_and_those_of_a_frozen_corpus(n
 
 
 def test_the_frozen_corpora_are_those_that_the_sums_name() -> None:
-    sums = dict(line.split("  ")[::-1] for line in SUMS.read_text("utf-8").splitlines())
-    held = {(SUMS.parent / name).resolve(): digest for name, digest in sums.items()}
+    lines = [(sums.parent, *line.split("  ")) for sums in SUMS for line in sums.read_text("utf-8").splitlines()]
+    held = {(folder / name).resolve(): digest for folder, digest, name in lines}
     parts = ("truth.json", "questions.md")
     frozen = {
         path
@@ -478,15 +478,22 @@ def test_a_question_s_row_says_how_much_an_answer_has_to_state() -> None:
     assert rows["profile-1"] == str(len(of["profile-1"]["items"])) and rows["comparison-1"] == "2"
 
 
-def test_the_demonstration_s_corpus_is_the_one_the_gate_is_read_on() -> None:
+@pytest.mark.parametrize(
+    ("corpus", "card", "values"),
+    [
+        ("dev-cases", "agent-cases-dev", DESIGN["analytics"]),
+        ("dev-cases-2", "agent-cases-2-dev", DESIGN["analytics"] | DESIGN["places"]["analytics"]),
+    ],
+)
+def test_the_demonstration_s_corpus_is_the_one_the_gate_is_read_on(corpus: str, card: str, values: Json) -> None:
     """Its card in `evals/demos` holds what `ready.py load` reads from the design and from the shipped profile."""
-    [one] = [one for one in demonstrations.listed(planted.EVALS / "demos") if one.name == "agent-cases-dev"]
+    [one] = [one for one in demonstrations.listed(planted.EVALS / "demos") if one.name == card]
     assert one.unavailable is None and one.card is not None
     assert one.card.entity_types == {"entities": [{"label": label} for label in DESIGN["entity_types"]]}
     [shipped] = json.loads(files("ig_analytics").joinpath("live.json").read_text("utf-8"))
     [profile] = one.card.profiles
     assert (profile.kind, profile.name) == ("analytics", "agent-gate")
-    assert profile.config == shipped["config"] | DESIGN["analytics"]
-    documents, _ = planted.stored("dev-cases")
-    declared = demonstrations.declared(planted.EVALS / "demos", "agent-cases-dev")
+    assert profile.config == shipped["config"] | values
+    documents, _ = planted.stored(corpus)
+    declared = demonstrations.declared(planted.EVALS / "demos", card)
     assert declared == [(doc["external_id"], doc["title"]) for doc in documents] and len(declared) == one.card.documents
