@@ -93,7 +93,7 @@ and no container).
 
    | Name | Does |
    |---|---|
-   | `start(url, project, days, cancelled)` | a daemon thread: sets MLflow up, tries again every 30 s until it answers, then hourly deletes what is older than `days`, 100 traces at a call. Without a URL or with 0 days it does nothing, and MLflow is not even imported |
+   | `start(url, project, days, cancelled)` | a daemon thread: sets MLflow up, tries again every 30 s (5 s since the live walk, PL-195) until it answers, then hourly deletes what is older than `days`, 100 traces at a call. Without a URL or with 0 days it does nothing, and MLflow is not even imported |
    | `root(name, given, session, **tags)` | the trace, as a context manager: **always a root**, whatever span is active on the thread |
    | `span(name, kind, given)` | a step inside it; **does nothing when no trace is open**, so a turn that began before the set-up leaves no fragments |
    | `tag(**tags)` | tags of the open trace, for what is known only later |

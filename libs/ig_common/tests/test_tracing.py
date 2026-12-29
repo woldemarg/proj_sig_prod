@@ -357,6 +357,24 @@ def test_the_old_traces_of_its_own_project_are_deleted_a_hundred_at_a_call() -> 
         assert all(abs(now - 3 * 86400_000 - int(one["max_timestamp_millis"])) < 60_000 for one in server.deletions)
 
 
+def test_a_deletion_that_failed_waits_for_the_next_round() -> None:
+    with serving() as server:
+        server.late = 1  # so that a line on the server is told before
+        server.refuse.add("delete-traces")
+        done = run(
+            """
+            tracing.RETRY = 0.05
+            tracing.start(url, "probe", 3)
+            while not tracing.drained(0):
+                time.sleep(0.05)
+            time.sleep(1)
+            """,
+            server.url,
+        )
+        assert done.returncode == 0 and sum("delete-traces" in path for path in server.paths) == 1
+        assert "is asked again in 3600 s" in done.stderr
+
+
 def test_the_process_connects_to_the_server_and_to_no_other_address() -> None:
     with serving() as server:
         done = run(

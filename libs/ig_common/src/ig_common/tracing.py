@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from mlflow.tracing.export.async_export_queue import AsyncTraceExportQueue
 
 log = logging.getLogger("ig_common.tracing")
-RETRY = 30.0  # seconds until a server that did not answer is asked again
+RETRY = 5.0  # seconds until a server that did not answer is asked again: the stack starts it beside the services
 SWEEP, PAGE, GAP = 3600.0, 100, 1.0  # old traces are deleted each hour, so many at a call, with so long between two
 QUIET = 60.0  # seconds without a second line about what is lost at one place: a turn has dozens of steps
 EXIT = 1.0  # seconds a process that ends gives what is not sent yet; what is then left is lost
@@ -242,13 +242,14 @@ def _kept(url: str, project: str, days: int) -> None:
     while True:
         try:
             if _project is None:
-                _project = _set_up(url, project)
+                _project, silent = _set_up(url, project), False
                 log.info("traces are written to MLflow")
             pause, silent = GAP if _swept(_project, days) == PAGE else SWEEP, False
         except Exception as error:
+            pause = RETRY if _project is None else SWEEP
             if not silent:
-                log.warning("MLflow does not answer, and is asked again every %d s: %s", RETRY, type(error).__name__)
-            pause, silent = RETRY, True
+                log.warning("MLflow does not answer, and is asked again in %d s: %s", pause, type(error).__name__)
+            silent = True
         time.sleep(pause)
 
 
