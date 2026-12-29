@@ -143,7 +143,8 @@ map until this build, tells where each was. Inside a parent that it holds, at ev
 - a node that it holds starts at its place there, as a share of the parent's circle; one that comes from another
   parent, at the rim on the side it was on; a new one at the rim;
 - the siblings are then parted by as little as it takes, the smaller of two moving more, inside the circle that their
-  packing takes, so that circles stay about as large as packed ones and areas in proportion.
+  packing takes, so that circles stay about as large as packed ones and areas in proportion. Circles that are still
+  not apart after 100 rounds are wedged, and the circle around them widens by a thousandth a round until they are.
 
 Siblings of which the served layout holds none, or whose parent is new, are packed as above. So a corpus's first run is
 packed whole, and so is the first one after a regrow, whose concepts and communities are all new. The rule belongs to

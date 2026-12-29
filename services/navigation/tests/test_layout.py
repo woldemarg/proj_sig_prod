@@ -148,7 +148,28 @@ def test_the_rows_that_keep_places_are_the_same_on_every_platform_and_in_any_ord
     shuffled = {parent: random.Random(5).sample(children, len(children)) for parent, children in later.items()}
     assert list(laid(later, before)) == list(laid(shuffled, before))
     rows = [(ref, level, parent, x.hex(), y.hex(), r.hex()) for ref, level, parent, x, y, r in laid(later, before)]
-    assert hashlib.sha256(repr(rows).encode()).hexdigest()[:16] == "e5aa05d1a457ef89"
+    assert hashlib.sha256(repr(rows).encode()).hexdigest()[:16] == "55b6fe7abf815d0c"
+
+
+def test_a_wedged_pair_does_not_shrink_its_level() -> None:
+    areas = {1: 487, 5: 350, 8: 115, 9: 63, 10: 57, 11: 59, 12: 23, 14: 10, 15: 10, 16: 43, 17: 77}
+    nodes: dict[str | None, list[Node]] = {None: [Node(f"community:{i}", i, 2, area) for i, area in areas.items()]}
+    before = {  # 11 and 16 stay wedged between the others in a circle as tight as the packing's
+        "community:1": (-0.445, -0.151, 0.436),
+        "community:5": (0.276, 0.478, 0.375),
+        "community:8": (0.059, -0.738, 0.22),
+        "community:9": (0.79, 0.147, 0.157),
+        "community:10": (0.475, -0.649, 0.153),
+        "community:11": (0.354, -0.134, 0.152),
+        "community:12": (0.714, -0.548, 0.1),
+        "community:14": (0.029, -0.382, 0.065),
+        "community:15": (0.927, -0.075, 0.065),
+        "community:16": (0.247, -0.402, 0.136),
+        "community:17": (0.714, -0.247, 0.175),
+    }
+    kept = circles(nodes, before)
+    assert kept["community:1"][2] > 0.9 * circles(nodes)["community:1"][2]
+    assert max(moved(kept, before)) < 0.1
 
 
 def test_circles_set_on_one_spot_are_parted() -> None:

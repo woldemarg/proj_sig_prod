@@ -41,7 +41,7 @@ from ig_common.worker import Task
 from psycopg.types.json import Jsonb
 
 JOB, BUILT = "navigation.build_layout", "navigation.layout.built.v1"
-ROUNDS = 300  # of `settle`
+ROUNDS, TIGHT = 300, 100  # of `settle`: all, and those before its circle widens
 Circle = tuple[float, float, float]  # x, y, r
 Row = tuple[str, int, str | None, float, float, float]  # node_ref, level, parent_ref, x, y, r
 
@@ -144,10 +144,13 @@ def _direction(turns: int) -> tuple[float, float]:
 def settle(radii: Sequence[float], places: Sequence[tuple[float, float]], size: float) -> list[tuple[float, float]]:
     """The centres of circles of `radii` set at `places`, moved apart inside a circle of radius `size` around the
     origin: each round brings back what lies outside and parts each overlapping pair, the smaller circle moving more.
-    What still overlaps after `ROUNDS` is parted by spreading all the centres."""
+    After `TIGHT` rounds the circle around them widens by a thousandth a round, which frees a wedged pair; what still
+    overlaps after `ROUNDS` is parted by spreading all the centres."""
     xs, ys = [x for x, _ in places], [y for _, y in places]
     n, widest = len(radii), max(radii)
-    for _ in range(ROUNDS):
+    for turn in range(ROUNDS):
+        if turn >= TIGHT:
+            size *= 1.001
         for i, r in enumerate(radii):
             away = math.sqrt(xs[i] * xs[i] + ys[i] * ys[i])
             if away > size - r:

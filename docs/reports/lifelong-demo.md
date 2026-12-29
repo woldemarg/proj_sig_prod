@@ -204,28 +204,50 @@ captures of a fresh page each, so they line up; where an island sits in each is 
 an island's place between runs is a change in the navigation service, outside this work (issue #330).
 
 **Since then the layout keeps places** ([07 §5](../ssd/services/07-navigation-ssd.md#5-data-model-and-persistence),
-PL-194; 2026-12-29). Before the work the bar was set: a median `moved` of 0.02 at most, and over 0.20 in at most 5 % of
-the steps (3 of 62). This run's step files were not at hand, so the rule was measured on a replay: the same set as its
-card loads it, 52 batches, grown, built, published and detected again by the product's own jobs in a database apart,
-one analytics run an epoch. Both rules laid out the same 52 runs. The rule was settled on `wiki-150`, and `lifelong` was
-laid out with it once.
+PL-194; 2026-12-29). Before the work its bar was agreed with the issue's assignee, and the owner's word on it is still
+to come: a median `moved` of 0.02 at most, and over 0.20 in at most 5 % of the steps (3 of 62). This run's step files
+were not at hand, so the rule was measured on a replay: the same set as its card loads it, 52 batches, grown, built,
+published and detected again by the product's own jobs in a database apart, one analytics run an epoch. Both rules laid
+out the same 52 runs. The rule was settled on `wiki-150`, and its widening for wedged circles on synthetic runs;
+neither was chosen by `lifelong`.
 
 | `moved` | `lifelong`, packed | `lifelong`, places kept | `wiki-150`, packed | `wiki-150`, places kept |
 |---|---:|---:|---:|---:|
 | steps | 51 | 51 | 10 | 10 |
-| median | 0.232 | **0.019** | 0.258 | 0.019 |
-| steps over 0.05 | 35 | 9 | 9 | 2 |
+| median | 0.232 | **0.021** | 0.258 | 0.019 |
+| steps over 0.05 | 35 | 8 | 9 | 2 |
 | steps over 0.10 | 33 | 3 | 7 | 2 |
 | steps over 0.20 | 26 | **0** | 5 | 1 |
-| largest | 0.587 | 0.149 | 0.432 | 0.204 |
+| largest | 0.587 | 0.154 | 0.432 | 0.204 |
 
-- The bar is met on `lifelong`, the median narrowly. The replay's packed median is five times this run's 0.046, so its
-  steps are not this run's; the counts over 0.20 are alike, 26 of 51 and 23 of 62.
+- On `lifelong` the bar is met for the steps over 0.20 and missed by a hair for the median, 0.0211.
+- The median depends on where the first map happens to put its islands. With that map turned or mirrored, 24 starts that
+  are equal to the rule, it runs from 0.012 to 0.023, is 0.0176 in the middle and at most 0.02 in 17 of them; over 0.20
+  are 2 steps at most.
+- A first form of the rule, without the widening for wedged circles, had 0.0189 here and 0.0178 in the middle of the 24,
+  but one wedged pair could shrink all the islands, to a radius of 0.722 of the packed one. With it the least is 0.942.
+- The replay's packed median is five times this run's 0.046, so its steps are not this run's; the counts over 0.20 are
+  alike, 26 of 51 and 23 of 62.
 - What still moves is mostly the young map: the steps over 0.10 are epochs 3, 4 and 7 of `lifelong`, with four to six
-  islands. Island by island, 4 of 840 moves are over 0.20, against 452.
-- Circles stay as large as packed ones in the median step; at the least, a radius was 0.905 of the packed one.
-- The level-1 groups move by 0.028 and the concepts by 0.027 in the median step, against 0.229 and 0.251.
-- A layout of 1,400 circles takes 0.3 s at most, against 0.01 s.
+  islands. Island by island, 5 of 840 moves are over 0.20, against 452.
+- Circles stay as large as packed ones in the median step; at the least, a radius was 0.960 of the packed one.
+- The level-1 groups move by 0.028 and the concepts by 0.028 in the median step, against 0.229 and 0.251.
+- A layout of 1,400 circles takes 0.2 s at most, against 0.01 s.
+
+**A live load** of the `wiki-150` card into the Compose stack on the same day, by the first form of the rule: 11 epochs,
+10 maps (epoch 5 had none) of three to six islands, 9 steps. The second column packs the same top levels anew; the
+widening gives the third column too, since no circles were wedged.
+
+| `moved` | packed | places kept |
+|---|---:|---:|
+| median | 0.130 | 0.031 |
+| steps over 0.05 | 6 | 3 |
+| steps over 0.20 | 4 | 0 |
+| largest | 0.598 | 0.075 |
+| single islands over 0.20, of 40 | 13 | 0 |
+
+So few islands do not reach the bar's median either: each new one takes room from all. Over the last three steps, where
+the map no longer grew, the median island moved by 0.004 and less. A layout took 0.12 s at most.
 
 ## The run's controls
 
