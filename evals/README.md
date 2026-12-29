@@ -32,7 +32,7 @@ a paid model), how long and how much the last one took, and its last result with
 |---|---|---|---|
 | The agent's gate | does the agent state more of what was planted than plain retrieval, 76 questions in two languages | `suites/agent-cases` | [below](#the-agents-gate) |
 | Several passes | do two builds of the agent differ, over passes of the same questions | `suites/agent-cases` | [below](#several-passes) |
-| Long research | wide questions of many parts, and conversations of 24 questions | `suites/agent-cases/long.json` | [below](#long-research) |
+| Long research | wide questions of many parts, conversations of 24 questions, and continuations of three | `suites/agent-cases/long.json` | [below](#long-research) |
 | The first run | does the start page's path lead from titles to a map | four made-up titles and a source that stands in for the article source; the entity types of `demos/wiki-150` | [below](#the-first-run) |
 | The lifelong corpus | does a map hold through growth, change of subject and a retirement | `demos/lifelong` | [below](#the-lifelong-corpus) |
 
@@ -72,17 +72,26 @@ One pass of the 76 questions of a synthetic corpus, asked of the agent and of pl
   ```
 
   An arm is `first` or `second`, the baselines, or `agent`, on which the rules are read; one of another name has its
-  tables and no rule. The corpus has the deployment's chat provider, and `<model>` has its prices in
-  `tools/agent/design.json`. The spend file is made when it is not there, goes on from run to run, and is held to the
-  cap of that file.
-- **Cost and time**, on the open model of 26 billion parameters: 2 minutes from the card to a map and 3 to a settled
-  corpus, with the embedder and the extractor on remote servers
-  ([report](../docs/reports/evals-and-demonstrations.md#the-three-cards)); 14 minutes on another stack the same day, for a
-  reason that was not looked for; a pass of the agent 38 minutes and 1.55 USD (2026-12-28; of the build of the result below, 22 to 28 minutes and 1.09 USD); both
-  baselines 18 minutes and 0.24 USD.
-- **Last result** (2026-12-27, that model, the three passes of the card below): a gain of 0.205 in recall over the
+  tables and no rule. Beside the tables of recall and of the tools, `read` prints how a turn went over the map, what
+  its notes hold, the calls that were stored as an answer (none may be) and the answers that cite nothing. A record
+  keeps the conversation's notes as the turn left them. The corpus has the deployment's chat provider, and `<model>`
+  has its prices in `tools/agent/design.json`. The spend file is made when it is not there, goes on from run to run,
+  and is held to the cap of that file.
+- **Cost and time.** The corpus: 2 minutes from the card to a map and 3 to a settled corpus, with the embedder and the
+  extractor on remote servers ([report](../docs/reports/evals-and-demonstrations.md#the-three-cards)); 14 minutes on
+  another stack the same day, for a reason that was not looked for. Then, four questions at a time:
+
+  | Model | a pass of the agent | both baselines |
+  |---|---|---|
+  | `google/gemma-4-26b-a4b-it` | 36 minutes, 1.18 USD | 11 minutes, 0.24 USD |
+  | `claude-haiku-5-5` | 12 minutes, 0.94 USD | 5 minutes, 0.15 USD |
+
+- **Last result.** The open model over three passes (2026-12-27, the card below): a gain of 0.205 in recall over the
   better baseline where one search is not enough, no loss on a focused question, every citation given
-  ([report](../docs/reports/agent-service.md#results-2026-12-27)).
+  ([report](../docs/reports/agent-service.md#results-2026-12-27)). One pass of each model on one build
+  ([report](../docs/reports/agent-service.md#the-evals-read-on-two-models-2026-12-29)): a gain of 0.299 on the open model
+  and 0.396 on `claude-haiku-5-5`, no loss on a focused question; the paid model's citations miss the first rule by 0.002,
+  over one answer.
 
 ### Several passes
 
@@ -95,38 +104,58 @@ of each, asked in turn.
   folder for each build, the baselines in the later one's; then
   `uv run python tools/agent/passes.py test-cases evals/runs/<later> [evals/runs/<earlier>]`, which completes the record
   of each and keeps the rules in the later one's.
-- **Cost and time**, on the same model: 2 h 27 min and 8.5 USD for three passes of two builds and the baselines.
+  It prints too what the passes of one build differ by, in recall and in USD. A difference between two builds that
+  lies inside it says nothing.
+- **Cost and time**, on the open model: 2 h 27 min and 8.5 USD for three passes of two builds and the baselines. The
+  paid model was not asked three times.
 - **Last result** (2026-12-27): all five rules hold; the later build's recall on wide questions is 0.507 above the
-  earlier one's ([report](../docs/reports/agent-service.md#results-2026-12-27)).
+  earlier one's ([report](../docs/reports/agent-service.md#results-2026-12-27)). The later build's three passes differ by
+  0.07 in the recall of profiles, lists and chains together, by 0.19 in that of sweeps, and 1.25 times in USD.
 
 ### Long research
 
-Does one turn carry many questions, and does a conversation keep what it told?
+Does one turn carry many questions, does a conversation keep what it told, and does it use what it read?
 
-- **Data.** `suites/agent-cases/long.json` names questions of the two corpora above by their ids: **wide**, four on
-  `dev-cases`, each of five or six questions at once, 391 planted items in all; **talks**, two conversations on
-  `test-cases`, 18 questions and then six about the conversation itself (`again-1` to `again-10`, `summary-1`,
-  `summary-2`). An answer is held against the same truth.
+- **Data.** `suites/agent-cases/long.json` names questions of the two corpora above by their ids, and an answer is held
+  against the same truth:
+
+  | List | Corpus | Asks |
+  |---|---|---|
+  | `wide` | `dev-cases` | six wide questions, each of four to six questions at once: four of named things (`wide-1` to `wide-4`, 391 planted items), two by subject (`subject-1`, `subject-2`), which name none |
+  | `wide-test` | `test-cases` | four of the same two kinds |
+  | `talks` | `test-cases` | two conversations of 18 questions and then six about the conversation itself (`again-1` to `again-10`, `summary-1`, `summary-2`) |
+  | `follows` | `dev-cases` | ten conversations of three: a list (`list-<n>`), a question of one fact (`aside-<n>`), then one about a name that a document of the list mentions beside the others (`beside-<n>`), so a turn before has read its answer |
+  | `follows-test` | `test-cases` | the same |
+
 - **Commands**, with the gate's environment, after its `load` and `check` of the corpus that the list names. Each list
   has a run's folder of its own. The last result of the wide questions is under a window of 64,000 tokens
   (`IG_AGENT_CONTEXT_TOKENS=64000`, the corpus bound to `window-64k`), that of the conversations under `window-200k`:
 
   ```text
-  uv run python tools/agent/long.py run <wide|talks> <corpus> <model> <spend.csv> evals/runs/<run> <arm> \
+  uv run python tools/agent/long.py run <list> <corpus> <model> <spend.csv> evals/runs/<run> <arm> \
       [<family or question> …]
-  uv run python tools/agent/long.py read <wide|talks> evals/runs/<run>
+  uv run python tools/agent/long.py read <list> evals/runs/<run>
   ```
 
-  To name `summary-1` is to ask the whole English conversation. The cap is that of `tools/agent/design.json`, for one
-  package of work and all its runs: who opens the next package sets it there.
+  A family is named as in the ids: `wide` after the arm asks the four of named things alone. To name `summary-1` is to
+  ask the whole English conversation, and to name `beside-1` the three of the first one. The cap is that of
+  `tools/agent/design.json`, for one package of work and all its runs: who opens the next package sets it there.
 
-- **Cost and time**, on the same model: the wide questions 13 minutes, 112 calls and 0.30 USD; both
-  conversations 55 minutes, 377 calls and 0.80 USD.
-- **Last result** (2026-12-28). Of what was planted for the wide questions, a passage was read for 0.73 and the answers
-  state 0.54 ([report](../docs/reports/agent-service.md#the-wide-questions-of-the-mended-build-rule-3-holds-2026-12-28)).
+- **Cost and time**:
+
+  | Model | `wide`, its four of named things | `wide-test` | `talks` | `follows-test` |
+  |---|---|---|---|---|
+  | `google/gemma-4-26b-a4b-it` | 13 minutes, 112 calls, 0.30 USD | 14 minutes, 94 calls, 0.22 USD | 61 minutes, 396 calls, 0.92 USD | 17 minutes, 268 calls, 0.45 USD |
+  | `claude-haiku-5-5` | not asked | 4 minutes, 83 calls, 0.20 USD | 20 minutes, 337 calls, 0.65 USD | 6 minutes, 217 calls, 0.25 USD |
+
+- **Last result** on the open model (2026-12-28). Of what was planted for the wide questions, a passage was read for 0.73
+  and the answers state 0.54 ([report](../docs/reports/agent-service.md#the-wide-questions-of-the-mended-build-rule-3-holds-2026-12-28)).
   Asked about itself, the English conversation gives back all that it had told, the Ukrainian one half or more of it on
   three questions of five
   ([report](../docs/reports/agent-service.md#the-second-reading-in-english-it-is-remembered-whole-in-ukrainian-rule-1-misses-by-one-2026-12-28)).
+  Both models on one build ([report](../docs/reports/agent-service.md#the-evals-read-on-two-models-2026-12-29)): of what
+  was planted for `wide-test`, `claude-haiku-5-5` states 0.74 and the open model 0.39; of the conversations' questions,
+  0.89 and 0.81; the last question of a continuation, ten of ten both.
 
 ### The first run
 

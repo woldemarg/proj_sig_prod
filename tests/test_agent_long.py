@@ -176,7 +176,7 @@ def test_a_wide_answer_is_held_to_each_of_its_parts_and_what_it_read_is_told_fro
     for key, one in wide.scores("wide").items():
         topics = 4 * (wide.asked[key]["family"] == "subject")  # an overview's, which stand in no passage
         assert one["recall"] == [planted[key]] * 2 and one["read"] == [planted[key] - topics] * 3
-        assert one["support"][0] > 0
+        assert (one["support"][0] > 0) == (not topics)  # no name tells which part a mark in it is to bear
         assert one["support"][0] == one["support"][1] and len(one["each"]) == len(wide.asked[key]["parts"])
     first, second, *others = wide.asked["wide-1"]["parts"]
     wide.states("wide-1", wide.true(first))
@@ -220,7 +220,8 @@ def test_what_a_name_has_to_do_with_a_thing_is_held_to_its_source(tmp_path: Path
         ("It is one of its makers [chunk:999000].", 0),
     ):
         kept.states("beside-1", text)
-        assert kept.scores("follows")["beside-1"]["recall"] == [held, 1]
+        told = kept.scores("follows")["beside-1"]
+        assert told["recall"] == [held, 1] and told["support"] == [0, 0]  # what else it cites is not held to this one
 
 
 def test_a_call_that_was_stored_as_an_answer_states_nothing_of_any_part(wide: Kept) -> None:

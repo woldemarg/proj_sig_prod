@@ -32,7 +32,6 @@ import json
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -85,9 +84,8 @@ def beside(own: Records, names: Json) -> Records:
 def questions(what: str) -> Records:
     """The questions of `what` in their order, as `Run` asks them; `parts`, those of the corpus that each answers."""
     own, _ = truth(what)
-    chains = {"talks": talks, "follows": follows, "follows-test": follows}
-    made = chains.get(what) or partial(wide, LONG[what]["parts"])
-    return {one["id"]: one for one in made(own)}
+    chain = talks if what == "talks" else follows
+    return {one["id"]: one for one in (wide(LONG[what]["parts"], own) if "parts" in LONG[what] else chain(own))}
 
 
 def wide(lists: Json, own: Records) -> Iterator[Json]:
@@ -140,10 +138,8 @@ def held(own: Records, names: Json, where: Where, records: Records) -> None:
             recalls = [[sum(part), len(part)] for part in each if part]
         else:
             before |= dict(zip(asked["parts"], each, strict=True))
-        support = [of["support"] for of in scores]
-        if asked["family"] == "subject":  # by no name in it can a sentence be told to be of one part: of any, then
-            every = [item for part in asked["parts"] for item in own[part]["items"]]
-            support = [score({"family": "subject", "items": every}, names, where, answer)["support"]]
+        nameless = asked["family"] in ("subject", "beside")  # no name tells which of its sentences a mark is to bear
+        support = [] if nameless else [of["support"] for of in scores]
         one["score"] = {
             "recall": [sum(some) for some in zip(*recalls, strict=True)] or None,
             "support": [sum(of[n] for of in support) for n in (0, 1)],

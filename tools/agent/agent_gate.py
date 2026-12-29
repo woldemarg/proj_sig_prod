@@ -9,7 +9,9 @@ stored. Those of several passes over two builds are read by `passes.py`.
 
 `<set>` is a committed corpus of the design by its name, or the directory that `planted.py` wrote; `<out>` is the run's
 folder, a new one under `evals/runs/`, into which `ready.py check` wrote where that corpus's facts stand. It takes one
-model's records, a folder an arm and a file a question, and `run.json`, the record that two runs are compared by.
+model's records, a folder an arm and a file a question, each with its session's notes as the turn left them, and
+`run.json`, the record that two runs are compared by. `read` prints besides how a turn went over the map, and what the
+long turns left in the notes.
 
 **An arm** is `first` or `second`, the baselines, or any other name: the agent as it is configured now, which is the
 operator's to change between arms; under other bindings of the corpus it is another run's. `IG_AGENT_BASELINE` runs
@@ -47,6 +49,7 @@ from typing import Any
 
 import httpx
 from ig_agent import prompt
+from ig_agent.catalogue import TOOLS, meant
 from ig_agent.ledger import Ledger
 from ig_agent.loop import writes
 from ig_agent.transcript import StepRef
@@ -345,16 +348,18 @@ def ungrounded(questions: Records, records: Records) -> list[str]:
 # What a turn did with the map, and what it left in its plan.
 
 
-def within(part: Any) -> set[str]:
-    """The nodes that a scope is laid in, whatever its shape; what a clause leaves out is no part of it."""
-    if isinstance(part, list):
-        return {ref for one in part for ref in within(one)}
-    if not isinstance(part, dict):
-        return set()
-    nodes = [ref for ref in listed if isinstance(ref, str)] if isinstance(listed := part.get("in"), list) else []
-    return {ref for ref in nodes if ref.startswith(("community:", "concept:"))} | within(
-        [one for key, one in part.items() if key != "not"]
-    )
+def within(step: Json) -> set[str]:
+    """The nodes that a call's scope is laid in, as the service reads the call; what a clause leaves out is none."""
+
+    def nodes(part: Any) -> set[str]:
+        if isinstance(part, list):
+            return {ref for one in part for ref in nodes(one)}
+        if not isinstance(part, dict):
+            return set()
+        own = {ref for ref in part.get("in", ()) if ref.startswith(("community:", "concept:"))}
+        return own | nodes([one for key, one in part.items() if key != "not"])
+
+    return nodes(meant(step["tool"], step["input"])) if step["tool"] in TOOLS else set()
 
 
 def mapped(step: Json) -> bool:
@@ -367,13 +372,14 @@ def places(records: list[Json]) -> list[Any]:
     in one or asked for its description, and in how many nodes a turn read. The calls that the loop makes by itself, as
     a context opens, are none of theirs."""
     own = [[step for step in tools([one]) if step.get("call") != 0] for one in records]
-    read = [{ref for step in some if step["tool"] == "read" for ref in within(step["input"])} for some in own]
+    done = [[step for step in some if not step["error"]] for some in own]
+    read = [{ref for step in some if step["tool"] == "read" for ref in within(step)} for some in done]
     return [
         sum(any(map(mapped, some[:FIRST])) for some in own),
-        sum(any(within(step["input"]) for step in some) for some in own),
+        sum(any(map(within, some)) for some in own),
         sum(
             bool(nodes) or any(step["tool"] == "describe" for step in some)
-            for nodes, some in zip(read, own, strict=True)
+            for nodes, some in zip(read, done, strict=True)
         ),
         f"{fmean(map(len, read)):.1f}",
     ]
@@ -393,24 +399,27 @@ def planned(record: Json) -> list[tuple[str, str]]:
 
 def plans(questions: Records, records: Records) -> dict[str, Any]:
     """Of an arm's long turns, what each left in the notes that the turn before it had not: a plan, else another note,
-    else nothing; and the lines so added to a plan, by their heading, with those that no reference of theirs bears."""
-    left, lines, bare = Counter[str](), Counter[str](), 0
+    else nothing; and the lines so added to a plan, by their heading, with those that no reference of theirs bears. A
+    record made before the notes were kept tells of its turn's length alone."""
+    left, lines, bare = Counter[str](), Counter[str](), Counter[str]()
     for key, one in records.items():
-        if len(one["calls"]) < LASTING or "notes" not in one:
+        if len(one["calls"]) < LASTING:
+            continue
+        if "notes" not in one:
+            left["not kept"] += 1
             continue
         before = records.get(questions[key].get("after", ""), {})
         new = [line for line in planned(one) if line not in planned(before)]
-        others = [
-            note for note in one["notes"] if note["path"] != "plan.md" and note not in (before.get("notes") or [])
-        ]
+        had = {(note["path"], note["body"]) for note in before.get("notes") or []}
+        others = {(note["path"], note["body"]) for note in one["notes"] if note["path"] != "plan.md"} - had
         left["a plan" if new else "another note" if others else "nothing"] += 1
         lines.update(under for under, _ in new)
         given = ledger(questions, records, key)
-        bare += sum(not any(given.fault(ref) is None for ref in refs(line)) for _, line in new)
+        bare.update(under for under, line in new if not any(given.fault(ref) is None for ref in refs(line)))
     return {
         "long turns, by what they left": dict(left),
         "lines of their plans": dict(lines),
-        "lines of their plans without a source that holds": bare,
+        "lines of their plans without a source that holds": dict(bare),
     }
 
 

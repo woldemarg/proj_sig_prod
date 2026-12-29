@@ -2085,3 +2085,197 @@ answers that are kept of the readings above, without a model.
   neither a tag nor the form of its line tells it, `facet(text="…")` in a block of code. *What it takes and need not* is
   a block of code or data in an answer that has a tool's name with one of its arguments, `search(query=…)`, or a tag of
   calls with any call in it, as a passage on software may.
+
+
+## The evals read on two models (2026-12-29)
+
+Issue [#486](https://github.com/woldemarg/proj_sig_prod/issues/486), of the plan
+[«Plan and stored answers»](../plans/agent-plan-and-answers.md). The agent's three cards were checked after their move
+into `evals/`, extended, and read on `google/gemma-4-26b-a4b-it` and `claude-haiku-5-5` over one build, that of the rule
+above. It is the first reading of the paid model since the loop was rebuilt, and the arm that a change of the plan is
+held against. Both corpora are made up and lie in the repository, so this section quotes their sentence forms.
+
+### The numbers published before, read again
+
+Without a model, from the records of those runs, by the moved tools. The card of several passes and that of the
+conversations come out to the digit. The wide questions do too (0.73 of what was planted was read, 0.54 stated, in 112
+calls for 0.30 USD).
+
+### What the passes of one build differ by
+
+By the scorer, from the three passes recorded of the later build. A bound inside this spread would reject a working
+change, or pass one without effect, by chance.
+
+| Read | pass 1 | pass 2 | pass 3 | apart |
+|---|---|---|---|---|
+| recall of profiles, lists and chains together (26) | 0.59 | 0.64 | 0.66 | **0.07** |
+| recall of sweeps and overviews together (14) | 0.44 | 0.63 | 0.57 | 0.19 |
+| one fact and follow-ups (16), of the facts | 1.00 | 1.00 | 1.00 | 0 |
+| USD of a pass | 0.95 | 1.18 | 1.14 | **1.25 times** |
+
+The two in bold are the bounds of this milestone's gate: a group loses only when it is behind on more questions than it
+is ahead **and** its mean is lower by more than 0.07; an arm costs too much above 1.25 times. They were written here
+before any arm of a changed build was asked.
+
+### What was added
+
+- *A record keeps the notes* as the turn left them, and `read` tells of the long turns, those of six model calls or
+  more, what they left: a plan with its lines by section, another note, or nothing.
+- *How a turn went over the map*: whether one of its first three calls was `describe`, `find_nodes` or `map` under a
+  node, whether it gave a scope in a node, and what it read there.
+- *What is no answer*: stored answers that are a call written as text, by the service's own rule, and answers that cite
+  nothing, by name.
+- *Questions*, all named by the ids of the frozen corpora, whose files are unchanged: ten conversations of three
+  questions on each corpus, in which the third asks for what the first had read and had no need of; a wide question by
+  subject in each language on each corpus; two wide ones of named things on `test-cases`.
+
+### One pass of the 76
+
+| Family | questions | Haiku: recall (en, uk) | calls | USD a turn | open model: recall (en, uk) | calls | USD a turn |
+|---|---|---|---|---|---|---|---|
+| sweep | 10 | 0.78 (0.82, 0.74) | 16.3 | 0.030 | 0.65 (0.67, 0.64) | 12.0 | 0.030 |
+| profile | 10 | 1.00 (1.00, 1.00) | 15.0 | 0.016 | 0.91 (0.88, 0.93) | 7.9 | 0.016 |
+| list of one kind | 10 | 0.73 (0.83, 0.64) | 15.6 | 0.012 | 0.51 (0.76, 0.26) | 8.7 | 0.017 |
+| chain | 6 | 0.53 (0.67, 0.38) | 18.5 | 0.020 | 0.67 (0.80, 0.55) | 8.7 | 0.033 |
+| overview | 4 | 0.81 (1.00, 0.62) | 10.0 | 0.009 | 0.75 (0.88, 0.62) | 4.0 | 0.007 |
+| one fact | 10 | 1.00 (1.00, 1.00) | 5.9 | 0.004 | 1.00 (1.00, 1.00) | 5.1 | 0.006 |
+| follow-up | 6 | 1.00 (1.00, 1.00) | 5.2 | 0.005 | 1.00 (1.00, 1.00) | 3.7 | 0.004 |
+| comparison | 20 | both sources in all 20 | 8.2 | 0.006 | both sources in all 20 | 7.2 | 0.012 |
+| the pass | 76 | | 11.5 | 0.94 in all | | 7.5 | 1.18 in all |
+
+No turn failed, no call was stored as an answer, every answer cites something and cites only what the session was
+given. The open model wrote a call as text once in its 76 turns, in a seventh spelling, `<|call:find_entities{…}|>`:
+the loop told it so and its next reply made the call (`again: written`).
+
+**The gate's five rules**, read here on one pass; the gate itself asks three:
+
+| Rule | Haiku | open model |
+|---|---|---|
+| 1 sweeps, profiles and lists against the better baseline | **no**: gain 0.396, ahead on 26 of 27 that differ; support 0.938, and 0.940 is asked | yes: gain 0.299, ahead on 20 of 22; support 0.977, theirs 1.000 |
+| 2 one fact, no loss | yes, equal | yes, equal |
+| 3 nothing cited that was not read | yes | yes |
+| 4 precision of the lists | yes, 0.932 | yes, 0.950 |
+| 5 differences told with both sources | yes | yes |
+
+Haiku misses the first by 0.002, over one answer. Asked who looks after the novices of each trade, it told of everyone who
+«shows two novices how to work with …», a sentence that stands under many names in the corpus and is not what was
+planted: 5 of its 37 references bear the thing asked. The passages say what they are cited for. Without this answer its
+support is 0.996.
+
+### The tools
+
+| Tool | Haiku: calls | of all | turns | open model: calls | of all | turns |
+|---|---|---|---|---|---|---|
+| `read` | 272 | 31 % | 76 | 224 | 39 % | 76 |
+| `search` | 244 | 28 % | 76 | 166 | 29 % | 76 |
+| `find_entities` | 120 | 14 % | 53 | 81 | 14 % | 40 |
+| `facet` | 103 | 12 % | 57 | 10 | 2 % | 9 |
+| `map`, the loop's own first call | 76 | 9 % | 76 | 76 | 13 % | 76 |
+| `notes` | 36 | 4 % | 33 | 11 | 2 % | 6 |
+| `neighbors` | 12 | 1 % | 11 | 0 | | 0 |
+| `describe` | 10 | 1 % | 3 | 1 | 0 % | 1 |
+| `find_nodes` | 1 | 0 % | 1 | 3 | 1 % | 2 |
+| all | 874 | | 76 | 572 | | 76 |
+
+Haiku counts with `facet` before it reads, in three turns of four; the open model hardly does. Neither goes over the
+map: outside the overviews no turn of either gave a scope in a node or asked for a description of one. That is the
+measurement of the plan again, on the present build.
+
+### Conversations and continuations
+
+| | Haiku | open model |
+|---|---|---|
+| two conversations: 36 questions of the corpus, recall (en, uk) | 0.89 (0.87, 0.92) | 0.81 (0.85, 0.77) |
+| the same asked of the conversation itself (10), of what it had told | 0.92 (1.00, 0.84) | 0.87 (0.87, 0.87) |
+| the two summaries, of the things asked about | 1.00 | 0.96 |
+| tool calls and USD a question | 9.5, 0.013 | 7.7, 0.019 |
+| ten continuations, the third question | 10 of 10 | 10 of 10 |
+| calls of the model for it, at the median | 7 | 8.5 |
+
+A continuation asks for what the first turn read and did not tell. Both models answer all ten, from a look of their
+own. So a record of what was read has no fact to gain here and only calls to save, by the plan's own measure.
+
+**Lists lose their members in the answer, not in the search.** Over the nine lists of fifteen of each corpus, asked
+once in the continuations, both models had before them the passage of every member, 270 of 270. What is stated goes by
+how the text ties a member to the thing. All lists of fifteen in these runs and in the same continuations of
+`dev-cases`, 36 for each model, in members:
+
+| The member is tied | Haiku, en | uk | open model, en | uk |
+|---|---|---|---|---|
+| by name, in the sentence that names the thing | 180 of 180 | 117 of 123 | 180 of 180 | **65 of 123** |
+| the same, and called a union there | | 21 of 21 | | 18 of 21 |
+| only by «the machine of this paper», beside a sentence that names it | **41 of 120** | **26 of 96** | **50 of 120** | **13 of 96** |
+
+- *A third of the members* are tied over two sentences, and there both models hold back. Haiku loses next to nothing
+  else.
+- *In Ukrainian the open model leaves out bare names.* The English texts name every organization by its kind, «…
+  Cooperative», «… Company»; the Ukrainian ones give the name alone. Asked for organizations, that model answers with
+  those that the text calls a union, one or two of fifteen in some answers. So a part of what the reports above call
+  its weaker Ukrainian is a trait of the corpus.
+
+### Wide questions under a small window
+
+The four of `wide-test`, each asked once under `window-64k`, beside the same parts asked alone in the pass, under the
+window of 200,000:
+
+| Question | planted | Haiku: read | stated | its parts alone | open model: read | stated | its parts alone |
+|---|---|---|---|---|---|---|---|
+| of named things, en | 81 | 81 | 64 | 73 | 71 | 38 | 63 |
+| of named things, uk | 81 | 81 | 66 | 68 | 66 | 46 | 40 |
+| by subject, en | 63 | 38 of 59 | 40 | 39 | 13 of 59 | 12 | 32 |
+| by subject, uk | 44 | 29 of 40 | 30 | 22 | 7 of 40 | 9 | 14 |
+
+(An overview's topics are planted in no passage, so less can be read than stated.) Every turn passed its window at least
+once and went on in a fresh context from its notes. Haiku asked 159 tool calls for 0.20 USD in 4 minutes, the open model
+131 for 0.22 USD in 14; one of the open model's turns ended at its budget and says so.
+
+- *Haiku loses little by asking all at once*: 200 things of 269 against 202 from the parts asked alone, at 0.20 USD
+  against 0.37.
+- *The open model loses the subjects in the search.* Of 99 things planted in passages it read 20, Haiku 67, and
+  in the Ukrainian question it tells the reader that no document mentions work stopped for want of light, where 26
+  planted things say so. A denial cites what was read, so no rule of the gate sees it.
+- *It writes a search as for a web engine*: `stock AND (damp OR moisture OR wet OR spoiled)`. The tool takes an `OR` for
+  the border between things to look for and knows no `AND` and no brackets, so it looks for `stock AND (damp`, then for
+  `moisture`, then for `wet`. 48 of the open model's 500 searches in these runs and in those of `dev-cases` hold an
+  `AND`, 15 of its 31 in the questions by subject; none of Haiku's 531. What the tool does with one is not changed here.
+- *Neither went over the map*, though these questions name nothing: one description in each model's four turns.
+
+### What the notes hold
+
+Over the 154 turns of the pass, the continuations and the conversations:
+
+| Long turns, by what they left | Haiku | open model |
+|---|---|---|
+| a plan | 1 | 2 |
+| another note | 56 | 7 |
+| nothing | 37 | 86 |
+| all | 94 | 95 |
+
+The plan stays what it was, a note that no one writes. Haiku does write notes of its own, for its lists; the open
+model, hardly.
+
+### Forty answers read by eye
+
+Twenty of each model, over every family, held against the passages. The scorer's verdict stands in all but these:
+
+| Seen | Where | What was done |
+|---|---|---|
+| an answer that leads with the value of **another** machine and gives the right ones after it is counted as telling the newest | open model, one comparison of three values of a machine | the shape goes to version 2 ([#489](https://github.com/woldemarg/proj_sig_prod/issues/489)); the rule reads the values, not which stands first |
+| a topic told **in other words** is counted as missed: weaving as «textiles», harvest as pears picked and stored | both models, two overviews | to version 2: the frozen words of a topic are few |
+| members that a passage ties only to «the machine of this paper» are named **as not counted**, and the row is counted as stated in one list and not in another | Haiku, two lists | to version 2: whether such a tie counts has to be said, and the caution scored |
+| a Ukrainian organization is a **bare name**, with no word that it is one | open model, three lists | to version 2: a word of the kind in both languages, or a question that does not ask for the kind |
+| references written as one group, `[chunks: 4577, 6079, 5817]`, are no reference for the service or the scorer | open model, one profile | none: the statements count, their sources do not |
+
+What the reading tells beside the scorer:
+
+- *The chains that Haiku loses, it declines.* The documents give a part's maker over two sentences, «the part is made
+  by a small workshop» and «all that is listed here was made at …». The open model ties the two, and is right for the
+  most of them and wrong for some; Haiku tells that no passage names the maker, and gives none. It made the same link
+  in two English chains, with a caveat.
+- *Haiku speaks of its draft.* Ten of the 154 of its answers tell the reader that «my earlier draft overstated» something:
+  the check that the loop asks for before an answer is stored is answered inside the answer. The reader never saw a
+  draft. The open model does not do it.
+- *Haiku takes the corpus for what it is.* It remarks that a sentence is a template that stands under many names and
+  so holds it for a weak source. A corpus of few sentence forms costs a careful model more than a careless one.
+- *A short list does not say that it is short.* The open model's lists of two or three members of fifteen, all read,
+  end without a word on what was left out; Haiku names what it did not count and why.
