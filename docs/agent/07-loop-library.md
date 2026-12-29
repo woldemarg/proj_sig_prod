@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | AG-15 accepted on 2026-12-25 and built in increment A5 ([13 §7.2](../ssd/services/13-agent-ssd.md#72-the-loop)); the trace of section 2 is not built (the owner, the same day: RQ-9 stays open) |
+| **Status** | AG-15 accepted on 2026-12-25 and built in increment A5 ([13 §7.2](../ssd/services/13-agent-ssd.md#72-the-loop)); the trace of section 2 is not built yet: RQ-9 was decided on 2026-12-29, and increment O1 builds it ([plan](../plans/traces-in-mlflow.md)) |
 | **Owner** | `agent` |
 | **Decisions** | AG-15 in [Overview §10](00-agent-overview.md#10-decision-register); RQ-8 and RQ-9 in [Runtime §12](04-agent-runtime-ssd.md#12-open-questions) |
 
