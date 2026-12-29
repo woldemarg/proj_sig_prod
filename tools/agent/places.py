@@ -243,26 +243,25 @@ def printed(questions: list[Asked], found: list[Row]) -> bool:
 
 def accepted(papers: list[Row], sentences: list[Row]) -> list[tuple[str, bool, str]]:
     """What a corpus in which a subject has a place is taken by, read by the primer that `design.json` names: that way
-    finds the chunks of a subject's papers and what was planted in them, both as S0b asks; as much of a subject lies
-    outside the nodes that lead as on the corpus that its shares were measured on; and room, that the nodes hold a
-    quarter more of what was planted than a turn finds without them, and that this is no more than half."""
+    finds the chunks of a subject's papers, as S0b asks, and what was planted in them, by the same two numbers; as much
+    of a subject lies outside the nodes that lead as on the corpus that its shares were measured on; and room, that the
+    nodes hold a quarter more of what was planted than a turn finds without them, and that this is no more than half."""
     of = DESIGN["places"]
-    outside = median(row.shape[3] for row in papers)
-    held, without = median(row.ways[of["primer"]][0] for row in sentences), median(row.shape[4] for row in sentences)
+    outside, without = median(row.outside for row in papers), median(row.without for row in sentences)
+    held = median(row.ways[of["primer"]][0] for row in sentences)
     _, shaped, shape = rules(papers, [of["primer"]])[1]
-    _, found, planted_in = rules(sentences, [of["primer"]])[1]
     near = abs(outside - Fraction(str(of["outside"]))) <= Fraction(str(of["outside_by"]))
     return [
         ("S0b, of its papers' chunks", shaped and near, f"{shape}; outside {float(outside):.2f} for {of['outside']}"),
-        ("S0b, of its sentences", found, planted_in),
+        ("its sentences", *places(sentences, of["primer"])),
         ("room", without <= HALF and held >= without + QUARTER, f"{float(held):.2f}, without {float(without):.2f}"),
     ]
 
 
-def of_papers(of: str, chunks: Iterable[tuple[str, str]]) -> list[Asked]:
+def of_papers(truth: Json, chunks: Iterable[tuple[str, str]]) -> list[Asked]:
     """The sweeps of a planted corpus that name no thing, each with those of the `chunks`, told with their documents'
     ids, that the papers of its planted sentences hold."""
-    truth, held, found = told(of), dict[str, Facts](), list[Asked]()
+    held, found = dict[str, Facts](), list[Asked]()
     for ref, document in chunks:
         held.setdefault(document, []).append({ref})
     for one in truth["questions"]:
@@ -273,11 +272,11 @@ def of_papers(of: str, chunks: Iterable[tuple[str, str]]) -> list[Asked]:
     return found
 
 
-def planted(of: str, folder: Path) -> list[Asked]:
+def planted(truth: Json, folder: Path) -> list[Asked]:
     """The questions that something was planted for, each with its sentences."""
     where = {fact: set(refs) for fact, refs in json.loads((folder / "where.json").read_text("utf-8")).items()}
     found = list[Asked]()
-    for one in told(of)["questions"]:
+    for one in truth["questions"]:
         facts = dict.fromkeys(fact for item in one.get("items", []) for fact in item["facts"])
         nameless = one["family"] == "sweep" and one["by"] in UNNAMED
         kind = "sweep of no name" if nameless else one["family"]
@@ -320,18 +319,17 @@ def current(url: str, corpus: str) -> list[tuple[str, str]]:
 
 
 def main(of: str, corpus: str, folder: str, most: str = "5") -> int:
-    at = Path(folder)
-    lasting = of == "lifelong"
-    mapped = not lasting and "papers" in told(of)
-    chunks = current(os.environ["IG_ADMIN_DATABASE_URL"], corpus) if lasting or mapped else []
-    questions = lifelong(at, chunks) if lasting else planted(of, at)
-    papers = of_papers(of, chunks) if mapped else []
+    at, truth = Path(folder), {} if of == "lifelong" else told(of)
+    chunks = current(os.environ["IG_ADMIN_DATABASE_URL"], corpus) if not truth or "papers" in truth else []
+    questions = planted(truth, at) if truth else lifelong(at, chunks)
     headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
     with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as client:
         placed = Placed(client, corpus, int(most))
-        found, beside = rows(placed, questions), rows(placed, papers) if mapped else []
-    if not mapped:
-        return 0 if printed(questions, found) else 1
+        found = rows(placed, questions)
+        if "papers" not in truth:
+            return 0 if printed(questions, found) else 1
+        papers = of_papers(truth, chunks)
+        beside = rows(placed, papers)
     printed(papers, beside)
     printed(questions, found)
     read = accepted(beside, [row for one, row in zip(questions, found, strict=True) if one.judged])

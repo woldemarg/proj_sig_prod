@@ -10,25 +10,27 @@ A5H.3). No sentence was planted there, so nothing tells whether an answer is rig
 manifest (`places.py`). `begin` writes there `truth.json`, the questions in the form that the gate's runner asks, each
 with its rubrics, and the documents of each rubric; and into `<out>` `where.json`, the references that give each current
 document of the corpus. An answer is measured by its marks: the documents of its question's rubrics that it cites, once
-each; how many of the rubrics; and the share of its marks that lie in them.
+each; how many of the rubrics; and the share of its marks that lie in them. `read` keeps those in the run's record too.
 """
 
 import json
 import os
 import sys
 from collections import defaultdict
+from fractions import Fraction
 from pathlib import Path
 from statistics import fmean
 from typing import Any
 
 import places
 import psycopg
-from agent_gate import Records, counted, kept, said, table, tables, used
+from agent_gate import Records, Run, ask, counted, kept, recorded, said, table, tables, used
 from planted import told
-from ready import CURRENT
+from ready import CURRENT, where
 from score import Where, looked, share
 
 Json = dict[str, Any]
+LOOKED = ("documents", "rubrics", "inside")  # what an answer is measured by
 
 
 def begin(url: str, corpus: str, folder: Path, out: Path) -> None:
@@ -41,53 +43,56 @@ def begin(url: str, corpus: str, folder: Path, out: Path) -> None:
     ]
     truth = {"names": {}, "facts": {}, "questions": questions, "papers": rubrics}
     (folder / "truth.json").write_text(json.dumps(truth, ensure_ascii=False, indent=1), "utf-8", newline="\n")
-    where = defaultdict[str, list[str]](list)
     with psycopg.connect(url) as conn:
-        for paper, document, chunk, *_ in conn.execute(CURRENT, {"corpus": corpus}):
-            where[paper] += [f"chunk:{chunk}"] if where[paper] else [f"document:{document}", f"chunk:{chunk}"]
+        served = [*conn.execute(CURRENT, {"corpus": corpus})]
+    found = where({"facts": {}, "papers": {paper: [paper] for paper, *_ in served}}, served)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "where.json").write_text(json.dumps(where, indent=1), "utf-8", newline="\n")
+    text = json.dumps({paper: sorted(refs) for paper, refs in found.items()}, indent=1)
+    (out / "where.json").write_text(text, "utf-8", newline="\n")
 
 
 def scored(folder: Path, out: Path) -> tuple[Records, dict[str, Records]]:
     """The questions, and the records of every arm that has any with where their answers look, in the gate's terms: no
     recall."""
     truth = told(folder)
-    where: Where = {key: set(refs) for key, refs in json.loads((out / "where.json").read_text("utf-8")).items()}
+    gives: Where = {key: set(refs) for key, refs in json.loads((out / "where.json").read_text("utf-8")).items()}
     questions = {one["id"]: one for one in truth["questions"]}
     arms = {arm: records for arm, records in kept(out, questions).items() if records}
     for one in (one for records in arms.values() for one in records.values()):
-        one["score"] = {"recall": None, "support": [0, 0]} | looked(one["asked"], truth["papers"], where, said(one))
+        one["score"] = {"recall": None, "support": [0, 0]} | looked(one["asked"], truth["papers"], gives, said(one))
     return questions, arms
 
 
+def both(looked: Json) -> tuple[int, Fraction]:
+    return looked["documents"], share(looked["inside"])
+
+
 def read(folder: Path, out: Path) -> None:
-    questions, arms = scored(folder, out)
+    (questions, arms), told_of = scored(folder, out), dict[str, dict[str, Json]]()
     tables({arm: [*records.values()] for arm, records in arms.items()})
     for arm, records in arms.items():
+        each = told_of[arm] = {key: {of: one["score"][of] for of in LOOKED} for key, one in records.items()}
         rows = [
-            [
-                key,
-                one["asked"]["language"],
-                one["score"]["documents"],
-                *("{}/{}".format(*one["score"][of]) for of in ("rubrics", "inside")),
-            ]
-            for key, one in records.items()
+            [key, questions[key]["language"], of["documents"], *("{}/{}".format(*of[by]) for by in LOOKED[1:])]
+            for key, of in each.items()
         ]
-        inside = [share(one["score"]["inside"]) for one in records.values()]
-        documents = fmean(one["score"]["documents"] for one in records.values())
-        means = [f"{len(records)} of {len(questions)}, the mean", "", documents, "", f"{float(fmean(inside)):.2f}"]
+        documents, inside = (fmean(some) for some in zip(*map(both, each.values()), strict=True))
+        means = [f"{len(each)} of {len(questions)}, the mean", "", documents, "", f"{float(inside):.2f}"]
         table([arm, "", "documents cited", "rubrics cited", "marks inside"], [*rows, means])
         table([arm, ""], [[key, value or "none"] for key, value in counted(records).items()])
         used(arm, [*records.values()])
+    recorded(out, arms, [], labelled=told_of)
 
 
 def main(what: str, *more: str) -> None:
     if what == "read":
         read(*map(Path, more))
-    else:
+    elif what == "begin":
         corpus, folder, out = more
         begin(os.environ["IG_ADMIN_DATABASE_URL"], corpus, Path(folder), Path(out))
+    else:
+        folder, corpus, model, spend, out, arm, *chosen = more
+        ask("agent-labelled", folder, Run(folder, corpus, model, Path(spend), Path(out), arm), chosen)
 
 
 if __name__ == "__main__":

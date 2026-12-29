@@ -65,9 +65,9 @@ def test_the_set_is_given_its_questions_with_their_rubrics_and_the_run_what_give
     [first, second] = truth["questions"]
     assert (first["question"], first["rubrics"]) == ("Which?", ["r-1"]) and second["question"] == "Які?"
     assert json.loads((out / "where.json").read_text("utf-8")) == {
-        "a": ["document:d-a", "chunk:1", "chunk:2"],
-        "b": ["document:d-b", "chunk:3"],
-        "other": ["document:d-o", "chunk:4"],
+        "a": ["chunk:1", "chunk:2", "document:d-a"],
+        "b": ["chunk:3", "document:d-b"],
+        "other": ["chunk:4", "document:d-o"],
     }
 
 
@@ -75,7 +75,7 @@ def test_the_references_are_those_of_a_served_corpus(url: str, folder: Path, tmp
     g = written(url)
     labelled.begin(url, "c", folder, tmp_path / "out")
     where = json.loads((tmp_path / "out" / "where.json").read_text("utf-8"))
-    assert {f"chunk:{one}" for one in (g.a0, g.a1, g.a2)} == {*where["a"][1:]} and f"chunk:{g.b1}" not in where["b"]
+    assert {f"chunk:{one}" for one in (g.a0, g.a1, g.a2)} == {*where["a"][:-1]} and f"chunk:{g.b1}" not in where["b"]
 
 
 def test_the_gate_s_runner_asks_the_set_as_it_was_begun(
@@ -94,6 +94,20 @@ def test_the_gate_s_runner_asks_the_set_as_it_was_begun(
     assert sorted(question for _, question in service.asked) == ["Which?", "Які?"] and service.sessions == 2
 
 
+def test_the_set_is_asked_as_a_suite_of_its_own(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    begun(folder, monkeypatch, *ROWS)
+    asked = list[Any]()
+    monkeypatch.setattr(labelled, "ask", lambda *of: asked.extend(of))
+    for name, value in {"API_URL": "http://a", "API_TOKEN": "t", "AGENT_DEBUG": str(folder)}.items():
+        monkeypatch.setenv(f"IG_{name}", value)
+    labelled.main(
+        "run", str(folder), "c", HAIKU, str(folder / "spend.csv"), str(folder.parent / "out"), "off", "place-2"
+    )
+    suite, of, begins, chosen = asked
+    assert (suite, of, chosen) == ("agent-labelled", str(folder), ["place-2"])
+    assert (begins.corpus, begins.model, begins.at) == ("c", HAIKU, folder.parent / "out" / "off")
+
+
 def test_an_answer_is_read_by_the_documents_that_it_cites_and_never_by_its_text(
     folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -107,8 +121,16 @@ def test_an_answer_is_read_by_the_documents_that_it_cites_and_never_by_its_text(
         turn |= {"error": None, "started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:00:30Z"}
         record = {"session": "s", "turn": turn, "calls": [TOOK], "usd": 0.01, "lost": 0}
         (out / "agent-1" / f"{key}.json").write_text(json.dumps(record), encoding="utf-8")
+    (out / "run.json").write_text('{"suite": "agent-labelled"}', encoding="utf-8")
+    monkeypatch.setenv("IG_CHAT_PROVIDER", "")
     labelled.main("read", str(folder), str(out))
-    told = capsys.readouterr().out
+    told, record = capsys.readouterr().out, json.loads((out / "run.json").read_text("utf-8"))
+    assert record["usd"] == 0.02 and record["metrics"]["labelled"] == {
+        "agent-1": {
+            "place-1": {"documents": 1, "rubrics": [1, 1], "inside": [1, 2]},
+            "place-2": {"documents": 2, "rubrics": [2, 2], "inside": [2, 2]},
+        }
+    }
     assert "| place-1 | en | 1 | 1/1 | 1/2 |" in told and "| place-2 | uk | 2 | 2/2 | 2/2 |" in told
     assert "| 2 of 2, the mean |  | 1.5 |  | 0.75 |" in told
     assert "| search | 2 |" in told and "Secret" not in told and "Which?" not in told and "agent-2" not in told

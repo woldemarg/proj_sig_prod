@@ -7,6 +7,7 @@ import random
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator
+from fractions import Fraction
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
@@ -17,7 +18,7 @@ import pytest
 from ig_common.forms import lemma
 from ig_ingestion import demonstrations
 from ig_ingestion.splitter import split
-from planted import CASES, DESIGN, TOPICS, VARIED, WORDS, World, built
+from planted import CASES, DESIGN, TOPICS, VARIED, WORDS, Fact, Paper, World, built
 from score import folded, stated
 
 Built = tuple[list[dict[str, Any]], dict[str, Any]]
@@ -371,11 +372,20 @@ def test_a_ukrainian_text_writes_a_name_in_cyrillic_and_in_several_cases(inflect
         if language(text) == "uk":
             assert not any(one["form"] in said for one in own)
             endings.update(written.findall(said))
-    assert endings.keys() == {"", "а", "у", "ом"} and endings[""] < endings.total() * 2 / 3
+    most = Fraction(2, 3) if "papers" in truth else Fraction(1, 2)  # a kind's noun takes the ending of an organization
+    assert endings.keys() == {"", "а", "у", "ом"} and endings[""] < endings.total() * most
     for one in truth["questions"]:
         if one["language"] == "uk" and one["family"] in ("profile", "roster", "focused", "chain"):
             asked = truth["names"][one["about"]] if "about" in one else None
             assert not re.search("[A-Za-z]", one["question"]) and (not asked or asked["other"] in one["question"])
+
+
+def test_a_sentence_beside_others_goes_into_the_paper_with_the_fewest() -> None:
+    world, of = World(random.Random(1), False, [0.5, 0.2, 0.1]), {"trade": "t", "language": "en", "day": None}
+    fact = Fact("f1", "It is said.")
+    world.papers = [Paper(**of, passages=[[fact]] * n) for n in (2, 1, 2)] + [Paper("t", "uk", None, [])]
+    assert world.beside(fact, ["t"], "en") and [len(one.passages) for one in world.papers] == [2, 2, 2, 0]
+    assert not world.beside(fact, ["another"], "en") and not World(random.Random(1)).beside(fact, ["t"], "en")
 
 
 def test_no_sentence_is_written_that_has_another_for_names_by_case(inflected: Built) -> None:
