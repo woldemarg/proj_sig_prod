@@ -2097,9 +2097,13 @@ held against. Both corpora are made up and lie in the repository, so this sectio
 
 ### The numbers published before, read again
 
-Without a model, from the records of those runs, by the moved tools. The card of several passes and that of the
-conversations come out to the digit. The wide questions do too (0.73 of what was planted was read, 0.54 stated, in 112
-calls for 0.30 USD).
+Without a model, from the records of those runs, by the moved tools. The card of several passes comes out to the digit,
+that of the conversations but for a cent. The wide questions do too, by the count of that day: 0.73 of what was planted
+was read, 0.54 stated, in 112 calls for 0.30 USD.
+
+That count took a member of a list for read with any sentence that the truth keeps for it, one that names only its
+neighbours too. `long.py` now asks for a sentence that names the thing, as `passes.py` does, and for both sentences of a
+chain, which is told over two. By it 0.64 was read in that run, and the card says so.
 
 ### What the passes of one build differ by
 
@@ -2126,8 +2130,9 @@ before any arm of a changed build was asked.
 - *What is no answer*: stored answers that are a call written as text, by the service's own rule, and answers that cite
   nothing, by name.
 - *Questions*, all named by the ids of the frozen corpora, whose files are unchanged: ten conversations of three
-  questions on each corpus, in which the third asks for what the first had read and had no need of; a wide question by
-  subject in each language on each corpus; two wide ones of named things on `test-cases`.
+  questions on each corpus, in which the third asks about a name that stands in a document of the first one's list,
+  beside its members; a wide question by subject in each language on each corpus; two wide ones of named things on
+  `test-cases`.
 
 ### One pass of the 76
 
@@ -2157,8 +2162,8 @@ the loop told it so and its next reply made the call (`again: written`).
 | 4 precision of the lists | yes, 0.932 | yes, 0.950 |
 | 5 differences told with both sources | yes | yes |
 
-Haiku misses the first by 0.002, over one answer. Asked who looks after the novices of each trade, it told of everyone who
-«shows two novices how to work with …», a sentence that stands under many names in the corpus and is not what was
+Haiku misses the first by 0.002, over one answer. Asked who looks after the novices of each trade, it told of everyone
+who «shows two novices how to work with …», a sentence that stands under many names in the corpus and is not what was
 planted: 5 of its 37 references bear the thing asked. The passages say what they are cited for. Without this answer its
 support is 0.996.
 
@@ -2177,41 +2182,43 @@ support is 0.996.
 | `find_nodes` | 1 | 0 % | 1 | 3 | 1 % | 2 |
 | all | 874 | | 76 | 572 | | 76 |
 
-Haiku counts with `facet` before it reads, in three turns of four; the open model hardly does. Neither goes over the
-map: outside the overviews no turn of either gave a scope in a node or asked for a description of one. That is the
-measurement of the plan again, on the present build.
+Haiku counts with `facet` in three turns of four, before its first reading in 48 of the 76; the open model hardly does.
+Neither goes over the map: outside the overviews no turn of either gave a scope in a node or asked for a description of
+one. That is the measurement of the plan again, on the present build.
 
 ### Conversations and continuations
 
 | | Haiku | open model |
 |---|---|---|
-| two conversations: 36 questions of the corpus, recall (en, uk) | 0.89 (0.87, 0.92) | 0.81 (0.85, 0.77) |
+| two conversations: 36 questions of the corpus, recall of the 28 that have one (en, uk) | 0.89 (0.87, 0.92) | 0.81 (0.85, 0.77) |
 | the same asked of the conversation itself (10), of what it had told | 0.92 (1.00, 0.84) | 0.87 (0.87, 0.87) |
 | the two summaries, of the things asked about | 1.00 | 0.96 |
 | tool calls and USD a question | 9.5, 0.013 | 7.7, 0.019 |
 | ten continuations, the third question | 10 of 10 | 10 of 10 |
 | calls of the model for it, at the median | 7 | 8.5 |
 
-A continuation asks for what the first turn read and did not tell. Both models answer all ten, from a look of their
-own. So a record of what was read has no fact to gain here and only calls to save, by the plan's own measure.
+The third question asks what a name, which stands in a document of the first one's list, has to do with the thing. The
+first turn had read that passage in 4 of the ten on Haiku and in 7 on the open model (on `dev-cases` 6 and 8). Both
+models answer all ten, from a look of their own. So a record of what was read has no fact to gain here and only calls to
+save, by the plan's own measure.
 
-**Lists lose their members in the answer, not in the search.** Over the nine lists of fifteen of each corpus, asked
-once in the continuations, both models had before them the passage of every member, 270 of 270. What is stated goes by
-how the text ties a member to the thing. All lists of fifteen in these runs and in the same continuations of
-`dev-cases`, 36 for each model, in members:
+**Lists lose the members that a document ties to the thing over two sentences.** All lists of fifteen in these runs and
+in the same continuations of `dev-cases`, 36 for each model, in members; one is *read* when the turn had before it the
+sentence that names it:
 
-| The member is tied | Haiku, en | uk | open model, en | uk |
+| The member is tied | Haiku, en: read, stated | uk | open model, en | uk |
 |---|---|---|---|---|
-| by name, in the sentence that names the thing | 180 of 180 | 117 of 123 | 180 of 180 | **65 of 123** |
-| the same, and called a union there | | 21 of 21 | | 18 of 21 |
-| only by «the machine of this paper», beside a sentence that names it | **41 of 120** | **26 of 96** | **50 of 120** | **13 of 96** |
+| by name, in the sentence that names the thing (200; 139) | 200, 200 | 139, 133 | 200, 200 | 139, **75** |
+| the same, and called a union there (uk 21) | | 21, 21 | | 21, 18 |
+| only by «the machine of this paper», beside a sentence that names it (100; 80) | 35, **21** | 46, **10** | 90, **30** | 61, **3** |
 
-- *A third of the members* are tied over two sentences, and there both models hold back. Haiku loses next to nothing
-  else.
-- *In Ukrainian the open model leaves out bare names.* The English texts name every organization by its kind, «…
-  Cooperative», «… Company»; the Ukrainian ones give the name alone. Asked for organizations, that model answers with
-  those that the text calls a union, one or two of fifteen in some answers. So a part of what the reports above call
-  its weaker Ukrainian is a trait of the corpus.
+- *A third of the members* are tied over two sentences, and there the most are lost: in the search on Haiku, which read
+  81 of the 180 and states 31, in the answer on the open model, which read 151 and states 33. Haiku loses next to
+  nothing else.
+- *In Ukrainian the open model leaves out bare names*, all of which it read. The English texts name every organization
+  by its kind, «… Cooperative», «… Company»; the Ukrainian ones give the name alone. Asked for organizations, that
+  model answers with those that the text calls a union, one or two of fifteen in some answers. So a part of what the
+  reports above call its weaker Ukrainian may be a trait of the corpus.
 
 ### Wide questions under a small window
 
@@ -2220,8 +2227,8 @@ window of 200,000:
 
 | Question | planted | Haiku: read | stated | its parts alone | open model: read | stated | its parts alone |
 |---|---|---|---|---|---|---|---|
-| of named things, en | 81 | 81 | 64 | 73 | 71 | 38 | 63 |
-| of named things, uk | 81 | 81 | 66 | 68 | 66 | 46 | 40 |
+| of named things, en | 81 | 66 | 64 | 73 | 59 | 38 | 63 |
+| of named things, uk | 81 | 68 | 66 | 68 | 51 | 46 | 40 |
 | by subject, en | 63 | 38 of 59 | 40 | 39 | 13 of 59 | 12 | 32 |
 | by subject, uk | 44 | 29 of 40 | 30 | 22 | 7 of 40 | 9 | 14 |
 
@@ -2230,14 +2237,14 @@ once and went on in a fresh context from its notes. Haiku asked 159 tool calls f
 131 for 0.22 USD in 14; one of the open model's turns ended at its budget and says so.
 
 - *Haiku loses little by asking all at once*: 200 things of 269 against 202 from the parts asked alone, at 0.20 USD
-  against 0.37.
+  against 0.36.
 - *The open model loses the subjects in the search.* Of 99 things planted in passages it read 20, Haiku 67, and
   in the Ukrainian question it tells the reader that no document mentions work stopped for want of light, where 26
   planted things say so. A denial cites what was read, so no rule of the gate sees it.
 - *It writes a search as for a web engine*: `stock AND (damp OR moisture OR wet OR spoiled)`. The tool takes an `OR` for
   the border between things to look for and knows no `AND` and no brackets, so it looks for `stock AND (damp`, then for
-  `moisture`, then for `wet`. 48 of the open model's 500 searches in these runs and in those of `dev-cases` hold an
-  `AND`, 15 of its 31 in the questions by subject; none of Haiku's 531. What the tool does with one is not changed here.
+  `moisture`, then for `wet`. 48 of the open model's own 304 searches in these runs and in those of `dev-cases` hold an
+  `AND`, 15 of its 31 in the questions by subject; none of Haiku's 335. What the tool does with one is not changed here.
 - *Neither went over the map*, though these questions name nothing: one description in each model's four turns.
 
 ### What the notes hold
@@ -2272,9 +2279,9 @@ What the reading tells beside the scorer:
   by a small workshop» and «all that is listed here was made at …». The open model ties the two, and is right for the
   most of them and wrong for some; Haiku tells that no passage names the maker, and gives none. It made the same link
   in two English chains, with a caveat.
-- *Haiku speaks of its draft.* Ten of the 154 of its answers tell the reader that «my earlier draft overstated» something:
-  the check that the loop asks for before an answer is stored is answered inside the answer. The reader never saw a
-  draft. The open model does not do it.
+- *Haiku speaks of its draft.* Ten of the 154 of its answers tell the reader that «my earlier draft overstated»
+  something: the check that the loop asks for before an answer is stored is answered inside the answer. The reader never
+  saw a draft. The open model does not do it.
 - *Haiku takes the corpus for what it is.* It remarks that a sentence is a template that stands under many names and
   so holds it for a weak source. A corpus of few sentence forms costs a careful model more than a careless one.
 - *A short list does not say that it is short.* The open model's lists of two or three members of fifteen, all read,

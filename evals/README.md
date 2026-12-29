@@ -83,15 +83,15 @@ One pass of the 76 questions of a synthetic corpus, asked of the agent and of pl
 
   | Model | a pass of the agent | both baselines |
   |---|---|---|
-  | `google/gemma-4-26b-a4b-it` | 36 minutes, 1.18 USD | 11 minutes, 0.24 USD |
+  | `google/gemma-4-26b-a4b-it` | 36 minutes, 1.18 USD | 11 minutes, 0.25 USD |
   | `claude-haiku-5-5` | 12 minutes, 0.94 USD | 5 minutes, 0.15 USD |
 
 - **Last result.** The open model over three passes (2026-12-27, the card below): a gain of 0.205 in recall over the
   better baseline where one search is not enough, no loss on a focused question, every citation given
   ([report](../docs/reports/agent-service.md#results-2026-12-27)). One pass of each model on one build
-  ([report](../docs/reports/agent-service.md#the-evals-read-on-two-models-2026-12-29)): a gain of 0.299 on the open model
-  and 0.396 on `claude-haiku-5-5`, no loss on a focused question; the paid model's citations miss the first rule by 0.002,
-  over one answer.
+  ([report](../docs/reports/agent-service.md#the-evals-read-on-two-models-2026-12-29)): a gain of 0.299 on the open
+  model and 0.396 on `claude-haiku-5-5`, no loss on a focused question; the paid model's citations miss the first rule
+  by 0.002, over one answer.
 
 ### Several passes
 
@@ -124,7 +124,7 @@ Does one turn carry many questions, does a conversation keep what it told, and d
   | `wide` | `dev-cases` | six wide questions, each of four to six questions at once: four of named things (`wide-1` to `wide-4`, 391 planted items), two by subject (`subject-1`, `subject-2`), which name none |
   | `wide-test` | `test-cases` | four of the same two kinds |
   | `talks` | `test-cases` | two conversations of 18 questions and then six about the conversation itself (`again-1` to `again-10`, `summary-1`, `summary-2`) |
-  | `follows` | `dev-cases` | ten conversations of three: a list (`list-<n>`), a question of one fact (`aside-<n>`), then one about a name that a document of the list mentions beside the others (`beside-<n>`), so a turn before has read its answer |
+  | `follows` | `dev-cases` | ten conversations of three: a list (`list-<n>`), a question of one fact (`aside-<n>`), then one about a name that a document of the list mentions beside the others (`beside-<n>`), so its answer stands where the first turn looked |
   | `follows-test` | `test-cases` | the same |
 
 - **Commands**, with the gate's environment, after its `load` and `check` of the corpus that the list names. Each list
@@ -148,10 +148,11 @@ Does one turn carry many questions, does a conversation keep what it told, and d
   | `google/gemma-4-26b-a4b-it` | 13 minutes, 112 calls, 0.30 USD | 14 minutes, 94 calls, 0.22 USD | 61 minutes, 396 calls, 0.92 USD | 17 minutes, 268 calls, 0.45 USD |
   | `claude-haiku-5-5` | not asked | 4 minutes, 83 calls, 0.20 USD | 20 minutes, 337 calls, 0.65 USD | 6 minutes, 217 calls, 0.25 USD |
 
-- **Last result** on the open model (2026-12-28). Of what was planted for the wide questions, a passage was read for 0.73
-  and the answers state 0.54 ([report](../docs/reports/agent-service.md#the-wide-questions-of-the-mended-build-rule-3-holds-2026-12-28)).
-  Asked about itself, the English conversation gives back all that it had told, the Ukrainian one half or more of it on
-  three questions of five
+- **Last result** on the open model (2026-12-28). Of what was planted for the wide questions, a passage was read for
+  0.64 and the answers state 0.54
+  ([report](../docs/reports/agent-service.md#the-wide-questions-of-the-mended-build-rule-3-holds-2026-12-28)). Asked
+  about itself, the English conversation gives back all that it had told, the Ukrainian one half or more of it on three
+  questions of five
   ([report](../docs/reports/agent-service.md#the-second-reading-in-english-it-is-remembered-whole-in-ukrainian-rule-1-misses-by-one-2026-12-28)).
   Both models on one build ([report](../docs/reports/agent-service.md#the-evals-read-on-two-models-2026-12-29)): of what
   was planted for `wide-test`, `claude-haiku-5-5` states 0.74 and the open model 0.39; of the conversations' questions,

@@ -50,14 +50,15 @@ from agent_gate import (
     rule_4,
     rule_5,
     scored,
+    sentences,
     table,
     tables,
     tools,
     ungrounded,
     used,
 )
-from planted import DESIGN, stored
-from score import folded, share, stated
+from planted import DESIGN, told
+from score import bearing, share
 
 LANGUAGES, NUMBERS = ("en", "uk"), DESIGN["passes"]
 NAMED, WIDE = ("profile", "roster", "chain"), ("sweep", "overview")  # families that ask of a named thing, or of none
@@ -137,7 +138,7 @@ def no_false_update(passes: Passes, verdicts: dict[str, bool]) -> Rule:
     return "2 no false update", len(wrong) <= NUMBERS["claimed"], f"{read}; in single passes {said.total()}"
 
 
-def lost(records: Iterable[Json], sentences: dict[str, str], where: dict[str, list[str]], names: Json) -> Counter[str]:
+def lost(records: Iterable[Json], spoken: dict[str, str], where: dict[str, list[str]], names: Json) -> Counter[str]:
     """What became of the planted items: `stated`; or of the passages that state one with its names, `read` by the
     agent, else `previewed` in a listing, else `never` shown."""
     found = Counter[str]()
@@ -147,9 +148,8 @@ def lost(records: Iterable[Json], sentences: dict[str, str], where: dict[str, li
             for how, by in (("read", ("read",)), ("previewed", ("search", "facet")))
         }
         for item, held in zip(one["asked"]["items"], one["score"]["held"], strict=True):
-            own = [f for f in item["facts"] if all(stated(names[key], sentences[f]) for key in item["state"])]
-            bearing = {ref for fact in own for ref in where[fact] if ref.startswith("chunk:")}
-            found["stated" if held else next((how for how, refs in given.items() if bearing & refs), "never")] += 1
+            own = {ref for fact in bearing(item, spoken, names) for ref in where[fact] if ref.startswith("chunk:")}
+            found["stated" if held else next((how for how, refs in given.items() if own & refs), "never")] += 1
     return found
 
 
@@ -210,9 +210,7 @@ def loaded(of: str | Path, out: Path) -> tuple[Records, dict[str, Records], Pass
 
 
 def main(corpus: str, after: str, before: str = "") -> int:
-    verdicts, (documents, truth) = Path(after, "verdicts.json"), stored(corpus)
-    texts = {one["external_id"]: one["text"] for one in documents}
-    sentences = {key: folded(texts[of["document"]][of["start"] : of["end"]]) for key, of in truth["facts"].items()}
+    verdicts, truth, spoken = Path(after, "verdicts.json"), told(corpus), sentences(corpus)
     outs = {"after": Path(after)} | ({"before": Path(before)} if before else {})
     builds = {build: loaded(corpus, out) for build, out in outs.items()}
     if len(counts := {len(passes) for _, _, passes in builds.values()}) > 1:
@@ -227,7 +225,7 @@ def main(corpus: str, after: str, before: str = "") -> int:
         went[build] = {
             of: lost(
                 (one for one in every if one["asked"]["family"] in LISTED and one["asked"]["language"] == of),
-                sentences, where, truth["names"],
+                spoken, where, truth["names"],
             )
             for of in LANGUAGES
         }  # fmt: skip

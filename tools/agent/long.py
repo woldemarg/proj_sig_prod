@@ -47,6 +47,7 @@ from agent_gate import (
     marked,
     recorded,
     said,
+    sentences,
     shown,
     table,
     tables,
@@ -55,7 +56,7 @@ from agent_gate import (
     used,
 )
 from planted import EVALS, told
-from score import Where, folded, score, stated, units, whole
+from score import Where, bearing, folded, score, stated, units, whole
 
 LONG: Json = json.loads((EVALS / "suites" / "agent-cases" / "long.json").read_text("utf-8"))
 PASSAGES = ("planted", "read", "stated of the read")
@@ -120,9 +121,10 @@ def talks(own: Records) -> Iterator[Json]:
             yield (before := one | ({"after": before["id"]} if before else {}))
 
 
-def held(own: Records, names: Json, where: Where, records: Records) -> None:
+def held(own: Records, names: Json, spoken: dict[str, str], where: Where, records: Records) -> None:
     """Gives each record of an arm its `score`, in the gate's terms, with `each`, what it states of each part, and
-    `read`: the parts' planted items, those whose passage the turn read, and those of them that it states."""
+    `read`: the parts' planted items, those whose passage the turn read, and those of them that it states. The passage
+    is one that gives the item by its names; an item told over several sentences is read where each of them was."""
     talk = defaultdict[str, dict[str, list[bool]]](dict)  # by the language, what was stated of each question
     for one in records.values():
         answer, asked = said(one), one["asked"]
@@ -145,7 +147,7 @@ def held(own: Records, names: Json, where: Where, records: Records) -> None:
             "support": [sum(of[n] for of in support) for n in (0, 1)],
             "mixed": any(of.get("mixed") for of in scores),
             "each": each,
-            "read": found(asked["parts"], own, where, one, states),
+            "read": found([own[part] for part in asked["parts"]], names, spoken, where, one, states),
         }
 
 
@@ -157,12 +159,19 @@ def subjects(own: Records, names: Json, before: Iterable[str], answer: Json) -> 
     return [any(stated(name, line.text) for line in lines) for name in about]
 
 
-def found(parts: list[str], own: Records, where: Where, record: Json, states: list[list[bool]]) -> list[int]:
+def found(
+    parts: list[Json], names: Json, spoken: dict[str, str], where: Where, record: Json, states: list[list[bool]]
+) -> list[int]:
     passages = {ref["ref"] for step in tools([record]) for ref in step["refs"] if ref["read"]}
+
+    def met(item: Json) -> bool:
+        own = [bool(where[fact] & passages) for fact in bearing(item, spoken, names)]
+        return any(own) if own else all(where[fact] & passages for fact in item["facts"])
+
     items = [
-        (any(where[fact] & passages for fact in item["facts"]), said)
+        (met(item), said)
         for part, every in zip(parts, states, strict=True)
-        for item, said in zip(own[part]["items"], every, strict=False)  # a comparison has sides, and no items
+        for item, said in zip(part["items"], every, strict=False)  # a comparison has sides, and no items
         if item["facts"]  # a topic stands in no passage
     ]
     return [len(items), sum(read for read, _ in items), sum(read and said for read, said in items)]
@@ -170,11 +179,11 @@ def found(parts: list[str], own: Records, where: Where, record: Json, states: li
 
 def scored(what: str, out: Path) -> tuple[Records, dict[str, Records]]:
     """The questions, and every arm's records with what `held` reads in them."""
-    asked, (own, names) = questions(what), truth(what)
+    asked, (own, names), spoken = questions(what), truth(what), sentences(LONG[what]["set"])
     where = {key: set(refs) for key, refs in json.loads((out / "where.json").read_text("utf-8")).items()}
     arms = kept(out, asked)
     for records in arms.values():
-        held(own, names, where, records)
+        held(own, names, spoken, where, records)
     return asked, arms
 
 

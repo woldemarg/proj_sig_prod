@@ -191,6 +191,28 @@ def test_a_wide_answer_is_held_to_each_of_its_parts_and_what_it_read_is_told_fro
     assert told["wide-4"]["recall"] == [135, 135] and told["wide-4"]["read"] == [135, 0, 0]
 
 
+def test_a_thing_is_read_with_the_sentence_that_names_it_and_a_chain_with_both_of_its_own(tmp_path: Path) -> None:
+    kept = Kept("talks", tmp_path / "out")
+    of = {part: key for key, one in kept.asked.items() for part in one["parts"] if one["family"] == "talk"}
+    listed, chain = next(part for part in of if part.startswith("roster")), next(p for p in of if p.startswith("chain"))
+
+    def read(part: str, *facts: str) -> int:
+        kept.states(of[part], " ".join(f"[{ref}]" for fact in facts for ref in kept.where[fact]), read=False)
+        at = kept.arm / f"{of[part]}.json"
+        record = json.loads(at.read_text("utf-8"))
+        for ref in record["turn"]["steps"][0]["refs"]:
+            ref["read"] = any(ref["ref"] in kept.where[fact] for fact in facts)
+        at.write_text(json.dumps(record), encoding="utf-8")
+        return int(kept.scores("talks")[of[part]]["read"][1])
+
+    member = next(one for one in kept.own[listed]["items"] if len(one["facts"]) == 3)  # its own, then two of others
+    assert read(listed, member["facts"][0]) == 1
+    assert read(listed, *member["facts"][1:]) == 2  # the two others, and not the member they stand beside
+    first, second = kept.own[chain]["items"][0]["facts"]
+    both = sum({*one["facts"]} <= {first, second} for one in kept.own[chain]["items"])
+    assert (read(chain, first), read(chain, second), read(chain, first, second)) == (0, 0, both)
+
+
 @pytest.mark.parametrize(
     ("what", "key", "part"),
     [("wide", "wide-2", "profile-9"), ("wide", "wide-4", "profile-4"), ("talks", "talk-36", "profile-4")],

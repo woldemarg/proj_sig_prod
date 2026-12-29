@@ -151,6 +151,12 @@ def stated(named: Json, text: str) -> bool:
     return place(named, text) is not None
 
 
+def bearing(item: Json, spoken: dict[str, str], names: Json) -> list[str]:
+    """Of the planted sentences of an item those that give it by its names; the others tell of what stands beside it.
+    None does where it is told over several."""
+    return [fact for fact in item["facts"] if all(stated(names[key], spoken[fact]) for key in item["state"])]
+
+
 def dated(iso: str, text: str) -> bool:
     """Whether a folded text gives a day, in any of the ways it is written in either language."""
     year, month, day = (int(part) for part in iso.split("-"))

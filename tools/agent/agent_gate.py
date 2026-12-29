@@ -53,7 +53,7 @@ from ig_agent.catalogue import TOOLS, meant
 from ig_agent.ledger import Ledger
 from ig_agent.loop import writes
 from ig_agent.transcript import StepRef
-from planted import DESIGN, dataset, told
+from planted import DESIGN, dataset, stored, told
 from score import ahead, folded, refs, score, share, whole
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "compose"))  # as pytest's `pythonpath` has it
@@ -296,6 +296,13 @@ def said(record: Json) -> Json:
     """The answer that is scored. A turn without one states nothing, and neither does a call that was stored as one."""
     answer = record["turn"]["answer"]
     return answer if answer and not writes(answer["text"]) else {"text": "", "inclusions": []}
+
+
+def sentences(of: str | Path) -> dict[str, str]:
+    """The planted sentences of a corpus, folded, by their ids."""
+    documents, truth = stored(of)
+    texts = {one["external_id"]: one["text"] for one in documents}
+    return {key: folded(texts[one["document"]][one["start"] : one["end"]]) for key, one in truth["facts"].items()}
 
 
 def scored(of: str | Path, out: Path) -> tuple[Records, dict[str, Records]]:
