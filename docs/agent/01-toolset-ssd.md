@@ -533,7 +533,7 @@ the active growth run prepares a chunk's vector, its centring by script included
 among prepared passage vectors, and the means a run centres by are means of passages: a vector embedded as a query
 carries the model's query instruction, which those means do not remove. Search embeds a question as a query because
 it compares the question with single passages, the task the model's two inputs were trained for. Which input serves
-this ranking better is measured before it is relied on (TQ-6).
+this ranking better is measured before it is relied on (TQ-6, read in part).
 
 A topic comes with its `community` and its `domain`, so one call shows how a subject spreads over the map. With
 `level` 1 or 2 the same ranking is grouped: a community is listed with the score of its best topic and with
@@ -563,7 +563,8 @@ top terms hold, those that hold none left out, and the answer says `mode_used: l
 Reads [Existing] `graph_api.concepts_v1`, `analytics_api.community_members_v1`, `analytics_api.communities_v1`,
 `description_api.passports_v1`, `description_api.summaries_v1`; and `graph_api.growth_runs_v1`, of which `navigation`
 is a consumer. ponytail: a scan of the corpus's centroids, about a thousand rows on the measured corpus; an index
-when a corpus holds too many topics for that. Whether a question lands where its answer lies is open (TQ-6).
+when a corpus holds too many topics for that. Whether a question lands where its answer lies is open, most of all for
+a subject without a name (TQ-6).
 
 ---
 
@@ -777,7 +778,7 @@ languages, with synthetic dates and kinds written on the copy.
 | TQ-3 | Counts by a document's kind or by period. | Not offered; added when the flows show the model guessing at ranges. The filter itself is AG-14 (section 4.2). [Existing] No corpus yet carries the two keys, so the clauses were read at the gate on synthetic values (section 10). |
 | TQ-4 | A path between two nodes. | Not offered, as N-4 of [07 §12](../ssd/services/07-navigation-ssd.md#12-open-questions-and-decisions); two `facet` calls show what two nodes share. |
 | TQ-5 | The bounds: clauses, references and words per clause, `max_chars`, `limit`. | Starting values; set with the first measurements. |
-| TQ-6 | `find_nodes`: does a question's vector land on the topics that hold its answer? | Open. A question is shorter than a passage, the embedding model treats a query and a passage differently, and the growth run centres by script. Needed on the planted corpus, under a run that centres and one that does not: for each question, the rank of the topics that hold its planted chunks, in each language, with the question embedded as a passage (the design) and as a query. If both rank them low, the fallback reuses the validated ranking: the dense search's leading candidates grouped by topic, bounded by its candidate count. |
+| TQ-6 | `find_nodes`: does a question's vector land on the topics that hold its answer? | Open in part. [Measured], under a run that centres, a question embedded as a passage: the five topics that lead hold 0.23 and 0.19 of what was planted for a question in 0.09 and 0.11 of the corpus, but of a subject that has no name next to none at the median; five communities, 0.63 and 0.67 in 0.51 and 0.71 of it, little or no better than their size ([report](../reports/agent-service.md#what-the-plan-is-for-a-study-on-two-models-2026-12-29), `tools/agent/places.py`). The planted corpora lay a subject over the trades at random, so one that has a place on the map is needed to judge the ranking. A question is shorter than a passage, the embedding model treats a query and a passage differently, and the growth run centres by script. Still needed, under a run that centres and one that does not: for each question, the rank of the topics that hold its planted chunks, in each language, with the question embedded as a passage (the design) and as a query. If both rank them low, the fallback reuses the validated ranking: the dense search's leading candidates grouped by topic, bounded by its candidate count. |
 | TQ-7 | Inflected forms in a `text` clause. | The beginning of a word meets most endings and no change inside a stem. Lexemes are not stemmed [Existing]; a stemmed column is ingestion's and is asked for only if the planted questions show misses that a stem would have met. |
 | TQ-9 | A designation written in several ways. | Matched as written (section 4.2): the same code with spaces, or with other marks, is another item. No normalisation is offered: which marks are noise depends on the corpus. Reopened if the planted chain questions ([Flows §5.4](05-reference-flows.md#54-chain-from-one-thing-to-what-other-documents-tie-to-its-parts)) miss parts for this reason. |
 | TQ-8 | `find_nodes` mixed with a match of words, or inside a scope of chunks. | Not offered. Words against passports and titles would miss most nodes (section 5.9); `facet` with a `text` clause counts them exactly. A scope is a set of chunks and the tool ranks nodes by what is stored for them: `parent` keeps it to one community, and "which topics do these chunks belong to" is `facet`, `by: concept`. Reopened if the planted questions show a subject that neither way finds. |

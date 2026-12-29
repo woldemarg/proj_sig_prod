@@ -84,8 +84,11 @@ answers/<n>.md                 generated: what the session's turn <n> answered
   no such note. What a conversation told is so as near as what its turns wrote down.
 - **`plan.md`** is the one note every session has. The loop creates it with the question; the model keeps in it the
   sub-questions it raised, what it covered and what is left. For a sweep over forty domains it is the list of domains
-  with a mark on each: found; looked and found nothing; not visited. The answer reports the three apart
-  ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)).
+  with a mark on each: found; looked and found nothing; not visited. The answer reports the three apart ([Runtime
+  §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)). [Measured] The models do not keep it: it was written
+  in 1 % of the long turns of one and 14 % of the other's, and never as a list of what to do. Two ways for the loop to
+  keep it were studied, and neither is built
+  ([report](../reports/agent-service.md#what-the-plan-is-for-a-study-on-two-models-2026-12-29)).
 - The three folders are the three kinds of thing an answer is made of. A path is words of small letters and digits, of any
   alphabet, with hyphens between them, one folder deep.
 
