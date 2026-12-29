@@ -11,11 +11,15 @@ NEAR = (5, 6, 7, 0)  # nearest to whatever is asked
 
 
 class Map(Placed):
-    """A map of one domain, whose tools answer from the two tables above, two passages a page."""
+    """A map of one domain, whose tools answer from the two tables above, two passages a page. `cut` is a call of `map`
+    whose answer is not whole."""
+
+    cut: Json | None = None
 
     def asked(self, name: str, **given: Any) -> Json:
         if name == "map":
-            return {"nodes": [{"ref": one} for one in (HOLDS if "parent" in given else ("community:9",))]}
+            nodes = [{"ref": one} for one in (HOLDS if "parent" in given else ("community:9",))]
+            return {"nodes": nodes} | ({"truncated": True} if given == self.cut else {})
         if name == "find_nodes":
             return {"nodes": [{"ref": "community:3"}][: given["limit"]]}
         if name == "search":
@@ -34,6 +38,13 @@ def placed() -> Map:
 def test_a_node_is_read_to_its_last_page_and_the_largest_stand_first(placed: Map) -> None:
     assert placed.chunks("community:1") == {f"chunk:{one}" for one in range(5)}
     assert placed.largest() == ["community:1", "community:3", "community:2"]
+
+
+@pytest.mark.parametrize("cut", [{}, {"parent": "community:9"}])
+def test_a_map_that_was_cut_is_not_read_as_a_whole_one(placed: Map, cut: Json) -> None:
+    placed.cut = cut
+    with pytest.raises(SystemExit, match="a level was cut"):
+        placed.largest()
 
 
 def test_of_the_nearest_passages_the_node_that_holds_the_most_leads_and_of_two_the_larger(placed: Map) -> None:
