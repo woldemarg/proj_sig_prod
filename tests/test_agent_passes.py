@@ -103,7 +103,21 @@ def test_a_pass_of_another_model_is_read_by_the_first_two_rules_alone(
         (after.out / arm).rmdir()
     assert passes.main(str(after.at), str(after.out)) == 0
     told = capsys.readouterr().out
-    assert "| 2 no false update | yes |" in told and "| 3 previews |" not in told
+    assert "| 2 no false update | yes |" in told and "| 3 previews |" not in told and "| 5.1" not in told
+
+
+def test_one_build_with_the_baselines_is_read_by_the_first_gate_too(
+    runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str]
+) -> None:
+    after, _ = runs
+    assert passes.main(str(after.at), str(after.out)) == 0
+    rows = re.findall(r"^\| (\S+) [^|]*\| (?:yes|NO) \|", capsys.readouterr().out, re.M)
+    assert rows == ["1", "2", "5.1", "5.2", "5.3", "5.4", "5.5", "5.6"]
+    for path in (after.out / "second").iterdir():
+        path.unlink()
+    (after.out / "second").rmdir()
+    with pytest.raises(Refused, match=r"30 are missing, first second/sweep-1"):  # one baseline is not both
+        passes.main(str(after.at), str(after.out))
 
 
 def test_the_newest_value_leads_by_the_majority_of_the_passes(
