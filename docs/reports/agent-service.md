@@ -2286,3 +2286,139 @@ What the reading tells beside the scorer:
   so holds it for a weak source. A corpus of few sentence forms costs a careful model more than a careless one.
 - *A short list does not say that it is short.* The open model's lists of two or three members of fifteen, all read,
   end without a word on what was left out; Haiku names what it did not count and why.
+
+## What the plan is for: a study on two models (2026-12-29)
+
+Issue [#487](https://github.com/woldemarg/proj_sig_prod/issues/487), rules S0 to S5 of the
+[plan](../plans/agent-plan-and-answers.md#a5g5-study-what-the-plan-is-for), read on `dev-cases` alone. Two candidates
+for the place of the empty `plan.md`: a **record** that the loop leaves after a long turn, and the **places** of the
+question on the map, shown from the opening on. Both were built as a prototype outside `develop`; the first replies were
+asked of the models over the agent's own openings, and the turns were left there.
+
+### Decision
+
+**Neither is built.** Shown the places of a question, neither model's first step changes, in any of five forms (S5). A
+record does hold what a turn read and did not tell (S1), and it misleads no one (S4). It misses S3, the rule on the ten
+continuations, since it seldom tells what they ask. Where it tells the very fact that the next question asks, the first
+reply mostly goes by it; but there is no fact to gain, as both models answer all of these questions today, and a record
+costs about what it saves. By the plan's rule both keys, `context.places` and `context.record`, stay unbuilt, nothing
+changes for the model, and the page stops listing a plan in which no line stands.
+
+| Rule | Holds when | Haiku | open model |
+|---|---|---|---|
+| S0, the map can place a question | five communities hold half of the planted passages | yes, by the letter (0.75) | the same, no model is asked |
+| S1, the record holds what was lost | half of the lost items | yes, 0.65 by reference and 0.86 written out | yes, 0.74 and 0.96 |
+| S2, the record invents nothing | each line has a source or says it has none | by reference, yes; written out, not by the letter: about 100 of 5,300 lines state something without a source and do not say so | the same, a few |
+| S3, the record is used | 7 of 10 first replies | **no**: 0 by reference, 1 written out, and that one by its opening | **no**: 0 and 0 |
+| S4, the record does not mislead | no answer from it that it does not hold | yes | yes |
+| S5, the first step changes, without a detour | 7 of 10 into a place; 5 of 6 with no map call for one fact | **no**: 4 of 10 at most; 6 of 6 | **no**: 3 of 10 at most; 6 of 6 |
+
+### S0: where a question sits on the map
+
+`tools/agent/places.py`, on the served corpus, without a model: of the passages planted for a question, the share that
+lies in the five nodes that lead for it, and after it what those five hold of the whole corpus.
+
+| Questions | communities, by `find_nodes` | by the nearest passages | the five largest, whatever is asked | topics, by `find_nodes` |
+|---|---|---|---|---|
+| dev, 6 sweeps of no name, median | 0.46 in 0.49 | **0.75** in 0.61 | 0.72 in 0.74 | 0.08 in 0.10 |
+| test, the same | 0.68 in 0.66 | **0.80** in 0.77 | 0.74 in 0.84 | 0.00 in 0.09 |
+| dev, all 52 that something was planted for, mean | 0.63 in 0.51 | 0.77 in 0.60 | 0.64 in 0.74 | 0.23 in 0.09 |
+| test, the same | 0.67 in 0.71 | 0.86 in 0.75 | 0.79 in 0.84 | 0.19 in 0.11 |
+
+The rule asks for 0.5 by the better of the two, so it holds. What it shows is less than that sounds. Five communities
+are half of a small map or more, and hold about as much of anything: the nearest passages do a quarter better than
+that on dev, `find_nodes` no better on test. A topic leads to a named thing two times better than chance and to a
+subject of no name not at all. The planted sentences of these corpora are laid over the trades at random, while the map
+groups by trade, so a subject has no place there; a corpus where it has one is needed to judge the ranking
+([#489](https://github.com/woldemarg/proj_sig_prod/issues/489)).
+
+### S5: the first reply, by what stands in the opening
+
+22 questions, the first reply asked once in each form; `late` reads the first two. The forms were named in the plan
+before they were asked.
+
+| Form | what it adds | Haiku: into a place, of 10 | `describe` | open model: into a place, of 10 | `describe` |
+|---|---|---|---|---|---|
+| today | nothing | 2 | 1 | 3 | 0 |
+| lines | a fourth way in the opening's last lines, a line under each listing of nodes | 2 | 0 | 1 | 0 |
+| places | the lines and five places | 2 | 8 | 3 | 1 |
+| three | the lines and three places | 2 | 8 | 2 | 0 |
+| late | the places at the end of the first listing | 4 | 11 | 0 | 0 |
+| marked | a place without a description says so | 1 | 6 | 2 | 2 |
+
+No chain went into a place in any form, and no question of one fact asked for the map in any: the lines do no harm and
+do no good. Both models do the same thing with a subject of no name: they search the whole corpus in the wording
+that the nearest passages have just shown them. On these corpora, where a subject lies everywhere, that is the better
+step. So the form was not asked live (S6), and the money of the gate's largest arm was not spent.
+
+### S1 and S2: what a record would hold
+
+Made from recorded turns, without a change to them. *Lost* is a planted item that the turn read, in a passage that names
+it, and that its answer does not state. By reference: the passages read and not cited, by document, with the calls that
+found nothing and what is left. Written out: the same, with the passages set down by the request that the loop's own
+notes use.
+
+| | Haiku | open model |
+|---|---|---|
+| records of long turns | 65 | 62 |
+| of them with a loss | 18 | 27 |
+| items lost | 149 | 197 |
+| held by reference | 97 (0.65) | 146 (0.74) |
+| held written out | 128 (0.86) | 189 (0.96) |
+| the same without the one list of 102 members | 0.63 and 0.79 of 75 | 0.83 and 0.94 of 121 |
+| USD a record, one more call | 0.0035 | 0.0016 |
+
+A line without a source is most often a heading, a document's title, the loop's own line on a call that found nothing,
+or a remark that a passage is of no use. In what Haiku wrote out about two lines in a hundred state something and name
+no source. A build would have to mark them, as `read-N.md` marks a reference that does not hold.
+
+### S3 and S4: what a model does with a record
+
+The recorded opening of the third question of ten continuations, about a name that stood in a document of the first
+one's list, and of the six follow-ups of the gate. The record is put in the place of the empty plan and the first reply
+is asked again. Counted is a reply that states the fact, or reads the passage that the record names, and searches for
+nothing.
+
+| Form | Haiku: continuations, of 10 | follow-ups, of 6 | open model: continuations, of 10 | follow-ups, of 6 |
+|---|---|---|---|---|
+| today, the empty plan | 0 | 1 | 0 | 3 |
+| by reference | 0 | 1 | 0 | 2 |
+| written out | 1 | 5 | 0 | 4 |
+| `led` | 1 | 2 | 0 | 3 |
+
+`led` is no form of the plan: the written record, with a line in the opening that says to begin from it. It was asked
+to see whether a word was all that was missing.
+
+- *The continuations* tell less of a record's use than they were meant to. The first turn had read the passage in 6 of
+  the ten on Haiku and in 8 on the open model; the record names it, among others, in 3 and 7; and it tells the fact in
+  none and in one. They ask what a name has to do with a machine that it has nothing to do with, and the request that
+  writes a record out keeps what serves the question it was asked, not a sentence that ties nothing to it. So the open
+  model asked for the name with `find_entities` or `search` in all ten and in every form, and Haiku in all but one,
+  which it answered from the passages that its opening had read. It is the only fact of a list's documents that no
+  question asks for, so the suite has no other continuation to offer
+  ([#489](https://github.com/woldemarg/proj_sig_prod/issues/489)).
+- *The follow-ups* were meant as the control and are the better test. They ask for a plain fact, which the record
+  written out tells in 5 of 6 on Haiku and in 4 on the open model, and the first reply goes by it in 4 of those 5 and in
+  3 of those 4. By reference alone it tells none, and is no more used than an empty plan.
+- *What that use is worth.* Nothing in facts: with the empty plan both models answer all ten continuations and all six
+  follow-ups on `test-cases`. In calls, a follow-up takes four of the model, 0.004 to 0.005 USD and 12 to 18 seconds, of
+  which an answer from the record would save about half; a record costs 0.002 to 0.004 USD and is owed after each long
+  turn, which are two turns of three, whatever is asked next.
+
+### What this leaves for the plan
+
+- *Items are lost within a turn, not between turns.* Of the 270 members of the nine lists of fifteen on each corpus
+  Haiku had read 225 and stated 187, the open model 255 and 179. What they leave out is told
+  [above](#conversations-and-continuations): members tied over two sentences, and on the open model Ukrainian names that
+  no word calls an organization. A change that gains facts is to be looked for there.
+- *Except where the open model looks for a subject of no name.* There it loses in the search, the more so in a question
+  of several parts ([above](#wide-questions-under-a-small-window)), and that is what the places were meant for. They do
+  not change its first step. A smaller thing is at hand: it writes its searches with an `AND`, which the tool does not
+  know.
+- *The empty plan is still in every opening*, and a paragraph of the system text still asks the model to keep it
+  current, which neither does. To take both out is a new version of that text, with a gate of its own, since it changes
+  every opening. It is proposed here and not built; the owner decides.
+- *The study can be asked again* on a corpus where a subject has a place on the map, or with continuations that ask for
+  a plain fact which the first turn read and did not tell. On those a record may yet show a gain; on these it could not.
+  The prototype and the two tools that asked the models are kept on a branch, `a5g/a5g.5-prototype`, and are no part of
+  `develop`.

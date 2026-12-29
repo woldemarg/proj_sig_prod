@@ -134,10 +134,11 @@ What waits are the decisions of section 4.
 
 | | |
 |---|---|
-| **State** | In work since 2026-12-28 ([plan](../plans/agent-plan-and-answers.md)), issues #462 and #477 |
+| **State** | In work since 2026-12-28 ([plan](../plans/agent-plan-and-answers.md)), issues #462 and #477. The study is read, and neither the record nor the places is built |
 | **Why** | [Measured] Of 3,645 stored answers of the recorded runs six are a tool call written as text, all on the open model. Neither model keeps `plan.md`: it was written in 1 % of the long turns of one and in 14 % of the other's. `describe` is 1 % of the calls at most, and nothing that the loop says leads to the map |
-| **Builds** | a rule by which a call written as text is no answer; then, only as a study on both models decides, a record of a long turn in the plan (`context.record`) and a plan over the places of a question on the map (`context.places`), each behind a key that is off |
+| **Builds** | a rule by which a call written as text is no answer; the evals checked, extended and read on both models; a page that shows no empty plan. A record of a long turn in the plan (`context.record`) and a plan over the places of a question on the map (`context.places`) were to be built only if a study on both models held |
 | **Gate** | read on `claude-haiku-5-5` and on an open model of 26 billion parameters; a rule holds when it holds on each, and no bound lies inside what passes of one build differ by |
+| **Told us** | [Measured] on both models ([report](../reports/agent-service.md#what-the-plan-is-for-a-study-on-two-models-2026-12-29)): shown the places of a question, neither changes its first step; a record of what a turn had read is used where it tells the very fact asked next, which it seldom does, and both answer all such questions without it. Of the lists of fifteen each model leaves out members tied over two sentences, and the open one Ukrainian names that no word calls an organization: items are lost within a turn, not between turns |
 
 ### A6. Later
 
