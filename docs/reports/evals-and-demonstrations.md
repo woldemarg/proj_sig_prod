@@ -47,8 +47,9 @@ chats were tried after that.
   load went on. The document's state gives the gateway's code and not the server's.
 - **The first map of `lifelong` waits for one long job and then in a queue.** The growth of the first batch took 253
   seconds; on `wiki-150` it is 153 of the 226. Then the first epoch could be published, and that job of a tenth of a
-  second waited 337 seconds: the graph service takes its jobs in the order of their arrival, and the growth and the
-  structural layer of later batches stood before it.
+  second waited 337 seconds: one worker of the graph service took growths and publications in the order of their
+  arrival, and the growths of later batches stood before it. Since issue #483 publications have a worker of their own
+  ([below](#the-publication-by-a-worker-of-its-own-2026-12-29)).
 - **`lifelong` from its card is not the recorded run.** Batches are sealed by size, 52 where the recorded run had 63, and
   epochs that wait together get one map. The recorded run ended with 1,193 concepts, 20 domains and 63 groups after the
   same retirement ([report](lifelong-demo.md)); this one has 1,277, 29 and 65. The card loads in 22 minutes and settles in
@@ -145,11 +146,31 @@ figure for the key, which the plan names as the check, counts more than this wal
    its source.
 3. **The first map of a big load waits in a queue**, as [above](#the-three-cards).
 
+## The publication by a worker of its own (2026-12-29)
+
+Issue #483 gave `graph.publish_epoch` its own worker. `lifelong` was loaded from its card twice into one stack, not the
+walk's: first with the graph service as it was, then with the changed one, under the same profiles. Seconds:
+
+| | the walk | before | after |
+|---|---:|---:|---:|
+| longest wait of a publication in the queue | 337 | 62 | 4 |
+| median wait of a publication | – | 0.8 | 0.5 |
+| longest wait of a growth in the queue | – | 29 | 106 |
+| publications that ended while a growth ran, of 52 | – | 0 | 28 |
+| first map | 639 | 90 | 83 |
+| everything loaded | 1,346 | 1,193 | 863 |
+| settled | 3,036 | 1,517 | 1,142 |
+| analytics runs | 43 | 49 | 51 |
+
+- **A ready epoch waits for seconds**, also where growths queue longer than before.
+- **The first map gains little here**: on this stack the first epoch had waited 11 seconds, not 337. The gain of minutes
+  that the walk's times promise was not measured.
+- **The shorter load is not the change's.** The second load found the mentions of the same texts stored: its extraction
+  took 4 seconds of work, the first one's 1,170. So the two totals do not show what the change costs or saves; the
+  analytics runs, 51 for 49, show no flood of them.
+
 ## Left open
 
-- The publication of an epoch could go before the growth of later batches in the graph service's queue. Every big corpus
-  would have its first map sooner, by about five and a half minutes here, whether it comes from a card or not. It is a
-  change of how jobs are claimed, so a package of its own.
 - `any` with one item could be read as the item itself, as a name of two words is now. It is a change of the agent's
   tools, so a package of its own too.
 - Whether formulas are worth a renderer on the page is the owner's to say.

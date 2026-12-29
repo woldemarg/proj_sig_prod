@@ -1,9 +1,9 @@
 """The graph process (04 §9; plan decision 11): `python -m ig_graph` registers the service's profile sets (09 §3.1:
 `profiles.json`, and `live.json` with the `qwen3` and `gemini` growth profiles of the live corpora and each one's
 `-multilingual` profile, centred by script, 04 §3), serves `/health`, `/ready` and `/metrics` on the main thread and
-runs two workers on daemon threads, `graph-latent` and `graph-structural` (04 §9), so that a structural build never
-waits behind a growth. When the server stops, the jobs being run go back to the queue (11 §9); a batch stopped
-part-way rolls back.
+runs three workers on daemon threads, `graph-latent`, `graph-epochs` and `graph-structural` (04 §9), so that neither a
+publication nor a structural build waits behind a growth. When the server stops, the jobs being run go back to the
+queue (11 §9); a batch stopped part-way rolls back.
 
 `IG_DATABASE_URL` connects as role `graph`. `/metrics` gives the statistics that `growth_log` holds of each corpus's
 latest batch (04 §4). ponytail: one job at a time a role; the epoch lag is the coordinator's corpus metric.
@@ -23,7 +23,8 @@ from ig_graph import epochs, latent, structural
 
 log = logging.getLogger("ig_graph")
 SCHEMA_VERSION = 42  # the last migration this release reads; `/ready` needs the database at it or beyond
-HANDLERS: dict[str, Handler] = {latent.JOB: latent.grow, epochs.JOB: epochs.publish}  # `graph-latent`
+# a worker each: `graph-latent`, `graph-epochs`, `graph-structural`
+HANDLERS: dict[str, Handler] = {latent.JOB: latent.grow, epochs.JOB: epochs.publish, structural.JOB: structural.build}
 LATEST = """
 SELECT DISTINCT ON (r.corpus_id) r.corpus_id, l.statistics
 FROM graph.growth_log l JOIN graph.growth_runs r USING (growth_run)
@@ -82,16 +83,15 @@ def main() -> None:
     config = settings.load(Settings)
     logs.configure("graph")
     try:
-        latent_worker = Worker(config.database_url, "graph", HANDLERS)
-        structural_worker = Worker(config.database_url, "graph", {structural.JOB: structural.build})
-        register(latent_worker.conn, "ig_graph")
+        workers = [Worker(config.database_url, "graph", {job: handler}) for job, handler in HANDLERS.items()]
+        register(workers[0].conn, "ig_graph")
     except Exception:
         log.exception("the worker stopped")
         sys.exit(1)
-    latent_worker.start(config.graph_poll_seconds)
-    structural_worker.start(config.graph_poll_seconds)
+    for worker in workers:
+        worker.start(config.graph_poll_seconds)
     app = create(config.database_url)
-    with serving(latent_worker, structural_worker):
+    with serving(*workers):
         uvicorn.run(app, host=config.graph_http_host, port=config.graph_http_port, log_config=None)
 
 

@@ -110,6 +110,7 @@ flowchart TB
         ENT_X["entity-extractor<br/>(GPU)"]
         ENT_R["entity-resolver"]
         GR_L["graph-latent"]
+        GR_E["graph-epochs"]
         GR_S["graph-structural"]
         AN_W["analytics-worker"]
         DESC_W["description-worker"]
@@ -149,6 +150,7 @@ flowchart TB
     ENT_X --> S_ENT
     ENT_R --> S_ENT
     GR_L --> S_GR
+    GR_E --> S_GR
     GR_S --> S_GR
     AN_W --> S_AN
     DESC_W --> S_DESC
