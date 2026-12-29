@@ -409,7 +409,9 @@ deployment's input, not the repository's, and is never committed or copied into 
 a reader of a long trace does not hold up a write. It holds text of the corpora and is no system of record: nothing reads
 it but its page, and losing it loses no result. Each service deletes the traces of its own project once they are
 `IG_TRACE_DAYS` old, at its start and then every hour, a hundred at a call; the file's space is used again. What is deleted
-elsewhere, a session of the agent or a description, stays in its trace until that age. `down -v` erases the volume.
+elsewhere, a session of the agent or a description, stays in its trace until that age. **Once tracing is switched off,
+no service deletes by age**: what was written stays in the volume until the volume is removed, by itself (`docker volume
+rm <project>_mlflow`, after an `up` without `tracing.yaml`) or with the stack's others by `down -v`.
 
 ---
 

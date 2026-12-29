@@ -113,40 +113,20 @@ def root(name: str, given: Any, *, session: str | None = None, **tags: object) -
     `session` are read as one conversation."""
     if _project is None:
         return _open(None)
-    import mlflow
-
     held = {"mlflow.trace.session": session} if session else {}
-    return _open(
-        _safely(
-            lambda: mlflow.start_span_no_context(
-                name, inputs=_plain(given), tags=_texts(tags), metadata=held, experiment_id=_project
-            )
-        )
-    )
+    return _open(_begun(name, given, tags=_texts(tags), metadata=held, experiment_id=_project))
 
 
 def span(name: str, kind: str, given: Any, **attributes: Any) -> AbstractContextManager[Span]:
     """A step inside the open trace, of one of MLflow's kinds (`CHAIN`, `TOOL`, `CHAT_MODEL`). Work given to another
     thread takes a copy of its context along, one for each call; without an open trace nothing is written."""
     parent = _live.get()
-    if parent is None:
-        return _open(None)
-    import mlflow
-
-    return _open(
-        _safely(
-            lambda: mlflow.start_span_no_context(
-                name, span_type=kind, parent_span=parent, inputs=_plain(given), attributes=attributes
-            )
-        )
-    )
+    return _open(parent and _begun(name, given, span_type=kind, parent_span=parent, attributes=attributes))
 
 
 def chat(request: dict[str, Any]) -> AbstractContextManager[Span]:
     """A model call inside the open trace: the `request` as the gateway gets it, but for a turn's `replay`, which is the
     provider's own form of what the turn says."""
-    if _live.get() is None:
-        return _open(None)
     shown = request | {"messages": [_shown(message) for message in request["messages"]]}
     given = {"mlflow.message.format": "openai", "mlflow.chat.tools": request.get("tools") or []}
     return span("chat", "CHAT_MODEL", shown, **given)
@@ -176,6 +156,12 @@ def drained(seconds: float) -> bool:
     return not _queue._queue.unfinished_tasks
 
 
+def _begun(name: str, given: Any, **how: Any) -> LiveSpan | None:
+    import mlflow
+
+    return _safely(lambda: mlflow.start_span_no_context(name, inputs=_plain(given), **how))
+
+
 @contextlib.contextmanager
 def _open(live: LiveSpan | None) -> Iterator[Span]:
     if live is None:
@@ -195,7 +181,7 @@ def _open(live: LiveSpan | None) -> Iterator[Span]:
             tag(state=state)
         raise
     finally:
-        _live.reset(before)
+        _safely(_live.reset, before)  # which another context than the one it was opened in refuses
         _safely(live.end)
 
 

@@ -21,6 +21,8 @@ ANSWER = {
     "usage": {"prompt_tokens": 90, "completion_tokens": 10, "total_tokens": 100, "cached_prompt_tokens": 80},
 }
 
+SIGNS = ("PYTEST_CURRENT_TEST", "GITHUB_ACTIONS", "CI")
+
 
 class Stopped(Exception):
     """What a service raises when its caller cancels."""
@@ -122,6 +124,19 @@ def test_what_ends_a_trace_is_told_apart_and_passed_on_as_it_was(
     [key] = server.traces
     assert server.tags(key) == {"state": state}
     assert [span.failed for span in server.spans[key]] == [state == "failed"] * 2
+    stopped = None if state == "failed" else state  # a step that failed has its error
+    assert [span.attributes.get("state") for span in server.spans[key]] == [stopped] * 2
+
+
+def test_a_trace_left_in_another_context_ends_its_work_as_an_untraced_one_does(server: Server) -> None:
+    def work() -> Iterator[int]:
+        with tracing.root("turn", None):
+            yield 1
+        yield 2
+
+    made = work()
+    assert [contextvars.copy_context().run(next, made) for _ in range(2)] == [1, 2]
+    assert tracing.drained(5) and len(server.traces) == 1
 
 
 def test_what_mlflow_would_lose_a_span_or_a_trace_for_is_written_as_a_text(server: Server) -> None:
@@ -170,12 +185,12 @@ def test_a_failure_within_mlflow_is_a_line_of_its_type_and_the_work_goes_on(
 
 
 def run(code: str, *args: str, seconds: float = 60.0) -> subprocess.CompletedProcess[str]:
-    """`code` in a process of its own, after the lines each of them needs."""
+    """`code` in a process of its own, after the lines each of them needs, and with no sign of a test: MLflow sends no
+    usage data where it sees one, whatever it is told."""
     head = "import sys, time\nfrom ig_common import tracing\nurl = sys.argv[1] if sys.argv[1:] else None\n"
     command = [sys.executable, "-c", head + textwrap.dedent(code), *args]
-    return subprocess.run(
-        command, capture_output=True, text=True, timeout=seconds, env=os.environ | {"PYTHONUTF8": "1"}
-    )
+    env = {name: value for name, value in os.environ.items() if name not in SIGNS} | {"PYTHONUTF8": "1"}
+    return subprocess.run(command, capture_output=True, text=True, timeout=seconds, env=env)
 
 
 @pytest.mark.parametrize(("url", "days"), [(None, 14), ("http://127.0.0.1:1", 0)])
@@ -316,8 +331,13 @@ def test_the_process_connects_to_the_server_and_to_no_other_address() -> None:
         done = run(
             """
             import socket
-            seen, real = set(), socket.socket.connect
-            socket.socket.connect = lambda self, to: (seen.add("%s:%s" % to[:2]), real(self, to))[1]
+            seen, found, connect = set(), socket.getaddrinfo, socket.socket.connect
+            def known(host, port):  # another one is refused here, so that a failing run sends nothing either
+                seen.add(f"{host}:{port}")
+                if host != "127.0.0.1":
+                    raise OSError("not the server's")
+            socket.getaddrinfo = lambda host, port, *more, **how: known(host, port) or found(host, port, *more, **how)
+            socket.socket.connect = lambda self, to: known(*to[:2]) or connect(self, to)
             tracing.start(url, "probe", 14)
             while not tracing.drained(0):
                 time.sleep(0.05)

@@ -102,14 +102,14 @@ class Generator:
             try:
                 ask = generate.asked(self.client, time.monotonic() + self.deadline, correlation)
                 state = generate.generate(conn, corpus, node, token, profile, ask, origin, put, correlation)
-                if state == "failed":
-                    trace.failed(state)
-                trace.gave({"state": state})
-                tracing.tag(state=state or "lost")  # its claim is another's
-                return state
             except Exception:  # recorded at once, so that the claim neither waits out its lease
                 summaries.fail(conn, corpus, node, token, FAULT)
                 raise
+            if state == "failed":
+                trace.failed(state)
+            trace.gave({"state": state})
+            tracing.tag(state=state or "lost")  # its claim is another's
+            return state
 
     def several(
         self,

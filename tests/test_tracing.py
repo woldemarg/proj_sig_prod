@@ -3,6 +3,7 @@ itself is held in `libs/ig_common/tests/test_tracing.py`."""
 
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -52,6 +53,8 @@ def test_tracing_is_on_only_once_its_own_server_has_answered() -> None:
             with tracing.root("turn", None):
                 pass
             assert tracing.drained(5) and len(server.traces) == 1
+            held: Any = tracing._queue
+            assert (held._queue.maxsize, held._max_workers) == (200, 2)  # what may wait, and SQLite's writers
 
 
 def test_the_override_starts_the_server_the_two_services_write_to_and_shows_it_on_the_loopback_alone() -> None:
@@ -63,6 +66,7 @@ def test_the_override_starts_the_server_the_two_services_write_to_and_shows_it_o
         days = f"${{IG_TRACE_DAYS:-{held['trace_days'].default}}}"  # one default, with Compose and without
         assert service == {"environment": {"IG_MLFLOW_URL": "http://mlflow:5000", "IG_TRACE_DAYS": days}}  # no wait
     assert server["ports"] == ["127.0.0.1:${IG_MLFLOW_PORT:-8090}:5000"]
+    assert server["environment"]["MLFLOW_DISABLE_TELEMETRY"] == "true"
     hosts = server["environment"]["MLFLOW_SERVER_ALLOWED_HOSTS"].split(",")
     assert {"mlflow:5000", "127.0.0.1:${IG_MLFLOW_PORT:-8090}"} <= set(hosts) and "*" not in "".join(hosts)
     base = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text("utf-8"))["x-hardened"]
