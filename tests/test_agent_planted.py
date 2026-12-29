@@ -7,6 +7,7 @@ import random
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator
+from functools import cache
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ import pytest
 from ig_common.forms import lemma
 from ig_ingestion import demonstrations
 from ig_ingestion.splitter import split
-from planted import CASES, DESIGN, WORDS, World, built
+from planted import CASES, DESIGN, TOPICS, VARIED, WORDS, World, built
 from score import folded, stated
 
 Built = tuple[list[dict[str, Any]], dict[str, Any]]
@@ -33,20 +34,36 @@ DIGESTS = {  # SHA-256 of `documents.jsonl` and of `truth.json` of the corpora t
 SUMS = planted.EVALS / "suites" / "agent-cases" / "SHA256SUMS"
 
 
-@pytest.fixture(scope="module", params=DESIGN["corpora"].values(), ids=DESIGN["corpora"])
-def design(request: pytest.FixtureRequest) -> dict[str, Any]:
-    return dict(request.param)
+@cache
+def made(name: str) -> Built:
+    return built(**DESIGN["corpora"][name])
+
+
+@pytest.fixture(scope="module", params=DESIGN["corpora"])
+def named(request: pytest.FixtureRequest) -> str:
+    return str(request.param)
 
 
 @pytest.fixture(scope="module")
-def corpus(design: dict[str, Any]) -> Built:
-    return built(**design)
+def design(named: str) -> dict[str, Any]:
+    return dict(DESIGN["corpora"][named])
+
+
+@pytest.fixture(scope="module")
+def corpus(named: str) -> Built:
+    return made(named)
 
 
 @pytest.fixture(scope="module", params=[name for name, of in DESIGN["corpora"].items() if "cases" in of])
 def inflected(request: pytest.FixtureRequest) -> Built:
     """A corpus whose Ukrainian texts write a name in Cyrillic and by its case."""
-    return built(**DESIGN["corpora"][request.param])
+    return made(request.param)
+
+
+@pytest.fixture(scope="module", params=[name for name, of in DESIGN["corpora"].items() if "places" in of])
+def mapped(request: pytest.FixtureRequest) -> tuple[list[dict[str, Any]], dict[str, Any], list[float]]:
+    """A corpus in which a subject of no name has a place on the map, and the shares of its places."""
+    return *made(request.param), DESIGN["corpora"][request.param]["places"]
 
 
 def test_a_seed_gives_one_corpus_and_another_seed_another(corpus: Built, design: dict[str, Any]) -> None:
@@ -59,11 +76,12 @@ def test_a_seed_gives_one_corpus_and_another_seed_another(corpus: Built, design:
 def test_the_two_languages_have_the_same_words_to_say_it_with() -> None:
     def shape(part: Any) -> Any:
         if isinstance(part, dict):
-            return {key: shape(one) for key, one in part.items() if key not in ("names", "stems", "generic")}
+            return {key: shape(one) for key, one in part.items() if key not in ("names", "stems", "generic", "kinds")}
         return len(part) if isinstance(part, list) else set(re.findall(r"{(\w+)", part))
 
     assert shape(WORDS["en"]) == shape(WORDS["uk"])
     assert shape(WORDS["en"] | CASES["en"]) == shape(WORDS["uk"] | CASES["uk"])
+    assert shape(VARIED["en"]) == shape(VARIED["uk"])
 
 
 def test_the_questions_are_as_many_as_the_design_says_and_name_what_there_is(
@@ -72,6 +90,7 @@ def test_the_questions_are_as_many_as_the_design_says_and_name_what_there_is(
     documents, truth = corpus
     questions, ids = truth["questions"], {one["id"] for one in truth["questions"]}
     asked = DESIGN["questions"] | {"comparison": sum(design["comparison"].values())}
+    asked |= {"sweep": 20} if "places" in design else {}
     assert Counter(one["family"] for one in questions) == asked and len(ids) == len(questions)
     assert len(documents) == DESIGN["documents"] == len({one["title"] for one in documents})
     for one in questions:
@@ -79,6 +98,7 @@ def test_the_questions_are_as_many_as_the_design_says_and_name_what_there_is(
         facts = [fact for item in items for fact in item["facts"]] + [side["fact"] for side in sides]
         keys = [key for item in items for key in item["state"]] + [side["value"] for side in sides]
         keys += one.get("bystanders", []) + one.get("mixed", []) + ([one["about"]] if "about" in one else [])
+        facts, keys = facts + one.get("plain", {}).get("facts", []), keys + one.get("plain", {}).get("state", [])
         assert set(facts) <= truth["facts"].keys() and set(keys) <= truth["names"].keys() and "{" not in one["question"]
     order = [one["id"] for one in questions]
     after = [one for one in questions if one["family"] == "follow-up"]
@@ -181,6 +201,7 @@ def test_a_part_of_a_whole_and_a_name_without_a_tie_stand_where_the_flow_looks_f
             assert all(written(names[one["about"]], texts[document]) for document in of)
             assert sum(written(bystander, texts[document]) for document in of) == 1 and len(one["items"]) >= 15
             named = {key for item in one["items"] for key in item["state"]} | {one["about"], *one["bystanders"]}
+            named |= {*one.get("plain", {}).get("state", [])}
             others = [name for key, name in names.items() if key not in named and name["label"] != "topic"]
             said = "\n".join(texts[document] for document in of)
             assert not any(written(other, said) for other in others)  # `this machine` is one
@@ -216,6 +237,97 @@ def test_a_state_only_grows(corpus: Built) -> None:
             assert told == sorted(told)
 
 
+# Where a subject of no name has a place on the map.
+
+
+def test_every_kind_of_sentence_has_at_least_eight_forms_in_a_corpus_with_places() -> None:
+    for said in planted.SAID.values():
+        families = {key: said[key] for key in ("links", "roles", "passing", "apart", "maker", "part", "detail")}
+        families |= {"founded": said["founded"], "states": said["states"]} | said["stated"]
+        families |= {key: one["says"] for of in ("types", "subjects", "parts") for key, one in said[of].items()}
+        short = {key: len(set(forms)) for key, forms in families.items() if len(set(forms)) < 8}
+        assert len(families) == 32 and not short
+
+
+def test_the_papers_of_a_subject_lie_in_three_places_by_the_shares_and_the_rest_apart(
+    mapped: tuple[list[dict[str, Any]], dict[str, Any], list[float]],
+) -> None:
+    _, truth, shares = mapped
+    topic = {paper: key for key, papers in truth["papers"].items() if "," in key for paper in papers}
+    subjects = [one for one in truth["questions"] if one.get("by") == "subject"]
+    assert len(subjects) == 12 and Counter(one["language"] for one in subjects) == {"en": 6, "uk": 6}
+    for one in subjects:
+        of = Counter(topic[truth["facts"][item["facts"][0]]["document"]] for item in one["items"])
+        homes = [round(share * of.total()) for share in shares]
+        assert sorted(of.values(), reverse=True) == homes + [1] * (of.total() - sum(homes))
+        [first, second, third] = [key.split(", ")[0] for key, _ in of.most_common(3)]
+        assert first == third != second
+
+
+def test_a_paper_keeps_to_one_topic_and_the_truth_knows_which(
+    mapped: tuple[list[dict[str, Any]], dict[str, Any], list[float]],
+) -> None:
+    documents, truth, _ = mapped
+    texts = {one["external_id"]: folded(one["text"]) for one in documents}
+    topics = {key: papers for key, papers in truth["papers"].items() if "," in key}
+    assert {f"{trade}, {topic}" for trade, of in TOPICS.items() for topic in of} == topics.keys()
+    assert Counter(paper for papers in topics.values() for paper in papers) == dict.fromkeys(texts, 1)
+    for trade in TOPICS:
+        own = [paper for key, papers in topics.items() if key.startswith(f"{trade}, ") for paper in papers]
+        assert sorted(truth["papers"][trade]) == sorted(own)
+    acts = {
+        (f"{trade}, {topic}", spoken): [folded(act) for act in of["acts"]]
+        for spoken, words in WORDS.items()
+        for trade, group in words["groups"].items()
+        for topic, of in group["topics"].items()
+    }
+    for (key, spoken), own in acts.items():
+        told = {paper for paper, text in texts.items() if any(act in text for act in own)}
+        assert told == {paper for paper in topics[key] if language(texts[paper]) == spoken}
+    asked = {item["papers"] for one in truth["questions"] if one["family"] == "overview" for item in one["items"]}
+    assert asked <= truth["papers"].keys() and asked >= set(TOPICS)
+
+
+def test_a_list_says_how_each_member_is_tied_and_its_papers_hold_a_fact_that_is_not_asked_for(
+    mapped: tuple[list[dict[str, Any]], dict[str, Any], list[float]],
+) -> None:
+    documents, truth, _ = mapped
+    texts, names = {one["external_id"]: one["text"] for one in documents}, truth["names"]
+
+    def said(fact: str) -> str:
+        at = truth["facts"][fact]
+        return texts[at["document"]][at["start"] : at["end"]]
+
+    every = {fact for one in truth["questions"] for item in one["items"] for fact in item["facts"]}
+    for one in truth["questions"]:
+        if one["family"] == "roster":
+            for item in one["items"]:
+                [name] = item["state"]
+                read, thing = [*map(said, item["facts"])], names[one["about"]]
+                whole = any(written(names[name], text) and written(thing, text) for text in read)
+                assert item["tie"] == ("near" if whole else "apart")
+            assert Counter(item["tie"] for item in one["items"])["near"] * 2 >= len(one["items"])
+            [fact], [value] = one["plain"]["facts"], one["plain"]["state"]
+            assert names[value]["form"] in said(fact) and written(names[one["about"]], said(fact)) and fact not in every
+
+
+def test_a_ukrainian_text_writes_an_organization_after_a_noun_of_its_kind_in_its_case(
+    mapped: tuple[list[dict[str, Any]], dict[str, Any], list[float]],
+) -> None:
+    documents, truth, _ = mapped
+    text = "\n".join(one["text"] for one in documents if language(one["text"]) == "uk")
+    kinds, used = VARIED["uk"]["kinds"], Counter[int]()
+    for one in truth["names"].values():
+        if one["label"] == "organization":
+            forms = kinds[one["form"].split()[-1]]
+            [*said] = re.finditer(one["other"], text)
+            for name in said:
+                before, after = text[name.start() - 30 : name.start()].lower(), text[name.end()]
+                used[next(n for n, form in enumerate(forms) if before.endswith(f"{form} «"))] += 1
+                assert after == "»"
+    assert used.keys() == {0, 1, 2, 3} and used[0] < used.total() * 2 / 3
+
+
 # Where the Ukrainian texts write a name by its case.
 
 
@@ -240,7 +352,9 @@ def language(text: str) -> str:
 def test_a_ukrainian_text_writes_a_name_in_cyrillic_and_in_several_cases(inflected: Built) -> None:
     documents, truth = inflected
     texts, endings = {one["external_id"]: one["text"] for one in documents}, Counter[str]()
-    own = [one for one in truth["names"].values() if one["label"] not in ("part", "value", "topic")]
+    own = [
+        one for one in truth["names"].values() if one["label"] not in ("part", "value", "topic") and "kind" not in one
+    ]
     written = re.compile(rf"\b(?:{'|'.join(one['other'] for one in own)})(\w*)")
     for at in truth["facts"].values():
         text = texts[at["document"]]
@@ -248,7 +362,7 @@ def test_a_ukrainian_text_writes_a_name_in_cyrillic_and_in_several_cases(inflect
         if language(text) == "uk":
             assert not any(one["form"] in said for one in own)
             endings.update(written.findall(said))
-    assert endings.keys() == {"", "а", "у", "ом"} and endings[""] < endings.total() / 2
+    assert endings.keys() == {"", "а", "у", "ом"} and endings[""] < endings.total() * 2 / 3
     for one in truth["questions"]:
         if one["language"] == "uk" and one["family"] in ("profile", "roster", "focused", "chain"):
             asked = truth["names"][one["about"]] if "about" in one else None

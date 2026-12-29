@@ -3,7 +3,15 @@
     "dev": {"seed": 5101, "comparison": {"dated": 4, "undated": 3, "state": 3}},
     "test": {"seed": 7207, "comparison": {"dated": 4, "undated": 3, "state": 3}},
     "dev-cases": {"seed": 5309, "cases": true, "comparison": {"dated": 8, "undated": 4, "state": 4, "variant": 4}},
-    "test-cases": {"seed": 7413, "cases": true, "comparison": {"dated": 8, "undated": 4, "state": 4, "variant": 4}}
+    "test-cases": {"seed": 7413, "cases": true, "comparison": {"dated": 8, "undated": 4, "state": 4, "variant": 4}},
+    "dev-cases-2": {
+      "seed": 5521, "cases": true, "places": [0.4, 0.2, 0.1],
+      "comparison": {"dated": 8, "undated": 4, "state": 4, "variant": 4}
+    },
+    "test-cases-2": {
+      "seed": 7639, "cases": true, "places": [0.4, 0.2, 0.1],
+      "comparison": {"dated": 8, "undated": 4, "state": 4, "variant": 4}
+    }
   },
   "committed": {
     "dev-cases": {"version": 1, "documents": "demos/agent-cases-dev", "truth": "suites/agent-cases/dev"},

@@ -1,0 +1,640 @@
+{
+ "en": {
+  "parts": {
+   "training": {
+    "says": [
+     "For the first {n} days {who} shows each newcomer in {trade} how things are done.",
+     "A newcomer in {trade} works beside {who} for {n} days before being given a place.",
+     "In {trade} it is {who} who teaches the newcomers, {n} days each.",
+     "The newcomers in {trade} answer to {who} until {n} days have passed.",
+     "{who} writes down how every newcomer in {trade} has done, and tells them after {n} days."
+    ]
+   },
+   "disputes": {
+    "says": [
+     "Whoever has a complaint about poor work in {trade} goes to {who} and hears within {n} days.",
+     "{who} settles complaints in {trade}, and never takes longer than {n} days.",
+     "When work in {trade} is found poor, {who} decides within {n} days who pays.",
+     "In {trade} a poor piece may be brought back to {who} for {n} days.",
+     "Buyers who complain about {trade} are received by {who}, and have their answer in {n} days."
+    ]
+   },
+   "reserves": {
+    "says": [
+     "In {trade} {who} puts something aside each month, enough for {n} bad days.",
+     "The reserve of {trade} for bad years lies with {who} and covers {n} days.",
+     "{who} counts the reserve of {trade} twice a year, so that it lasts for {n} days.",
+     "Should a bad year come, {trade} can live for {n} days on what {who} keeps.",
+     "Nobody in {trade} may touch the reserve without {who}; it is meant for {n} days."
+    ]
+   },
+   "tools": {
+    "ask": "How do the different trades of this corpus look after their shared tools: who answers for them in each trade, and who lends them between the trades?",
+    "says": [
+     "The shared tools of {trade} are in the care of {who}, who checks them every {n} days.",
+     "{who} keeps the list of shared tools in {trade} and asks for each one back after {n} days.",
+     "In {trade} nobody takes a shared tool without telling {who}, and it is due back in {n} days.",
+     "Every {n} days {who} sharpens and oils what the people of {trade} use in common.",
+     "Whoever in {trade} needs a shared tool has it from {who} for {n} days.",
+     "{who} answers for the shared tools of {trade} and replaces a broken one within {n} days.",
+     "The chest with the shared tools of {trade} is opened by {who}, and all is counted every {n} days.",
+     "When a shared tool is lost in {trade}, {who} is told first and finds another in {n} days."
+    ],
+    "joint": "Tools are lent from one trade to another by {who}."
+   }
+  },
+  "types": {
+   "vessel": {
+    "says": [
+     "The {x} belongs to {owner}.",
+     "{owner} had the {x} tarred and sent out again.",
+     "The {x} sails for {owner} from spring to autumn.",
+     "The crew of the {x} is paid by {owner}.",
+     "{owner} bought the {x} with borrowed money.",
+     "On every voyage the {x} brings salt for {owner}."
+    ]
+   },
+   "festival": {
+    "says": [
+     "{owner} sets up the tables for the {x}.",
+     "{owner} has a stall of its own at the {x}.",
+     "The music at the {x} is paid for by {owner}.",
+     "{owner} opens the {x} each year with a short speech.",
+     "The {x} is held in the yard of {owner}.",
+     "{owner} sends out the invitations to the {x}."
+    ]
+   },
+   "award": {
+    "says": [
+     "The {x} was handed to {owner} in front of everyone.",
+     "{owner} received the {x} after the second vote.",
+     "In the end the judges gave the {x} to {owner}.",
+     "{owner} is proud of the {x}, which it won without a rival.",
+     "The {x} that {owner} won stands there on a shelf.",
+     "Nobody was surprised when {owner} got the {x}."
+    ]
+   },
+   "publication": {
+    "says": [
+     "{owner} prints the {x} in its own cellar.",
+     "Every issue of the {x} leaves the house of {owner}, where it is printed.",
+     "A piece by {owner} stands on the first page of the {x}.",
+     "{owner} writes for the {x} once a month.",
+     "{owner} buys the paper for the {x}, which it prints itself.",
+     "{owner} answers the letters of readers in the {x}."
+    ]
+   }
+  },
+  "passing": [
+   "The gate of {x} was painted green last week.",
+   "Word came from {x} that the meeting would be short.",
+   "Two chairs from {x} still stand in the corner."
+  ],
+  "apart": [
+   "{n} keeps the spare key to the machine that this paper describes.",
+   "The belts of the installation described here are changed by {n}.",
+   "{n} lends the hall in which the machine of this paper stands.",
+   "Whoever wants to see the machine described here has to ask {n}."
+  ],
+  "maker": [
+   "What this paper describes is made by {n}.",
+   "{n} has a workshop of its own in which the thing described here is made.",
+   "Everything described here leaves the workshop of {n}, where it is made.",
+   "Whoever needs what this paper describes can order it from {n}, which makes it.",
+   "What is described in this paper is made by the hands of {n}."
+  ],
+  "part": [
+   "The {p} is kept on the upper shelf, apart from the rest.",
+   "The {p} is weighed each time before it is sent.",
+   "The {p} has not been changed in ten years.",
+   "The {p} is sold singly and by the dozen.",
+   "A drawing of the {p} hangs by the door."
+  ],
+  "detail": [
+   "{n} pieces are finished in a year.",
+   "Counted over a year, that makes {n} pieces.",
+   "A year's work comes to {n} pieces.",
+   "Within a year {n} pieces are made and stamped.",
+   "The count for one year is {n} pieces."
+  ],
+  "founded": [
+   "It took {n} coins to found {x}, and the first accounts were kept by {who}.",
+   "{who} wrote the first accounts of {x}, which was founded with {n} coins.",
+   "The founding of {x} cost {n} coins, and {who} kept the first books.",
+   "With {n} coins {x} was set up, and {who} was the first to keep its accounts.",
+   "The first accounts of {x}, in the hand of {who}, open with {n} coins for its founding.",
+   "{x} began with {n} coins, and its first accounts were the work of {who}."
+  ],
+  "stated": {
+   "holds": [
+    "Filled to the brim, the {x} takes {n} litres.",
+    "{n} litres is what the {x} holds.",
+    "The {x} was measured and found to hold {n} litres.",
+    "It takes {n} litres to fill the {x}.",
+    "The {x} has room for {n} litres.",
+    "The sheet gives {n} litres as what the {x} holds."
+   ],
+   "weighs": [
+    "{n} kilograms is the weight of the {x}.",
+    "The {x} was weighed at {n} kilograms.",
+    "The weight of the {x} is given as {n} kilograms.",
+    "The carrier wrote down {n} kilograms for the {x}.",
+    "The plate of the {x} says {n} kilograms.",
+    "The load sheet puts the {x} at {n} kilograms."
+   ],
+   "turns": [
+    "The {x} runs at {n} turns a minute.",
+    "The plate of the {x} says {n} turns a minute.",
+    "At work the {x} does {n} turns a minute.",
+    "{n} turns a minute is the speed of the {x}.",
+    "The speed of the {x} was measured as {n} turns a minute.",
+    "In one minute the {x} turns {n} times."
+   ]
+  },
+  "states": [
+   "Up to the day of this paper the {x} has worked {n} hours.",
+   "{n} working hours are entered for the {x} so far.",
+   "The {x} has now run for {n} hours in all.",
+   "The hours of the {x} have now reached {n}.",
+   "So far the {x} has done {n} hours of work."
+  ],
+  "subjects": {
+   "damp": {
+    "says": [
+     "The sacks by the north door were so wet that what lay in them had to be given away.",
+     "After the flood in the lane a good third of it smelt and could not be sold.",
+     "Water ran down the inside of the window and into the boxes, and nothing in them was saved."
+    ]
+   },
+   "light": {
+    "says": [
+     "After sunset they laid the tools down, as no candle was left in the house.",
+     "Fog lay on the panes all week, and the finer pieces waited for a clear day.",
+     "The oil for the lamps ran out at noon, and everyone was sent home."
+    ]
+   },
+   "roads": {
+    "says": [
+     "A fallen tree lay across the track, and the boxes stood at the inn for a week.",
+     "The ford was too deep after the rain, so the load came three weeks behind its date.",
+     "Two wheels broke on the stones, and the buyer had his goods when the fair was over."
+    ]
+   },
+   "noise": {
+    "ask": "Where do the documents speak of neighbours who were disturbed by the noise of the work?",
+    "says": [
+     "The neighbours could not sleep for the noise and came to the door at midnight.",
+     "The noise of the work carried over the wall, and the people next door wrote a letter about it.",
+     "Hammering before six was given up after the house opposite had asked for it three times.",
+     "The widow across the yard said that her cups danced on the shelf all morning.",
+     "Felt was laid under the benches, because every blow was heard in the next house.",
+     "An old man from the corner house asked for one quiet day a week, and was given it.",
+     "Since the school stands beside the yard, nothing loud is done there before noon.",
+     "The people upstairs moved out in May, as the din never stopped."
+    ]
+   },
+   "water": {
+    "ask": "What do the documents say about work that was held up because there was not enough water?",
+    "says": [
+     "There was not enough water in the well, and the work was held up for two days.",
+     "For want of water the morning's work was put off until the evening.",
+     "The well ran dry in August, and buckets were carried from the far end of the village.",
+     "The pipe froze at the bend, so the tubs stood empty until Thursday.",
+     "The stream had sunk to a thread, and only one shift in three could be run.",
+     "Each house was given six buckets a day, and by ten in the morning they were used up.",
+     "The tap at the gate gave nothing but sand, and people sat on the steps and waited.",
+     "A crack in the cistern let everything out overnight, and the week was lost."
+    ]
+   },
+   "pests": {
+    "ask": "Which documents tell of stores that mice or insects got into?",
+    "says": [
+     "Mice got into the store and gnawed through eleven bags.",
+     "Insects were found in the store, so every shelf was emptied and scalded.",
+     "Small holes in the covers showed that moths had been at them since autumn.",
+     "A cat was taken in after droppings had been seen behind the chests.",
+     "Something had eaten the glue out of the bindings, and tiny wings lay on the floor.",
+     "The beetles came with a load of old planks and were in everything by June.",
+     "Rats had dug under the wall, and nothing edible is kept there any more.",
+     "Bags are now hung from the beams, since whatever stood on the floor was nibbled."
+    ]
+   },
+   "illness": {
+    "ask": "Where is it told that people stayed away from work because they were ill?",
+    "says": [
+     "Half of the people stayed away from work that week because they were ill.",
+     "Four were ill at once, and the others did their work for them.",
+     "A fever went from bench to bench, and by Friday only the youngest was left.",
+     "The doctor came twice and sent everyone who coughed to bed.",
+     "She came back after a month, still pale, and was given the lightest tasks.",
+     "His back gave way in March, and he did not return until the leaves were out.",
+     "Soup was carried to three houses, since nobody there could get up.",
+     "By the doctor's order the shutters stayed closed for nine days."
+    ]
+   },
+   "pay": {
+    "ask": "What does the corpus say about wages that were paid late or not in full?",
+    "says": [
+     "The wages for May were paid three weeks late.",
+     "Only two thirds of the wages were paid, and the rest was promised for the autumn.",
+     "On Saturday the cash box was empty, and people went home with a note in place of coins.",
+     "Some took flour and candles in exchange for what they were owed.",
+     "The clerk asked everyone to be patient until the big buyer had settled.",
+     "He had earned forty coins and was handed twenty-five.",
+     "After the second month without money three of the best hands left.",
+     "What had been held back since winter was counted out at last on a Monday."
+    ]
+   },
+   "post": {
+    "ask": "Which documents tell of letters that went to the wrong person or never arrived?",
+    "says": [
+     "The letter went to the wrong person and came back opened.",
+     "Two letters sent in March never arrived.",
+     "The envelope lay under a neighbour's mat until somebody swept there.",
+     "The address had run in the rain, and the postman took it to another street.",
+     "Nobody knew of the meeting, for the notes about it were found in a ditch.",
+     "An answer was awaited for six weeks, until it turned out that nothing had been received.",
+     "The boy had left the whole bundle on a bench and told nobody.",
+     "Since then everything of weight is sent twice, by two different ways."
+    ]
+   },
+   "size": {
+    "ask": "Where do the documents speak of orders that were made to the wrong size?",
+    "says": [
+     "The order was made to the wrong size, and all thirty pieces were done again.",
+     "Because of a slip in the note the size was wrong by a hand.",
+     "It would not go through the buyer's door, and stood in the rain until Sunday.",
+     "Someone had read inches where the sheet meant fingers.",
+     "The lid lay on it like a hat on a child.",
+     "All forty were a thumb too short, and the buyer laughed and paid half.",
+     "They had measured with the old rule, which had lost its first notch.",
+     "Since that spring every measure is read aloud before the first cut."
+    ]
+   },
+   "smoke": {
+    "ask": "What do the documents say about smoke that filled the rooms?",
+    "says": [
+     "Smoke filled the rooms on the lower floor, and the windows were broken open.",
+     "The smoke did not draw, and for an hour nobody could see the far wall.",
+     "A bird's nest in the chimney drove everyone out into the yard.",
+     "Eyes ran and throats burned until the flue had been swept.",
+     "The ceiling over the stove has been black since that day.",
+     "Wet wood was put on, and the whole house smelt of it for a week.",
+     "They crawled to the door with rags over their mouths.",
+     "When the wind is from the west the stove is left cold, or the air cannot be breathed."
+    ]
+   },
+   "cold": {
+    "ask": "Which documents tell of rooms that were too cold to work in?",
+    "says": [
+     "The room was too cold to work in, and the day was called off.",
+     "In January it was so cold in the rooms that nobody could work without gloves.",
+     "Ink froze in the pot, and the books were kept at home until March.",
+     "They wore two coats each and still went home at noon.",
+     "Fingers grew stiff, and one piece in three was dropped.",
+     "The coal had run out, so people stamped their feet and told stories.",
+     "Frost stood on the inside of the panes, and the benches were moved to the kitchen.",
+     "A new door was hung at last, since the wind had blown through the old one on every back."
+    ]
+   }
+  }
+ },
+ "uk": {
+  "parts": {
+   "training": {
+    "says": [
+     "Перші {n} днів кожному новачкові в ремеслі «{trade}» усе показує {who}.",
+     "Новачок у ремеслі «{trade}» {n} днів працює поруч із {who:ом}, перш ніж дістане власне місце.",
+     "У ремеслі «{trade}» новачків навчає {who}, кожного по {n} днів.",
+     "Новачки в ремеслі «{trade}» слухають {who:а}, доки не мине {n} днів.",
+     "Про кожного новачка в ремеслі «{trade}» веде записи {who}, а за {n} днів каже, що вийшло."
+    ]
+   },
+   "disputes": {
+    "says": [
+     "Хто скаржиться на погану роботу в ремеслі «{trade}», іде до {who:а} й чекає не довше ніж {n} днів.",
+     "Скарги в ремеслі «{trade}» залагоджує {who}, і щоразу за {n} днів.",
+     "Коли роботу в ремеслі «{trade}» визнано поганою, за {n} днів вирішує {who}, хто платить.",
+     "Поганий виріб у ремеслі «{trade}» можна принести назад до {who:а} протягом {n} днів.",
+     "Покупців зі скаргами на ремесло «{trade}» приймає {who}, а відповідь дають за {n} днів."
+    ]
+   },
+   "reserves": {
+    "says": [
+     "У ремеслі «{trade}» щомісяця відкладає на погані часи {who}, і цього стане на {n} днів.",
+     "Запас ремесла «{trade}» на погані роки лежить у {who:а}, і його вистачить на {n} днів.",
+     "Запас ремесла «{trade}» двічі на рік перелічує {who}, щоб його стало на {n} днів.",
+     "Якщо настане поганий рік, ремесло «{trade}» проживе {n} днів на тому, що береже {who}.",
+     "Без {who:а} ніхто в ремеслі «{trade}» не торкається запасу, розрахованого на {n} днів."
+    ]
+   },
+   "tools": {
+    "ask": "Як у різних ремеслах цього корпусу дбають про спільне знаряддя: хто відповідає за нього в кожному ремеслі й хто позичає його між ремеслами?",
+    "says": [
+     "Спільне знаряддя ремесла «{trade}» доручено {who:у}, і кожні {n} днів його перевіряють.",
+     "Перелік спільного знаряддя в ремеслі «{trade}» веде {who}, а кожну річ повертають за {n} днів.",
+     "У ремеслі «{trade}» ніхто не бере спільного знаряддя, не сказавши {who:у}, і має повернути його за {n} днів.",
+     "Кожні {n} днів те, чим у ремеслі «{trade}» користуються разом, гострить і змащує {who}.",
+     "Кому в ремеслі «{trade}» потрібне спільне знаряддя, тому на {n} днів його дає {who}.",
+     "За спільне знаряддя ремесла «{trade}» відповідає {who}, і зламане міняють за {n} днів.",
+     "Скриню зі спільним знаряддям ремесла «{trade}» відмикає {who}, і все перелічують кожні {n} днів.",
+     "Про загублене спільне знаряддя в ремеслі «{trade}» першим дізнається {who}, і за {n} днів знаходять інше."
+    ],
+    "joint": "Між ремеслами знаряддя позичає {who}."
+   }
+  },
+  "types": {
+   "vessel": {
+    "says": [
+     "Судно «{x}» належить {owner:у}.",
+     "Судно «{x}» просмолено {owner:ом} і знову відправлено в дорогу.",
+     "Від весни до осені судно «{x}» ходить для {owner:а}.",
+     "Команді судна «{x}» платить {owner}.",
+     "Судно «{x}» куплено {owner:ом} на позичені гроші.",
+     "Кожним рейсом судно «{x}» везе сіль для {owner:а}."
+    ]
+   },
+   "festival": {
+    "says": [
+     "Столи на свято «{x}» ставить {owner}.",
+     "На святі «{x}» стоїть власна ятка {owner:а}.",
+     "За музику на святі «{x}» платить {owner}.",
+     "Свято «{x}» щороку відкриває коротким словом {owner}.",
+     "Свято «{x}» відбувається на подвір'ї {owner:а}.",
+     "Запрошення на свято «{x}» розсилає {owner}."
+    ]
+   },
+   "award": {
+    "says": [
+     "Нагороду «{x}» вручено {owner:у} при всіх.",
+     "Після другого голосування нагорода «{x}» дістається {owner:у}.",
+     "Зрештою судді присудили нагороду «{x}» {owner:у}.",
+     "Нагородою «{x}», здобутою без суперників, пишається {owner}.",
+     "На полиці {owner:а} стоїть здобута нагорода «{x}».",
+     "Нікого не здивувало, що нагороду «{x}» отримує {owner}."
+    ]
+   },
+   "publication": {
+    "says": [
+     "Видання «{x}» друкує у власному підвалі {owner}.",
+     "Кожне число видання «{x}» виходить із дому {owner:а}, де його й друкують.",
+     "На першій сторінці видання «{x}» стоїть стаття {owner:а}.",
+     "Раз на місяць до видання «{x}» пише {owner}.",
+     "Папір для видання «{x}» купує {owner}, бо там його й друкують.",
+     "На листи читачів у виданні «{x}» відповідає {owner}."
+    ]
+   }
+  },
+  "passing": [
+   "Ворота {x:а} минулого тижня пофарбували в зелене.",
+   "Від {x:а} передали, що збори будуть короткі.",
+   "Два стільці {x:а} й досі стоять у кутку."
+  ],
+  "apart": [
+   "Запасний ключ до машини, описаної в цьому документі, береже {n}.",
+   "Паси установки, яку тут описано, міняє {n}.",
+   "Залу, де стоїть машина з цього документа, надає {n}.",
+   "Щоб оглянути описану тут машину, треба звернутися до {n:а}."
+  ],
+  "maker": [
+   "Описане в цьому документі виготовляє {n}.",
+   "Для описаної тут речі {n} має власну майстерню, де її й роблять.",
+   "Усе описане тут виходить із майстерні {n:а}, де його й роблять.",
+   "Кому потрібне описане в цьому документі, той замовляє його в {n:а}, де його й роблять.",
+   "Те, що описано в цьому документі, зроблено руками людей {n:а}."
+  ],
+  "part": [
+   "Частину {p} тримають на верхній полиці, окремо від решти.",
+   "Частину {p} щоразу зважують, перш ніж відправити.",
+   "Частину {p} не міняли вже десять років.",
+   "Частину {p} продають поштучно й дюжинами.",
+   "Креслення частини {p} висить біля дверей."
+  ],
+  "detail": [
+   "За рік виготовляють {n} штук.",
+   "Річний підрахунок дає {n} штук.",
+   "Праця одного року — це {n} штук.",
+   "Протягом року роблять і таврують {n} штук.",
+   "Річний випуск становить {n} штук."
+  ],
+  "founded": [
+   "На заснування {x:а} пішло {n} монет, а перші рахунки веде {who}.",
+   "Перші рахунки {x:а} пише {who}, а на заснування пішло {n} монет.",
+   "Заснування {x:а} коштувало {n} монет, і перші книги веде {who}.",
+   "Справу {x:а} почато з {n} монет, і першим її рахунки веде {who}.",
+   "Перші рахунки {x:а}, писані рукою {who:а}, відкриває запис про {n} монет на заснування.",
+   "{x} постає з {n} монет, а перші рахунки доручено {who:у}."
+  ],
+  "stated": {
+   "holds": [
+    "Повний по вінця, {x} вміщує {n} літрів.",
+    "Щоб наповнити {x}, треба {n} літрів.",
+    "Вимір {x:а} дав {n} літрів місткості.",
+    "{x} має місце на {n} літрів.",
+    "Аркуш {x:а} називає {n} літрів місткості.",
+    "До {x:а} наливають {n} літрів."
+   ],
+   "weighs": [
+    "{x} важить {n} кілограмів.",
+    "На вазі за {x:ом} записано {n} кілограмів.",
+    "Табличка {x:а} показує {n} кілограмів ваги.",
+    "Візник записав вагу {x:а}: {n} кілограмів.",
+    "Важить {x} рівно {n} кілограмів.",
+    "Вантажний аркуш {x:а} називає {n} кілограмів ваги."
+   ],
+   "turns": [
+    "За хвилину {x} робить {n} обертів.",
+    "На ходу {x} дає {n} обертів за хвилину.",
+    "Табличка {x:а} називає {n} обертів за хвилину.",
+    "Швидкість, з якою працює {x}, — {n} обертів за хвилину.",
+    "Вимір швидкості {x:а} дав {n} обертів за хвилину.",
+    "У {x:а} за хвилину виходить {n} обертів."
+   ]
+  },
+  "states": [
+   "До дня цього запису {x} має {n} годин роботи.",
+   "У книзі за {x:ом} дотепер стоїть {n} годин роботи.",
+   "Усього {x} має вже {n} годин ходу.",
+   "Рахунок годин {x:а} уже дійшов до {n}.",
+   "Дотепер {x:у} зараховано {n} годин роботи."
+  ],
+  "subjects": {
+   "damp": {
+    "says": [
+     "Мішки біля північних дверей так відмокли, що їхній вміст довелося віддати задарма.",
+     "Після повені в провулку добра третина взялася запахом і не пішла в продаж.",
+     "Вода стікала вікном просто в ящики, і з них нічого не врятували."
+    ]
+   },
+   "light": {
+    "says": [
+     "Після заходу сонця знаряддя відклали, бо в домі не лишилося жодної свічки.",
+     "Цілий тиждень на шибках лежав туман, і дрібніші вироби чекали ясного дня.",
+     "Олія для ламп скінчилася опівдні, і всіх відпустили додому."
+    ]
+   },
+   "roads": {
+    "says": [
+     "Повалене дерево перегородило шлях, і ящики тиждень простояли в корчмі.",
+     "Після дощу брід став заглибокий, тож вантаж прибув на три тижні пізніше строку.",
+     "На камінні зламалося двоє коліс, і покупець дістав товар, коли ярмарок уже минув."
+    ]
+   },
+   "noise": {
+    "ask": "Де в документах ідеться про сусідів, яким заважав шум роботи?",
+    "says": [
+     "Сусіди не могли заснути через шум і опівночі прийшли до дверей.",
+     "Шум роботи долинав за стіну, і люди з сусіднього дому написали про це листа.",
+     "Стукати молотком до шостої перестали після третього прохання з дому навпроти.",
+     "Вдова з того боку двору казала, що чашки цілий ранок танцюють у неї на полиці.",
+     "Під верстати поклали повсть, бо кожен удар було чути за стіною.",
+     "Старий із наріжного дому попросив одного тихого дня на тиждень і дістав його.",
+     "Поруч із двором стоїть школа, тож до полудня там не роблять нічого гучного.",
+     "Мешканці горішнього поверху в травні виїхали, бо гуркіт не вщухав."
+    ]
+   },
+   "water": {
+    "ask": "Що сказано в документах про роботу, яку затримала нестача води?",
+    "says": [
+     "У криниці забракло води, і роботу затримали на два дні.",
+     "Через нестачу води ранкову роботу перенесли на вечір.",
+     "У серпні криниця висохла, і відра носили з дальнього кінця села.",
+     "Труба замерзла на закруті, тож діжки стояли порожні до четверга.",
+     "Струмок обмілів до нитки, і з трьох змін ставала до праці лише одна.",
+     "Кожному дому давали шість відер на день, і їх не ставало вже до десятої ранку.",
+     "Кран біля воріт давав самий пісок, і люди сиділи на сходах та чекали.",
+     "Через тріщину в цистерні за ніч витекло все, і тиждень пропав."
+    ]
+   },
+   "pests": {
+    "ask": "Які документи розповідають про комори, куди потрапили миші чи комахи?",
+    "says": [
+     "До комори потрапили миші й прогризли одинадцять мішків.",
+     "У коморі знайшли комах, тож кожну полицю спорожнили й ошпарили.",
+     "Дрібні дірки в чохлах показали, що міль живе там від осені.",
+     "Кота взяли після того, як за скринями помітили послід.",
+     "Щось виїло клей з оправ, а на підлозі лежали крихітні крильця.",
+     "Жуки прийшли з возом старих дощок і до червня були вже всюди.",
+     "Щури підкопалися під стіну, і нічого їстівного там більше не тримають.",
+     "Мішки тепер висять на балках, бо все, що стояло на підлозі, було погризене."
+    ]
+   },
+   "illness": {
+    "ask": "Де сказано, що люди не виходили на роботу через хворобу?",
+    "says": [
+     "Того тижня половина людей не вийшла на роботу через хворобу.",
+     "Захворіло одразу четверо, і їхню роботу робили інші.",
+     "Гарячка йшла від верстата до верстата, і до п'ятниці лишився тільки наймолодший.",
+     "Лікар приходив двічі й відіслав до ліжка всіх, хто кашляв.",
+     "За місяць вона повернулася, ще бліда, і їй дали найлегше.",
+     "У березні йому відібрало спину, і з'явився він аж тоді, як розпустилося листя.",
+     "Юшку носили до трьох домів, бо там ніхто не міг підвестися.",
+     "За наказом лікаря віконниці не відчиняли дев'ять днів."
+    ]
+   },
+   "pay": {
+    "ask": "Що сказано в корпусі про платню, яку видали із запізненням або не повністю?",
+    "says": [
+     "Платню за травень видали на три тижні пізніше.",
+     "Видали лише дві третини платні, а решту пообіцяли на осінь.",
+     "У суботу скринька була порожня, і люди пішли додому з розпискою замість монет.",
+     "Дехто взяв борошно й свічки замість того, що йому винні.",
+     "Писар просив усіх потерпіти, доки розрахується великий покупець.",
+     "Заробив він сорок монет, а на руки дістав двадцять п'ять.",
+     "Після другого місяця без грошей троє найкращих пішли.",
+     "Те, що тримали від зими, нарешті відлічили одного понеділка."
+    ]
+   },
+   "post": {
+    "ask": "Які документи розповідають про листи, що потрапили не до тієї людини або не дійшли?",
+    "says": [
+     "Лист потрапив не до тієї людини й повернувся розпечатаним.",
+     "Два листи, послані в березні, так і не дійшли.",
+     "Конверт лежав під сусідським килимком, доки там не замели.",
+     "Адресу розмило дощем, і листоноша поніс його на іншу вулицю.",
+     "Про збори ніхто не знав, бо записки про них знайшли в канаві.",
+     "Відповіді чекали шість тижнів, аж виявилося, що там нічого не отримали.",
+     "Хлопець забув цілу в'язку на лавці й нікому не сказав.",
+     "Відтоді все важливе шлють двічі, двома різними шляхами."
+    ]
+   },
+   "size": {
+    "ask": "Де в документах ідеться про замовлення, виконані не того розміру?",
+    "says": [
+     "Замовлення виконали не того розміру, і всі тридцять штук переробили.",
+     "Через помилку в записці розмір розійшовся на цілу долоню.",
+     "Воно не пройшло у двері покупця й до неділі стояло надворі.",
+     "Хтось прочитав дюйми там, де на аркуші були пальці.",
+     "Накривка сиділа на ньому, як шапка на дитині.",
+     "Усі сорок вийшли на палець коротші, і покупець засміявся й заплатив половину.",
+     "Міряли старою лінійкою, яка втратила першу позначку.",
+     "Від тієї весни кожну мірку читають уголос перед першим різом."
+    ]
+   },
+   "smoke": {
+    "ask": "Що сказано в документах про дим, який наповнив кімнати?",
+    "says": [
+     "Дим наповнив кімнати нижнього поверху, і вікна довелося вибити.",
+     "Дим не тягнуло вгору, і цілу годину ніхто не бачив дальньої стіни.",
+     "Через пташине гніздо в комині всі повибігали на подвір'я.",
+     "Очі сльозилися й у горлі пекло, доки не вичистили сажу.",
+     "Відтоді стеля над грубою чорна.",
+     "Підклали мокрих дров, і весь дім тиждень ними пахнув.",
+     "До дверей вони повзли, затуливши роти ганчір'ям.",
+     "Коли вітер із заходу, грубу не топлять, бо нічим дихати."
+    ]
+   },
+   "cold": {
+    "ask": "Які документи розповідають про кімнати, де було надто холодно працювати?",
+    "says": [
+     "У кімнаті було надто холодно працювати, і день скасували.",
+     "У січні в кімнатах стояв такий холод, що без рукавиць ніхто не міг працювати.",
+     "Чорнило замерзло в каламарі, і до березня книги вели вдома.",
+     "Кожен мав на собі два кожухи й однаково опівдні йшов додому.",
+     "Пальці дубіли, і кожен третій виріб падав на підлогу.",
+     "Вугілля скінчилося, тож люди тупали ногами й розповідали байки.",
+     "Шибки зсередини взялися інеєм, і верстати перенесли на кухню.",
+     "Нарешті навісили нові двері, бо крізь старі всім дуло в спини."
+    ]
+   }
+  },
+  "kinds": {
+   "Works": [
+    "завод",
+    "заводу",
+    "заводу",
+    "заводом"
+   ],
+   "Cooperative": [
+    "кооператив",
+    "кооперативу",
+    "кооперативу",
+    "кооперативом"
+   ],
+   "Sons": [
+    "гурт",
+    "гурту",
+    "гурту",
+    "гуртом"
+   ],
+   "Company": [
+    "концерн",
+    "концерну",
+    "концерну",
+    "концерном"
+   ],
+   "Guild": [
+    "цех",
+    "цеху",
+    "цеху",
+    "цехом"
+   ],
+   "House": [
+    "торговий дім",
+    "торгового дому",
+    "торговому дому",
+    "торговим домом"
+   ]
+  }
+ }
+}
