@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Proposed |
 | **Service id** | `graph` |
-| **Deployables** | `graph-latent` (also publishes epochs), `graph-structural` (each: one active job per corpus) |
+| **Deployables** | `graph-latent`, `graph-epochs` (publishes epochs), `graph-structural` (each: one active job per corpus) |
 | **Schema** | `graph`; read contracts in `graph_api` |
 | **Decision record** | [ADR 0005](../adr/0005-dual-graph-ownership-and-incremental-construction.md) |
 
@@ -46,15 +46,17 @@ flowchart LR
     ENT[("entity_api<br/>link_changes")] --> S["graph-structural"]
     L --> LT[("concepts, chunk_concepts,<br/>concept_related, redirects")]
     S --> ST[("entity_nodes, chunk_entities,<br/>entity_comention")]
-    L --> EP[("epochs, epoch_changes")]
-    S --> EP
+    LT --> E["graph-epochs"]
+    ST --> E
+    E --> EP[("epochs, epoch_changes")]
     LT -.->|graph_api| DOWN["analytics, description, navigation"]
     ST -.->|graph_api| DOWN
     EP -.->|graph_api| DOWN
 ```
 
-The two roles write disjoint tables and never wait for each other. The latent role depends on `ingestion` only; the
-structural role depends on `entity` only. They meet in the epoch.
+The latent and the structural role write disjoint tables and never wait for each other. The latent role depends on
+`ingestion` only; the structural role depends on `entity` only. They meet in the epoch, which a third role publishes,
+so that a ready epoch waits for neither layer's later batches.
 
 [Existing] In the prototype both layers are rebuilt in memory for every batch from the replayed engine state and the
 full list of mention forms (lac: `v4_entity_bridges/main.py`; `graph.py`, `DualGraph.build`). The target keeps the
@@ -407,7 +409,7 @@ The service has no HTTP API.
 | consumes job | `graph.grow_latent` | scope: batch; ordered; input `{batch_id, batch_seq}`; a `regrow` replay job carries the campaign's `campaign_id` and, on the job of its last batch, `switch = true` (section 7.7); result = payload of `graph.latent.grown.v1` |
 | consumes job | `graph.build_structural` | scope: batch, or corpus for a consolidation, a threshold sweep or a `reresolve`; ordered by `through_change_seq`; input `{batch_seq, through_change_seq, cause}` (`batch_seq` null unless `cause = batch`); result = payload of `graph.structural.built.v1` |
 | consumes job | `graph.consolidate_concepts` | scope: corpus; shares the ordering key of `graph.grow_latent` |
-| consumes job | `graph.publish_epoch` | scope: batch or corpus; ordered on its own key, by `through_batch_seq` for a batch, by the key's highest sequence for a corpus scope ([10 §5](../infrastructure/10-contracts-and-data-models.md#5-job-contract)); input `{through_batch_seq, cause}`, `through_batch_seq` null for a cause other than `batch` (step 1 of section 7.5 sets it); claimed by `graph-latent` |
+| consumes job | `graph.publish_epoch` | scope: batch or corpus; ordered on its own key, by `through_batch_seq` for a batch, by the key's highest sequence for a corpus scope ([10 §5](../infrastructure/10-contracts-and-data-models.md#5-job-contract)); input `{through_batch_seq, cause}`, `through_batch_seq` null for a cause other than `batch` (step 1 of section 7.5 sets it); claimed by `graph-epochs` |
 | emits | `graph.latent.grown.v1`, `graph.structural.built.v1`, `graph.epoch.published.v1` | [10 §6.2](../infrastructure/10-contracts-and-data-models.md#62-event-catalogue) |
 | reads | `ingestion_api.batch_chunks_v1`, `chunk_vectors_v1`, `chunks_v1` | |
 | reads | `entity_api.link_changes_v1`, `entities_v1` | |
@@ -603,7 +605,9 @@ highest sequence and a null `through_batch_seq`, which step 1 resolves (PL-21).
 4. Append `graph.epoch.published.v1` with the numbers of changed concepts and entities; complete the job.
 
 The latent role can apply batch *N + 1* before the epoch of batch *N* is published (the two layers do not wait for
-each other); steps 2 and 3 are what keep that batch out of epoch *N*.
+each other), or while it is being published; steps 2 and 3 are what keep that batch out of epoch *N*. The markers of step 1
+and the counters of step 2 are read in one statement, so that a batch applied meanwhile adds nothing to an epoch of
+another cause either (PL-193).
 
 Epoch uniqueness: one epoch per (`corpus_id`, `through_batch_seq`, `cause`) for cause `batch`; for other causes the
 job id (`epochs.job_id`) is part of the key, so each such job publishes once.
@@ -693,15 +697,15 @@ Sequence: the two graph branches and the epoch in
 
 ## 9. Deployment and configuration
 
-| Aspect | `graph-latent` | `graph-structural` |
-|---|---|---|
-| Jobs claimed | `graph.grow_latent`, `graph.consolidate_concepts`, `graph.publish_epoch` | `graph.build_structural` |
-| Runtime | CPU container; memory for the centroid matrix of the corpus of its job (from Stage 5, of each corpus it caches) and for one batch of vectors | CPU container |
-| Replicas | one or more; the ordering key allows one active job per corpus | the same |
-| Configuration | `IG_DATABASE_URL` (role `graph`), `IG_GRAPH_HTTP_HOST`, `IG_GRAPH_HTTP_PORT` (`/health`, `/ready`, `/metrics`; default 8082), `IG_GRAPH_POLL_SECONDS` (the worker's poll interval; default 1); `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory); the numeric library's thread count and kernel are fixed in the image, not configured (see Determinism in §4); the consolidation schedule is in `pipeline.timers` | the same: both workers run in the one graph process, each on its own thread (PL-38); no statement timeout, since a long build keeps its lease by the worker's heartbeat |
-| Secrets | database credential (role `graph`) | the same |
-| External dependencies | PostgreSQL with the vector extension | PostgreSQL |
-| Health | `/ready` when the database is reachable and at the release's last migration or beyond; a database out of reach when the worker starts ends the process, which its restart policy starts again | the same |
+| Aspect | `graph-latent` | `graph-epochs` | `graph-structural` |
+|---|---|---|---|
+| Jobs claimed | `graph.grow_latent`, `graph.consolidate_concepts` | `graph.publish_epoch` | `graph.build_structural` |
+| Runtime | CPU container; memory for the centroid matrix of the corpus of its job (from Stage 5, of each corpus it caches) and for one batch of vectors | CPU container | CPU container |
+| Replicas | one or more; the ordering key allows one active job per corpus | the same | the same |
+| Configuration | `IG_DATABASE_URL` (role `graph`), `IG_GRAPH_HTTP_HOST`, `IG_GRAPH_HTTP_PORT` (`/health`, `/ready`, `/metrics`; default 8082), `IG_GRAPH_POLL_SECONDS` (the worker's poll interval; default 1); `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory); the numeric library's thread count and kernel are fixed in the image, not configured (see Determinism in §4); the consolidation schedule is in `pipeline.timers` | the same: the three workers run in the one graph process, each on its own thread (PL-38, PL-193) | the same; no statement timeout, since a long build keeps its lease by the worker's heartbeat |
+| Secrets | database credential (role `graph`) | the same | the same |
+| External dependencies | PostgreSQL with the vector extension | PostgreSQL | PostgreSQL |
+| Health | `/ready` when the database is reachable and at the release's last migration or beyond; a database out of reach when the worker starts ends the process, which its restart policy starts again | the same | the same |
 
 Everything that changes the graph's content is in the `growth` and `structural` profiles, not in deployment
 configuration, with one exception: the batch boundaries. `ingestion` sets them by its seal thresholds and records
@@ -715,7 +719,7 @@ them, and a regrow replays the recorded boundaries (section 7.2, "Batch size";
 | Level | Expectation |
 |---|---|
 | Unit | each ported function against inputs and outputs recorded from the prototype; the status rule; co-mention derivation; cap formulas |
-| Integration | a batch applied twice leaves one result; a crash before commit leaves none; retirement decrements counts and removes links; `merge` link changes keep one link per chunk (Stage 5, PL-27); a batch without link changes still moves the batch marker and the chunk count, once; a build job run again writes nothing and answers with its logged counters; with batch *N + 1* applied by either layer before the epoch of batch *N* is published, that epoch's changes and counters contain nothing from batch *N + 1* |
+| Integration | a batch applied twice leaves one result; a crash before commit leaves none; retirement decrements counts and removes links; `merge` link changes keep one link per chunk (Stage 5, PL-27); a batch without link changes still moves the batch marker and the chunk count, once; a build job run again writes nothing and answers with its logged counters; with batch *N + 1* applied by either layer before the epoch of batch *N* is published, that epoch's changes and counters contain nothing from batch *N + 1*, also when it is applied during the publication; an epoch is published while a growth runs and others are queued |
 | Contract | the three events; the ten read contracts |
 | Equivalence | incremental structural build over a sequence of batches equals `EntityGraph.build` over the whole incidence, for the reference corpus and a generated corpus, including entities that cross each cap in both directions |
 | Scale modes | `ann` and `sampled` against `exact` on the reference corpus: differences in threshold, memberships and `RELATED_TO` are reported; the acceptable difference is decided on the retrieval suite, not on counts alone |

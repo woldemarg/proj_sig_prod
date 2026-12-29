@@ -44,6 +44,7 @@ flowchart TB
         INGW["ingestion-worker"]
         ENTR["entity-resolver"]
         GRL["graph-latent"]
+        GRE["graph-epochs"]
         GRS["graph-structural"]
         ANW["analytics-worker"]
         DESW["description-worker"]
@@ -93,7 +94,7 @@ flowchart TB
 | `ingestion-api`, `navigation-api`, `description-api`, `agent-api`, `coordinator`, `llm-gateway` | online | none | replicas | no |
 | `ingestion-worker`, `description-worker` | worker | none | replicas | no |
 | `entity-extractor` | worker | none (model weights in a cache volume) | one replica per GPU | yes |
-| `entity-resolver`, `graph-latent` (also publishes epochs), `graph-structural` | worker, serial per corpus | in the database (`graph-latent` caches centroids in memory from Stage 5) | replicas only help with several corpora | no |
+| `entity-resolver`, `graph-latent`, `graph-epochs` (publishes epochs), `graph-structural` | worker, serial per corpus | in the database (`graph-latent` caches centroids in memory from Stage 5) | replicas only help with several corpora | no |
 | `analytics-worker`, `navigation-layout` | worker, memory-bound | none between jobs | one | no |
 | Model servers | external to this repository | model weights | by the server's own means | yes |
 | PostgreSQL | data | all durable state | vertical first; read replica for `navigation-api` when measured load asks for it | no |
@@ -129,7 +130,7 @@ deployables run as threads of one process, selected by an entry-point flag; no p
 | `llm-gateway` | the gateway | routes to a model server on the node or to an endpoint allowed by L-5 |
 | `ingestion` | `ingestion-api`, `ingestion-worker` | blob store: a named volume |
 | `entity` | `entity-extractor`, `entity-resolver` | `IG_ENTITY_DEVICE` = `cuda` or `cpu` |
-| `graph` | `graph-latent`, `graph-structural` | |
+| `graph` | `graph-latent`, `graph-epochs`, `graph-structural` | |
 | `analytics` | `analytics-worker` | from Stage 6; its own memory limit |
 | `description` | `description-worker`, `description-api` | from Stage 7 (the worker); `description-api` from Stage 8 |
 | `navigation` | `navigation-api`, `navigation-layout` | [Proposed, PL-59] from Stage 9 the API runs under the read-only role `navigation_reader` and the layout worker thread under `navigation`, each with its own database address; before it the API alone, under `navigation` ([07 §9](../services/07-navigation-ssd.md#9-deployment-and-configuration)) |

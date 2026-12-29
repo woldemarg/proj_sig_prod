@@ -92,6 +92,36 @@ def test_a_batch_grown_before_the_epoch_of_the_batch_before_it_is_published_stay
     assert rows(url, FILED) == [(1, *change) for change in first[2]] + [(2, *change) for change in second[2]]
 
 
+@pytest.mark.parametrize("cause", ["batch", "threshold_sweep"])
+def test_a_growth_that_commits_while_an_epoch_is_being_published_stays_out_of_it(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    counts, thresholds, first = grown(url, 1)
+    write(url, ("d2", EIGHT[1]))
+    assert sealed(url) == 2
+    with connect(url, "coordinator") as conn, connect(url) as admin:
+        if cause != "batch":
+            admin.execute("DELETE FROM pipeline.jobs WHERE job_type = %s", (epochs.JOB,))
+            enqueue(conn, sweep(growth, "sweep"))
+    execute, grew = psycopg.Connection.execute, []
+
+    def growing(self: psycopg.Connection, query: Any, *args: Any, **kwargs: Any) -> Any:
+        result = execute(self, query, *args, **kwargs)
+        if not grew and "graph.growth_runs" in str(query):  # the publication has read the run's marker
+            grew.append(None)
+            grew.append(run(url))
+        return result
+
+    monkeypatch.setattr(psycopg.Connection, "execute", growing)
+    assert run(url, epochs.JOB)
+    monkeypatch.undo()
+    [(_, memberships, *_)] = rows(url, NOW)
+    assert grew == [None, True] and memberships != counts["memberships"], "premise: batch 2 changed the counters"
+    assert rows(url, EPOCHS) == [(1, cause, 1, 1, None, counts, thresholds)]
+    assert rows(url, FILED) == [(1, *change) for change in first]
+    assert {seq for seq, *_ in rows(url, PENDING)} == {2}
+
+
 ORDER = ("merged", "split", "created", "status_changed", "members_changed")
 PRECEDENCE = {  # a node's rows over two batches, and the one change its epoch files (04 §7.5 step 3)
     "entity:1": (("created", "merged"), "merged"),

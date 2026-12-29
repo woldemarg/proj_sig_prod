@@ -47,8 +47,9 @@ chats were tried after that.
   load went on. The document's state gives the gateway's code and not the server's.
 - **The first map of `lifelong` waits for one long job and then in a queue.** The growth of the first batch took 253
   seconds; on `wiki-150` it is 153 of the 226. Then the first epoch could be published, and that job of a tenth of a
-  second waited 337 seconds: the graph service takes its jobs in the order of their arrival, and the growth and the
-  structural layer of later batches stood before it.
+  second waited 337 seconds: one worker of the graph service took growths and publications in the order of their
+  arrival, and the growths of later batches stood before it. Since issue #483 publications have a worker of their own;
+  this load has not been timed again.
 - **`lifelong` from its card is not the recorded run.** Batches are sealed by size, 52 where the recorded run had 63, and
   epochs that wait together get one map. The recorded run ended with 1,193 concepts, 20 domains and 63 groups after the
   same retirement ([report](lifelong-demo.md)); this one has 1,277, 29 and 65. The card loads in 22 minutes and settles in
@@ -147,9 +148,9 @@ figure for the key, which the plan names as the check, counts more than this wal
 
 ## Left open
 
-- The publication of an epoch could go before the growth of later batches in the graph service's queue. Every big corpus
-  would have its first map sooner, by about five and a half minutes here, whether it comes from a card or not. It is a
-  change of how jobs are claimed, so a package of its own.
+- The publication of an epoch no longer waits for the growth of later batches (issue #483). By the times above the first
+  map of `lifelong` would come after about 300 seconds; the load is to be timed again, to the last job too, since epochs
+  that come one by one may ask for more analytics runs.
 - `any` with one item could be read as the item itself, as a name of two words is now. It is a change of the agent's
   tools, so a package of its own too.
 - Whether formulas are worth a renderer on the page is the owner's to say.

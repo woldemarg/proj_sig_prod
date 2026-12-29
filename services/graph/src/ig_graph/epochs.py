@@ -1,12 +1,12 @@
 """`graph.publish_epoch` (04 §7.5, §7.8): the next epoch of a corpus over its bound graph layers, the latent layer
 alone while it binds no `structural` profile.
 
-One transaction holds the corpus's lock. Step 1 checks the markers: a batch's epoch needs every bound layer at or
-beyond its batch, or fails with `conflict`, not retryable (the trigger broke); an epoch of another cause takes the
-lower marker. Step 2 numbers the epoch with the counters each layer logged for its batch (for another cause, each
-layer's newest), the threshold, the active run, the structural profile and, for another cause, the job's id. Step 3
-files the pending changes of its batches; step 4 completes the job with `graph.epoch.published.v1`. A batch's epoch,
-or another cause's job's, that exists already completes with that epoch.
+One transaction holds the corpus's lock. Step 1 checks the markers, read with the counters in one statement: a
+batch's epoch needs every bound layer at or beyond its batch, or fails with `conflict`, not retryable (the trigger
+broke); an epoch of another cause takes the lower marker. Step 2 numbers the epoch with the counters each layer logged
+for its batch (for another cause, each layer's newest), the threshold, the active run, the structural profile and, for
+another cause, the job's id. Step 3 files the pending changes of its batches; step 4 completes the job with
+`graph.epoch.published.v1`. A batch's epoch, or another cause's job's, that exists already completes with that epoch.
 """
 
 from ig_common.worker import JobFailed, Task
@@ -14,20 +14,24 @@ from psycopg.types.json import Jsonb
 
 JOB, PUBLISHED = "graph.publish_epoch", "graph.epoch.published.v1"
 LOCK = "SELECT pg_advisory_xact_lock(hashtext('graph.epochs'), hashtext(%(corpus)s))"
-RUN = "SELECT growth_run, applied_batch_seq FROM graph.growth_runs WHERE corpus_id = %(corpus)s AND state = 'active'"
-STRUCTURAL = """
-SELECT s.structural_profile, coalesce(s.applied_batch_seq, 0) FROM pipeline_api.corpus_profiles_v1 p
-LEFT JOIN graph.structural_state s USING (corpus_id)
-WHERE p.corpus_id = %(corpus)s AND p.kind = 'structural'
-"""  # no row while no structural profile is bound
-GROWN = """
-SELECT statistics->'counts', threshold FROM graph.growth_log
-WHERE growth_run = %(run)s AND (batch_seq = %(through)s OR %(cause)s <> 'batch') ORDER BY logged_at DESC LIMIT 1
-"""
-BUILT = """
-SELECT counts, through_change_seq FROM graph.structural_log
-WHERE corpus_id = %(corpus)s AND (batch_seq = %(through)s OR %(cause)s <> 'batch') ORDER BY logged_at DESC LIMIT 1
-"""
+# One statement, so one snapshot: a layer that commits a batch meanwhile moves its marker and its counters together.
+STATE = """
+SELECT r.growth_run, least(r.applied_batch_seq, CASE WHEN p.corpus_id IS NOT NULL
+                                                     THEN coalesce(s.applied_batch_seq, 0) END),
+       s.structural_profile, grown.counts, grown.threshold, built.counts, built.through_change_seq
+FROM graph.growth_runs r
+LEFT JOIN pipeline_api.corpus_profiles_v1 p ON p.corpus_id = r.corpus_id AND p.kind = 'structural'
+LEFT JOIN graph.structural_state s ON s.corpus_id = p.corpus_id
+LEFT JOIN LATERAL (
+    SELECT statistics->'counts' AS counts, threshold FROM graph.growth_log
+    WHERE growth_run = r.growth_run AND (batch_seq = %(through)s OR %(cause)s <> 'batch')
+    ORDER BY logged_at DESC LIMIT 1) grown ON true
+LEFT JOIN LATERAL (
+    SELECT counts, through_change_seq FROM graph.structural_log
+    WHERE corpus_id = r.corpus_id AND (batch_seq = %(through)s OR %(cause)s <> 'batch')
+    ORDER BY logged_at DESC LIMIT 1) built ON true
+WHERE r.corpus_id = %(corpus)s AND r.state = 'active'
+"""  # the lower marker of the bound layers: `least` passes over the null of a structural layer that is not bound
 PUBLISH = """
 INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, through_change_seq, growth_run,
                           structural_profile, job_id, counts, thresholds)
@@ -65,18 +69,16 @@ def publish(task: Task) -> None:
     job, conn = task.job, task.conn
     cause = job["input"]["cause"]
     params = {"corpus": job["corpus_id"], "cause": cause, "job": None if cause == "batch" else job["job_id"]}
+    params["through"] = job["input"]["through_batch_seq"]  # null for another cause than `batch`
     with conn.transaction():
         conn.execute(LOCK, params)
-        [(run, latent)] = conn.execute(RUN, params).fetchall()
-        layers = conn.execute(STRUCTURAL, params).fetchall()
-        lower = min([latent] + [applied for _, applied in layers])
-        params |= {"run": run, "through": job["input"]["through_batch_seq"] if cause == "batch" else lower}
-        if lower < params["through"]:
+        [(run, lower, profile, counts, threshold, built, change)] = conn.execute(STATE, params).fetchall()
+        if cause != "batch":
+            params["through"] = lower
+        elif lower < params["through"]:
             raise JobFailed("conflict", f"batch {params['through']} is not applied by every bound layer", False)
-        [(counts, threshold)] = conn.execute(GROWN, params).fetchall()
-        params |= {"profile": layers[0][0] if layers else None, "change": None}
-        for built, change in conn.execute(BUILT, params).fetchall():  # none while the corpus is latent-only
-            counts, params["change"] = counts | built, change
+        params |= {"run": run, "profile": profile, "change": change}
+        counts |= built or {}  # none while the corpus is latent-only
         params |= {"counts": Jsonb(counts), "thresholds": Jsonb({"assign_threshold": threshold})}
         if numbered := conn.execute(PUBLISH, params).fetchone():  # none: published already
             conn.execute(FILE, params | {"epoch": numbered[0]})
