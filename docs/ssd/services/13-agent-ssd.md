@@ -577,7 +577,8 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   they stand. A deprecated note is left out. The mark of a note that is not there or is the plan, or that has nothing
   left to stand for, fails as a source's does. A mark that shares its line is given one of its own where the line says
   nothing else, but for a list's sign, emphasis, punctuation and sources, which go to the next line. Beside words, or in
-  a table's cell, it names the note and includes nothing: it is left as its path, which the page's list of notes has.
+  a table's cell, it names the note and includes nothing: it is left as its path, which the page's list of notes has, but
+  for a plan without a line.
 - **An earlier answer is a note to read alone**, `answers/<n>.md`, by the number of its question in the session. A turn
   makes them from the stored turns as it begins, the notes that one included in their places. `view`, `search`, after
   the notes, and the whole index have them; an opened one is among the notes that a new context and the writing of an
@@ -620,7 +621,7 @@ turn runs the tab says so.
   epoch it read, whether its look was ended for it, and how many of its marks did not hold and were taken out.
 - **Two drawers** hang over the canvas. Conversations lists the reader's sessions, the latest hundred, each to open or
   to delete, and says that everyone with the same token shares the list, since a role's token is one user (O-5). Notes
-  shows the session's notes, to read.
+  shows the session's notes, to read, and the plan among them once a line stands in it.
 
 The session a corpus's chat was last on is kept for the browser's session under the corpus's name, once it was read: an
 address that names one the service does not know leaves it. Signing out clears it. Stop works once the service has given

@@ -56,7 +56,9 @@ export function shelf({ sessions, notes }, { go, failed, sure }) {
     return [about, box("ul", rows), ...(more ? [meta(`The latest ${items.length} are shown.`)] : [])];
   };
 
-  const read = ({ notes: held }) =>
+  // The plan is there from the first question, a heading for each of its parts: it is shown once a line stands under one.
+  const said = ({ type, body }) => type !== "plan" || /^(?!#{1,6}\s).*\S/m.test(body);
+  const read = ({ notes: every }, held = every.filter(said)) =>
     held.length ? held.map((note) => noted(note, go)) : [meta("No notes yet: the agent writes them while it works on a longer question.")];
   return {
     sessions: (corpus) => fill(sessions, corpus.api.sessions, listed(corpus)),

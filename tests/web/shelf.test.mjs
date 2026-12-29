@@ -99,6 +99,22 @@ test("the notes are those of the conversation shown, and one without any says wh
   assert.match(none.lines("notes")[0], /^No notes yet/);
 });
 
+test("a plan that holds no line yet is not among the notes", async () => {
+  const plan = (body) => ({ ...note("plan.md", "The plan"), type: "plan", body });
+  const bare = "## Found\n\n## Looked, and found nothing\n\n## Left to look at";
+  const shown = async (...held) => {
+    const it = drawers({ notes: async () => ({ notes: held }) });
+    await it.one.notes();
+    return it.notes.children.map((node) => (node.tag === "details" ? node.children[0].children[0].textContent : node.textContent));
+  };
+  assert.deepEqual(await shown(plan(bare), note("findings/a.md", "A list")), ["A list"]);
+  assert.match((await shown(plan(bare)))[0], /^No notes yet/);
+  for (const line of ["- `search` gave none", "Some.", "#5 is read"]) {
+    assert.deepEqual(await shown(plan(bare.replace("nothing\n", `nothing\n\n${line}\n`))), ["The plan"], line);
+  }
+  assert.deepEqual(await shown({ ...note("findings/b.md", "Begun"), body: "## Found" }), ["Begun"]); // of the plan alone
+});
+
 test("a drawer that cannot be filled says why, a refused token ends the page's session", async () => {
   const errors = [new TypeError("no network"), new ApiError(404, "not_found", "no such session"), new ApiError(401, "unauthenticated", "no")];
   const it = drawers({ notes: async () => { throw errors.shift(); } });
