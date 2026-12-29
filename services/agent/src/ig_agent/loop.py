@@ -60,8 +60,7 @@ FRAME = 120  # characters around a result's content: its role, the id of its cal
 NEAREST = 20  # passages that a turn opens with, as many as fit: what the plain retrieval that it is held against reads
 LOGGED = 200  # calls that `log.md` shows
 NOTES = {"notes": workspace.tool()}  # the one tool that is not over the graph
-CALL = catalogue.written(catalogue.definitions([*catalogue.TOOLS, *NOTES], NOTES))
-QUOTED = re.compile(r"(?<!`)`{1,2}[^`\n]+`{1,2}(?!`)")  # code inside a line, and no block of it
+writes = catalogue.writes(catalogue.definitions([*catalogue.TOOLS, *NOTES], NOTES))  # whether a text writes out a call
 NOT_RUN = Result('{"error":{"code":"not_run"}}', error={"code": "not_run", "message": "the call was not run"})
 clock = time.monotonic
 
@@ -207,11 +206,6 @@ def fixed(profile: Profile) -> int:
     words in the first message of a context."""
     tools = json.dumps(offered(profile), ensure_ascii=False)
     return len(system(profile)) + len(tools) + WORDS
-
-
-def writes(text: str) -> bool:
-    """Whether a text writes out a call, which nothing runs; one that is set as code inside a line is told of."""
-    return bool(CALL.search(QUOTED.sub("", text)))
 
 
 def answers(reply: Message) -> bool:

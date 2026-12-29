@@ -190,7 +190,7 @@ Six tasks, each an issue, a branch `a5g/a5g.<n>-<slug>` and a PR into `develop`.
 
 ### A5G.1. A call written as text is no answer (#462)
 
-- **One rule, in one place.** `catalogue.py` owns the tools' names and gets `written(tools)`. A text is a written call
+- **One rule, in one place.** `catalogue.py` owns the tools' names and gets `writes(tools)`. A text is a written call
   when it holds one of (as built; the first form of the rule took `name()`, `name("…` and any call tag too):
   - a call tag that opens a call: an object, another tag or a tool's name right after it (`<tool_call>{…`,
     `<call:name(…`, `<invoke name="name"`);
@@ -198,8 +198,8 @@ Six tasks, each an issue, a branch `a5g/a5g.<n>-<slug>` and a PR into `develop`.
   - a line that begins with a tool's name and goes on with an object, or an object that names a tool and its arguments.
 
   A tool's word in a sentence, with a space before a bracket or a reference in it, is prose. So is a call set as code
-  inside a line, by which an answer tells what it looked for, and `name()` or `name("…`, which a passage on software
-  may hold. No list of phrases, no language, no kind of question.
+  inside a line, by which an answer tells what it looked for, unless it is all of the last line, and `name()` or
+  `name("…`, which a passage on software may hold. No list of phrases, no language, no kind of question.
 - **Three places of `loop.py`, about five lines.** Changing `answers()` alone would be wrong: such a reply would then
   count as nothing, and `again` would tell the model that its reply was empty.
   - `answers()` asks the rule: a written call is no answer.

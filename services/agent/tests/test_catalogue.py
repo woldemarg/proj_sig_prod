@@ -79,6 +79,8 @@ def asked(answer: Answer, name: str, arguments: dict[str, Any], bound: int = 120
         '<invoke name="search">\n<parameter name="query">Alpha</parameter>',
         '<tool_call>\n{"arguments": {"query": "a question of more words than a few, as most are"}, "name": "search"}',
         "<tool_call>search\n<arg_key>query</arg_key>\n<arg_value>Alpha</arg_value>",
+        'It is not whole yet.\n\n`find_entities {"name": "Alpha"}`\n',  # a line of the log, less its time and outcome
+        '``search(query="Alpha")``',
     ],
 )
 def test_a_call_that_a_text_holds_is_known(text: str) -> None:
@@ -100,6 +102,7 @@ def test_a_call_that_a_text_holds_is_known(text: str) -> None:
         '`find_entities(name="A"); search(query="A")`, then `{"name": "search", "arguments": {"query": "A"}}`.',
         "Models mark a call with <tool_call> tags, which a server must read, and </tool_call> [chunk:7].",
         "The text between <tool_call></tool_call> is the call; my last call: search (by words) found 3 [chunk:7].",
+        'I looked by these:\n\n- `search {"query": "Alpha"}`\n- `facet {"text": "Alpha"}`',
         "So I looked:\n\n"
         + workspace.entry(CALLED)
         + "\n"
