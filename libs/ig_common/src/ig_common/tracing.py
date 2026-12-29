@@ -145,6 +145,12 @@ def tag(**tags: object) -> None:
         _safely(_tagged, live.trace_id, _texts(tags))
 
 
+def retried(code: str) -> None:
+    """What the open step waits for failed by `code` and is asked for once more."""
+    if live := _live.get():
+        _safely(lambda: live.set_attribute("retried", [*(live.get_attribute("retried") or []), code]))
+
+
 def _tagged(trace: str, tags: dict[str, str]) -> None:
     from mlflow.tracing.trace_manager import InMemoryTraceManager
 
@@ -238,18 +244,24 @@ class _Unquoted(logging.Handler):
 def _kept(url: str, project: str, days: int) -> None:
     """The thread that sets MLflow up once it answers, and then deletes what is older than `days`, for good."""
     global _project
-    silent = False
+    told = False
     while True:
+        pause = SWEEP
         try:
             if _project is None:
-                _project, silent = _set_up(url, project), False
+                _project = _set_up(url, project)
                 log.info("traces are written to MLflow")
-            pause, silent = GAP if _swept(_project, days) == PAGE else SWEEP, False
-        except Exception as error:
-            pause = RETRY if _project is None else SWEEP
-            if not silent:
-                log.warning("MLflow does not answer, and is asked again in %d s: %s", pause, type(error).__name__)
-            silent = True
+            if _swept(_project, days) == PAGE:
+                pause = GAP
+        except Exception as failure:
+            error = type(failure).__name__
+            if _project is not None:  # told each time: text of the corpora is kept past its age
+                log.warning("old traces were not deleted, tried again in %d s: %s", pause, error)
+            else:
+                pause = RETRY
+                if not told:
+                    log.warning("MLflow does not answer, and is asked again every %d s: %s", pause, error)
+                told = True
         time.sleep(pause)
 
 

@@ -31,7 +31,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
-from ig_common import settings
+from ig_common import settings, tracing
 
 log = logging.getLogger("ig_common.http")
 # The codes of 10 §7 that the APIs answer with so far, and their statuses; a code joins with its first caller.
@@ -270,6 +270,7 @@ def create_app(
             try:
                 yield
             finally:
+                tracing.drained(tracing.EXIT)  # here too: the signal may end the process before its `atexit`
                 pool.close()
 
     app = _App(title=title, version=version, lifespan=lifespan)

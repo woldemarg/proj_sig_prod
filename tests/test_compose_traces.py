@@ -94,12 +94,20 @@ def test_what_was_traced_agrees_with_the_rows(
     assert traces.read(url, reading(Server()), "c", 14)["faults"] == lost  # MLflow has not made the projects
 
     monkeypatch.setenv("IG_ADMIN_DATABASE_URL", url)
-    clients = iter([reading(server), reading(Server()), reading(Server()), reading(server)])
-    monkeypatch.setattr(httpx, "Client", lambda **_: next(clients))
+    clients, asked_at = iter([reading(server), reading(Server()), reading(Server()), reading(server)]), list[str]()
+
+    def client(base_url: str, timeout: float) -> httpx.Client:
+        asked_at.append(base_url)
+        return next(clients)
+
+    monkeypatch.setattr(httpx, "Client", client)
     assert traces.main("c") == 0 and "search            2 calls,  40%, in 1 turns; 0% failed" in capsys.readouterr().out
     assert traces.main("c") == 1 and asked[0] in capsys.readouterr().out
-    with pytest.raises(SystemExit, match="nothing is known of a corpus `mistyped`"):
-        traces.main("mistyped")
+    monkeypatch.setenv("IG_MLFLOW_PORT", "18090")
+    monkeypatch.setenv("IG_TRACE_DAYS", "0")
+    with pytest.raises(SystemExit, match="nothing is known of a corpus `c`"):  # of no day
+        traces.main("c")
+    assert asked_at == [*["http://127.0.0.1:8090/api/"] * 2, "http://127.0.0.1:18090/api/"]
 
     of_node, *of_turns = sorted(server.traces, key=lambda one: server.traces[one]["tags"]["mlflow.traceName"])
     server.sent[of_node].pop()  # the root, which ends last

@@ -51,7 +51,9 @@ def decided(change: Any) -> dict[str, Any]:
 def tool[**P, R: (Result, tuple[Result, int])](
     called: Callable[..., tuple[str, Any]],
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    """For what runs a tool: `called`, given the same, names it and its arguments."""
+    """For what runs a tool: `called`, given the same, names it and its arguments. The step is open while the tool runs,
+    and is not made where the call's row is: a call that was under way when its turn was stopped, or that raised, has no
+    row that says how it ended, and its step does."""
 
     def around(run: Callable[P, R]) -> Callable[P, R]:
         @functools.wraps(run)
