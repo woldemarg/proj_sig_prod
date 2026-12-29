@@ -40,7 +40,7 @@ class Asked:
     def answers(self, arm: str, key: str, text: str | None, *steps: Json, read: bool = True, **more: Any) -> None:
         refs = sorted({ref for ref in agent_gate.refs(text or "") if ref.startswith("chunk:")})
         seen = [{"ref": ref, "read": read, "title": None, "document": DOCUMENT} for ref in refs]
-        step = {"kind": "tool", "tool": "read", "input": {}, "error": None, "refs": seen} | SIZE
+        step = {"kind": "tool", "tool": "read", "call": 1, "input": {}, "error": None, "refs": seen} | SIZE
         cited = [{"ref": ref} for ref in refs]
         answer = {"text": text, "inclusions": [], "citations": cited, "partial": False, "removed": 0} | more
         usage = {"model": HAIKU, "calls": 1} | TOOK

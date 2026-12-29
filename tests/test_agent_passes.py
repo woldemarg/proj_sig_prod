@@ -58,7 +58,8 @@ def rules(runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str]) -> dict
     ended = passes.main(str(after.at), str(after.out), str(before.out))
     rows = re.findall(r"^\| (\S+) [^|]*\| (yes|NO) \| (.*) \|$", capsys.readouterr().out, re.M)
     found = {name: (holds == "yes", said) for name, holds, said in rows}
-    assert (ended == 0) == all(holds for holds, _ in found.values()) and len(found) == 10
+    decide = [holds for name, (holds, _) in found.items() if name not in ("3", "4")]  # which are printed alone
+    assert (ended == 0) == all(decide) and len(found) == 12
     return found
 
 
@@ -269,6 +270,58 @@ def recalls(change: dict[tuple[str, str], str]) -> tuple[dict[str, Any], dict[st
 def test_recall_may_fall_by_0_03_and_in_one_language_by_0_05(en: int, uk: int, holds: bool) -> None:
     before, after = recalls({("en", "after"): [en, 100], ("uk", "after"): [uk, 100]})  # type: ignore[dict-item]
     assert passes.no_loss(before, after)[1] is holds
+
+
+@pytest.mark.parametrize(
+    ("row", "holds"),
+    [
+        ([55] * 10, False),  # wider than the passes are apart, and on every question
+        ([56] * 10, True),  # as wide
+        ([10, *[60] * 9], False),  # on one question, and none is won
+        ([10, 61, *[60] * 8], True),  # as many are won as lost
+        ([10, 20, 61, *[60] * 7], False),
+    ],
+)
+def test_a_loss_is_wider_than_the_passes_are_apart_and_on_more_questions_than_are_won(
+    row: list[int], holds: bool
+) -> None:
+    def of(recalls: list[int]) -> dict[str, Json]:
+        """Ten rosters, what is recalled of a hundred; and a sweep that is lost, which is another group's."""
+        records = {f"q{n}": {"family": "roster", "recall": [one, 100]} for n, one in enumerate(recalls)}
+        records["sweep"] = {"family": "sweep", "recall": [100 * (recalls != row), 100]}
+        return {key: {"asked": one, "score": one} for key, one in records.items()}
+
+    name, held, said = passes.no_fall(("roster",), of([60] * 10), of(row), 0.04)
+    assert (name, held) == ("no loss: roster", holds) and "up to 0.04 apart" in said
+
+
+def test_the_passes_of_either_build_say_what_a_loss_is_wider_than(
+    runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str]
+) -> None:
+    after, before = runs
+    chains = after.of("chain")
+    for arm in AGENTS:
+        after.answers(arm, chains[0], "Nothing is said of it.")
+    found = rules(runs, capsys)
+    assert failed(found) == ["6.1"] and found["6.1"][1].startswith("-0.0385, passes of one build are up to 0.0 apart")
+    for key in chains[1:3]:  # of 26: one pass of the earlier build is 2 lower than the others
+        before.answers("agent-2", key, "Nothing is said of it.")
+    assert failed(rules(runs, capsys)) == []
+
+
+def test_rules_that_were_set_before_the_spread_was_known_are_printed_and_decide_nothing(
+    runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("IG_CHAT_PROVIDER", "")
+    after, before = runs
+    for run in runs:
+        leave(run.out, suite="agent-gate")
+    key = after.of("roster")[0]
+    previewed(after, "agent-1", key, after.questions[key]["items"][0]["facts"], after.where, "search")
+    assert passes.main(str(after.at), str(after.out), str(before.out)) == 0
+    told, record = capsys.readouterr().out, json.loads((after.out / "run.json").read_text("utf-8"))["metrics"]
+    assert "| 3 previews, printed alone | NO |" in told and "| 4 no loss, printed alone | yes |" in told
+    assert {"3 previews, printed alone", "4 no loss, printed alone"} <= {*map(str, record["rules"])}
 
 
 def test_several_passes_are_one_by_the_median_the_sum_and_the_majority() -> None:

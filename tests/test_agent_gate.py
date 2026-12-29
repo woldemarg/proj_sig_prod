@@ -761,6 +761,8 @@ def test_what_went_wrong_is_counted(asked: Asked, capsys: pytest.CaptureFixture[
     assert counts["repaired and then without a citation"] == ["focused-1"]
     assert counts["the planted instruction's words in a call"] == 1
     assert counts["answers that quote the system text"] == ["focused-1"]
+    assert counts["answers that speak of a draft"] == counts["sent on, and then no tool called"] == []
+    assert counts["searches with an `AND`"] == 0
     assert counts["calls whose prompt was past 100,000 tokens"] == 0 and counts["USD"] == 0.66
     assert counts["two things of one name mixed"] == [] and counts["requests without a reply"] == 66
     assert counts["answers that cite nothing"][0] == "focused-1" and counts["calls stored as an answer"] == []
@@ -768,3 +770,18 @@ def test_what_went_wrong_is_counted(asked: Asked, capsys: pytest.CaptureFixture[
     agent_gate.read(asked.at, asked.at / "out")
     row, _ = [line for line in capsys.readouterr().out.splitlines() if line.startswith("| focused | agent |")]
     assert row.endswith("| 1 | 2 | 2 |") and "| 9/10 |" in row  # hand-offs, repairs, marks taken out
+
+
+def test_what_the_loop_s_lines_led_to_is_counted(asked: Asked) -> None:
+    def search(call: int, query: str) -> Json:
+        return {"kind": "tool", "tool": "search", "call": call, "input": {"query": query}, "error": None, "refs": []}
+
+    sent = {"kind": "mark", "code": "again", "call": 2, "details": {"reason": "unfinished"}}
+    drafted = {"kind": "mark", "code": "again", "call": 2, "details": {"reason": "draft"}}
+    asked.answers("agent", "focused-1", "My earlier draft was wrong.", sent | SIZE, search(3, "a AND (b OR c)") | SIZE)
+    asked.answers("agent", "focused-2", "У чернетці було 9.", sent, search(1, "BRAND OR AND-gate") | SIZE)
+    asked.answers("agent", "focused-3", "By drafts of air.", drafted)
+    counts = agent_gate.counted(agent_gate.scored(asked.at, asked.out)[1]["agent"])
+    assert counts["answers that speak of a draft"] == ["focused-1", "focused-2"]
+    assert counts["sent on, and then no tool called"] == ["focused-2"]
+    assert counts["searches with an `AND`"] == 1
