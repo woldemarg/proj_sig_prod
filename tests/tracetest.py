@@ -15,6 +15,7 @@ from ig_common import tracing
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
 INPUTS, OUTPUTS, KIND = "mlflow.spanInputs", "mlflow.spanOutputs", "mlflow.spanType"
+SAID = "exception.message"
 
 
 @dataclass
@@ -25,6 +26,7 @@ class Span:
     id: bytes
     parent: bytes
     failed: bool
+    error: str  # what is said of a failure
     start: int
     attributes: dict[str, Any]
 
@@ -106,11 +108,14 @@ class Server:
                     given = {one.key: _value(one.value) for one in span.attributes}
                     # a text of its own is sent as JSON, one inside a list or a dict as it is
                     given = {name: json.loads(v) if isinstance(v, str) else v for name, v in given.items()}
+                    told = [one for event in span.events for one in event.attributes]
+                    said = [_value(one.value) for one in told if one.key == SAID]
                     made = Span(
                         span.name,
                         span.span_id,
                         span.parent_span_id,
                         span.status.code == 2,
+                        "".join(said),
                         span.start_time_unix_nano,
                         given,
                     )

@@ -156,7 +156,7 @@ What waits are the decisions of section 4.
 
 | | |
 |---|---|
-| **State** | In work since 2026-12-29 ([plan](../plans/traces-in-mlflow.md)), epic #505; the server and the project of the descriptions are built |
+| **State** | In work since 2026-12-29 ([plan](../plans/traces-in-mlflow.md)), epic #505; the server and both projects are built, the live walk is left |
 | **Why** | A turn or a written description can be followed only by log lines, stored rows and a debug switch that writes files for named corpora. The loop rebuilds its context between steps, and nobody can open one turn and see what the model was given |
 | **Builds** | an MLflow server that comes up with a chat provider, and two projects in it: a turn as one trace, with the steps of the graph, the model calls and the tool calls; a written description as one trace, with its model calls. It decides RQ-9 |
 | **Gate** | a live walk: from MLflow's page alone one turn is told step by step; as many descriptions are traced as are written; with MLflow stopped in the middle of a turn the turn answers |
@@ -225,7 +225,7 @@ by a `repassport` (A1), and the provider accepts the replayed turn (A4).
 | Sources that are rows outweigh the prose. | Domains whose terms are a table's values; names marked with no sentence around them. | The loader's decision, outside this set: what such a source is turned into before it is chunked (AS-4). The agent's side is `kind`, which keeps such documents in a scope or out of it. |
 | The documents carry no date. | The corpus's facts: few or no dated documents. | A question of time is answered from what the text says of its own time, and says so (L6). |
 | Split names distort a list, and the counts made over it. | On the planted corpus, the rows an answer gives for one planted organization; on a real corpus, the merges a list needed. | OQ-2: a resolution profile that drops a name's legal form and keys a registry number ([03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles)); it belongs to the `entity` service. |
-| The graph library changes under the loop, or one of the packages it brings has a fault. | An update of the pin breaks the unit tests of Runtime §10; an advisory against a package the service does not call. | The pin moves on purpose, and the first gate inside A5 runs those tests on the services' Python before anything is built on the graph. The nodes are functions of this service and the graph is a page: the loop of Runtime §7.2 can be run by hand again with no change to a node ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)). The pin and the advisories cover MLflow's tracing package in the same way, if RQ-9 takes it. |
+| The graph library changes under the loop, or one of the packages it brings has a fault. | An update of the pin breaks the unit tests of Runtime §10; an advisory against a package the service does not call. | The pin moves on purpose, and the first gate inside A5 runs those tests on the services' Python before anything is built on the graph. The nodes are functions of this service and the graph is a page: the loop of Runtime §7.2 can be run by hand again with no change to a node ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)). The pin and the advisories cover MLflow's tracing package in the same way. |
 
 ---
 

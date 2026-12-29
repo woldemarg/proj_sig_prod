@@ -129,6 +129,15 @@ def test_what_could_not_be_written_down_is_read_again() -> None:
         assert sent[2]["scope"] == SCOPE and len(sent) == 3  # none of it is passed over
 
 
+def test_what_the_notes_refuse_is_read_again_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    no = Result('{"error":1}', error={"code": "conflict", "message": ""})
+    monkeypatch.setattr(Workspace, "run", lambda *_: no)
+    given, sent = pages((1, 2), (3,), (1, 2))
+    again = calls(("read", {"scope": SCOPE}))
+    _, kept = turned(Model(again, again, says(FOUND), again, says("A [chunk:1].")), profile(**SMALL), given)
+    assert [one.outcome for one in noted(kept)] == ["error"] and sent[2]["scope"] == SCOPE
+
+
 def test_a_request_for_notes_stays_in_the_window() -> None:
     model = Model(*READS, says(FOUND), says("A is so [chunk:1]."))
     turned(model, profile(**SMALL), long, window=40_000, most=40_000)

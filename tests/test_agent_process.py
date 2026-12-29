@@ -59,7 +59,11 @@ def test_the_process_serves_on_loopback_and_registers_a_profile_for_each_window_
     db_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     environment = {"IG_DATABASE_URL": role_url(db_url, "agent"), "IG_AGENT_RETENTION": "3600"}
-    [options, _] = started(monkeypatch, **environment) + started(monkeypatch, **environment)
+    traced: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(agent.tracing, "start", lambda *given: traced.append(given))
+    given = {"IG_MLFLOW_URL": "http://m", "IG_TRACE_DAYS": "3"}
+    [options, _] = started(monkeypatch, **environment, **given) + started(monkeypatch, **environment)
+    assert traced[0] == ("http://m", "agent", 3, (agent.turns.Stopped,))
     assert options.pop("app").state.retention == dt.timedelta(hours=1)
     ends = options.pop("timeout_graceful_shutdown")
     assert options == {"host": "127.0.0.1", "port": 8087, "log_config": None}

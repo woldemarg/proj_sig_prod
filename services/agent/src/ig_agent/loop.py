@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import suppress
+from contextvars import copy_context
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from itertools import count
@@ -25,7 +26,7 @@ from langgraph.graph import START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 
-from ig_agent import catalogue, prompt, workspace
+from ig_agent import catalogue, prompt, traced, workspace
 from ig_agent.held import Had, answered, glimpsed, grounded, material, repeated, texts
 from ig_agent.ledger import Checked, Ledger, Sources, bracketed, stands
 from ig_agent.navigation import Navigation, Reader
@@ -409,6 +410,18 @@ def looked(history: list[Message]) -> bool:
     return any(not of_notes(call) for one in history for call in one.get("tool_calls") or [])
 
 
+def called(call: Message) -> tuple[str, Any]:
+    """The tool that a call names, and its arguments, as the text they are where they are no object."""
+    return call["function"]["name"], parsed(call) or call["function"]["arguments"]
+
+
+@traced.tool(called)
+def unrun(_: Message) -> Result:
+    """What becomes of a call that its step has no room for."""
+    return NOT_RUN
+
+
+@traced.tool(lambda _, call, *__: called(call))
 def ran(turn: Turn, call: Message, bound: int, basis: Basis | None, had: list[Had]) -> tuple[Result, int]:
     """What a call came to, within `bound` characters, and its milliseconds. One of the graph whose turn is out of time
     is not begun, so that a step ends soon after it; the notes are written then. Nor is one that the context `had` the
@@ -452,7 +465,7 @@ def results(runtime: Runtime[Turn], state: State) -> list[Result]:
         runtime.stream_writer(step)
     with ThreadPoolExecutor(turn.profile.limits.parallel) as pool:
         of_graph = [n for n in range(held) if not of_notes(calls[n])]
-        waited = {pool.submit(ran, turn, calls[n], share, basis, state["had"]): n for n in of_graph}
+        waited = {pool.submit(copy_context().run, ran, turn, calls[n], share, basis, state["had"]): n for n in of_graph}
         try:
             for done in as_completed(waited):
                 n, (result, took) = waited[done], done.result()
@@ -465,7 +478,7 @@ def results(runtime: Runtime[Turn], state: State) -> list[Result]:
         if of_notes(calls[n]):
             found[n], took = ran(turn, calls[n], share, newest(found, basis), [])
             keep(runtime, usage, basis, ended(steps[n], found[n], took))
-    keep(runtime, usage, basis, *(ended(step, NOT_RUN) for step in steps[held:]))
+    keep(runtime, usage, basis, *(ended(steps[n], unrun(calls[n])) for n in range(held, len(calls))))
     return found
 
 
@@ -523,6 +536,7 @@ def moved(runtime: Runtime[Turn], usage: Usage, before: Basis | None, basis: Bas
     return [prompt.MOVED]
 
 
+@traced.tool(lambda runtime, usage, tool, given, bound: (tool, given))
 def of_itself(runtime: Runtime[Turn], usage: Usage, tool: str, given: dict[str, Any], bound: int) -> Result:
     """A call that the loop makes before the model is asked, kept as any other: an answer may cite what it gave."""
     turn, began = runtime.context, clock()
@@ -533,14 +547,15 @@ def of_itself(runtime: Runtime[Turn], usage: Usage, tool: str, given: dict[str, 
     return result
 
 
-def written(runtime: Runtime[Turn], usage: Usage, basis: Basis | None, given: dict[str, Any], ledger: Ledger) -> bool:
-    """Whether a note that the loop writes is kept, by a call of `notes` like the model's own."""
+@traced.tool(lambda runtime, usage, basis, given, ledger: ("notes", given))
+def written(runtime: Runtime[Turn], usage: Usage, basis: Basis | None, given: dict[str, Any], ledger: Ledger) -> Result:
+    """A note that the loop writes, by a call of `notes` like the model's own."""
     turn = runtime.context
     step = ToolStep(seq=next(turn.seq), call=usage.calls, tool="notes", input=given)
     runtime.stream_writer(step)
     result = turn.notes.run(given, ledger, basis, list, LEAST)
     keep(runtime, usage, basis, ended(step, result))
-    return result.error is None
+    return result
 
 
 def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
@@ -692,7 +707,7 @@ def findings(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
             written(runtime, usage, basis, one, ledger)
             for one in turn.notes.gathered(turn.question, reply["content"], looked, ledger, turn.room // 6)
         ]
-        if made and all(made) and reply["finish_reason"] == "stop":
+        if made and not any(one.error for one in made) and reply["finish_reason"] == "stop":
             turn.notes.read |= read
         else:
             turn.known.clear()  # a thing that was read to its end is to be counted again
@@ -922,7 +937,7 @@ def no_answer() -> ApiError:
 def graph() -> Any:
     built = StateGraph(State, context_schema=Turn)
     for node in (opened, model, again, tools, complete, findings, rewrite, answer, check, repair):
-        built.add_node(node.__name__, node)
+        built.add_node(node.__name__, traced.node(node))
     built.add_edge(START, "opened")
     built.add_edge("opened", "model")
     for before in ("rewrite", "answer", "repair"):

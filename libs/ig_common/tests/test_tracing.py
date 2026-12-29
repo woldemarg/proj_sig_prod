@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from ig_common import tracing
+from ig_common.http import ApiError
 from tracetest import Server, serving, traced
 
 ANSWER = {
@@ -107,25 +108,46 @@ def test_nothing_is_left_of_a_step_without_an_open_trace(server: Server) -> None
 
 
 @pytest.mark.parametrize(
-    ("raised", "state"),
+    ("raised", "tags"),
     [
-        (ValueError("no"), "failed"),
-        (Stopped(), "cancelled"),
-        (SystemExit(0), "cancelled"),
-        (GeneratorExit(), "cancelled"),
+        (ValueError("no"), {"state": "failed", "reason": "internal_error"}),
+        (ApiError("rate_limited", "no"), {"state": "failed", "reason": "rate_limited"}),
+        (Stopped(), {"state": "cancelled"}),
+        (SystemExit(0), {"state": "cancelled"}),
+        (GeneratorExit(), {"state": "cancelled"}),
     ],
 )
 def test_what_ends_a_trace_is_told_apart_and_passed_on_as_it_was(
-    server: Server, raised: BaseException, state: str
+    server: Server, raised: BaseException, tags: dict[str, str]
 ) -> None:
     with pytest.raises(type(raised)) as passed, tracing.root("turn", None), tracing.span("model", "CHAIN", None):
         raise raised
     assert passed.value is raised and tracing.drained(5)
     [key] = server.traces
-    assert server.tags(key) == {"state": state}
-    assert [span.failed for span in server.spans[key]] == [state == "failed"] * 2
-    stopped = None if state == "failed" else state  # a step that failed has its error
+    assert server.tags(key) == tags
+    assert [span.failed for span in server.spans[key]] == [tags["state"] == "failed"] * 2
+    stopped = None if tags["state"] == "failed" else "cancelled"  # a step that failed has its error
     assert [span.attributes.get("state") for span in server.spans[key]] == [stopped] * 2
+
+
+def test_no_step_searches_the_disk_for_a_module(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    """MLflow asks at every step for modules that its tracing package lacks, and Python remembers no failed import."""
+
+    def traces() -> bool:
+        with tracing.root("turn", None), tracing.chat({"messages": []}) as call:
+            call.answered(ANSWER)
+        return tracing.drained(5)
+
+    assert traces()  # what the first one loads
+    searched: list[str] = []
+
+    class Finder:
+        @staticmethod
+        def find_spec(name: str, *_: object) -> None:
+            searched.append(name)
+
+    monkeypatch.setattr(sys, "meta_path", [Finder, *sys.meta_path])
+    assert traces() and not searched
 
 
 def test_a_trace_left_in_another_context_ends_its_work_as_an_untraced_one_does(server: Server) -> None:
@@ -145,8 +167,17 @@ def test_what_mlflow_would_lose_a_span_or_a_trace_for_is_written_as_a_text(serve
         trace.gave(2**63)
     assert tracing.drained(5)
     [[span]] = server.spans.values()
-    assert span.given == {"n": str(2**70), "edges": edges, "some": "{1}", "half": "a?b"} and span.gave == str(2**63)
+    assert span.given == {"n": str(2**70), "edges": edges, "some": [1], "half": "a?b"} and span.gave == str(2**63)
     assert len(server.traces) == 1
+
+
+def test_a_text_that_is_a_file_s_address_stays_in_its_step(server: Server) -> None:
+    text = "data:text/plain;base64,SGVsbG8="  # which MLflow would send to the server's files
+    with tracing.root("turn", text) as root:
+        root.gave({"text": text})
+    assert tracing.drained(5)
+    [[span]] = server.spans.values()
+    assert (span.given, span.gave) == (text, {"text": text}) and not any("artifacts" in path for path in server.paths)
 
 
 @pytest.mark.parametrize(

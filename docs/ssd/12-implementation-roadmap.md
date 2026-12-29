@@ -176,8 +176,9 @@ and read once on both models. A5H.4, the places of a question on the map, off ag
 decision after what A5H.3 read without a model ([report](../reports/agent-map-and-cases.md)). No migration.
 
 O1 Traces in MLflow (owner, 2026-12-29) adds no stage either. Its plan:
-[`docs/plans/traces-in-mlflow.md`](../plans/traces-in-mlflow.md). O1.2, built 2026-12-29, is the server in the stack, the module both
-services trace with and the project of the descriptions, O1.3 the agent's project, and O1.4 the live walk. No migration.
+[`docs/plans/traces-in-mlflow.md`](../plans/traces-in-mlflow.md). O1.2, built 2026-12-29, is the server in the
+stack, the module both services trace with and the project of the descriptions, O1.3, built the same day, the agent's
+project, and O1.4 the live walk. No migration.
 
 **Status on 2026-12-29.**
 

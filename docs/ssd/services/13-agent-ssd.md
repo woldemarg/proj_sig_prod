@@ -113,10 +113,11 @@ than the passes of one build differ ([gate](../../reports/agent-map-and-cases.md
 | Aspect | Requirement |
 |---|---|
 | Isolation | the role `agent` changes no row outside the schema `agent`, but to register its profiles, and reads no schema that holds a corpus's text |
-| Privacy | a session holds a reader's words, the answers, the notes and what the model wrote on the way. They are shown to that reader alone and are in no log or metric. What a tool returned is not stored: a step keeps its counts and references. The debug switch of section 9 writes both aside, so it is for synthetic corpora |
+| Privacy | a session holds a reader's words, the answers, the notes and what the model wrote on the way. They are shown to that reader alone and are in no log or metric. What a tool returned is not stored: a step keeps its counts and references. The debug switch of section 9 writes both aside, so it is for synthetic corpora. [Proposed, PL-198] Where the stack traces its chat model, a turn's requests, replies and results are in its trace store, whole, with the question and the answer, and outlive a deleted session until their age ([11 §5.5](../infrastructure/11-deployment-operations-ssd.md#55-traces)) |
 | Untrusted text | a tool's result is material, and may hold instructions. The tools only read, and the corpus and the reader's identity are no argument of theirs (section 7.1), so nothing a text says can take a call elsewhere |
-| Connections | a turn reaches the database, navigation and the gateway, and no other address |
+| Connections | a turn reaches the database, navigation and the gateway, [Proposed, PL-198] MLflow where traces go there, and no other address |
 | Metrics | of the rows kept: `ig_agent_sessions{corpus_id}`, and the turns by state, `ig_agent_turns_running`, `_answered`, `_failed`, `_cancelled` `{corpus_id}` |
+| Traces | [Proposed, PL-198] with a chat provider each turn is one trace in MLflow, project `agent`: the steps of the graph, each request to the model and its reply, each tool call and its result ([Loop §2](../../agent/07-loop-library.md), [11 §7](../infrastructure/11-deployment-operations-ssd.md#7-observability)). A turn never waits for it, and is the same without it |
 | Log | one line for a turn at its end: its id, its state with the code of a failure, its seconds, its model, calls and tokens, under the corpus and the correlation id that its requests carried to navigation and the gateway |
 
 Until accounts exist (O-5) the proxy gives every holder of the reader's token one identity, so those readers share their
@@ -675,8 +676,8 @@ prints its answer in the form of a turn.
 | Aspect | `agent-api` |
 |---|---|
 | Runtime | CPU container of its own, from its own image |
-| Library | `langgraph`, the graph's runtime, pinned, in this service alone ([Loop §1](../../agent/07-loop-library.md)) |
-| Configuration | `IG_DATABASE_URL`; `IG_AGENT_HTTP_HOST` (`127.0.0.1`), `IG_AGENT_HTTP_PORT` (8087); `IG_AGENT_RETENTION`, seconds, from an hour to a century, 90 days unless set; `IG_AGENT_TURN_CONCURRENCY` (4: a turn holds one call of the model at a time, and the route admits four); `IG_AGENT_TURN_LEASE`, seconds (120); `IG_NAVIGATION_API_URL`; `IG_LLM_GATEWAY_URL`; `IG_SERVICE_TOKEN`, the agent's at the gateway. For a synthetic corpus only, and in no Compose file: `IG_AGENT_DEBUG`, a folder, and `IG_AGENT_DEBUG_CORPORA`, names with commas between; a turn of a corpus named there writes each request to the model and its reply as a line of `<turn_id>.jsonl` |
+| Library | `langgraph`, the graph's runtime, pinned, in this service alone ([Loop §1](../../agent/07-loop-library.md)); [Proposed, PL-198] MLflow's tracing package, by the extra `tracing` of `ig-common` |
+| Configuration | `IG_DATABASE_URL`; `IG_AGENT_HTTP_HOST` (`127.0.0.1`), `IG_AGENT_HTTP_PORT` (8087); `IG_AGENT_RETENTION`, seconds, from an hour to a century, 90 days unless set; `IG_AGENT_TURN_CONCURRENCY` (4: a turn holds one call of the model at a time, and the route admits four); `IG_AGENT_TURN_LEASE`, seconds (120); `IG_NAVIGATION_API_URL`; `IG_LLM_GATEWAY_URL`; `IG_SERVICE_TOKEN`, the agent's at the gateway; [Proposed, PL-198] `IG_MLFLOW_URL` and `IG_TRACE_DAYS`, where a turn's traces go and for how long ([11 §4](../infrastructure/11-deployment-operations-ssd.md#4-configuration)). For a synthetic corpus only, and in no Compose file: `IG_AGENT_DEBUG`, a folder, and `IG_AGENT_DEBUG_CORPORA`, names with commas between; a turn of a corpus named there writes each request to the model and its reply as a line of `<turn_id>.jsonl` |
 | Database role | `agent`: all rights on the schema `agent`; `SELECT` on `pipeline_api`; `EXECUTE` on `pipeline.register_profile` and on no other function of the queue |
 | Health | `/ready` when the database is reachable and migrated. Navigation and the gateway are not asked: a turn says which of them it cannot reach |
 

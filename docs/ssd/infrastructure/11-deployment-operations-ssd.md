@@ -478,7 +478,7 @@ rm <project>_mlflow`, after an `up` without `tracing.yaml`) or with the stack's 
 | Logs | JSON, one event per line, in the common schema ADS uses for its services (ECS field names), with `service`, `corpus_id`, `job_id`, `correlation_id`, `trace_id` where they apply, and `operation` for what an API's operation says of itself when it ends ([07 §7.5](../services/07-navigation-ssd.md#75-the-scope)). No document text, prompts, completions or credentials. |
 | Metrics | every process exposes `/metrics` in the Prometheus text format. Each service's own metrics are listed in section 4 of its specification. |
 | Traces | W3C trace context, when tracing is on (it is optional in every contract). It crosses HTTP in `traceparent` and crosses the queue because jobs and events store it ([10 §5](10-contracts-and-data-models.md#5-job-contract), [10 §6.1](10-contracts-and-data-models.md#61-envelope)). A trace therefore follows a document from upload to the epoch that contains it. Export over OTLP to the collector. [Intended] None of this is built. |
-| What a chat model was given | [Proposed, PL-195] a trace in MLflow for each text that a service has a chat model write, as below. |
+| What a chat model was given | [Proposed, PL-195] a trace in MLflow for each turn of the agent and each written description, as below. |
 | Health | `/health` (the process is alive) and `/ready` (it can do its work) on every process. |
 
 [Proposed, PL-195] **What a chat model was given, and what it answered.** A log line and a stored row say how a piece of
@@ -490,8 +490,12 @@ an MLflow server of the stack, each to a project of its own, through `ig_common.
   messages whole, the answer, why it ended and its tokens, and among them the repair, whose prompt says what failed. Its
   tags are `corpus_id`, `node_ref`, `kind`, `origin`, `profile`, `prompt_version`, `model`, `state`, the `epoch` and the
   `run_id` that were read, `repaired`, the `reason` and `message` of a failure, and the `correlation_id` of the request
-  or the job, by which the texts written for one request are found together. The agent's project comes with O1.3 of its
-  [plan](../../plans/traces-in-mlflow.md).
+  or the job, by which the texts written for one request are found together.
+- [Proposed, PL-198] The project `agent` has a trace for each turn, under its session: the question and the answer, the
+  steps of the graph in short, each request to the model and its reply, each tool call and what the model read of it.
+  Its tags are `corpus_id`, `turn_id`, `profile`, `prompt_version`, `model`, `state`, the `reason` of a failure, the `epoch`
+  and the `run_id` that were read last, and the `correlation_id`, which the descriptions written for the turn share
+  ([Loop §2](../../agent/07-loop-library.md)).
 - **Tracing changes nothing of the work.** It begins when the server first answers, asked again every 30 seconds until
   then, and no service waits for that; what was begun before leaves no trace, not a part of one. MLflow's threads send
   what is written, from a queue of 200; a full queue drops it, and a write has one attempt of 5 seconds. A step whose
