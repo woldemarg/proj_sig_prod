@@ -48,6 +48,7 @@ ABOUT = {"entity": ("entity:",), "node": ("concept:", "community:")}  # what suc
 MOST = 200  # notes of a session
 SCOPE = 2000  # characters of a note's scope, which every view of it shows
 PLANNED = "## Found\n\n## Looked, and found nothing\n\n## Left to look at"
+LINE = re.compile(r"^(?!#{1,6}\s).*\S", re.MULTILINE)  # of a plan: more than the headings it was made with
 INCLUDED = re.compile(r"^[ \t]*\[\[([^\[\]\n]+\.md)\]\][ \t]*$", re.MULTILINE)  # a line that stands for a note
 FOOTNOTE = re.compile(r"\^[A-Za-z0-9_-]+")
 DEFINED = re.compile(r"^[ \t]*\[\^[^\]\n]+\]:", re.MULTILINE)
@@ -322,8 +323,11 @@ def unrepeated(text: str) -> str:
 
 
 class Workspace:
-    def __init__(self, kept: Iterable[StoredNote], by: str, earlier: Iterable[Earlier] = ()) -> None:
+    def __init__(
+        self, kept: Iterable[StoredNote], by: str, earlier: Iterable[Earlier] = (), keeps_plan: bool = True
+    ) -> None:
         self.notes = {note.path: note for note in kept}
+        self.keeps_plan = keeps_plan  # whether the model is asked to, and so is shown one without a line
         self.by = by  # who writes them now: `agent:` and its profile
         self.answers = dict[str, StoredNote]()  # what the session's turns answered, by their numbers: only read
         for n, turn in enumerate(earlier, 1):
@@ -352,6 +356,11 @@ class Workspace:
             title, asked = "Plan", clipped(" ".join(question.split()), 200)
             self._put(None, self._new(PLAN, "plan", title=title, description=asked, body=PLANNED))
 
+    def plan(self) -> str:
+        """The plan as a context and the index show it: one without a line only where the model is asked to keep it."""
+        body = self.notes[PLAN].body
+        return body if self.keeps_plan or LINE.search(body) else ""
+
     def basis(self) -> Basis | None:
         """The newest that a note was written on."""
         written = [note.basis for note in self.notes.values() if note.basis]
@@ -363,7 +372,7 @@ class Workspace:
     def index(self, most: int | None = None) -> str:
         """A line for each note under its folder, the newest last, and for each earlier answer. Within `most` characters
         the newest notes that fit, and the number of the older ones by folder; a context lists the answers apart."""
-        notes = self.in_order()
+        notes = [note for note in self.in_order() if note.path != PLAN or self.plan()]
         ends = accumulate(len(line(note)) + 1 for note in reversed(notes))
         fit = len(notes) if most is None else sum(end <= most - 120 for end in ends)  # 120 for the lines around them
         old, new = notes[: len(notes) - fit], notes[len(notes) - fit :]

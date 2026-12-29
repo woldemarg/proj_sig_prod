@@ -139,6 +139,13 @@ without a date stand side by side, none of them current; say how many documents 
     ),
     SYSTEM[1][-1],
 )
+PLAN = ", and keep `plan.md` current: what you\nfound and where, where you found nothing, what is left"
+SYSTEM[3] = tuple((needs, text.replace(PLAN, "")) for needs, text in SYSTEM[2])  # version 2 without the plan
+
+
+def keeps_plan(version: int) -> bool:
+    """Whether the text of `version` asks for the plan to be kept: where it does not, an empty one is not shown."""
+    return any(PLAN in text for _, text in SYSTEM[version])
 
 
 def system(version: int, tools: list[str]) -> str:
@@ -192,7 +199,7 @@ CHECK = (
     " of its own, in the words of the question. Where there is none, reply with the one word: none"
 )
 UNFINISHED = (
-    "That is not taken as the answer yet: it called no tool, and this is left.\n\n{left}\n\nCall the tools for it now."
+    "Your draft is kept. Before it goes to the reader, this is still left.\n\n{left}\n\nCall the tools for it now."
     " Where none of it can bear on the question, write your whole answer again."
 )
 LACKING = "Parts of the question without an answer:\n{parts}"
@@ -209,6 +216,9 @@ WHOLE = (
     "No tool can be called any more. Write the answer now{keeping}. Go through {what} one by one. Each thing that"
     " they give on the question belongs in the answer, by its name and with the reference of its passage. Where they do"
     " not tell of it all that is asked, keep it and say so."
+)
+DRAFTED = (  # the `keeping` of `WHOLE` where there is a draft
+    ", and keep what your draft has right. The reader has not seen the draft, so the answer does not speak of one"
 )
 REPAIR = (
     "These marks of your answer do not hold. {faults}. No tool can be called any more. Write the whole answer again: in"

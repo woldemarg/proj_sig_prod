@@ -190,6 +190,25 @@ def test_an_earlier_answer_has_the_tables_that_it_included() -> None:
     assert results(model, 1)[0]["content"] == "They are:\n\n\n\n| A | [chunk:1] |\n\n\n\nNo more."
 
 
+def test_under_version_3_an_empty_plan_is_not_shown_until_a_line_stands_in_it() -> None:
+    views = calls(("notes", {"command": "view"}))
+    writes = calls(("notes", {"command": "insert", "path": "plan.md", "line": 1, "content": "- x is so [chunk:1]"}))
+    for version, shown in ((2, True), (3, False)):
+        given = profile(prompt={"version": version})
+        _, kept = turned(model := Model(views, READS[0], writes, views, says("A.")), given)
+        line, listed = "- [Plan](plan.md)", [results(model, n)[0]["content"] for n in (1, 4)]
+        assert [("# Your plan, plan.md" in first(model)), (line in first(model)), (line in listed[0])] == [shown] * 3
+        assert line in listed[1]
+        turned(after := Model(says("A.")), given, kept=kept)  # the session's next turn
+        assert "- x is so [chunk:1]" in first(after) and line in first(after)
+
+
+def test_a_draft_is_said_to_be_the_model_s_own_where_there_is_one() -> None:
+    space, context = Workspace([note("plan.md", "P")], ""), profile().context
+    alone, beside = (closing("q", space, [], [], context, "[chunk:1] A.", draft) for draft in ("", "A is so."))
+    assert "The reader has not seen the draft" in beside and "The reader" not in alone
+
+
 def test_a_request_without_tools_is_not_told_of_one() -> None:
     before = [Earlier("Which are there?", "answered", Answer(text="A and B."))]
     context = profile().context

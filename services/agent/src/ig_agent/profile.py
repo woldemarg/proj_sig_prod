@@ -21,7 +21,7 @@ def offered(tools: list[str]) -> list[str]:
 
 
 class Prompt(BaseModel):
-    version: Literal[1, 2]  # of `ig_agent.prompt.SYSTEM`
+    version: Literal[1, 2, 3]  # of `ig_agent.prompt.SYSTEM`
 
 
 class Budget(BaseModel):

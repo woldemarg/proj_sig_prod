@@ -191,7 +191,7 @@ def test_an_answer_given_as_a_context_begins_is_written_from_all_the_notes_of_th
     asked = said(model, 10)
     assert all(f"- {n}.{at} aa" in asked for n in (1, 2, 3) for at in (0, 69))
     assert "# Your draft of the answer\n\nOf 3 [chunk:1]." in asked
-    assert prompt.WHOLE.format(what="your notes", keeping=", and keep what your draft has right") in asked
+    assert prompt.WHOLE.format(what="your notes", keeping=prompt.DRAFTED) in asked
     assert "The passages that you have read" not in asked and kept.answer and kept.answer.text == "Of all [chunk:1]."
 
 

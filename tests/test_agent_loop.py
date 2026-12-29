@@ -257,7 +257,7 @@ def test_an_answer_is_written_once_more_from_every_passage_that_was_read() -> No
     title = f"## {DOCUMENT['title']} ({DOCUMENT['ref']}, {DOCUMENT['date']})"
     texts = f"{title}\n\n[chunk:1] Text of chunk:1.\n\n[chunk:2] Text of chunk:2."
     assert parts[-2].strip() == f"The passages that you have read\n\n{texts}"
-    whole_of = prompt.WHOLE.format(what="the passages", keeping=", and keep what your draft has right")
+    whole_of = prompt.WHOLE.format(what="the passages", keeping=prompt.DRAFTED)
     asks = f"{whole_of}\n\n{catalogue.DATED}"
     assert parts[-1] == f"Your draft of the answer\n\nA is so [chunk:1].\n\n{asks}"
     shown = [one.text for one in given if isinstance(one, TurnDelta) and one.call == 4]
@@ -662,10 +662,8 @@ def test_a_turn_opens_with_the_passages_nearest_to_its_question_and_to_the_one_b
     before = f"What is A{'?' * 1_990}"
     kept = Kept(earlier=[Earlier("Before it?", "answered", None), Earlier(before, "answered", None)])
     model = Model(calls(("read", {"scope": SCOPE})), says("It is so [chunk:2]."))
-    turned(model, profile(context=NEAREST), answer, kept, question="And who, OR what, made it?")
-    asked = f"{before}\nAnd who, or what, made it?"[
-        -2_000:
-    ]  # as much of the one before as one may hold, and one search
+    turned(model, profile(context=NEAREST), answer, kept, question="And who, OR what, made (OR-12) AND why?")
+    asked = f"{before}\nAnd who, or what, made (OR-12) and why?"[-2_000:]  # as much of it as one may hold, one search
     assert [(path, body.get("query"), body.get("k"), body.get("refs"), body.get("around")) for path, body in sent] == [
         ("search", asked, 20, None, None),
         ("chunks:read", None, None, ["chunk:1", "chunk:2"], 0),
@@ -837,11 +835,30 @@ def test_each_shipped_profile_is_told_to_read_what_is_listed_and_to_give_the_new
     assert "the first sentence of the answer gives the newest with its date" in said and "none of them current" in said
 
 
-def test_a_text_that_a_corpus_was_asked_under_is_not_edited() -> None:
-    said = prompt.system(1, profile("window-200k").tools)
-    assert (
-        hashlib.sha256(said.encode()).hexdigest() == "ccd87c65f38193e511f9b1230697e2bf0fd8f4680f4080f6122a6ef576501bc2"
-    )
+@pytest.mark.parametrize(
+    ("version", "digest"),
+    [
+        (1, "ccd87c65f38193e511f9b1230697e2bf0fd8f4680f4080f6122a6ef576501bc2"),
+        (2, "0c615006ac3bb4085a460eee932911feeaab104aa483b0c3751a620fd879ab53"),
+        (3, "70235a68d44fd431eca41380524bb0f2530cd5e281bde505b01bbdcb68cfc3c7"),
+    ],
+)
+def test_a_text_that_a_corpus_was_asked_under_is_not_edited(version: int, digest: str) -> None:
+    said = prompt.system(version, profile("window-200k").tools)
+    assert hashlib.sha256(said.encode()).hexdigest() == digest
+
+
+def test_version_3_of_the_text_is_version_2_without_the_plan() -> None:
+    tools = profile("window-200k").tools
+    of_two, of_three = (" ".join(prompt.system(version, tools).split()) for version in (2, 3))
+    clause = " and keep `plan.md` current: what you found and where, where you found nothing, what is left."
+    assert of_two.count(f",{clause}") == 1 and of_two.replace(f",{clause}", ".") == of_three and "plan" not in of_three
+
+
+@pytest.mark.parametrize("name", WINDOWS)
+def test_each_shipped_profile_fits_its_window_under_version_3_too(name: str) -> None:
+    given = Profile.model_validate(SHIPPED[name] | {"prompt": {"version": 3}})
+    assert given.unfit(WINDOWS[name], MOST, loop.fixed(given)) is None
 
 
 @pytest.mark.parametrize(

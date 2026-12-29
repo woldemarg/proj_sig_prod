@@ -146,7 +146,8 @@ class Turn:
     @cached_property
     def notes(self) -> workspace.Workspace:
         """The session's, read once: no other turn of the session runs, and nobody else writes them."""
-        return workspace.Workspace(self.store.notes(), f"agent:{self.name}", self.earlier)
+        keeps = prompt.keeps_plan(self.profile.prompt.version)
+        return workspace.Workspace(self.store.notes(), f"agent:{self.name}", self.earlier, keeps)
 
     @cached_property
     def earlier(self) -> list[Earlier]:
