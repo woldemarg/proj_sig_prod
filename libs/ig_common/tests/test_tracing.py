@@ -171,6 +171,15 @@ def test_what_mlflow_would_lose_a_span_or_a_trace_for_is_written_as_a_text(serve
     assert len(server.traces) == 1
 
 
+def test_a_text_that_is_a_file_s_address_stays_in_its_step(server: Server) -> None:
+    text = "data:text/plain;base64,SGVsbG8="  # which MLflow would send to the server's files
+    with tracing.root("turn", text) as root:
+        root.gave({"text": text})
+    assert tracing.drained(5)
+    [[span]] = server.spans.values()
+    assert (span.given, span.gave) == (text, {"text": text}) and not any("artifacts" in path for path in server.paths)
+
+
 @pytest.mark.parametrize(
     "part",
     [

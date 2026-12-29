@@ -91,7 +91,11 @@ def test_a_turn_is_one_trace_of_its_steps_its_calls_of_the_model_and_its_tools(
     steps = spans(server, key, "CHAIN")
     assert all(len(json.dumps([step.given, step.gave])) < 1000 for step in steps)  # the texts are under them
     assert steps[1].gave["reply"]["content"] == "I look.\n"  # the loop goes on with a line said three times as one
-    assert [step.gave["goto"] for step in steps if step.name == "check"] == ["repair", "__end__"]
+    size = steps[2].gave["size"]  # which the tools' step leaves
+    assert size and steps[3].given == {"messages": 6, "results": 4, "tokens": size, "calls": 1}
+    assert {*steps[3].gave} == {"reply", "size", "cap", "missed"}  # what it used is under it, call by call
+    check, last = [step.gave for step in steps if step.name == "check"]
+    assert (check["goto"], last["goto"]) == ("repair", "__end__") and {*check} == {"goto"}
     assert "replay" not in json.dumps([[span.given, span.gave] for span in server.spans[key]])
 
 
@@ -225,10 +229,47 @@ def test_a_tool_that_fails_is_marked_and_so_is_a_turn_that_does_and_not_the_one_
     assert {(span.name, span.failed) for span in spans(server, of["answered"], "TOOL")} == {
         ("map", False), ("nosuch", True), ("search", True), ("search", False)
     }  # fmt: skip
-    assert [span.given for span in spans(server, of["answered"], "TOOL") if span.failed] == [{"a": 1}, "{"]
+    unknown, unread = [span for span in spans(server, of["answered"], "TOOL") if span.failed]
+    assert (unknown.given, unread.given) == ({"a": 1}, "{")
+    assert unread.error == "invalid_arguments: the arguments are not a JSON object"
     [root] = [span for span in server.spans[of["answered"]] if not span.parent]
     [fallen] = [span for span in server.spans[of["upstream_error"]] if not span.parent]
     assert (root.failed, fallen.failed) == (False, True) and server.tags(of["upstream_error"])["state"] == "failed"
+
+
+def test_a_call_that_a_step_has_no_room_for_is_in_the_trace_as_it_is_in_the_rows(
+    url: str,
+    session: str,  # noqa: F811
+    server: Server,
+) -> None:
+    rebound(url, **profile("window-32k").model_dump())
+    model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(6)]), says("Alpha [chunk:1]."))
+    with served(url, model) as client:
+        turn = ended(client, session, begun(client, session))
+    assert turn["state"] == "answered" and tracing.drained(5)
+    [key] = server.traces
+    asked = [span for span in spans(server, key, "TOOL") if span.name == "search"]
+    kept = [step for step in turn["steps"] if step["kind"] == "tool" and step["tool"] == "search"]
+    assert len(asked) == len(kept) == 6 and {span.given["query"] for span in asked} == {f"q{n}" for n in range(6)}
+    assert [span.error for span in asked if span.failed] == ["not_run: the call was not run"] * 2
+
+
+def test_a_turn_is_tagged_with_the_graph_that_it_read_last(
+    url: str,
+    session: str,  # noqa: F811
+    server: Server,
+) -> None:
+    later = BASIS | {"epoch": BASIS["epoch"] + 1}
+
+    def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        return small(path, body) | ({"basis": later} if body.get("query") == "q2" else {})
+
+    model = Model(calls(("search", {"query": "q1"})), calls(("search", {"query": "q2"})), says("Alpha [chunk:1]."))
+    with served(url, model, answer=answer) as client:
+        turn = ended(client, session, begun(client, session))
+    assert turn["basis"]["epoch"] == later["epoch"] and tracing.drained(5)
+    [key] = server.traces
+    assert server.tags(key)["epoch"] == str(later["epoch"])
 
 
 def test_a_turn_that_began_before_mlflow_answered_leaves_no_pieces(url: str, session: str) -> None:  # noqa: F811

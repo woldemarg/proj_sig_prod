@@ -148,13 +148,15 @@ project `agent`. The turns of a session are read there as one conversation.
 | `turn`, the root | the question; the answer with its citations |
 | a step of the graph: `opened`, `model`, `tools`, … in their order, under the root | what the step starts from in short: the messages and results its context holds, the tokens estimated for the next request, the calls made, and the flags of the state that are set. What it decides: the reply it goes on with, where a command sends the turn, why a context is left, and the lines that the loop says in messages of its own. A line that it puts at the end of a tool's result is read in the next request |
 | `chat`, under the step that asks | the request as the gateway gets it, whole: the messages, the tools offered and the bounds; the reasoning, the text and the calls that came back, why the reply ended, the model and its tokens, the cached ones too. The opaque `replay` of a turn (Runtime §6.3) is left out of what is shown, not of what is sent |
-| a tool by its name, under the step that calls it | its arguments; the result as the model reads it, and the code and message of a failure. The calls that the loop makes itself, the map, the first search and reading, and the notes it writes, are there as the model's are |
+| a tool by its name, under the step that calls it | its arguments; the result as the model reads it, and the code and message of a failure. The calls that the loop makes itself, the map, the first search and reading, and the notes it writes, are there as the model's are, and so is a call that is not run for want of room or time (`not_run`) |
 
 Its tags, by which the list is filtered: `corpus_id`, `turn_id`, `profile`, `prompt_version`, `model`, `state`
 (`answered`, `cancelled` or `failed`), the `reason` of a failure (its code, [10
 §7](../ssd/infrastructure/10-contracts-and-data-models.md#7-error-model)), the `epoch` and the `run_id` that were read
 last, and the `correlation_id` of the turn's request. The code is the one that the failing call gave: where the turn's
-row says `internal_error`, because the fault is the service's own, the trace says which. A description that the turn's
+row says `internal_error`, because the fault is the service's own, the trace says which. `cancelled` is a turn that was
+stopped from outside: by its reader, by the deletion of its session, or by its lease, which a process that slept outlives
+and whose row then says `failed`, `interrupted`. A description that the turn's
 `describe` had written has that correlation id too, in the project `node-descriptions`.
 
 - **No node and no tool holds tracing code.** A node is wrapped where the graph is built and a tool where its call is

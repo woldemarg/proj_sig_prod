@@ -410,7 +410,18 @@ def looked(history: list[Message]) -> bool:
     return any(not of_notes(call) for one in history for call in one.get("tool_calls") or [])
 
 
-@traced.tool(lambda turn, call, *_: (call["function"]["name"], parsed(call) or call["function"]["arguments"]))
+def called(call: Message) -> tuple[str, Any]:
+    """The tool that a call names, and its arguments, as the text they are where they are no object."""
+    return call["function"]["name"], parsed(call) or call["function"]["arguments"]
+
+
+@traced.tool(called)
+def unrun(_: Message) -> Result:
+    """What becomes of a call that its step has no room for."""
+    return NOT_RUN
+
+
+@traced.tool(lambda _, call, *__: called(call))
 def ran(turn: Turn, call: Message, bound: int, basis: Basis | None, had: list[Had]) -> tuple[Result, int]:
     """What a call came to, within `bound` characters, and its milliseconds. One of the graph whose turn is out of time
     is not begun, so that a step ends soon after it; the notes are written then. Nor is one that the context `had` the
@@ -467,7 +478,7 @@ def results(runtime: Runtime[Turn], state: State) -> list[Result]:
         if of_notes(calls[n]):
             found[n], took = ran(turn, calls[n], share, newest(found, basis), [])
             keep(runtime, usage, basis, ended(steps[n], found[n], took))
-    keep(runtime, usage, basis, *(ended(step, NOT_RUN) for step in steps[held:]))
+    keep(runtime, usage, basis, *(ended(steps[n], unrun(calls[n])) for n in range(held, len(calls))))
     return found
 
 

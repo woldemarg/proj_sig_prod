@@ -41,6 +41,7 @@ MLFLOW = {  # its defaults suit a server far away: two minutes for a write and s
     "MLFLOW_ASYNC_TRACE_LOGGING_MAX_QUEUE_SIZE": "200",
     "MLFLOW_ASYNC_TRACE_LOGGING_MAX_WORKERS": "2",
     "MLFLOW_TRACE_BUFFER_TTL_SECONDS": "7200",  # an open trace is dropped at this age: a turn may take over an hour
+    "MLFLOW_TRACE_EXTRACT_ATTACHMENTS": "false",  # a text that reads as a file goes where the deletion does not reach
 }
 # what MLflow asks for at every step and its tracing package lacks: Python looks for a missing module anew each time
 ABSENT = ("IPython", "dbruntime", "mlflow.agent", "mlflow.pyfunc", "pyspark")
