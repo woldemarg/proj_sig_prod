@@ -266,8 +266,8 @@ its answers cite. It says nothing of whether an answer is right.
   ```text
   IG_ADMIN_DATABASE_URL=<administrator> \
       uv run python tools/agent/labelled.py begin <corpus> evals/demos/lifelong/set evals/runs/<run>
-  uv run python tools/agent/labelled.py run evals/demos/lifelong/set <corpus> <model> <spend.csv> evals/runs/<run> <arm>
-  uv run python tools/agent/labelled.py read evals/demos/lifelong/set evals/runs/<run>
+  uv run python tools/agent/labelled.py run <corpus> <model> <spend.csv> evals/runs/<run> <arm>
+  uv run python tools/agent/labelled.py read evals/runs/<run>
   ```
 
 - **Cost and time**, under `window-64k`: `google/gemma-4-26b-a4b-it` 17 minutes, 0.61 USD;

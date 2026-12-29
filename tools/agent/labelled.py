@@ -2,19 +2,20 @@
 A5H.3). No sentence was planted there, so nothing tells whether an answer is right.
 
     IG_ADMIN_DATABASE_URL=<administrator> python labelled.py begin <corpus> <set> <out>
-    <the environment of agent_gate.py> python labelled.py run <set> <corpus> <model> <spend.csv> <out> <arm> \\
-        [<question> …]
-    python labelled.py read <set> <out>
+    <the environment of agent_gate.py> python labelled.py run <corpus> <model> <spend.csv> <out> <arm> [<question> …]
+    python labelled.py read <out>
 
 `<set>` is the folder of the lifelong set, which git ignores, with the texts of the suite's questions beside its
-manifest (`places.py`). `begin` writes there `truth.json`, the questions in the form that the gate's runner asks, each
-with its rubrics, and the documents of each rubric; and into `<out>` `where.json`, the references that give each current
-document of the corpus. An answer is measured by its marks: the documents of its question's rubrics that it cites, once
-each; how many of the rubrics; and the share of its marks that lie in them. `read` keeps those in the run's record too.
+manifest (`places.py`). `begin` writes nothing there, since ingestion reads it and no service reads an answer. Into
+`<out>` it writes the set's `documents.jsonl`; `truth.json`, the questions in the form that the gate's runner asks, each
+with its rubrics, and the documents of each rubric; and `where.json`, the references that give each current document of
+the corpus. An answer is measured by its marks: the documents of its question's rubrics that it cites, once each; how
+many of the rubrics; and the share of its marks that lie in them. `read` keeps those in the run's record too.
 """
 
 import json
 import os
+import shutil
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -40,20 +41,20 @@ def begin(url: str, corpus: str, folder: Path, out: Path) -> None:
         {"id": one["id"], "family": "place", "language": one["language"], "question": text, "rubrics": one["rubrics"]}
         for one, text in places.suite(folder)
     ]
-    truth = {"names": {}, "facts": {}, "questions": questions, "papers": rubrics}
-    (folder / "truth.json").write_text(json.dumps(truth, ensure_ascii=False, indent=1), "utf-8", newline="\n")
     with psycopg.connect(url) as conn:
         served = [*conn.execute(CURRENT, {"corpus": corpus})]
     found = where({"facts": {}, "papers": {paper: [paper] for paper, *_ in served}}, served)
+    truth = {"names": {}, "facts": {}, "questions": questions, "papers": rubrics}
     out.mkdir(parents=True, exist_ok=True)
-    text = json.dumps({paper: sorted(refs) for paper, refs in found.items()}, indent=1)
-    (out / "where.json").write_text(text, "utf-8", newline="\n")
+    shutil.copy(folder / "documents.jsonl", out)
+    for name, of in {"truth": truth, "where": {paper: sorted(refs) for paper, refs in found.items()}}.items():
+        (out / f"{name}.json").write_text(json.dumps(of, ensure_ascii=False, indent=1), "utf-8", newline="\n")
 
 
-def scored(folder: Path, out: Path) -> tuple[Records, dict[str, Records]]:
+def scored(out: Path) -> tuple[Records, dict[str, Records]]:
     """The questions, and the records of every arm that has any with where their answers look, in the gate's terms: no
     recall."""
-    truth = told(folder)
+    truth = told(out)
     gives: Where = {key: set(refs) for key, refs in json.loads((out / "where.json").read_text("utf-8")).items()}
     questions = {one["id"]: one for one in truth["questions"]}
     arms = {arm: records for arm, records in kept(out, questions).items() if records}
@@ -62,10 +63,10 @@ def scored(folder: Path, out: Path) -> tuple[Records, dict[str, Records]]:
     return questions, arms
 
 
-def read(folder: Path, out: Path) -> None:
+def read(out: Path) -> None:
     """Prints what every arm's answers cite and the tools they took, and keeps it in the run's record. An answer that
     marks no passage and no document, but nodes of the map alone, has no share of marks and is no part of its mean."""
-    (questions, arms), told_of = scored(folder, out), dict[str, dict[str, Json]]()
+    (questions, arms), told_of = scored(out), dict[str, dict[str, Json]]()
     tables({arm: [*records.values()] for arm, records in arms.items()})
     for arm, records in arms.items():
         each = told_of[arm] = {key: {of: one["score"][of] for of in LOOKED} for key, one in records.items()}
@@ -85,13 +86,13 @@ def read(folder: Path, out: Path) -> None:
 
 def main(what: str, *more: str) -> None:
     if what == "read":
-        read(*map(Path, more))
+        read(Path(*more))
     elif what == "begin":
         corpus, folder, out = more
         begin(os.environ["IG_ADMIN_DATABASE_URL"], corpus, Path(folder), Path(out))
     else:
-        folder, corpus, model, spend, out, arm, *chosen = more
-        ask("agent-labelled", folder, Run(folder, corpus, model, Path(spend), Path(out), arm), chosen)
+        corpus, model, spend, at, arm, *chosen = more
+        ask("agent-labelled", at, Run(at, corpus, model, Path(spend), Path(at), arm), chosen)
 
 
 if __name__ == "__main__":

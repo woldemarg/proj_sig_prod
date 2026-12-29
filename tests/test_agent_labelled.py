@@ -9,6 +9,7 @@ from typing import Any
 
 import labelled
 import places
+import planted
 import pytest
 from agent_gate import Run
 from gatetest import HAIKU, SIZE, TOOK
@@ -28,6 +29,7 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "set").mkdir()
     documents = [{"id": "a", "topic": "r-1"}, {"id": "b", "topic": "r-2"}, {"id": "gone", "topic": "r-2"}]
     held = {"suite.json": suite, "set/questions.json": TEXTS, "set/manifest.json": {"documents": documents}}
+    held["set/documents.jsonl"] = documents[0]
     for name, of in held.items():
         (tmp_path / name).write_text(json.dumps(of), encoding="utf-8")
     monkeypatch.setattr(places, "LIFELONG", tmp_path / "suite.json")
@@ -56,11 +58,13 @@ def begun(folder: Path, monkeypatch: pytest.MonkeyPatch, *rows: tuple[Any, ...])
 ROWS = (("a", "d-a", 1, 0, 9), ("a", "d-a", 2, 9, 20), ("b", "d-b", 3, 0, 9), ("other", "d-o", 4, 0, 9))
 
 
-def test_the_set_is_given_its_questions_with_their_rubrics_and_the_run_what_gives_each_document(
+def test_a_run_is_given_the_questions_with_their_rubrics_and_what_gives_each_document_and_the_set_nothing(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    held = sorted(folder.iterdir())
     out = begun(folder, monkeypatch, *ROWS)
-    truth = json.loads((folder / "truth.json").read_text("utf-8"))
+    assert sorted(folder.iterdir()) == held  # ingestion reads the set's folder, and no service reads an answer
+    truth = json.loads((out / "truth.json").read_text("utf-8"))
     assert truth["papers"] == {"r-1": ["a"], "r-2": ["b", "gone"]}
     [first, second] = truth["questions"]
     assert (first["question"], first["rubrics"]) == ("Which?", ["r-1"]) and second["question"] == "Які?"
@@ -84,28 +88,27 @@ def test_the_gate_s_runner_asks_the_set_as_it_was_begun(
     tmp_path: Path,
     run: Callable[..., Run],  # noqa: F811
 ) -> None:
-    begun(folder, monkeypatch, *ROWS)
+    out = begun(folder, monkeypatch, *ROWS)
     (tmp_path / "aside").mkdir()
     service, questions = (
         Service(tmp_path / "aside"),
-        json.loads((folder / "truth.json").read_text("utf-8"))["questions"],
+        json.loads((out / "truth.json").read_text("utf-8"))["questions"],
     )
     run(service=service, questions={one["id"]: one for one in questions}).run([])
     assert sorted(question for _, question in service.asked) == ["Which?", "Які?"] and service.sessions == 2
 
 
 def test_the_set_is_asked_as_a_suite_of_its_own(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    begun(folder, monkeypatch, *ROWS)
+    out = begun(folder, monkeypatch, *ROWS)
     asked = list[Any]()
     monkeypatch.setattr(labelled, "ask", lambda *of: asked.extend(of))
     for name, value in {"API_URL": "http://a", "API_TOKEN": "t", "AGENT_DEBUG": str(folder)}.items():
         monkeypatch.setenv(f"IG_{name}", value)
-    labelled.main(
-        "run", str(folder), "c", HAIKU, str(folder / "spend.csv"), str(folder.parent / "out"), "off", "place-2"
-    )
+    labelled.main("run", "c", HAIKU, str(folder / "spend.csv"), str(out), "off", "place-2")
     suite, of, begins, chosen = asked
-    assert (suite, of, chosen) == ("agent-labelled", str(folder), ["place-2"])
-    assert (begins.corpus, begins.model, begins.at) == ("c", HAIKU, folder.parent / "out" / "off")
+    assert (suite, of, chosen) == ("agent-labelled", str(out), ["place-2"])
+    assert (begins.corpus, begins.model, begins.at) == ("c", HAIKU, out / "off")
+    assert planted.dataset(of)["sha256"]  # the run's record names what was asked
 
 
 @pytest.mark.parametrize("marked", [True, False])
@@ -125,7 +128,7 @@ def test_an_answer_is_read_by_the_documents_that_it_cites_and_never_by_its_text(
         (out / "agent-1" / f"{key}.json").write_text(json.dumps(record), encoding="utf-8")
     (out / "run.json").write_text('{"suite": "agent-labelled"}', encoding="utf-8")
     monkeypatch.setenv("IG_CHAT_PROVIDER", "")
-    labelled.main("read", str(folder), str(out))
+    labelled.main("read", str(out))
     told, record = capsys.readouterr().out, json.loads((out / "run.json").read_text("utf-8"))
     assert record["usd"] == 0.02 and record["metrics"]["labelled"] == {
         "agent-1": {
