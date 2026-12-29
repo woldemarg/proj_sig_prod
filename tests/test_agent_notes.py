@@ -60,11 +60,11 @@ def outcomes(kept: Kept) -> list[tuple[str, str]]:
     return [(step.tool, step.outcome) for step in kept.rows if isinstance(step, ToolStep)]
 
 
-def test_a_turn_opens_with_the_plan_the_index_and_what_was_asked_before() -> None:
+def test_a_turn_opens_with_the_index_and_what_was_asked_before_and_with_no_plan_that_is_empty() -> None:
     model = Model(says("An answer."))
     _, kept = turned(model)
     assert [*kept.held] == ["plan.md"] and kept.held["plan.md"].generated.by == "agent:agent@1"
-    assert "- [Plan](plan.md): What is said of A?" in first(model) and "## Left to look at" in first(model)
+    assert "plan.md" not in first(model) and "# Your notes, index.md" not in first(model)
     assert "Earlier" not in first(model) and "last calls" not in first(model)
 
     table = [Inclusion(path="findings/t.md", under="findings/t.md", title="Of rows", body="| a |")]
@@ -74,7 +74,8 @@ def test_a_turn_opens_with_the_plan_the_index_and_what_was_asked_before() -> Non
         Earlier("Why did it fail?", "failed", None),
     ]
     model = Model(says("An answer."))
-    turned(model, kept=earlier(*kept.held.values(), before=before), question="And the third of those?")
+    held = [*kept.held.values(), note("findings/t.md", "T")]
+    turned(model, kept=earlier(*held, before=before), question="And the third of those?")
     said = first(model)
     assert said.startswith("The question:\n\nAnd the third of those?\n\n# The top of the map\n\n{")
     assert said.index("# The top of the map") < said.index("# Your notes, index.md")
@@ -188,6 +189,35 @@ def test_an_earlier_answer_has_the_tables_that_it_included() -> None:
     views = calls(("notes", {"command": "view", "path": "answers/1.md"}))
     turned(model := Model(views, says("A.")), kept=earlier(before=before))
     assert results(model, 1)[0]["content"] == "They are:\n\n\n\n| A | [chunk:1] |\n\n\n\nNo more."
+
+
+def test_under_version_3_an_empty_plan_is_not_shown_until_a_line_stands_in_it() -> None:
+    views = calls(("notes", {"command": "view"}), ("notes", {"command": "search", "query": "found"}))
+    writes = calls(("notes", {"command": "insert", "path": "plan.md", "line": 1, "content": "- x is so [chunk:1]"}))
+    for version, shown in ((1, True), (2, True), (3, False)):
+        given = profile(prompt={"version": version})
+        _, kept = turned(model := Model(views, READS[0], writes, views, says("A.")), given)
+        line, listed = "- [Plan](plan.md)", [results(model, n)[0]["content"] for n in (1, 4)]
+        assert [("# Your plan, plan.md" in first(model)), (line in first(model)), (line in listed[0])] == [shown] * 3
+        assert line in listed[1]
+        found = [[one["path"] for one in results(model, n)[1]["notes"]] for n in (1, 4)]
+        assert found == [["plan.md"] * shown, ["plan.md"]]
+        turned(after := Model(says("A.")), given, kept=kept)  # the session's next turn
+        assert "- x is so [chunk:1]" in first(after) and line in first(after)
+
+
+@pytest.mark.parametrize(
+    ("body", "shown"), [("## Found\n\n###### Left", False), ("## Found\n\n#tag", True), ("####### x", True)]
+)
+def test_a_heading_alone_is_no_line_of_a_plan(body: str, shown: bool) -> None:
+    space = Workspace([note("plan.md", "P").model_copy(update={"body": body})], "", keeps_plan=False)
+    assert (space.plan() == body, "plan.md" in space.index()) == (shown, shown)
+
+
+def test_a_draft_is_said_to_be_the_model_s_own_where_there_is_one() -> None:
+    space, context = Workspace([note("plan.md", "P")], ""), profile().context
+    alone, beside = (closing("q", space, [], [], context, "[chunk:1] A.", draft) for draft in ("", "A is so."))
+    assert "The reader has not seen the draft" in beside and "The reader" not in alone
 
 
 def test_a_request_without_tools_is_not_told_of_one() -> None:

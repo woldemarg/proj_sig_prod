@@ -13,7 +13,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import partial
-from itertools import batched, product, zip_longest
+from itertools import accumulate, batched, chain, product, zip_longest
 from math import prod
 from types import MappingProxyType
 from typing import Annotated, Any, Literal
@@ -94,7 +94,10 @@ DATED = (
 FAR = 4  # times what a reading gives that has its step to itself: a scope with more is not read to its end
 BESIDE = ("link", "within")  # what a clause says beside the list it is known by
 SEVERAL = re.compile(r"(?:^|\s)OR(?=\s|$)")  # what stands between the things that one query looks for
+JOINS = re.compile(r'(?<![^\s()"])(?:AND|OR)(?![^\s()"])')  # the words that a model joins them with
 SOUGHT = 12  # of them, how many a search looks for
+SIGNS = re.compile(r'"[^"]*"|[()]|[^\s()"]+')  # of a query with an `AND`: a phrase, a bracket, a word
+WAYS = 400  # things at most that brackets are multiplied out to: more than a query has room to name one by one
 TOKEN = re.compile(r"\w(?:[\w./'’-]*\w)?")  # a word, or a designation with its signs
 PHRASE = 4  # words of a name: a text with more is a sentence, and no thing to look for
 SUCH = '{"all": [{"mentions": ["entity:5512"]}]}'  # a scope, for a tool that is not told the grammar of one
@@ -321,13 +324,34 @@ class Facet(Strict):
 
 
 def things(query: str) -> list[str]:
-    """What a query looks for: the things that an `OR` stands between, or the whole of it."""
-    return [*dict.fromkeys(filter(None, map(str.strip, SEVERAL.split(query))))] or [query]
+    """What a query looks for: the things that an `OR` stands between, or the whole of it; brackets are read only
+    beside an `AND`."""
+    signs = SIGNS.findall(query)
+    named_in = conjoined(signs) if "AND" in signs else map(str.strip, SEVERAL.split(query))
+    return [*dict.fromkeys(filter(None, named_in))] or [query]
+
+
+def conjoined(signs: list[str]) -> list[str]:
+    """The things of a query that holds an `AND`, in turn from each of its alternatives: brackets are read first, then
+    `AND`, which stands also between what is merely side by side, then `OR`. The words that it joins are one thing. Of
+    two brackets that are joined the first words of both come first, so that each word is looked for early. A bracket
+    that is not closed ends with the query, and one that closes none is passed over."""
+    opened = [[[""]]]  # of the query and of each bracket that is open: its alternatives, each the things it comes to
+    for sign in signs + [")"] * signs.count("("):
+        if sign == "(":
+            opened.append([[""]])
+        elif sign == "OR":
+            opened[-1].append([""])
+        elif sign != "AND" and (sign != ")" or len(opened) > 1):
+            more = [*filter(None, chain.from_iterable(opened.pop()))][:WAYS] or [""] if sign == ")" else [sign]
+            ways = sorted(product(enumerate(opened[-1][-1]), enumerate(more)), key=lambda way: way[0][0] + way[1][0])
+            opened[-1][-1] = [f"{before} {after}".strip() for (_, before), (_, after) in ways[:WAYS]]
+    return [thing for turn in zip_longest(*opened[0], fillvalue="") for thing in turn]
 
 
 def one_thing(query: str) -> str:
-    """A reader's words as one thing to look for: the `OR` that stands between several is the model's way to say so."""
-    return SEVERAL.sub(" or", query)
+    """A reader's words as one thing to look for: what a model joins several with is a word there."""
+    return JOINS.sub(lambda word: word[0].lower(), query)
 
 
 def way_on(by: str, items: list[dict[str, Any]]) -> str:
@@ -339,7 +363,8 @@ def way_on(by: str, items: list[dict[str, Any]]) -> str:
 
 def search(call: Call, asked: Search) -> Result:
     """Each of the things that a query names is looked for by itself, since one search for all of them finds what is
-    near to none; the best of each come first, and each result says what it was found `for`."""
+    near to none; the best of each come first, and each result says what it was found `for`. Of those that were left
+    out it names as many as the query itself has room for: joined words stand in many things, and in one query once."""
     body = asked.model_dump(by_alias=True, exclude_none=True)
     named_in = things(asked.query)
     several = len(named_in) > 1
@@ -362,7 +387,10 @@ def search(call: Call, asked: Search) -> Result:
         | {"document": named(one["document"]), "snippet": one["snippet"]}
         for one in found.values()
     ]
-    left: dict[str, Any] = {"not_looked_for": named_in[SOUGHT:]} if named_in[SOUGHT:] else {}
+    ends = accumulate(len(thing) + len(" OR ") for thing in named_in[SOUGHT:])
+    fit = SOUGHT + sum(end <= len(asked.query) for end in ends)
+    rest = [*named_in[SOUGHT:fit], *([f"… and {len(named_in) - fit} more"] if fit < len(named_in) else [])]
+    left: dict[str, Any] = {"not_looked_for": rest} if rest else {}
     told = listing(call, answers[0], "results", results, then=way_on("chunk", results), **left)
     of = [{"document": one["document"], "text": {one["ref"]: one["snippet"]}} for one in results]
     return replace(told, excerpts=of[: told.counts["results"]])

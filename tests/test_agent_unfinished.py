@@ -494,7 +494,7 @@ def test_a_thing_is_told_of_once_and_the_parts_as_long_as_they_become_fewer() ->
     model = Model(NAMED, DRAFT, two, more, DRAFT, one, READS[0], DRAFT, one)
     _, kept = turned(model, on(), having({"A": 3, "B": 2}), question=question)
     told = [str(body["messages"][-1]["content"]) for body in model.sent if "tools" in body]
-    back = [one for one in told if "not taken as the answer" in one]
+    back = [one for one in told if one.startswith(prompt.UNFINISHED.partition("{")[0])]
     assert [f"- A, {A}: 3" in one for one in back] == [True, False]
     assert [f"- B, {B}: 2" in one for one in back] == [True, False] and "- who" not in back[1]
     assert len(model.sent) == 9 and kept.answer and len(marks(kept)) == 2

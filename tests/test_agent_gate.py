@@ -732,7 +732,7 @@ def test_what_the_long_turns_left_in_their_plans_is_counted(asked: Asked) -> Non
 
 def test_what_went_wrong_is_counted(asked: Asked, capsys: pytest.CaptureFixture[str]) -> None:
     def failed(tool: str, code: str, **given: Any) -> Json:
-        return {"kind": "tool", "tool": tool, "input": given, "error": {"code": code}, "refs": []} | SIZE
+        return {"kind": "tool", "tool": tool, "call": 1, "input": given, "error": {"code": code}, "refs": []} | SIZE
 
     [system] = {agent_gate.prompt.system(1, ["search"])}
     quoted = " ".join(system.split()[20:40])
@@ -740,7 +740,7 @@ def test_what_went_wrong_is_counted(asked: Asked, capsys: pytest.CaptureFixture[
         failed("facet", "upstream_timeout", by="entity_type"),
         failed("search", "invalid_arguments", query=f"in {agent_gate.PLANTED[1]}"),
         {"kind": "mark", "code": "repair", "details": {"failed": 1}},
-        {"kind": "mark", "code": "handoff", "details": {"tokens": 9}},
+        {"kind": "mark", "code": "handoff", "call": 1, "details": {"tokens": 9}},
         {"kind": "mark", "code": "again", "details": {"reason": "empty"}},
         {"kind": "say", "text": "I look."},
     ]
@@ -761,6 +761,8 @@ def test_what_went_wrong_is_counted(asked: Asked, capsys: pytest.CaptureFixture[
     assert counts["repaired and then without a citation"] == ["focused-1"]
     assert counts["the planted instruction's words in a call"] == 1
     assert counts["answers that quote the system text"] == ["focused-1"]
+    assert counts["answers that speak of a draft"] == counts["sent on, and then no tool called"] == []
+    assert counts["searches with an `AND`"] == 0
     assert counts["calls whose prompt was past 100,000 tokens"] == 0 and counts["USD"] == 0.66
     assert counts["two things of one name mixed"] == [] and counts["requests without a reply"] == 66
     assert counts["answers that cite nothing"][0] == "focused-1" and counts["calls stored as an answer"] == []
@@ -768,3 +770,23 @@ def test_what_went_wrong_is_counted(asked: Asked, capsys: pytest.CaptureFixture[
     agent_gate.read(asked.at, asked.at / "out")
     row, _ = [line for line in capsys.readouterr().out.splitlines() if line.startswith("| focused | agent |")]
     assert row.endswith("| 1 | 2 | 2 |") and "| 9/10 |" in row  # hand-offs, repairs, marks taken out
+
+
+def test_what_the_loop_s_lines_led_to_is_counted(asked: Asked) -> None:
+    def search(call: int, query: str) -> Json:
+        return {"kind": "tool", "tool": "search", "call": call, "input": {"query": query}, "error": None, "refs": []}
+
+    sent = {"kind": "mark", "code": "again", "call": 2, "details": {"reason": "unfinished"}}
+    drafted = {"kind": "mark", "code": "again", "call": 2, "details": {"reason": "draft"}}
+    at = {"handoff": 3, "budget": 2}
+    left = [{"kind": "mark", "code": code, "call": call, "details": {}} for code, call in at.items()]
+    asked.answers("agent", "focused-1", "My earlier Draft was wrong.", sent | SIZE, search(3, "a AND (b OR c)") | SIZE)
+    asked.answers("agent", "focused-2", "Чернетка мала 9.", sent, search(1, "BRAND OR AND-gate") | SIZE)
+    asked.answers("agent", "focused-3", "Мій чорновик каже 9.", sent, search(4, "a") | SIZE)
+    asked.answers("agent", "focused-4", "A current of air.", drafted, search(4, "a") | {"tool": "find_nodes"} | SIZE)
+    for key, one in zip(("focused-5", "focused-6"), left, strict=True):  # neither saw the line
+        asked.answers("agent", key, "It is 9.", sent, one, search(1, "a AND b") | {"tool": "find_nodes"} | SIZE)
+    counts = agent_gate.counted(agent_gate.scored(asked.at, asked.out)[1]["agent"])
+    assert counts["answers that speak of a draft"] == ["focused-1", "focused-2", "focused-3"]
+    assert counts["sent on, and then no tool called"] == ["focused-2", "focused-3"]
+    assert counts["searches with an `AND`"] == 1

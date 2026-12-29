@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from itertools import product
@@ -660,6 +661,72 @@ def test_a_search_for_many_things_says_which_it_left() -> None:
     assert [json.loads(request.content)["query"] for request in sent] == names[:-2]
     assert {json.loads(request.content)["k"] for request in sent} == {2}  # of each no fewer
     assert found(result)["not_looked_for"] == names[-2:]
+
+
+@pytest.mark.parametrize(
+    ("query", "sought"),
+    [
+        ("a AND b c", ["a b c"]),
+        ("a OR b OR c AND (x OR y)", ["a", "b", "c x", "c y"]),
+        ("a AND b OR c", ["a b", "c"]),
+        ('"p q" AND (x OR "y z") AND r', ['"p q" x r', '"p q" "y z" r']),
+        ('a AND "b OR (c"', ['a "b OR (c"']),  # a phrase is one word, whatever stands in it
+        ("w (a OR b) AND c", ["w a c", "w b c"]),
+        ("(a OR b) w AND c", ["a w c", "b w c"]),
+        ("(a OR (b AND (c OR d))) AND (e OR a)", ["a e", "a a", "b c e", "b c a", "b d e", "b d a"]),
+        ("a AND (b OR c", ["a b", "a c"]),  # a bracket without its pair stands in no thing
+        ("a) x AND b)", ["a x b"]),
+        ("a AND a OR a AND OR", ["a a", "a"]),
+        ("(a OR ) AND b OR (OR) AND c", ["a b", "c"]),  # nothing is no alternative
+        ("(a OR b OR c) AND (d OR e)", ["a d", "a e", "b d", "b e", "c d", "c e"]),
+        ("AND", ["AND"]),
+        ("a (b OR c) and SAND", ["a (b", "c) and SAND"]),  # without one, a query is read as it was
+        ('"a AND b" OR c', ['"a AND b"', "c"]),
+    ],
+)
+def test_a_query_with_an_and_is_read_by_brackets_then_and_then_or(query: str, sought: list[str]) -> None:
+    assert catalogue.things(query) == sought
+
+
+def test_past_the_most_of_a_search_each_alternative_of_a_query_has_things_looked_for() -> None:
+    first, second = [" OR ".join(f"{one}{n}" for n in range(8)) for one in "ab"]
+    result, sent = asked(hits(1), "search", {"query": f"x AND ({first}) OR y AND ({second}) AND z"})
+    queries = [json.loads(request.content)["query"] for request in sent]
+    assert queries == [thing for n in range(6) for thing in (f"x a{n}", f"y b{n} z")]
+    assert found(result)["not_looked_for"] == ["x a6", "y b6 z", "x a7", "y b7 z"]
+
+
+def test_each_word_of_two_brackets_is_looked_for_before_all_that_they_come_to() -> None:
+    first, second = [" OR ".join(f"{one}{n}" for n in range(4)) for one in "ab"]
+    _, sent = asked(hits(1), "search", {"query": f"({first}) AND ({second})"})
+    said = [json.loads(request.content)["query"] for request in sent]
+    assert len(said) == catalogue.SOUGHT and {word for one in said for word in one.split()} == {
+        f"{one}{n}" for one in "ab" for n in range(4)
+    }
+
+
+def test_what_a_search_left_is_named_within_the_length_of_its_query_and_then_counted() -> None:
+    long, many = "a letter of the northern branch on the delays", " OR ".join(f"b{n}" for n in range(60))
+    query = f"{long} AND ({many})"
+    result, sent = asked(hits(1), "search", {"query": query}, 3000)
+    assert len(sent) == catalogue.SOUGHT and result.counts["results"] == 1
+    *named, last = found(result)["not_looked_for"]
+    assert named == [f"{long} b{n}" for n in range(12, 12 + len(named))] and len(" OR ".join(named)) <= len(query)
+    assert last == f"… and {60 - 12 - len(named)} more" and len(named) > 5
+
+
+def test_the_brackets_of_a_query_are_not_multiplied_out_without_end() -> None:
+    first, *more = catalogue.things(" AND ".join(["(a OR b)", "(c OR d)"] * 60))
+    assert first.split() == ["a", "c"] * 60 and len(more) < 400  # what is kept is what stands first
+    named = [f"n{n}" for n in range(300)]  # as many as a query has room for, and none of them is lost
+    assert catalogue.things(f"({' OR '.join(named)}) AND y") == [f"{one} y" for one in named]
+    assert catalogue.things("(" * 900 + "a AND b") == ["a b"]
+    row = "(a OR b)" * 9  # which comes to more than is kept, and so does each alternative of the bracket beside it
+    tracemalloc.start()
+    assert catalogue.things(f"{row} AND ({' OR '.join([row] * 20)})")
+    held = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert held < 50_000_000
 
 
 def test_the_passages_of_several_readings_stand_by_document_each_under_its_reference() -> None:

@@ -4,7 +4,7 @@
     "name": "window-200k",
     "config": {
       "route": "agent",
-      "prompt": {"version": 2},
+      "prompt": {"version": 3},
       "tools": ["search", "read", "find_entities", "find_nodes", "facet", "map", "describe", "neighbors", "notes"],
       "budget": {"steps": 40, "seconds": 1800, "tokens": 2000000, "notice": 0.8},
       "limits": {"result_chars": 12000, "read_chars": 40000, "step_chars": 60000, "describe_seconds": 60, "parallel": 4, "output_tokens": 8000},
@@ -16,7 +16,7 @@
     "name": "window-64k",
     "config": {
       "route": "agent",
-      "prompt": {"version": 2},
+      "prompt": {"version": 3},
       "tools": ["search", "read", "find_entities", "find_nodes", "facet", "map", "describe", "neighbors", "notes"],
       "budget": {"steps": 40, "seconds": 1800, "tokens": 2000000, "notice": 0.8},
       "limits": {"result_chars": 8000, "read_chars": 16000, "step_chars": 24000, "describe_seconds": 60, "parallel": 4, "output_tokens": 4000},
@@ -28,7 +28,7 @@
     "name": "window-32k",
     "config": {
       "route": "agent",
-      "prompt": {"version": 2},
+      "prompt": {"version": 3},
       "tools": ["search", "read", "find_entities", "notes"],
       "budget": {"steps": 40, "seconds": 1800, "tokens": 2000000, "notice": 0.8},
       "limits": {"result_chars": 3000, "read_chars": 6000, "step_chars": 6000, "describe_seconds": 60, "parallel": 4, "output_tokens": 3000},

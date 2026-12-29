@@ -8,7 +8,7 @@ from ig_agent import prompt
 from ig_agent.catalogue import DATED
 from ig_agent.profile import LOG_TAIL, NOTE, Context
 from ig_agent.transcript import Earlier, ToolStep
-from ig_agent.workspace import PLAN, Workspace, entry, told, whole
+from ig_agent.workspace import Workspace, entry, told, whole
 
 LAST = 10  # calls of the log that a fresh context is shown, as many of them as fit
 TITLED = 40  # characters of a part that its title takes
@@ -77,7 +77,7 @@ def kept(
     return [
         prompt.QUESTION.format(question=question),
         part("Your notes, index.md", notes.index(context.index_chars - TITLED), context.index_chars),
-        part("Your plan, plan.md", notes.notes[PLAN].body, NOTE),
+        part("Your plan, plan.md", notes.plan(), NOTE),
         part("Earlier in this conversation", recalled(earlier, context.recall_chars, opened), context.recall_chars),
         part("Your last calls", first([*map(entry, log)], LOG_TAIL - TITLED), LOG_TAIL),
     ]
@@ -140,7 +140,7 @@ def closing(
     parts = [*kept(question, notes, earlier, log, context, ""), at_hand]
     if not passages and not draft:
         return "\n\n".join(filter(None, [*parts, prompt.ANSWER]))
-    keeping = ", and keep what your draft has right" if draft else ", and say what is missing in it"
+    keeping = prompt.DRAFTED if draft else ", and say what is missing in it"
     what = " and ".join(filter(None, [at_hand and "your notes", passages and "the passages"])) or "it"
     read = [
         passages and f"# The passages that you have read\n\n{passages}",

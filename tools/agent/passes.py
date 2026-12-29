@@ -14,7 +14,9 @@ counts as 0. Grounding is held to in every pass. Whether two things of one name 
 decides nothing.
 
 **What the passes of one build differ by** is printed too: the mean recall of some families and of each, between the
-least and the greatest pass, and the USD, by the ratio of the two. A bound that two builds are held to lies outside it.
+least and the greatest pass, and the USD, by the ratio of the two. A bound that two builds are held to lies outside it:
+so rule 6 calls a loss only what is wider than that and falls on more questions than were won. Rules 3 and 4, of the
+follow-up, were set before any of it was measured: they are printed, and decide nothing.
 
 **What an answer calls current** no rule of words can say: "neither is current" is right, and "it was changed to" is
 not. So of the differences that have no newest value each answer is read by a person: `<after>/verdicts.json` says of
@@ -58,7 +60,7 @@ from agent_gate import (
     used,
 )
 from planted import DESIGN, told
-from score import bearing, share
+from score import ahead, bearing, share
 
 LANGUAGES, NUMBERS = ("en", "uk"), DESIGN["passes"]
 NAMED, WIDE = ("profile", "roster", "chain"), ("sweep", "overview")  # families that ask of a named thing, or of none
@@ -175,6 +177,17 @@ def no_loss(before: Records, after: Records) -> Rule:
     return "4 no loss", holds, f"recall of sweep and profile {float(every):+.3f}; {said}"
 
 
+def no_fall(families: tuple[str, ...], was: Records, now: Records, within: float) -> Rule:
+    """A loss is wider than what passes of one build are apart, `within`, and falls on more questions than are won. Of
+    builds of one pass each nothing tells how far apart they are, and any loss is one."""
+    pairs = [(recall(one), recall(was[key])) for key, one in now.items() if one["asked"]["family"] in families]
+    won, differ, _ = ahead(pairs)
+    change = round(fmean(float(mine - theirs) for mine, theirs in pairs), 4)
+    holds = 2 * won >= differ or change >= -within
+    said = f"{change:+.4f}, passes of one build are up to {within} apart; ahead on {won} of {differ} that differ"
+    return f"no loss: {', '.join(families)}", holds, said
+
+
 def both_dates(records: Records) -> Rule:
     """Of every dated difference, where the first gate's rule counts those that are given with both their sources."""
     without = [key for key, one in records.items() if one["asked"].get("by") == "dated" and not one["score"]["told"]]
@@ -249,14 +262,20 @@ def main(corpus: str, after: str, before: str = "") -> int:
     table(["build", "of one build", *(f"pass {n}" for n, _ in enumerate(passes, 1)), "apart"], differs)
 
     read = json.loads(verdicts.read_text("utf-8")) if verdicts.exists() else {}
-    judged = [newest_first(together(passes)), no_false_update(passes, read)]
+    judged, printed = [newest_first(together(passes)), no_false_update(passes, read)], list[Rule]()
     if before:
-        judged += [previews(went["before"], went["after"]), no_loss(together(builds["before"][2]), together(passes))]
+        was, now = together(builds["before"][2]), together(passes)
+        printed = [previews(went["before"], went["after"]), no_loss(was, now)]
+        for n, families in enumerate((NAMED, WIDE), 1):
+            within = max(of[f"recall: {', '.join(families)}"]["apart"] for of in differ.values())
+            name, holds, said = no_fall(families, was, now, within)
+            judged.append((f"6.{n} {name}", holds, said))
     if before or any(arm in arms for arm in BASELINES):
         complete(questions, arms, BASELINES)
         judged += first_gate(questions, passes, arms)
-    recorded(outs["after"], arms, judged, apart=differ["after"])
-    table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in judged])
+    told_of = [*judged, *((f"{name}, printed only", holds, said) for name, holds, said in printed)]
+    recorded(outs["after"], arms, told_of, apart=differ["after"])
+    table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in told_of])
     return 0 if all(holds for _, holds, _ in judged) else 1
 
 
