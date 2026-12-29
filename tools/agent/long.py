@@ -4,19 +4,22 @@
         [<family or question> ...]
     python long.py read <list> <out>
 
-`evals/suites/agent-cases/long.json` names the committed corpus that each is asked over and its questions, by their ids
-there:
+`long.json` of `evals/suites/agent-cases`, and of `agent-cases-2` for the second version of the corpora, names the
+committed corpus that each is asked over and its questions, by their ids there:
 
 - **wide**, and **wide-test** over the other corpus: questions each of four to six of the corpus's own at once, a
   heading for each. The parts of a `wide` one are about named things for the most part, those of a `subject` one name
-  none: what is told of a subject, and what the documents of a trade cover;
+  none: what is told of a subject, and what the documents of a trade cover. **wide-2** and **wide-test-2** are those
+  of the second version, with four by subject each;
 - **talks**: two conversations, one in each language. 18 questions of the corpus (`talk`), each of another thing, then
   five about the conversation itself (`again`): the first thing asked about, the one after it, two values, the parts of
   a thing, one table of every list so far; and a `summary`. To choose `summary-1` is to ask the whole English one, and
   `summary-2` the Ukrainian;
 - **follows**: ten conversations of three turns: a `list` of what is tied to a thing, one fact of another thing
   (`aside`), and then what a name has to do with the first, which stands in a document of that list and which the list
-  had no need of (`beside`); **follows-test**, the same ten over the other corpus, whose ids they share.
+  had no need of (`beside`); **follows-test**, the same ten over the other corpus, whose ids they share. The second
+  version's **continuations** name the lists whose papers hold a plain fact that no question asks, with the question
+  that would, in the truth (`plain`); nothing asks them yet.
 
 They are asked, priced and kept as the gate's questions are (`agent_gate.py`, which says what `<out>` and `<arm>` are
 and what the environment holds), a conversation in one session and in its order. An answer is held against the truth of
@@ -58,7 +61,11 @@ from agent_gate import (
 from planted import EVALS, told
 from score import Where, bearing, folded, score, stated, units, whole
 
-LONG: Json = json.loads((EVALS / "suites" / "agent-cases" / "long.json").read_text("utf-8"))
+LONG: Json = {
+    what: of
+    for suite in ("agent-cases", "agent-cases-2")
+    for what, of in json.loads((EVALS / "suites" / suite / "long.json").read_text("utf-8")).items()
+}
 PASSAGES = ("planted", "read", "stated of the read")
 
 
