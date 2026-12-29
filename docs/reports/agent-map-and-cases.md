@@ -272,7 +272,7 @@ version 1 are as they were, and a test holds both to their hashes.
 |---|---|
 | a subject of no name is laid over the trades at random | the papers of the 12 subjects lie in two or three topics of two trades, in the shares read above for one subject of the real corpus: 0.69, 0.11, 0.06, and the rest outside |
 | six sweeps of no name, three by subject and three by question | 16, eight in each language: 12 by subject, of 26 items, and 4 by question, of 7, which ask what each trade does about one matter and lie over six trades |
-| 93 of 160 Ukrainian organizations stand under a word that says what they are | every one does, in the case that the sentence asks |
+| a Ukrainian organization is a bare name, where an English one has a word for its kind; of those that a sentence ties to the thing asked about the open model named 93 of 160, and 200 of 200 in English | every one does, in the case that the sentence asks |
 | a member told of over two sentences counts as one told of in one | the truth marks each, and the scorer counts the two apart |
 | two to eight sentences for a kind of fact | eight or more |
 | a topic of an overview counts by its words | also by a citation of one of its documents |
@@ -395,6 +395,10 @@ build differ by 0.04 of recall in sweeps on both models, and those of the build 
 | the five rules of the gate | all hold | **four hold, the first is missed** |
 | USD of the pass; of plain retrieval, both forms | 0.98; 0.18 | 1.62; 0.29 |
 
+Overviews are counted by the word, wherever it stands. Three of the seven topics that Haiku's `overview-1` is given stand
+only in a sentence that takes them back («An earlier draft listed … I have not verified any of that, so I leave it
+out»): by what its answers tell the row is 0.81, which is what plain retrieval has there. No rule of the gate reads it.
+
 Haiku leads with the newest value in 6 of 8 answers, as it did on version 1, where the follow-up's rule asks for 7. Of
 its chains one is lost whole, `chain-4`: it found the parts and said that the corpus names no maker; the five others
 hold 98 of 100. The open model's plain retrieval ran past its cap on three overviews and was asked them again once.
@@ -438,7 +442,9 @@ question, 0.03 and 0.17.
 the models' own calls are 2.2 searches and 2.0 reads a turn on Haiku and 1.4 and 2.0 on the open model. `find_nodes` and
 `describe` were called three times by Haiku and five by the open model, in overviews and one sweep: on a corpus of 800
 documents they hardly go to the map but for an overview or a wide question, and over the lifelong corpus both do. No
-turn failed; one of the open model's ended by its budget.
+turn failed; one of the open model's ended by its budget. Two answers of Haiku, `comparison-15` and `overview-1`, speak
+of a draft that the reader has not seen, and one, `comparison-9`, gives a rule of the system text word for word as a
+part of its answer; the open model has none of either.
 
 **The wide questions by subject**, four, each of three sweeps of no name and an overview:
 
@@ -460,8 +466,9 @@ open model `search` 12.5, `read` 8.5, `notes` 3.2, `map` 1.2, `find_nodes` 1.0, 
 `find_entities` 0.2. In one of the four turns the open model kept a plan of eight lines, which version 3 of the system
 text no longer asks for.
 
-**Twenty answers of each model read by eye**, drawn by a seed, against the verdict of the scorer on each item. One
-disagreement: the open model's overview of the corpus tells of «textile production», which is weaving in other words,
+**Twenty answers of each model read by eye**, drawn by a seed, against the verdict of the scorer on each item. Two
+disagreements. Haiku's `overview-1` is given three topics that it takes back, as said under the table. And the open
+model's overview of the corpus tells of «textile production», which is weaving in other words,
 and cites nodes of the map alone, so neither rule gives it the topic. Nothing was changed for it: a rule that took such
 words would take too many. What the scorer flags was read too: where two things of one name are mixed, `profile-4` and
 `profile-9` of Haiku, the answer does lay both under one name, the second telling the trade of each.
@@ -503,7 +510,7 @@ open model never does**, though it cites half as many documents.
 
 ### What was met on the way
 
-**Two faults of the product**, neither mended here; each is for a task of its own.
+**Two faults of the product**, neither mended here; each has an issue of its own, #518 and #519.
 
 - **A search over a new small corpus beside a large one ends in 503.** After round 2 of `dev-cases-2`, 800 documents,
   was loaded beside the lifelong corpus, each of nine bridge searches over it failed at the statement's time limit, 5.3
@@ -517,7 +524,9 @@ open model never does**, though it cites half as many documents.
 
 **Version 1 read again.** Four rules of the scorer changed: a comparison that opens with another thing's value, a member
 named with a caveat, members that one sentence ties, a topic given by a citation. The twelve recorded passes of version
-1, three of each build on each model, were scored again: no published number moves. What is new is printed beside them.
+1, three of each build on each model, were scored again: no published number moves. One verdict of one pass does:
+`comparison-14`, in the first pass of the open model on the build before A5H.1, no longer counts as told, and the
+majority of three that is published stays 4 of 4. What is new is printed beside them.
 
 **What is not read here.** What passes of version 2 differ by, which a gate on it needs first: two passes more of both
 models are 5.2 USD at this pass's price; conversations and the ten continuations; the comparison with places shown.

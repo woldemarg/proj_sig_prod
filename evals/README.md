@@ -242,15 +242,18 @@ by each way that the agent's tools have of finding them, and by about the best t
   of two or three genres. A question is written from the documents that carry the codes, so its words are the corpus's:
   its text stands in `questions.json` of the ignored set, and `suites/lifelong-places/questions.json` keeps the codes
   and the text's hash. What bears on it is every current passage of the documents of its topics. Over a corpus of
-  `agent-cases` the questions are the suite's, and what bears on one are the sentences planted for it.
+  `agent-cases` the questions are the suite's, and what bears on one are the sentences planted for it. A corpus of
+  version 2 is read twice, by those sentences and by every current passage of the papers that hold them.
 - **Commands**, on a corpus that is served:
 
   ```text
   IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> IG_ADMIN_DATABASE_URL=<administrator> \
       uv run python tools/agent/places.py lifelong <corpus> evals/demos/lifelong/set
-  IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> \
-      uv run python tools/agent/places.py test-cases <corpus> <the folder in which `ready.py check` left where.json>
+  IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> [IG_ADMIN_DATABASE_URL=<administrator>, for version 2] \
+      uv run python tools/agent/places.py test-cases-2 <corpus> <the folder in which `ready.py check` left where.json>
   ```
+
+  It ends with 0 where both rules hold, and on a corpus of version 2 where all that such a corpus is accepted by does.
 
 - **Cost and time.** No model is asked. Under a minute over the lifelong corpus once it is loaded and settled, which takes 47
   minutes.
