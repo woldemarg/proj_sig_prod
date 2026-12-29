@@ -194,10 +194,12 @@ def test_a_roster_is_judged_by_its_rows(text: str, held: list[int]) -> None:
         ("Without a day:\n- Orvel Works\n- Tasdin Merok", 2, 2),  # said of all, and to be read by a person
         ("Not confirmed:\n- Orvel Works", 1, 1),  # one that is not named is named with no caveat
         ("- Orvel Works, not a buyer\n- Tasdin Merok", 2, 0),  # what an item says of its own
+        ("- Orvel Works\n\n**Not included:** Tasdin Merok painted it.", 2, 1),  # denied where it is named
+        ("- Orvel Works\n- Tasdin Merok\n\nNo source ties Tasdin Merok to it.", 2, 0),
         ("- Orvel Works\n\nNotable:\n- Tasdin Merok", 2, 0),  # a word that begins with one that denies
     ],
 )
-def test_a_member_that_stands_only_under_a_line_that_denies_is_named_with_a_caveat(
+def test_a_member_that_stands_only_after_words_that_deny_is_named_with_a_caveat(
     text: str, recall: int, caveat: int
 ) -> None:
     measured = told(text, state="a b", family="roster", bystanders=["c"])
@@ -217,8 +219,8 @@ def test_the_words_that_deny_are_known_in_both_languages(line: str) -> None:
 
 def test_a_line_that_denies_holds_for_what_is_listed_under_it_alone() -> None:
     text = "- Orvel Works\n\n### Rejected\n- Tasdin Merok\n  of the yard\n\n### Members\n- Bistan Guild"
-    assert [one.denied for one in score.units(score.folded(text)) if one.depth] == [False, True, False]
-    assert told(text, state="a b")["recall"] == [2, 2]  # of a list of members alone
+    assert told(text, state="a b c", family="roster", bystanders=[])["caveat"] == 1
+    assert "caveat" not in told(text, state="a b")  # of a list of members alone
 
 
 def test_the_members_that_one_sentence_ties_are_counted_by_themselves() -> None:

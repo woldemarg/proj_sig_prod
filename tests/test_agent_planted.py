@@ -485,7 +485,9 @@ def test_a_question_s_row_says_how_much_an_answer_has_to_state() -> None:
         ("dev-cases-2", "agent-cases-2-dev", DESIGN["analytics"] | DESIGN["places"]["analytics"]),
     ],
 )
-def test_the_demonstration_s_corpus_is_the_one_the_gate_is_read_on(corpus: str, card: str, values: Json) -> None:
+def test_the_demonstration_s_corpus_is_the_one_the_gate_is_read_on(
+    corpus: str, card: str, values: dict[str, Any]
+) -> None:
     """Its card in `evals/demos` holds what `ready.py load` reads from the design and from the shipped profile."""
     [one] = [one for one in demonstrations.listed(planted.EVALS / "demos") if one.name == card]
     assert one.unavailable is None and one.card is not None

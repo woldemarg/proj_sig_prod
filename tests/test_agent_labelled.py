@@ -108,13 +108,15 @@ def test_the_set_is_asked_as_a_suite_of_its_own(folder: Path, monkeypatch: pytes
     assert (begins.corpus, begins.model, begins.at) == ("c", HAIKU, folder.parent / "out" / "off")
 
 
+@pytest.mark.parametrize("marked", [True, False])
 def test_an_answer_is_read_by_the_documents_that_it_cites_and_never_by_its_text(
-    folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], marked: bool
 ) -> None:
     out = begun(folder, monkeypatch, *ROWS)
     (out / "agent-1").mkdir()
     (out / "agent-2").mkdir()  # begun, and nothing was asked
-    for key, text in {"place-1": "Secret [chunk:1], [chunk:4].", "place-2": "It is [chunk:2] and [chunk:3]."}.items():
+    second = "It is [chunk:2] and [chunk:3]." if marked else "It is [concept:7]."
+    for key, text in {"place-1": "Secret [chunk:1], [chunk:4].", "place-2": second}.items():
         answer = {"text": text, "inclusions": [], "citations": [{"ref": "chunk:1"}], "partial": False, "removed": 0}
         step = {"kind": "tool", "tool": "search", "call": 1, "input": {"query": "x"}, "error": None, "refs": []} | SIZE
         turn = {"state": "answered", "answer": answer, "steps": [step], "usage": {"model": HAIKU, "calls": 1} | TOOK}
@@ -128,9 +130,13 @@ def test_an_answer_is_read_by_the_documents_that_it_cites_and_never_by_its_text(
     assert record["usd"] == 0.02 and record["metrics"]["labelled"] == {
         "agent-1": {
             "place-1": {"documents": 1, "rubrics": [1, 1], "inside": [1, 2]},
-            "place-2": {"documents": 2, "rubrics": [2, 2], "inside": [2, 2]},
+            "place-2": {"documents": 2, "rubrics": [2, 2], "inside": [2, 2]}
+            if marked
+            else {"documents": 0, "rubrics": [0, 2], "inside": [0, 0]},
         }
     }
-    assert "| place-1 | en | 1 | 1/1 | 1/2 |" in told and "| place-2 | uk | 2 | 2/2 | 2/2 |" in told
-    assert "| 2 of 2, the mean |  | 1.5 |  | 0.75 |" in told
+    assert record["metrics"]["arms"]["agent-1"]["support"] is None  # nothing was planted for a mark to bear
+    assert "| place-1 | en | 1 | 1/1 | 1/2 |" in told and ("| place-2 | uk | 2 | 2/2 | 2/2 |" in told) == marked
+    mean = "1.5 |  | 0.75 over 2" if marked else "0.5 |  | 0.50 over 1"  # an answer without such a mark has no share
+    assert f"| 2 of 2, the mean |  | {mean} |" in told
     assert "| search | 2 |" in told and "Secret" not in told and "Which?" not in told and "agent-2" not in told

@@ -48,7 +48,7 @@ from typing import Any, NamedTuple
 
 import httpx
 import psycopg
-from agent_gate import table
+from agent_gate import number, table
 from ig_agent import catalogue
 from ig_agent.loop import NEAREST
 from ig_agent.navigation import Navigation, Reader
@@ -250,7 +250,7 @@ def accepted(papers: list[Row], sentences: list[Row]) -> list[tuple[str, bool, s
     outside, without = median(row.outside for row in papers), median(row.without for row in sentences)
     held = median(row.ways[of["primer"]][0] for row in sentences)
     _, shaped, shape = rules(papers, [of["primer"]])[1]
-    near = abs(outside - Fraction(str(of["outside"]))) <= Fraction(str(of["outside_by"]))
+    near = abs(outside - number("outside", "places")) <= number("outside_by", "places")
     return [
         ("S0b, of its papers' chunks", shaped and near, f"{shape}; outside {float(outside):.2f} for {of['outside']}"),
         ("its sentences", *places(sentences, of["primer"])),

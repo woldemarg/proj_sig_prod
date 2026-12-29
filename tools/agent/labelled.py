@@ -17,7 +17,6 @@ import json
 import os
 import sys
 from collections import defaultdict
-from fractions import Fraction
 from pathlib import Path
 from statistics import fmean
 from typing import Any
@@ -63,11 +62,9 @@ def scored(folder: Path, out: Path) -> tuple[Records, dict[str, Records]]:
     return questions, arms
 
 
-def both(looked: Json) -> tuple[int, Fraction]:
-    return looked["documents"], share(looked["inside"])
-
-
 def read(folder: Path, out: Path) -> None:
+    """Prints what every arm's answers cite and the tools they took, and keeps it in the run's record. An answer that
+    marks no passage and no document, but nodes of the map alone, has no share of marks and is no part of its mean."""
     (questions, arms), told_of = scored(folder, out), dict[str, dict[str, Json]]()
     tables({arm: [*records.values()] for arm, records in arms.items()})
     for arm, records in arms.items():
@@ -76,8 +73,10 @@ def read(folder: Path, out: Path) -> None:
             [key, questions[key]["language"], of["documents"], *("{}/{}".format(*of[by]) for by in LOOKED[1:])]
             for key, of in each.items()
         ]
-        documents, inside = (fmean(some) for some in zip(*map(both, each.values()), strict=True))
-        means = [f"{len(each)} of {len(questions)}, the mean", "", documents, "", f"{float(inside):.2f}"]
+        documents = fmean(of["documents"] for of in each.values())
+        shares = [share(of["inside"]) for of in each.values() if of["inside"][1]]
+        inside = f"{float(fmean(shares)):.2f} over {len(shares)}" if shares else ""
+        means = [f"{len(each)} of {len(questions)}, the mean", "", f"{documents:.1f}", "", inside]
         table([arm, "", "documents cited", "rubrics cited", "marks inside"], [*rows, means])
         table([arm, ""], [[key, value or "none"] for key, value in counted(records).items()])
         used(arm, [*records.values()])

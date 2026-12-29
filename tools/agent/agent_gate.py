@@ -703,6 +703,7 @@ def summed(records: list[Json]) -> Json:
         if one["score"]["recall"]:
             recalls[one["asked"]["family"]][one["asked"]["language"]].append(float(recall(one)))
     calls, turns = tools(records), [one["turn"] for one in records]
+    marks = [one["score"]["support"] for one in records]
     began, ended = min(one["started_at"] for one in turns), max(one["finished_at"] for one in turns)
     return {
         "turns": len(records),
@@ -710,7 +711,7 @@ def summed(records: list[Json]) -> Json:
         "seconds": round(seconds({"started_at": began, "finished_at": ended})),
         "seconds_a_turn": round(median(map(seconds, turns)), 1),
         "recall": {by: {of: round(fmean(some), 4) for of, some in spoken.items()} for by, spoken in recalls.items()},
-        "support": round(float(pooled(one["score"]["support"] for one in records)), 4),
+        "support": round(float(pooled(marks)), 4) if any(judged for _, judged in marks) else None,
         "tool_calls": dict(Counter(step["tool"] for step in calls)),
         "tool_calls_failed": sum(bool(step["error"]) for step in calls),
         "model_calls": sum(len(one["calls"]) for one in records),

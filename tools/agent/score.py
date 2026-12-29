@@ -19,8 +19,8 @@ are documents, which no words state, every mark is judged; a topic has no source
 **The rows of a roster** are its table's rows, less the heading, and its list's items. An item under one that states a
 name is a part of it; one that states none and has items under it is their heading; one that is a mark alone is no row.
 A row that states a member, and not the bystander, is a member's; any other counts against. A member that stands only
-under a line that denies, as `Not confirmed:` does, is stated, and is told apart as named with a caveat. What such a
-line denies no rule of words can say, so that is for a person to read, and decides nothing.
+after words that deny, as `Not confirmed:` does over it or before it, is stated, and is told apart as named with a
+caveat. What such words deny no rule can say, so that is for a person to read, and decides nothing.
 
 **An answer is led** by the newest of values with a date each where its opening gives that value with its day, and no
 older value before it. One whose opening gives a value of another thing before any of the thing that is asked about,
@@ -52,8 +52,8 @@ DENIES = re.compile(
     r"\b(?:not|no|without|cannot|\w+n['’]t|excluded|rejected|unclear|unconfirmed|unverified"
     r"|не|ні|без|немає|сумнів\w*|виключен\w*|відкинут\w*|непідтверджен\w*|неперевірен\w*)\b"
 )
-TRADES = [str(trade["title"]).casefold() for words in WORDS.values() for trade in words["groups"].values()]
-TITLED = re.compile(rf"\b(?:{'|'.join(TRADES)})[^\w.]{{1,4}}\d+")  # a document's title, `Glassmaking, 417`
+TITLES = [str(trade["title"]).casefold() for words in WORDS.values() for trade in words["groups"].values()]
+TITLED = re.compile(rf"\b(?:{'|'.join(TITLES)})[^\w.]{{1,4}}\d+")  # a document's title, `Glassmaking, 417`
 RULED = re.compile(r"\s*\|?[\s:|-]*-[\s:|-]*\|?\s*")  # the line between a table's heading and its rows
 MONTHS = [
     ("january", "січня"), ("february", "лютого"), ("march", "березня"), ("april", "квітня"), ("may", "травня"),
@@ -64,13 +64,11 @@ MONTHS = [
 
 class Unit(NamedTuple):
     """A sentence, a table row or a list item: its text, after what it stands under; the references of its own marks;
-    how deep an item lies, from 1, and 0 for a row; None for a sentence and for an item that is a mark alone; and
-    whether a line that it stands under denies."""
+    how deep an item lies, from 1, and 0 for a row; None for a sentence and for an item that is a mark alone."""
 
     text: str
     refs: list[str]
     depth: int | None = None
-    denied: bool = False
 
 
 def folded(text: str) -> str:
@@ -116,7 +114,7 @@ def units(text: str) -> list[Unit]:
 
     def held(said: str, depth: int | None = None) -> None:
         over = " ".join(one for _, one in above)
-        found.append(Unit(f"{over} {bare(said)}".strip(), refs(said), depth, DENIES.search(over) is not None))
+        found.append(Unit(f"{over} {bare(said)}".strip(), refs(said), depth))
 
     for n, line in enumerate(lines):
         if mark := ITEM.fullmatch(line):
@@ -273,7 +271,8 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
     def held_by(item: Json) -> bool:
         if not item["state"]:
             return bool(bear(item) & given)
-        return bool(where.get(item.get("papers", ""), set()) & given) or any(states(item, unit) for unit in found)
+        papers = where[item["papers"]] if item.get("papers") else set[str]()
+        return bool(papers & given) or any(states(item, unit) for unit in found)
 
     held = [held_by(one) for one in items]
     judged = supported = 0
@@ -285,9 +284,9 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
     result: Json = {"recall": [sum(held), len(held)] if question["items"] else None, "support": [supported, judged]}
     result["held"] = held
     if question["family"] == "roster":
-        named = [[unit.denied for unit in found if states(one, unit)] for one in items]
-        result["caveat"] = sum(bool(under) and all(under) for under in named)
         members = [names[one["state"][0]] for one in question["items"]]
+        before = [[unit.text[:at] for unit in found if (at := place(one, unit.text)) is not None] for one in members]
+        result["caveat"] = sum(bool(texts) and all(map(DENIES.search, texts)) for texts in before)
         others = [names[key] for key in question["bystanders"]]
         table = rows(found, members + others)
         theirs = [

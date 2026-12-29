@@ -70,7 +70,9 @@ def test_a_continuation_asks_a_plain_fact_that_stands_in_a_paper_of_its_list(cor
     documents, truth = stored(corpus)
     texts, own = {one["external_id"]: one["text"] for one in documents}, {one["id"]: one for one in truth["questions"]}
     asked = {fact for one in own.values() for item in one["items"] for fact in item["facts"]}
-    for language, lists in long.LONG["continuations"]["after"].items():
+    after = long.LONG["continuations"]["after"]
+    assert {language: len(lists) for language, lists in after.items()} == {"en": 5, "uk": 5}
+    for language, lists in after.items():
         for listed in lists:
             plain, name = own[listed]["plain"], truth["names"][own[listed]["about"]]
             [fact], [value] = plain["facts"], plain["state"]
