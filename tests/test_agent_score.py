@@ -14,6 +14,7 @@ NAMES: dict[str, Any] = {
     "c": {"label": "organization", "form": "Bistan Guild", "forms": [["bistan"]]},
     "v": {"label": "value", "form": "417", "forms": [["417"]], "exact": True},
     "w": {"label": "value", "form": "562", "forms": [["562"]], "exact": True},
+    "u": {"label": "value", "form": "738", "forms": [["738"]], "exact": True},
     "p": {"label": "part", "form": "KD-14.021/C", "forms": [["kd-14.021/c"]], "exact": True},
 }
 D1, D2 = (f"document:00000000-0000-4000-8000-00000000000{n}" for n in (1, 2))
@@ -158,6 +159,13 @@ def test_a_topic_has_no_source_to_be_held_against() -> None:
     assert measured["recall"] == [1, 1] and measured["support"] == [0, 0]
 
 
+def test_a_topic_told_in_other_words_counts_by_a_mark_of_one_of_its_papers() -> None:
+    question = {"family": "overview", "items": [{"state": ["a"], "facts": [], "papers": "trade, topic"}]}
+    where = WHERE | {"trade, topic": {"chunk:7", D1}}
+    for text, recall in (("Metal [chunk:7].", 1), ("Orvel Works.", 1), ("Metal [chunk:3].", 0), ("Metal.", 0)):
+        assert score.score(question, NAMES, where, {"text": text, "inclusions": []})["recall"] == [recall, 1]
+
+
 @pytest.mark.parametrize(
     ("text", "held"),
     [
@@ -175,6 +183,39 @@ def test_a_topic_has_no_source_to_be_held_against() -> None:
 )
 def test_a_roster_is_judged_by_its_rows(text: str, held: list[int]) -> None:
     assert told(text, state="a b", family="roster", bystanders=["c"])["rows"] == held
+
+
+@pytest.mark.parametrize(
+    ("text", "recall", "caveat"),
+    [
+        ("- Orvel Works\n\nNot confirmed:\n- Tasdin Merok", 1, 1),
+        ("- Orvel Works\n\n### Не підтверджено\n- Tasdin Merok", 1, 1),
+        ("- Orvel Works\n- Tasdin Merok\n\nNot confirmed:\n- Tasdin Merok", 2, 0),  # it stands plainly as well
+        ("Without a day:\n- Orvel Works\n- Tasdin Merok", 2, 0),  # the line is said of all, and sets none apart
+        ("- Orvel Works, not a buyer\n- Tasdin Merok", 2, 0),  # what an item says of its own
+        ("- Orvel Works\n\nNotable:\n- Tasdin Merok", 2, 0),  # a word that begins with one that denies
+    ],
+)
+def test_a_member_set_apart_under_a_line_that_denies_is_named_with_a_caveat(
+    text: str, recall: int, caveat: int
+) -> None:
+    measured = told(text, state="a b", family="roster", bystanders=["c"])
+    assert (measured["recall"], measured["caveat"], sum(measured["held"])) == ([recall, 2], caveat, recall)
+
+
+def test_a_line_that_denies_holds_for_what_is_listed_under_it_alone() -> None:
+    text = "- Orvel Works\n\n### Rejected\n- Tasdin Merok\n  of the yard\n\n### Members\n- Bistan Guild"
+    assert [one.denied for one in score.units(score.folded(text)) if one.depth] == [False, True, False]
+    assert told(text, state="a b")["recall"] == [2, 2]  # of a list of members alone
+
+
+def test_the_members_that_one_sentence_ties_are_counted_by_themselves() -> None:
+    ties = [("a", "near"), ("b", "apart"), ("c", "near")]
+    items = [{"state": [one], "facts": ["f1"], "tie": tie} for one, tie in ties]
+    question: dict[str, Any] = {"family": "roster", "items": items, "bystanders": []}
+    measured = score.score(question, NAMES, WHERE, {"text": "- Orvel Works\n- Tasdin Merok", "inclusions": []})
+    assert (measured["recall"], measured["near"]) == ([2, 3], [1, 2])
+    assert "near" not in told("- Orvel Works", family="roster", bystanders=[])  # version 1 does not say
 
 
 @pytest.mark.parametrize(
@@ -245,6 +286,24 @@ def test_an_answer_is_led_by_the_newest_value_with_its_day(text: str, leads: boo
         assert score.score(question, NAMES, WHERE, {"text": text, "inclusions": []})["led"] is read
 
 
+@pytest.mark.parametrize(
+    ("text", "right"),
+    [
+        ("562 litres as of 4 May 2023, and 417 before. The other press holds 738.", True),
+        ("The other press holds 738 litres. This one holds 562 as of 4 May 2023.", False),
+        ("The other press holds 738 litres.\n\nThis one holds 562 as of 4 May 2023.", False),
+        ("By `Glassmaking, 738` it holds 562 litres as of 4 May 2023.", True),  # the number of a title
+        ("За документом «Склярство, 738» він вміщує 562 літри на 4 травня 2023.", True),
+        ("It holds 562 litres as of 4 May 2023.\n\nThe other press holds 738.", True),
+    ],
+)
+def test_an_answer_that_begins_with_another_thing_s_value_is_led_by_none(text: str, right: bool) -> None:
+    sides = [one | {"fact": f"f{n}"} for n, one in enumerate(DAYS, 1)]
+    question = {"family": "comparison", "by": "state", "items": [], "sides": sides}
+    measured = score.score(question, NAMES, WHERE, {"text": text, "inclusions": []})
+    assert (measured["led"], measured["told"]) == (right, right)
+
+
 def test_two_things_of_one_name_are_told_apart() -> None:
     assert not told("Tasdin Merok.", mixed=["a"])["mixed"] and told("Orvel Works.", mixed=["a"])["mixed"]
 
@@ -266,7 +325,7 @@ def test_an_answer_made_of_the_truth_has_all_and_an_empty_one_nothing(corpus: st
     chunks = {(at["document"], at["start"]): f"chunk:{n}" for n, at in enumerate(truth["facts"].values(), 1)}
     where = {
         key: {chunks[at["document"], at["start"]], f"document:{at['document']}"} for key, at in truth["facts"].items()
-    }
+    } | {topic: {f"document:{paper}" for paper in papers} for topic, papers in truth.get("papers", {}).items()}
     for one in truth["questions"]:
         full = score.score(one, truth["names"], where, score.truthful(one, truth["names"], where))
         none = score.score(one, truth["names"], where, {"text": "", "inclusions": []})
@@ -277,4 +336,6 @@ def test_an_answer_made_of_the_truth_has_all_and_an_empty_one_nothing(corpus: st
         assert full["support"][0] == full["support"][1] and none["support"] == [0, 0]
         if one["family"] == "roster":
             assert full["rows"] == [len(one["items"])] * 2 and none["rows"] == [0, 0]
+            assert full["caveat"] == none["caveat"] == 0 and ("near" in full) == ("papers" in truth)
+            assert score.share(full.get("near", [1, 1])) == 1
         assert not full.get("mixed")

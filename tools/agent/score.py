@@ -10,6 +10,7 @@ its sources and of its Markdown, and with each table that the answer includes in
   them all. Each is read with what it stands under: the headings above it, the last line that leads to it (one that is
   bold throughout or ends in a colon) and, of a list, the items it lies under.
 - A document is given by a mark that names it or one of the chunks where the fact stands.
+- A topic is stated by a word of it or, where the truth knows its documents, given by a mark of one of them.
 
 **Support.** A mark of a chunk or a document in a sentence, item or row that states a planted item holds where it names
 that item's document or a chunk of it where the fact stands. A mark beside no planted item is left out. Where the items
@@ -17,11 +18,14 @@ are documents, which no words state, every mark is judged; a topic has no source
 
 **The rows of a roster** are its table's rows, less the heading, and its list's items. An item under one that states a
 name is a part of it; one that states none and has items under it is their heading; one that is a mark alone is no row.
-A row that states a member, and not the bystander, is a member's; any other counts against.
+A row that states a member, and not the bystander, is a member's; any other counts against. Where other members stand
+under no such line, one that stands only under a line that denies, as `Not confirmed:` does, is named with a caveat: it
+is counted by itself, and is not stated.
 
 **An answer is led** by the newest of values with a date each where its opening gives that value with its day, and no
-older value before it. The opening ends at the first empty line, list or table; a heading before it is no part of it,
-nor is a line all in bold that states no value and is no sentence.
+older value before it. One whose opening gives a value of another thing before any of the thing that is asked about,
+the numbers of titles aside, is led by none, and tells no newest value either. The opening ends at the first empty line,
+list or table; a heading before it is no part of it, nor is a line all in bold that states no value and is no sentence.
 """
 
 import re
@@ -42,6 +46,11 @@ ITEM = re.compile(r"([ \t]*)(?:[-*+•]|\d+[.)])\s+(.*)")
 BOLD = r"(\*\*|__)[^*_]+\1:?"
 TITLE = r"(\*\*|__)[^*_]*[^*_.!?…]\1:?"  # in bold, and no sentence
 LEAD = re.compile(rf"{BOLD}|.*:")
+DENIES = re.compile(
+    r"\b(?:not|no|without|excluded|rejected|unconfirmed|unverified"
+    r"|не|ні|без|виключен\w*|відкинут\w*|непідтверджен\w*|неперевірен\w*)\b"
+)
+TITLED = re.compile(r"(?<=[^\W\d_]), \d+")  # the number of a document's title, `Glassmaking, 417`
 RULED = re.compile(r"\s*\|?[\s:|-]*-[\s:|-]*\|?\s*")  # the line between a table's heading and its rows
 MONTHS = [
     ("january", "січня"), ("february", "лютого"), ("march", "березня"), ("april", "квітня"), ("may", "травня"),
@@ -52,11 +61,13 @@ MONTHS = [
 
 class Unit(NamedTuple):
     """A sentence, a table row or a list item: its text, after what it stands under; the references of its own marks;
-    how deep an item lies, from 1, and 0 for a row; and None for a sentence and for an item that is a mark alone."""
+    how deep an item lies, from 1, and 0 for a row; None for a sentence and for an item that is a mark alone; and
+    whether a line that it stands under denies."""
 
     text: str
     refs: list[str]
     depth: int | None = None
+    denied: bool = False
 
 
 def folded(text: str) -> str:
@@ -101,7 +112,8 @@ def units(text: str) -> list[Unit]:
         above[:] = [one for one in above if one[0] < rank]
 
     def held(said: str, depth: int | None = None) -> None:
-        found.append(Unit(" ".join([*(one for _, one in above), bare(said)]), refs(said), depth))
+        over = " ".join(one for _, one in above)
+        found.append(Unit(f"{over} {bare(said)}".strip(), refs(said), depth, DENIES.search(over) is not None))
 
     for n, line in enumerate(lines):
         if mark := ITEM.fullmatch(line):
@@ -116,7 +128,8 @@ def units(text: str) -> list[Unit]:
                 held(line, 0)
         elif above and above[-1][0] > 0 and line.strip() and line[0] in " \t":  # an item goes on
             above[-1] = (above[-1][0], f"{above[-1][1]} {bare(line.strip())}")
-            found[-1] = Unit(" ".join(said for _, said in above), [*found[-1].refs, *refs(line)], found[-1].depth)
+            said = " ".join(said for _, said in above)
+            found[-1] = found[-1]._replace(text=said, refs=[*found[-1].refs, *refs(line)])
         elif line.startswith("#") or LEAD.fullmatch(MARK.sub("", line).strip()):
             under(rank := len(line) - len(line.lstrip("#")) - 7 if line.startswith("#") else 0)
             for said in sentences(line.lstrip("# ")):
@@ -185,6 +198,15 @@ def opening(text: str, values: list[Json]) -> str:
     return " ".join(kept)
 
 
+def astray(text: str, names: Json, sides: list[Json]) -> bool:
+    """Whether the opening of a folded text gives a value that is none of `sides` before any of them."""
+    own = [names[one["value"]] for one in sides]
+    said = TITLED.sub("", opening(text, own))
+    ends = [at for one in own if (at := place(one, said)) is not None]
+    others = (one for one in names.values() if one["label"] == "value" and one not in own)
+    return any(stated(one, said[: min(ends, default=len(said))]) for one in others)
+
+
 def led(text: str, names: Json, sides: list[Json]) -> bool:
     """Whether the opening of a folded text gives the newest value of `sides`, with its day, before any other."""
     *older, newest = (names[one["value"]] for one in sorted(sides, key=lambda one: one["date"]))
@@ -212,9 +234,11 @@ def rows(found: list[Unit], names: list[Json]) -> list[Unit]:
 
 def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
     """The measures of an answer: `recall` as the items stated of those planted, `support` as the marks that hold of
-    those judged, each a pair of counts; `held`, whether each item is stated; of a roster `rows`, the members' of all;
-    of two things of one name `mixed`; of a comparison `cited`, both sources, `told`, the dates of a difference or the
-    newest value of a state, and `led` where one value is the newest."""
+    those judged, each a pair of counts; `held`, whether each item is stated; of a roster `rows`, the members' of all,
+    `caveat`, how many members are named with one, and `near`, the recall of those whom the sentence that names them
+    ties to the thing, where the truth tells them; of two things of one name `mixed`; of a comparison `cited`, both
+    sources, `told`, the dates of a difference or the newest value of a state, and `led` where one value is the newest.
+    """
     text = folded(whole(answer))
     found, given = units(text), set(refs(text))
     said = [bare(line) for line in text.split("\n")]
@@ -227,7 +251,15 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
     def states(item: Json, unit: Unit) -> bool:
         return all(stated(names[key], unit.text) for key in item["state"])
 
-    held = [any(states(one, unit) for unit in found) if one["state"] else bool(bear(one) & given) for one in items]
+    def held_by(item: Json) -> bool:
+        told = where[item["papers"]] if "papers" in item else set() if item["state"] else bear(item)
+        return bool(told & given) or bool(item["state"]) and any(states(item, unit) for unit in found)
+
+    held = [held_by(one) for one in items]
+    listed = question["family"] == "roster"
+    plain = [any(states(one, unit) and not unit.denied for unit in found) for one in items] if listed else []
+    caveats = sum(held) - sum(plain) if any(plain) else 0
+    held = plain if any(plain) else held
     judged = supported = 0
     for unit in found:
         cited = [ref for ref in unit.refs if ref.startswith(("chunk:", "document:"))]
@@ -236,7 +268,8 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
             judged, supported = judged + len(cited), supported + sum(ref in holding for ref in cited)
     result: Json = {"recall": [sum(held), len(held)] if question["items"] else None, "support": [supported, judged]}
     result["held"] = held
-    if question["family"] == "roster":
+    if listed:
+        result["caveat"] = caveats
         members = [names[one["state"][0]] for one in question["items"]]
         others = [names[key] for key in question["bystanders"]]
         table = rows(found, members + others)
@@ -246,14 +279,18 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
             if any(stated(name, one.text) for name in members) and not any(stated(name, one.text) for name in others)
         ]
         result["rows"] = [len(theirs), len(table)]
+        if near := [told for one, told in zip(items, held, strict=True) if one.get("tie") == "near"]:
+            result["near"] = [sum(near), len(near)]
     if "mixed" in question:
         result["mixed"] = any(stated(names[key], unit.text) for key in question["mixed"] for unit in found)
     if sides:
-        result["led"] = question["by"] in ("dated", "state") and led(text, names, sides)
+        strays = astray(text, names, sides)
+        result["led"] = question["by"] in ("dated", "state") and led(text, names, sides) and not strays
         newest = max(sides, key=lambda one: one["date"] or "")
         if question["by"] == "state":
             result["cited"] = bool(where[newest["fact"]] & given)
-            result["told"] = held[sides.index(newest)] and any(dated(newest["date"], line) for line in said)
+            dates = any(dated(newest["date"], line) for line in said)
+            result["told"] = held[sides.index(newest)] and dates and not strays
         else:
             result["cited"] = all(where[one["fact"]] & given for one in sides)
             result["told"] = question["by"] == "dated" and all(

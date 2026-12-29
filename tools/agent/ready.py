@@ -77,15 +77,19 @@ def load(api: httpx.Client, corpus: str, documents: Path) -> None:
         time.sleep(waves.POLL)
 
 
-def where(facts: Json, current: Rows) -> dict[str, set[str]]:
-    """The references that give each planted sentence: the chunks that hold it whole, and with one its document."""
+def where(truth: Json, current: Rows) -> dict[str, set[str]]:
+    """The references that give each planted sentence: the chunks that hold it whole, and with one its document. Of a
+    topic whose documents the truth knows, every chunk of theirs and they."""
     chunks = defaultdict[str, Rows](list)
     for external_id, *chunk in current:
         chunks[external_id].append(tuple(chunk))
     found = dict[str, set[str]]()
-    for key, at in facts.items():
+    for key, at in truth["facts"].items():
         holding = [one for one in chunks[at["document"]] if one[2] <= at["start"] and at["end"] <= one[3]]
         found[key] = {f"chunk:{chunk}" for _, chunk, *_ in holding} | {f"document:{one[0]}" for one in holding}
+    for key, papers in truth.get("papers", {}).items():
+        of = [one for paper in papers for one in chunks[paper]]
+        found[key] = {f"chunk:{one[1]}" for one in of} | {f"document:{one[0]}" for one in of}
     return found
 
 
@@ -130,13 +134,13 @@ def check(url: str, corpus: str, of: str | Path, run: Path) -> bool:
         current, links, [(domains,)] = (
             conn.execute(query, {"corpus": corpus}).fetchall() for query in (CURRENT, LINKED, DOMAINS)
         )
-    given, least = where(truth["facts"], current), DESIGN["checks"]
-    whole = sum(bool(refs) for refs in given.values())
+    given, least = where(truth, current), DESIGN["checks"]
+    whole = sum(bool(given[fact]) for fact in truth["facts"])
     same = {one[0] for one in current} == {one["external_id"] for one in documents}
     names = {written: pair for written, pair in linked(truth, documents, given, links).items() if pair[1]}
     wrong = scored(truth, given)
     print(f"{len(documents)} documents, {'all' if same else 'NOT those'} of the corpus's; {domains} domains")
-    print(f"{whole} of {len(given)} planted sentences in a chunk")
+    print(f"{whole} of {len(truth['facts'])} planted sentences in a chunk")
     for written, (held, every) in names.items():
         print(f"{held} of {every} names linked, {held / every:.3f}: {written}")
     print(f"{len(truth['questions'])} questions, the scorer wrong on {wrong or 'none'}")
@@ -146,7 +150,7 @@ def check(url: str, corpus: str, of: str | Path, run: Path) -> bool:
     kept = {key: sorted(refs) for key, refs in given.items()}
     run.mkdir(parents=True, exist_ok=True)
     (run / "where.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
-    return same and formed and whole == len(given) and not wrong
+    return same and formed and whole == len(truth["facts"]) and not wrong
 
 
 def main(what: str, corpus: str, of: str, *run: str) -> int:

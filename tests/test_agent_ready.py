@@ -28,8 +28,16 @@ def test_it_runs_as_its_head_says() -> None:
 
 def test_a_sentence_is_given_by_the_chunks_that_hold_it_whole() -> None:
     chunks = [("one", "d", 1, 0, 25), ("one", "d", 2, 10, 42), ("one", "d", 3, 24, 42), ("two", "e", 4, 0, 99)]
-    assert ready.where(FACTS, chunks) == {"f1": {"chunk:1", "document:d"}, "f2": {"chunk:2", "document:d"}}
-    assert ready.where(FACTS, chunks[2:]) == {"f1": set(), "f2": set()}
+    truth = {"facts": FACTS}
+    assert ready.where(truth, chunks) == {"f1": {"chunk:1", "document:d"}, "f2": {"chunk:2", "document:d"}}
+    assert ready.where(truth, chunks[2:]) == {"f1": set(), "f2": set()}
+
+
+def test_a_topic_is_given_by_every_chunk_of_its_papers() -> None:
+    chunks = [("one", "d", 1, 0, 25), ("one", "d", 2, 25, 42), ("two", "e", 4, 0, 99), ("three", "f", 5, 0, 9)]
+    given = ready.where({"facts": {}, "papers": {"glass": ["one", "two"], "glass, melting": ["two"]}}, chunks)
+    assert given["glass"] == {"chunk:1", "chunk:2", "chunk:4", "document:d", "document:e"}
+    assert given["glass, melting"] == {"chunk:4", "document:e"}
 
 
 def test_a_name_is_linked_by_an_entity_of_that_name_in_that_chunk() -> None:
@@ -173,6 +181,8 @@ def test_the_check_reads_the_database_and_keeps_what_gives_each_sentence(
     documents("one", "two")  # one that did not come through
     assert not ready.check("url", "c", tmp_path, tmp_path / "run")
     documents("one")
+    (tmp_path / "truth.json").write_text(json.dumps(truth | {"papers": {"glass": ["two"]}}), encoding="utf-8")
+    assert ready.check("url", "c", tmp_path, tmp_path / "run")  # a topic is no sentence, and is not counted as one
     truth["facts"]["f2"] = {"document": "one", "start": 36, "end": 42}  # a sentence that states no name
     (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
     assert ready.check("url", "c", tmp_path, tmp_path / "run")
