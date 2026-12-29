@@ -64,8 +64,23 @@ def test_a_failure_that_is_not_the_text_s_is_raised(code: str, retryable: bool) 
     assert (raised.value.code, raised.value.retryable) == (code, retryable)
 
 
-def test_a_text_asked_for_alone_may_be_refused() -> None:
-    assert gateway.vectors_or_none(refusing("upstream_error", False), PROFILE, ["odd"]) == [None]
+def test_texts_may_be_refused_with_none_beside_them_that_is_not() -> None:
+    asked = []
+
+    def call(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        asked.append((body or {})["input"])
+        if any("odd" in text for text in asked[-1]):
+            raise JobFailed("upstream_error", "403", retryable=False)
+        return {"data": [{"index": 0, "embedding": [1.0, 0.0]}]}
+
+    assert gateway.vectors_or_none(call, PROFILE, ["odd", "odder"]) == [None, None]
+    assert asked == [["odd", "odder"], ["odd"], ["odder"], ["a"]]
+    assert gateway.vectors_or_none(call, PROFILE, ["odd"]) == [None]
+
+
+def test_a_wrong_key_is_met_at_a_text_asked_for_alone_too() -> None:
+    with pytest.raises(JobFailed):
+        gateway.vectors_or_none(refusing("upstream_error", False), PROFILE, ["1"])
 
 
 def test_a_caller_bounds_how_long_a_request_may_take() -> None:

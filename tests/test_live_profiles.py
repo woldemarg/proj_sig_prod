@@ -28,6 +28,7 @@ IDS = {  # the ids under which the live tools registered these profiles (M-demo'
         "embedding:qwen3@ca9b4ffcdd5b",
         "embedding:gemini@55c0ad726fd7",
         "chunking:multilingual@020910d65670",
+        "windows:sentence@b83de222f820",
     ],
     "ig_graph": ["growth:qwen3@10e7da0c3853", "growth:gemini@37ae42aaede1", *MULTILINGUAL[:2]],
     "ig_analytics": MULTILINGUAL[2:],
@@ -75,6 +76,13 @@ def test_the_live_chunking_is_parity_s_cut_at_what_the_multilingual_extractor_re
     [extractor] = [p["config"] for p in profile_set("ig_entity") if p["name"] == "multilingual"]
     size = {"chunk_size": extractor["max_chunk_chars"]}  # 960, with parity's overlap and separators (L3.1b)
     assert live == parity | {"name": "multilingual", "config": parity["config"] | size}
+
+
+def test_the_live_windows_are_the_sentences_that_the_bench_chose() -> None:
+    [windows] = [p for p in profile_set("ig_ingestion", "live.json") if p["kind"] == "windows"]
+    of = json.loads((ROOT / "tools/agent/design.json").read_text(encoding="utf-8"))["narrow"]
+    config = {"sentences": 1, "step": 1, "least": of["least"], "most": of["most"]}
+    assert windows == {"kind": "windows", "name": "sentence", "config": config}
 
 
 def test_the_multilingual_extractor_names_the_reference_s_labels_but_date_and_parity_keeps_all_seven() -> None:

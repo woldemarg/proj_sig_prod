@@ -49,7 +49,7 @@ def test_the_process_refuses_a_value_outside_its_bounds(name: str, value: str) -
         settings.load(Settings, REQUIRED | {name: value})
 
 
-def test_the_default_profiles_name_every_kind_a_corpus_is_processed_under_and_two_may_be_left_out() -> None:
+def test_the_default_profiles_name_every_kind_a_corpus_is_processed_under_and_three_may_be_left_out() -> None:
     assert settings.load(Settings, REQUIRED).coordinator_default_profiles == {
         pair.split("=")[0]: "p" for pair in PROCESSED.split(",")
     }

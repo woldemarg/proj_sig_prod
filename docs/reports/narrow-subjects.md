@@ -176,3 +176,40 @@ is put to the owner in #514. What TQ-6 left open is answered: the question embed
 - One of about 3,300 requests of the lifelong corpus's windows was refused by a firewall before the model server, which
   reads the bodies; the same texts passed in smaller ones. A client halves a refused request, and leaves
   out a window that is refused by itself; where each text of a request is refused, as by a wrong key, it stops.
+
+## The store and what it costs (N1.2, issue #523)
+
+A corpus that binds the profile `sentence` gets its windows by a command, `python -m ig_ingestion.windows`, over the
+gateway that its passages were embedded by:
+
+| corpus | passages | windows | minutes | refused |
+|---|---|---|---|---|
+| `dev-cases-2` | 3,200 | 31,771 | 1.3 | 0 |
+| `test-cases-2` | 3,200 | 31,844 | 1.5 | 0 |
+| lifelong | 44,066 | 217,668 | 11.1 | 0 |
+
+The 281,283 windows of the three take 733 MB, 2.7 KB each: three rows of 1,024 numbers in half precision fill a page of
+8 KB. No other row, passage or map changed; each corpus kept its eleven other profiles.
+
+**A scan of them all is fast enough**, so there is no index. The rule was 95 of 100 calls within a second with eight at
+once, over the larger corpus, on the defaults of Compose and with the other two corpora in the same table:
+
+| seconds, the median / of 95 in 100 | 1 at once | 4 | 8 |
+|---|---|---|---|
+| the scan of the windows | 0.34 / 0.41 | 0.41 / 0.46 | 0.50 / 0.73 |
+| `POST /search`, without windows | 1.23 / 1.42 | 1.52 / 1.70 | 2.75 / 3.39 |
+| `POST /nodes:search` | 0.10 / 0.23 | 0.12 / 0.35 | 0.15 / 0.30 |
+| the agent's `search` for 12 things | 14.7 / 15.0 | 18.1 / 18.7 | 41.2 / 42.4 |
+
+48 calls of each at each number at once, and 8 of the search for 12 things. The scan is timed at the database, the other
+three over HTTP with the question's embedding.
+
+- The first form of the store took 1.11 / 2.47 seconds at eight. Its vectors were kept in their rows, and PostgreSQL
+  then moved out the next largest thing, the profile's id, and looked it up once a window. The ids stay in the row too
+  now, and a test holds that nothing of a row lies beside it.
+- If the time grows with the windows, the rule holds to about 300,000 of them in a corpus. Past that the plan's next
+  step is an index for each such corpus, made behind the same function.
+- **A search for 12 things is over the plan's 5 seconds without any window**: its things are asked one after another,
+  and a `POST /search` over 44,066 passages takes 1.2 seconds, about as much of it for the scan of the passages' own
+  vectors as for the search by words. By the plan one call with several vectors is put to the owner as an issue, and not
+  built here.

@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field, RootModel, model_validator
 
 from ig_ingestion import blobstore, demonstrations, loader, sealing
 
-SCHEMA_VERSION = 48  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 50  # the last migration this release reads; `/ready` needs the database at it or beyond
 POOL_SIZE = 4
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 FORM_BYTES = 2**16  # the body beside the file: the other fields and the multipart framing

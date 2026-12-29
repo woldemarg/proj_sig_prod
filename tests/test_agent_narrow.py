@@ -6,6 +6,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import nullcontext
 from fractions import Fraction
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 from typing import Any
 
@@ -296,6 +297,39 @@ def test_the_pool_is_counted_by_topic_or_by_community(monkeypatch: pytest.Monkey
     assert map_.chunks("community:7") == {f"chunk:{at}" for at in range(10, 14)}
     monkeypatch.setattr(narrow, "noded", lambda lying, pool, kind, corpus: [kind, corpus])
     assert map_.pooled(3, "surprise", "q", 0) == ["surprise", 6]  # by chance of the whole corpus
+
+
+def test_so_many_calls_are_in_flight_at_once_and_the_slowest_are_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    together, asked = Barrier(4), []
+
+    def call(at: int) -> None:
+        asked.append(at)
+        together.wait(5)
+
+    assert len(narrow.clocked(call, 4, 8)) == 8 and sorted(asked) == [*range(8)]
+    ticks = iter([0.0, 3.0, 10.0, 11.0, 20.0, 22.0])
+    monkeypatch.setattr(narrow.time, "perf_counter", lambda: next(ticks))
+    assert narrow.clocked(lambda at: None, 1, 3) == [1, 2, 3]
+
+
+@pytest.mark.parametrize(("slow", "ends"), [(1, 0), (2, 1)])
+def test_a_scan_is_fast_enough_by_its_95th_with_eight_in_flight(
+    slow: int, ends: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def clocked(call: Any, flight: int, times: int) -> list[float]:
+        return [0.5] * (times - slow) + [1.01] * slow if flight == 8 else [9.0] * times
+
+    for name in ("IG_API_URL", "IG_API_TOKEN"):
+        monkeypatch.setenv(name, "http://a")
+    monkeypatch.setattr(narrow, "Bench", lambda corpus, cache: bench((), []))
+    monkeypatch.setattr(narrow, "clocked", clocked)
+    monkeypatch.setitem(narrow.TIMES, "window_search_v1", 20)
+    monkeypatch.setattr(narrow, "told", lambda of: {"questions": [{"question": "q"}]})
+    monkeypatch.setattr(Bench, "ask", lambda self, questions, folder: None)
+    assert narrow.main("timed", "s", "c", "k", "f") == ends
+    told = capsys.readouterr().out
+    assert f"| window_search_v1 | 8 | 20 | 0.50 | {'1.01' if ends else '0.50'} | 1.01 |" in told
+    assert "| a search for 12 things | 4 |" in told
 
 
 def told_of(ranked: float, largest: float, oracle: float = 0.9, corpus: float = 0.1, without: float = 0.3) -> Row:

@@ -168,6 +168,24 @@ under `gemini` served for the corpora bound to it. A corpus bound to `gemini` se
 its questions to Google Cloud. It binds its own growth profile, also `gemini`, fitted to these vectors
 ([04 §3.1](04-graph-ssd.md#31-growth-profile)).
 
+### 3.3 Windows profile
+
+[Proposed, PL-202] A passage's vector is of all its sentences, so one that tells of something else than the rest is lost
+in it. A corpus that binds a profile of the kind `windows` is searched by the vectors of short runs of each passage's
+sentences too ([07 §7.3](07-navigation-ssd.md#73-search)).
+
+| Parameter | Meaning |
+|---|---|
+| `sentences`, `step` | how many sentences a window holds, and how many the next one begins after |
+| `least`, `most` | in characters: a piece shorter than `least` takes up what follows, one longer than `most` is cut at a space |
+
+`live.json` holds one, `sentence`: a window is one sentence of 40 characters and more. It was chosen of five units, six
+ways of joining the scores and two lengths of the vectors ([report](../../reports/narrow-subjects.md)). A window is
+embedded as a passage is, under the corpus's `embedding` profile, whole and without centring; a corpus whose profile
+centres is refused. The kind is optional, in no deployment's defaults, and bindable at any time, a sealed corpus
+included, since nothing is derived from the windows
+([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
+
 ---
 
 ## 4. Non-functional requirements
@@ -192,6 +210,7 @@ its questions to Google Cloud. It binds its own growth profile, also `gemini`, f
 | `sections` | `section_id`; unique (`document_id`, `document_version`, `chunking_profile`, `section_ordinal`) | `heading_path` (text[]), `text`, `token_count`, `char_start`, `char_end` |
 | `chunks` | (`corpus_id`, `chunk_id`); unique (`corpus_id`, `document_id`, `document_version`, `chunking_profile`, `ordinal`) | `corpus_id`, `section_id`, `text`, `text_hash`, `lang`, `token_count`, `char_start`, `char_end`, `batch_seq`, `retired_batch_seq`; generated: `lexemes`, `lexical_length` (Stage 4) |
 | `chunk_vectors` | (`corpus_id`, `chunk_id`, `embedding_profile`) | `vector` |
+| `chunk_windows` | [Proposed, PL-202] (`corpus_id`, `windows_profile`, `chunk_id`, `ordinal`) | `char_start`, `char_end` in the chunk's text; `vector`, unit length in half precision, kept in the row and not beside it, as the ids are, for a scan reads them all |
 | `batches` | `batch_id`; unique (`corpus_id`, `batch_seq`) | `state` (`open`, `sealed`), `sealed_at`, `chunks_added`, `chunks_retired`, `documents` |
 | `batch_chunks` | (`corpus_id`, `batch_seq`, `chunk_id`) | `op` (`add`, `retire`), `position` (for `add`: 0-based, deterministic) |
 | `submissions` | `submission_id` | `corpus_id`, `label`, `declared_documents`, `created_at`; [Proposed, PL-99] `job_id`, the load job of a submission that `submissions:load` opened, null otherwise |
@@ -225,8 +244,8 @@ dimension and starve a filtered search ([Stage 0 extension spike](../../reports/
 [Proposed] Creating that index for a corpus is run-time DDL, which arrives with Stage 5's per-corpus partitions; until
 then dense search is the exact scan, which also keeps an approximate index out of the Stage 4 retrieval gate (PL-30).
 
-`chunks` and `chunk_vectors` grow with the corpus and are list-partitioned by `corpus_id`, so their keys include it;
-until Stage 5 each has one default partition ([11 §5.1](../infrastructure/11-deployment-operations-ssd.md#51-postgresql)).
+`chunks`, `chunk_vectors` and `chunk_windows` grow with the corpus and are list-partitioned by `corpus_id`, so their
+keys include it; until Stage 5 each has one default partition ([11 §5.1](../infrastructure/11-deployment-operations-ssd.md#51-postgresql)).
 
 **Identifiers.** `chunk_id` and `section_id` come from sequences; the unique natural keys make their creation
 idempotent ([10 §2](../infrastructure/10-contracts-and-data-models.md#2-core-identifiers)).
@@ -234,9 +253,9 @@ idempotent ([10 §2](../infrastructure/10-contracts-and-data-models.md#2-core-id
 **Relationships.** document 1—n version 1—n section 1—n chunk 1—n vector (one per embedding profile); batch n—n chunk
 through `batch_chunks`.
 
-**Lifecycle.** Rows are never deleted by normal operation. Retired chunks keep their text and vectors until a
-retention job removes them (open: section 12, I-6). Source files in the blob store are kept for as long as the
-document is not `deleted`; they are the input of a `rebuild_corpus` campaign.
+**Lifecycle.** Rows are never deleted by normal operation, but those of `chunk_windows` (section 7.8). Retired chunks
+keep their text and vectors until a retention job removes them (open: section 12, I-6). Source files in the blob store
+are kept for as long as the document is not `deleted`; they are the input of a `rebuild_corpus` campaign.
 
 **Position of added chunks in a batch.** `position` orders by (`registered_seq` of the document version, `ordinal`).
 The latent growth depends on the order of rows within a batch (K5), so the order is part of the contract.
@@ -333,15 +352,16 @@ whose current version has no dead or cancelled job to retry; deletion of a docum
 
 ### 6.4 Read contracts
 
-`ingestion_api.documents_v1`, `chunks_v1`, `sections_v1`, `chunk_vectors_v1`, `batches_v1`, `batch_chunks_v1`
+`ingestion_api.documents_v1`, `chunks_v1`, `sections_v1`, `chunk_vectors_v1`, `chunk_windows_v1`, `batches_v1`, `batch_chunks_v1`
 (columns in [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts); `batch_chunks_v1` also
-exposes `position`), and three functions:
+exposes `position`), and four functions:
 
 | Function | Semantics |
 |---|---|
 | `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. Until Stage 4 it raises `feature_not_supported` (12 Stage 1). [Proposed] The query is an OR of the question's words under the index's configuration `simple` (section 5; PL-30). Its score is BM25 computed in SQL (O-3, decided 2026-12-07: PL-42), as the evaluation kit scores: k1 1.5, b 0.75, the IDF ln(1 + (N − df + 0.5) / (df + 0.5)), and a word counted as often as the question holds it; ties fall by `chunk_id`. The Stage 4 lexical spike found that the built-in cover-density rank `ts_rank_cd` costs the bridge query recall beyond the owner's rule at every normalisation ([report](../../reports/stage4-lexical-spike.md)). No table is kept (PL-43): the chunks the query matches are every current chunk that holds a word of the question, so the document frequencies are counted on them, and N and the mean `lexical_length` on the corpus's current chunks, on each call. The statement is planned on each call with the question's words and is not compiled (JIT). The function reads the table with its owner's rights and only its callers of [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) may call it. On the development questions, BM25 on the configuration's lexemes keeps `bridge` within the owner's rule at every list size, within 0.002 of recall@5 of BM25 on the kit's `\w+` tokens ([report](../../reports/stage4-lexical-spike.md)). The spike selected a score of 0 for chunks outside the candidate list ([07 §7.3](07-navigation-ssd.md#73-search)), so no keyed score function is added. The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
 | `lexical_match_v1(corpus_id, words)` | [Proposed, PL-149] the current chunks whose text holds a word that begins with one of `words`, or a designation written as one of them; returns `chunk_id`, without a score or an order. Each item comes as a plain string and is split by the index's configuration. An item of several lexemes, a designation such as `AB-14.02/C`, is matched as it stands in the index: its lexemes at their distances, and those that end it by their beginning, so that `AB-14` meets `AB-14.02/C` and `AB-14/C` and not `AB-15`. A compound of letters is indexed whole and in its parts, so both the whole and the last part end it. A longer designation may be split in another way: a lexeme that begins with the whole item meets it too (`AB-14C`), and so does its last number without its sign before a point (`AB-14.02.03`; `AB 14.5` with it). A mark the index does not keep, such as an apostrophe, is not told from a space. An item without a lexeme matches nothing. The function is planned on each call and has its owner's rights, as `lexical_search_v1` |
 | `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. Where the approximate index also holds rows the query filters out (retired chunks), the query uses the extension's iterative scan, re-sorting its rows if the scan's order is relaxed; without it the search can return fewer than `k` rows. The scan stops at the extension's tuple limit ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)). [Proposed] Until Stage 5 creates the per-corpus vector index (section 5), it is the exact scan (PL-30). |
+| `window_search_v1(corpus_id, vector, k)` | [Proposed, PL-202] the `k` current chunks whose best window is the nearest to `vector`, of unit length, under the corpus's bound `windows` profile; returns `chunk_id`, `cosine`, and the window's `char_start` and `char_end` in the chunk's text; no row for a corpus that binds none. It is the exact scan: over 217,668 windows 95 of 100 calls end within the second with eight at once ([report](../../reports/narrow-subjects.md)). An index changes its body and not its signature |
 
 ### 6.5 Corpus loader (tool)
 
@@ -668,6 +688,26 @@ folder.
 - **What it may read.** Every file that a `demo.json` or a record names is resolved, links followed, and lies inside the
   demonstration's own folder, or it is not read.
 
+### 7.8 The windows of a corpus
+
+[Proposed, PL-202] `python -m ig_ingestion.windows <corpus_id>`, run in the service's environment after the corpus binds
+a `windows` profile and after each load, brings `chunk_windows` to the corpus's current chunks:
+
+1. the rows of retired chunks, and of any profile but the bound one, are removed; those of a corpus that binds none any
+   more stay, unread, until it binds one again;
+2. every current chunk without a row under the bound profile is cut and embedded, some hundreds of chunks at a time,
+   each such page in one transaction, so that a run that is stopped keeps what it wrote and the next goes on from there;
+3. the table is analysed: a planner that knows nothing of it can take a plan that does not end in time (issue #518).
+
+A run that finds nothing to do changes no row, and a second run of a corpus waits for the first. It sends four requests
+at once, half of what the gateway's embeddings route takes, so that searches go on beside it. A request that the
+provider refuses for its content is halved down to the text at fault, whose window is left out and counted in what the
+command prints; no other window is lost by it, and a chunk that has none is asked for again by the next run. A provider
+that refuses any text, as by a wrong key, ends the command.
+
+It is a command, and not a step of `ingestion.process_document`, since no map waits for it and a first map should not.
+[Proposed] A job after each seal follows when a deployment binds the kind by default.
+
 ---
 
 ## 8. Integration requirements
@@ -717,6 +757,7 @@ Acceptance criteria:
 4. Replacing a document produces exactly one batch that both adds the new chunks and retires the old ones.
 5. The same `recursive_char` profile applied to the same text produces the chunks of the prototype's splitter.
 6. A worker started against a gateway route with another model label does not become ready.
+7. [Proposed, PL-202] A second run of the windows' command changes no row, and one that was stopped is completed.
 
 ---
 

@@ -164,7 +164,7 @@ def test_each_role_reads_its_own_schemas_and_the_contracts_it_consumes_and_write
             assert not held(db, "table", service, name, "TRUNCATE, REFERENCES, TRIGGER"), (service, name)
 
 
-def test_the_navigation_api_s_role_reads_what_navigation_reads_writes_nothing_and_runs_both_searches(
+def test_the_navigation_api_s_role_reads_what_navigation_reads_writes_nothing_and_runs_the_searches(
     db: psycopg.Connection,
 ) -> None:
     schemas, relations = catalogued(db)
@@ -180,6 +180,7 @@ def test_the_navigation_api_s_role_reads_what_navigation_reads_writes_nothing_an
     vector = "array_fill(0, ARRAY[384])::vector"
     assert allowed(db, READER, "SELECT * FROM ingestion_api.lexical_search_v1('c', 'x', 1)")
     assert allowed(db, READER, f"SELECT * FROM ingestion_api.dense_search_v1('c', {vector}, 1)")
+    assert allowed(db, READER, f"SELECT * FROM ingestion_api.window_search_v1('c', {vector}::halfvec, 1)")
 
 
 def test_navigation_s_tables_hold_circles_of_concepts_and_communities_and_serve_only_a_layout_they_hold(
@@ -320,6 +321,7 @@ def test_the_tables_that_grow_with_a_corpus_are_partitioned_by_it_with_one_defau
         "graph.chunk_concepts",
         "graph.chunk_entities",
         "ingestion.chunk_vectors",
+        "ingestion.chunk_windows",
         "ingestion.chunks",
     ]
     assert partitioned == [(table, "l", "corpus_id", ["DEFAULT"]) for table in tables]

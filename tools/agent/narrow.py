@@ -8,6 +8,7 @@ questions and what bears on them are those of `places.py`.
     <the same> IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> \\
         python narrow.py nodes <set> <corpus> <cache> <folder> <the agent's search> <the pool's way>
         python narrow.py served <set> <corpus> <cache> <folder>
+        python narrow.py timed <set> <corpus> <cache> <folder>
 
 `<set>` and `<folder>` are those of `places.py`. `<cache>`, a folder outside git, keeps the corpus's vectors and those
 of its windows (`ig_common.windows`) by unit, `<sentences>.<step>`: `vectors` writes them, embedded by the corpus's own
@@ -39,6 +40,10 @@ functions of `places.py`: a pool of the best so many passages, and a node by its
 the node that they are, or by its **surprise**, the count less what chance would give, in standard deviations. It begins
 with the ranking by the topics' centres, the question embedded as a passage, as it is served, and as a query. Over the
 lifelong corpus, where no sentence is planted, it reads S0b alone, of the questions off the ceiling.
+
+`timed` asks the set's questions of a corpus that binds windows, 1, 4 and 8 at once: of the scan of its windows, of the
+two routes that search, and of the agent's `search` for twelve things in one call. It ends with 0 where 95 of 100 scans
+end, with 8 at once, within the seconds that `design.json` gives.
 """
 
 import atexit
@@ -61,6 +66,7 @@ import httpx
 import numpy as np
 import places
 from agent_gate import number, table
+from ig_agent.catalogue import one_thing
 from ig_agent.loop import NEAREST
 from ig_common import gateway
 from ig_common.forms import word_grams
@@ -77,6 +83,9 @@ Json = dict[str, Any]
 Array = np.ndarray[Any, Any]
 FAR = 10**9  # the place of a passage that is not among the candidates
 FIRST = (20, 50, 200)  # of the passages, those that the shares are read in
+FLIGHTS = (1, 4, 8)  # calls at once
+SCAN = "SELECT count(*) FROM ingestion_api.window_search_v1(%s, %s::real[]::public.halfvec, %s)"
+TIMES = {"window_search_v1": 48, "POST /search": 48, "POST /nodes:search": 48, "a search for 12 things": 8}
 MODES = {"bridge": True, "hybrid": False}  # whether the candidates are ranked by the service's bridge query
 AT_ONCE = 8  # requests at the gateway, which its embeddings route takes at once, and questions read at once
 RANKS = 60  # what a place is added to, so that the first does not outweigh the next ones
@@ -600,8 +609,57 @@ def centred(bench: Bench, input_type: str, query: str, level: int) -> list[str]:
     return [one["ref"] for one in found["items"]]
 
 
+def clocked(call: Callable[[int], object], flight: int, times: int) -> list[float]:
+    """The seconds that each of so many calls takes, `flight` of them at once; the slowest last."""
+
+    def one(at: int) -> float:
+        began = time.perf_counter()
+        call(at)
+        return time.perf_counter() - began
+
+    with ThreadPoolExecutor(flight) as pool:
+        return sorted(pool.map(one, range(times)))
+
+
+def timed(of: str, corpus: str, cache: str, folder: str) -> int:
+    """How long the searches of a corpus take, some at once."""
+    bench = Bench(corpus, cache)
+    texts = [text for _, text in places.suite(Path(folder))] if of == "lifelong" else []
+    bench.ask(texts or [one["question"] for one in told(of)["questions"]], Path(folder))
+    asked, vectors, n = bench.questions[: bench.asked], bench.queries.tolist(), DESIGN["narrow"]["candidates"]
+    headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
+    with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as client:
+        agents = [places.Placed(client, corpus, 5) for _ in range(2)]  # a process asks four things at once at most
+
+        def scan(at: int) -> None:
+            with bench.pool.connection() as conn:
+                conn.execute(SCAN, (corpus, vectors[at % len(asked)], n))
+
+        def post(route: str, at: int, **given: Any) -> None:
+            body = {"query": asked[at % len(asked)]} | given
+            client.post(f"/v1/corpora/{corpus}/{route}", json=body).raise_for_status()
+
+        def twelve(at: int) -> None:
+            things = [one_thing(asked[(at + more) % len(asked)]) for more in range(12)]
+            agents[at % 2].asked("search", query=" OR ".join(things))
+
+        calls: list[Callable[[int], object]] = [scan, partial(post, "search", mode="bridge", k=20)]
+        calls += [partial(post, "nodes:search", level=1), twelve]
+        lines, slowest = [], 0.0
+        for (name, times), call in zip(TIMES.items(), calls, strict=True):
+            for flight in FLIGHTS:
+                took = clocked(call, flight, times)
+                middle, most = (float(np.quantile(took, one, method="inverted_cdf")) for one in (0.5, 0.95))
+                lines.append([name, str(flight), str(times), *(f"{one:.2f}" for one in (middle, most, took[-1]))])
+                if (name, flight) == ("window_search_v1", FLIGHTS[-1]):
+                    slowest = most
+    table(["what", "at once", "calls", "the median, seconds", "of 95 in 100", "the slowest"], lines)
+    return 0 if slowest <= number("seconds", "narrow") else 1
+
+
 def main(what: str, *given: str) -> int:
     ways: dict[str, Callable[..., int]] = {"vectors": written, "search": searched, "nodes": grouped, "served": served}
+    ways["timed"] = timed
     return ways[what](*given)
 
 

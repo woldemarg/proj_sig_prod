@@ -284,6 +284,7 @@ communities that its best passages lie in. No model is asked but the embedding o
       passage:0.1 max:0@1.1
   <the same> uv run python tools/agent/narrow.py nodes dev-cases-2 <corpus> <cache> <the folder> passage:0.1 passage:0.3
   <the same> uv run python tools/agent/narrow.py served dev-cases-2 <corpus> <cache> <the folder>
+  <the same> uv run python tools/agent/narrow.py timed dev-cases-2 <corpus> <cache> <the folder>
   ```
 
 - **Cost and time.** Nothing is paid. The windows of `dev-cases-2` are embedded in 20 seconds, those of the lifelong

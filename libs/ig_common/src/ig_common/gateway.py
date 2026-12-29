@@ -76,8 +76,8 @@ def vectors(call: Call, profile: Embedding, texts: list[str], input_type: str = 
 
 def vectors_or_none(call: Call, profile: Embedding, texts: list[str]) -> list[list[float] | None]:
     """The vectors of passages, None for one that the provider refuses by itself (a firewall before the model server
-    reads the bodies): a request that is refused is halved down to it. A provider that refuses each of several, as it
-    does with a wrong key, refuses more than a text, and that is raised."""
+    reads the bodies): a request that is refused is halved down to it. One that refuses each of them is asked for a
+    text that says nothing, and raises where it refuses that too, as by a wrong key."""
 
     def halved(some: list[str]) -> list[list[float] | None]:
         try:
@@ -89,8 +89,8 @@ def vectors_or_none(call: Call, profile: Embedding, texts: list[str]) -> list[li
         return halved(some[:half]) + halved(some[half:]) if half else [None]
 
     found = halved(texts)
-    if len(texts) > 1 and not any(found):
-        raise JobFailed("upstream_error", f"the provider refuses each of {len(texts)} texts", retryable=False)
+    if not any(found):
+        vectors(call, profile, ["a"])
     return found
 
 

@@ -41,8 +41,10 @@ ProfileKind = Literal[
     "summary",
     "layout",
     "agent",
+    "windows",
 ]
-OPTIONAL: set[ProfileKind] = {"summary", "agent"}  # a corpus without them has no summaries, or no agent (09 §3.2)
+# A corpus without them has no summaries, no agent, or is searched by its passages' vectors alone (09 §3.2)
+OPTIONAL: set[ProfileKind] = {"summary", "agent", "windows"}
 ProfileName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
 REBUILT: set[ProfileKind] = {"chunking", "embedding"}  # a bound one changes only with a new corpus (09 §8)
 # Batch-scoped ordered stages: which of them a corpus binds, and their profiles, are fixed by its first sealed batch

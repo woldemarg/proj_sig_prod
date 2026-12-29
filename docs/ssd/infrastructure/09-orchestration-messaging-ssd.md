@@ -149,7 +149,9 @@ Machine-readable: [`coordinator.openapi.yaml`](../contracts/coordinator.openapi.
 per kind a corpus binds, comma-separated. The coordinator refuses to start when it lacks a kind a corpus is processed
 under (`chunking`, `embedding`, `extractor`, `resolution`, `structural`, `growth`, `analytics`, `passport`,
 `layout`); `summary` may be absent, and a corpus then has passports and no summaries, and so may `agent` ([Proposed,
-PL-165]), and a corpus then has no agent until an operator binds one. A `PUT` without `profiles` that
+PL-165]), and a corpus then has no agent until an operator binds one, and `windows` ([Proposed, PL-202]), and a corpus
+is then searched by its passages' vectors alone ([02 §3.3](../services/02-ingestion-ssd.md#33-windows-profile)). These
+three may be bound, changed and unbound on a sealed corpus. A `PUT` without `profiles` that
 creates a corpus binds, for each pair, the profile of that kind and name registered last; when one is not registered
 yet (a service registers its sets at its start, the entity process only once its model has loaded) it answers
 `conflict`, naming the kind, and binds nothing. On a corpus that exists the request leaves the bindings as they are,
@@ -161,7 +163,8 @@ the extractor `IG_EXTRACTOR` names (`multilingual` unless set; PL-117) with the 
 chunks it reads whole (PL-118), and, only when `IG_CHAT_PROVIDER` names a chat provider, `summary=default` and
 [Proposed, PL-188] `agent=` the profile `IG_AGENT_PROFILE` names
 ([11 §2.1](11-deployment-operations-ssd.md#21-reference-packaging)). A request with `profiles` behaves as before: the
-profiles it names are all the corpus binds, so one that changes a kind sends the others too.
+profiles it names are all the corpus binds, so one that changes a kind sends the others too: of those left out, only the
+kinds that the corpus's history has fixed are refused, and the rest are unbound without a word.
 
 ### 3.3 Read contracts
 

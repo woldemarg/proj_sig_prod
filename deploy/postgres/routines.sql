@@ -115,6 +115,30 @@ BEGIN
 END
 $function$;
 
+CREATE OR REPLACE FUNCTION ingestion_api.window_search_v1(corpus_id text, vector halfvec, k integer)
+ RETURNS TABLE(chunk_id bigint, cosine double precision, char_start integer, char_end integer)
+ LANGUAGE sql
+ STABLE
+BEGIN ATOMIC
+ SELECT b.chunk_id,
+     (- b.distance),
+     b.char_start,
+     b.char_end
+    FROM (( SELECT DISTINCT ON (w.chunk_id) w.chunk_id,
+             w.char_start,
+             w.char_end,
+             (w.vector <#> ( SELECT window_search_v1.vector AS vector)) AS distance
+            FROM ingestion_api.chunk_windows_v1 w
+           WHERE ((w.corpus_id = window_search_v1.corpus_id) AND (w.windows_profile = ( SELECT p.profile_id
+                    FROM pipeline_api.corpus_profiles_v1 p
+                   WHERE ((p.corpus_id = window_search_v1.corpus_id) AND (p.kind = 'windows'::text)))))
+           ORDER BY w.chunk_id, (w.vector <#> ( SELECT window_search_v1.vector AS vector)), w.ordinal) b
+      JOIN ingestion_api.chunks_v1 c ON (((c.corpus_id = window_search_v1.corpus_id) AND (c.chunk_id = b.chunk_id))))
+   WHERE ((c.batch_seq IS NOT NULL) AND (c.retired_batch_seq IS NULL))
+   ORDER BY b.distance, b.chunk_id
+  LIMIT window_search_v1.k;
+END;
+
 CREATE OR REPLACE FUNCTION pipeline.cancel_campaign(campaign_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql

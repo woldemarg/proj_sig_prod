@@ -45,5 +45,10 @@
     "kind": "chunking",
     "name": "multilingual",
     "config": {"type": "recursive_char", "chunk_size": 960, "chunk_overlap": 128, "separators": ["\n\n", "\n", " ", ""]}
+  },
+  {
+    "kind": "windows",
+    "name": "sentence",
+    "config": {"sentences": 1, "step": 1, "least": 40, "most": 400}
   }
 ]

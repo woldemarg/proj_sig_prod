@@ -7,7 +7,7 @@ event contract before they are appended, as their producers would append them.
 import hashlib
 import uuid
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from contracts import validator
@@ -288,6 +288,19 @@ def test_the_per_batch_kinds_of_a_corpus_are_fixed_from_its_first_sealed_batch(c
     assert (error(unbinding), unbinding.json()["error"]["details"]) == ((409, "conflict"), {"kinds": ["extractor"]})
     kept = corpus(client, "c", {"extractor": extractor, "growth": PROFILE})  # another kind is unbound as before
     assert kept.json()["profiles"] == {"extractor": extractor, "growth": PROFILE}
+
+
+def test_a_sealed_corpus_binds_windows_beside_all_that_it_binds(client: TestClient, url: str) -> None:
+    ids = {}
+    with connect(url, "coordinator") as conn:
+        for kind in get_args(api.ProfileKind):
+            [(ids[kind],)] = conn.execute("SELECT pipeline.register_profile(%s, 'x', '{}')", (kind,)).fetchall()
+    before = {kind: profile for kind, profile in ids.items() if kind != "windows"}
+    assert corpus(client, "c", before).json()["profiles"] == before
+    sealed(url, 1)
+    read = client.get("/v1/corpora/c", headers=OPERATOR).json()  # as an operator binds it: the whole map, and one more
+    assert corpus(client, "c", read["profiles"] | {"windows": ids["windows"]}).json()["profiles"] == ids
+    assert corpus(client, "c", before).json()["profiles"] == before
 
 
 def test_a_bound_growth_profile_changes_after_the_first_sealed_batch_only_with_its_campaign(

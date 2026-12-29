@@ -113,6 +113,7 @@ A **profile** is an immutable, content-addressed configuration of one processing
 |---|---|---|---|
 | `chunking` | `ingestion` | sections, chunks | chunk identity, and everything downstream |
 | `embedding` | `ingestion` | chunk vectors | the vector space: the latent layer and dense retrieval |
+| `windows` | `ingestion` | chunk windows | the windows' vectors; nothing is derived from them ([Proposed, PL-202]) |
 | `extractor` | `entity` | mentions | mentions, resolution, the structural and name layers |
 | `resolution` | `entity` | entities, forms, link changes | the structural and name layers |
 | `growth` | `graph` | concepts, `ACTIVATES`, `RELATED_TO` | the latent layer, communities, descriptions |
@@ -133,7 +134,8 @@ Rules:
    them and stay valid for reading. Reprocessing is an explicit campaign
    ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)). After a corpus's first sealed batch, the
    profile of a per-batch kind (`extractor`, `resolution`, `structural`, `growth`) is changed only by its campaign,
-   which binds the new profile at its switch (PL-20).
+   which binds the new profile at its switch (PL-20). [Proposed, PL-202] The windows of a corpus are the exception: they
+   are read under the bound profile alone, and their command removes the others' ([02 §7.8](../services/02-ingestion-ssd.md#78-the-windows-of-a-corpus)).
 4. A read contract that mixes rows from several profiles of one kind MUST expose the `profile_id` column, so that a
    consumer can tell.
 
@@ -370,11 +372,13 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `ingestion_api.chunks_v1` | `ingestion` | `chunk_id`, `corpus_id`, `document_id`, `document_version`, `section_id`, `ordinal`, `char_start`, `char_end`, `text`, `text_hash`, `lang`, `token_count`, `batch_seq`, `retired_batch_seq`, `chunking_profile` | `entity`, `graph`, `description`, `navigation` |
 | `ingestion_api.sections_v1` | `ingestion` | `section_id`, `corpus_id`, `document_id`, `document_version`, `heading_path`, `text` | `navigation`, `description` |
 | `ingestion_api.chunk_vectors_v1` | `ingestion` | `chunk_id`, `corpus_id`, `embedding_profile`, `vector` | `graph`, `description`, `navigation` |
+| `ingestion_api.chunk_windows_v1` | `ingestion` | `corpus_id`, `windows_profile`, `chunk_id`, `ordinal`, `char_start`, `char_end`, `vector` ([Proposed, PL-202]) | `navigation` |
 | `ingestion_api.batches_v1` | `ingestion` | `batch_id`, `corpus_id`, `batch_seq`, `state`, `sealed_at`, `chunks_added`, `chunks_retired` | `coordinator`, all workers |
 | `ingestion_api.batch_chunks_v1` | `ingestion` | `corpus_id`, `batch_seq`, `chunk_id`, `op` (`add` or `retire`), `position` (order of added chunks within the batch) | `entity`, `graph` |
 | `ingestion_api.lexical_search_v1(corpus_id, query, k)` | `ingestion` | → `chunk_id`, `score` | `entity` (retro-projection), `navigation` (search) |
 | `ingestion_api.lexical_match_v1(corpus_id, words)` | `ingestion` | → `chunk_id` | `navigation` (a scope's clause of words) |
 | `ingestion_api.dense_search_v1(corpus_id, vector, k)` | `ingestion` | → `chunk_id`, `cosine` | `navigation` (search) |
+| `ingestion_api.window_search_v1(corpus_id, vector, k)` | `ingestion` | → `chunk_id`, `cosine`, `char_start`, `char_end` ([Proposed, PL-202]) | `navigation` (search) |
 | `entity_api.entities_v1` | `entity` | `entity_id`, `corpus_id`, `canonical_form`, `label`, `status`, `redirect_to`, `resolution_profile` | `graph`, `description`, `navigation` |
 | `entity_api.forms_v1` | `entity` | `form_words`, `entity_id`, `corpus_id`, `resolution_profile` | `navigation` (a question's names, an entity by its name) |
 | `entity_api.link_changes_v1` | `entity` | `change_seq`, `corpus_id`, `batch_seq`, `op` (`add`, `remove`, `merge`), `chunk_id`, `entity_id`, `link_type`, `label`, `score`, `resolution_profile`, `from_entity_id`, `to_entity_id` (both for `merge` only) | `graph` |
