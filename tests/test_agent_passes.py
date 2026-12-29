@@ -275,6 +275,30 @@ def test_several_passes_are_one_by_the_median_the_sum_and_the_majority() -> None
     assert passes.together(three)["q"]["score"]["rows"] == [3, 5]
 
 
+def test_what_passes_of_one_build_differ_by_is_told(
+    runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("IG_CHAT_PROVIDER", "")
+    after, _ = runs
+    chains = after.of("chain")
+    for arm, lost, usd in ("agent-1", 3, 0.39), ("agent-2", 6, 0.01), ("agent-3", 0, 0.77):  # each unlike the others
+        for key in chains[:lost]:
+            after.answers(arm, key, "Nothing is said of it.")
+        at = after.out / arm / f"{chains[0]}.json"
+        at.write_text(json.dumps(json.loads(at.read_text("utf-8")) | {"usd": usd}), encoding="utf-8")
+    for run in runs:
+        leave(run.out, suite="agent-gate")
+    rules(runs, capsys)
+    record, other = (json.loads((run.out / "run.json").read_text("utf-8"))["metrics"]["apart"] for run in runs)
+    assert other["USD"] == {"passes": [0.76, 0.76, 0.76], "apart": 1.0}  # each build's in its own record
+    assert record["recall: profile, roster, chain"] == {"passes": [0.8846, 0.7692, 1.0], "apart": 0.2308}  # of 26
+    assert record["recall: sweep, overview"] == {"passes": [1.0, 1.0, 1.0], "apart": 0.0}
+    assert record["USD"] == {"passes": [1.14, 0.76, 1.52], "apart": 2.0}  # by its ratio
+    assert record["USD: sweep, profile, roster, chain, overview"] == {"passes": [0.78, 0.4, 1.16], "apart": 2.9}
+    passes.main(str(after.at), str(after.out), str(runs[1].out))
+    assert "| after | recall: chain | 0.5 | 0.0 | 1.0 | 1.0 |" in capsys.readouterr().out
+
+
 def test_grounding_is_held_to_in_every_pass(runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str]) -> None:
     after, _ = runs
     key = after.of("focused")[1]

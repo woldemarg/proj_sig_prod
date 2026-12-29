@@ -1,19 +1,50 @@
 {
+  "lead": {
+    "en": "I am writing a report and need all of this in one answer, each point under a heading of its own, complete and with its sources.",
+    "uk": "Готую звіт і хочу отримати все це в одній відповіді: кожен пункт під власним заголовком, повністю і з джерелами."
+  },
   "wide": {
     "set": "dev-cases",
-    "lead": {
-      "en": "I am writing a report and need all of this in one answer, each point under a heading of its own, complete and with its sources.",
-      "uk": "Готую звіт і хочу отримати все це в одній відповіді: кожен пункт під власним заголовком, повністю і з джерелами."
-    },
     "parts": {
-      "en": [
-        ["profile-1", "roster-1", "profile-5", "roster-3", "profile-7", "roster-5"],
-        ["roster-7", "chain-1", "profile-3", "roster-9", "chain-3", "profile-9"]
-      ],
-      "uk": [
-        ["profile-2", "roster-2", "profile-6", "roster-4", "profile-10", "roster-6"],
-        ["roster-8", "profile-4", "sweep-4", "profile-8", "sweep-2"]
-      ]
+      "wide": {
+        "en": [
+          ["profile-1", "roster-1", "profile-5", "roster-3", "profile-7", "roster-5"],
+          ["roster-7", "chain-1", "profile-3", "roster-9", "chain-3", "profile-9"]
+        ],
+        "uk": [
+          ["profile-2", "roster-2", "profile-6", "roster-4", "profile-10", "roster-6"],
+          ["roster-8", "profile-4", "sweep-4", "profile-8", "sweep-2"]
+        ]
+      },
+      "subject": {
+        "en": [
+          ["sweep-5", "sweep-7", "sweep-9", "overview-3"]
+        ],
+        "uk": [
+          ["sweep-6", "sweep-8", "sweep-10", "overview-2"]
+        ]
+      }
+    }
+  },
+  "wide-test": {
+    "set": "test-cases",
+    "parts": {
+      "wide": {
+        "en": [
+          ["profile-1", "roster-1", "profile-5", "roster-3", "profile-7", "roster-5"]
+        ],
+        "uk": [
+          ["profile-2", "roster-2", "profile-6", "roster-4", "profile-10", "roster-6"]
+        ]
+      },
+      "subject": {
+        "en": [
+          ["sweep-5", "sweep-7", "sweep-9", "overview-3"]
+        ],
+        "uk": [
+          ["sweep-6", "sweep-8", "sweep-10", "overview-2"]
+        ]
+      }
     }
   },
   "talks": {
@@ -40,5 +71,31 @@
         {"parts": [], "question": "Підсумуй цю розмову: про кожну річ, про яку я питав, один рядок з її назвою, головним висновком і джерелом."}
       ]
     }
+  },
+  "follows": {
+    "set": "dev-cases",
+    "ask": {
+      "en": "And {name}: what has it to do with the machine that I asked about first?",
+      "uk": "А {name}: який стосунок має ця спілка до машини, про яку я запитав спершу?"
+    },
+    "of": {
+      "en": [
+        ["roster-1", "focused-1", "f695"],
+        ["roster-3", "focused-3", "f729"],
+        ["roster-5", "focused-5", "f763"],
+        ["roster-7", "focused-7", "f797"],
+        ["roster-9", "focused-9", "f831"]
+      ],
+      "uk": [
+        ["roster-2", "focused-2", "f712"],
+        ["roster-4", "focused-4", "f746"],
+        ["roster-6", "focused-6", "f780"],
+        ["roster-8", "focused-8", "f814"],
+        ["roster-10", "focused-10", "f848"]
+      ]
+    }
+  },
+  "follows-test": {
+    "set": "test-cases"
   }
 }

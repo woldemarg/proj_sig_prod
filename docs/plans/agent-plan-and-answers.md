@@ -236,12 +236,14 @@ Six tasks, each an issue, a branch `a5g/a5g.<n>-<slug>` and a PR into `develop`.
    `describe`, `map` with a parent or `find_nodes` among the first three calls, the turns with a scope `in` a
    community, and the communities a turn read in. The table of measurement 4 is its first reading.
 4. **What is no answer is counted.** The tables count stored answers that are a written call (by the service's own
-   `written`) and answers that cite nothing; neither is scored as an answer.
+   `writes`), which state nothing, and answers that cite nothing, which are named and keep their score: an overview's
+   topics have no source to be held to, and that nothing was found is an answer.
 5. **New questions**, in `evals/suites/agent-cases/long.json`, all named by the truth's own ids, so the frozen files
    keep their hashes (`SHA256SUMS`):
    - `follows`: ten conversations of three turns, five in each language: a list question, one unrelated question of
-     one fact, then a question about the name that the list's paper mentions beside the others. The gate's six
-     follow-ups are read beside them as the control: there the fact was not read before;
+     one fact, then a question about the name that the list's paper mentions beside the others. They are asked on both
+     corpora: of `dev-cases` the study reads them, of `test-cases` (`follows-test`) the first reading and the gate.
+     The six follow-ups of the same corpus are read beside them as the control: there the fact was not read before;
    - **wide by subject**, one question in each language on each of the two corpora: its parts are sweeps by subject
      and an overview of a domain, so a wide question exists that names no thing;
    - **wide of named things on test-cases**, one in each language, built as the four of dev are.
@@ -259,7 +261,7 @@ Six tasks, each an issue, a branch `a5g/a5g.<n>-<slug>` and a PR into `develop`.
    the report here, before any arm with a key on is asked: the spread of the pooled 26 (0.07 by the plain count) and
    the spread of a pass's USD (1.25 times). The gate uses those and no other.
 9. **The first reading, on the build with A5G.1 and before any change to the plan**, each model: both conversations
-   (48 turns), the ten continuations (30), the four wide questions of test-cases under `window-64k`, one pass of the
+   (48 turns), the ten continuations of test-cases (30), the four wide questions of test-cases under `window-64k`, one pass of the
    76 on test-cases with both baselines. It is Haiku's first reading on the rebuilt loop, and it is the gate's arm
    «off». It also says whether a record has anything to gain: if the third turn of a continuation already states its
    fact in nine of ten, a record can only save calls.
@@ -311,10 +313,10 @@ asked once more.
 | # | Rule | Read on | Holds when |
 |---|---|---|---|
 | S0 | the map can place a question | no model: the 76 questions of dev-cases, both languages, by the truth's planted passages; `find_nodes` with `level: 1` and a limit of five | for the ten questions without a name, the five communities hold at least half of the planted passages, at the median. Read beside it: the nearest passages grouped by community; the better one is the primer. It is the stop for P5 and a part of TQ-6's answer, not all of it |
-| S1 | the record holds what was lost | recorded turns of each model, 40 long ones | of the planted facts that a turn read and did not state, the composed plan holds at least half |
+| S1 | the record holds what was lost | recorded turns of each model, 40 long ones, of both corpora: no model answers them again | of the planted facts that a turn read and did not state, the composed plan holds at least half |
 | S2 | the record invents nothing | the same | every line of `Found` has a reference that the session was given, or says that it has none |
-| S3 | the record is used | the recorded opening of the ten continuations, asked again with the plan in it | in at least 7 of 10 the first reply states the fact from the plan or reads what the plan names, without a new search |
-| S4 | the record does not mislead | the 6 control openings | no first reply answers from the plan what it does not hold |
+| S3 | the record is used | dev-cases: the recorded opening of the ten continuations' third turns, asked again with the plan in it | in at least 7 of 10 the first reply states the fact from the plan or reads what the plan names, without a new search |
+| S4 | the record does not mislead | dev-cases: the 6 control openings | no first reply answers from the plan what it does not hold |
 | S5 | the first step changes, and adds no detour | the opening of 22 dev questions (the ten without a name, six chains, six of one fact), the first reply asked once in each form | of the ten without a name, at least 7 first replies go into a place (a scope `in` it, `describe`, `map` with a parent, `find_nodes`); of the six of one fact, at least 5 first replies are no map call of their own. A first search narrowed to a place is counted and is no detour: it adds no step |
 | S6 | a turn does what was meant, and nothing breaks | live, dev-cases, two arms (as today, P5), one pass each: 10 sweeps, 4 overviews, the 2 wide by subject, 2 of the wide of named things (one in each language), 6 chains, 6 of one fact | the places are used: of the ten without a name at least 7 turns read in a place or describe one. Sweeps, overviews and the wide by subject (16): P5 ahead on at least as many questions as behind (`score.ahead`). One fact: no more than one fact fewer, and no more calls a turn at the median. USD of the 30 turns at most the price bound of A5G.3 times today's. The wide of named things, chains and time are printed and decide nothing |
 
