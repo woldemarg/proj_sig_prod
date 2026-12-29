@@ -68,6 +68,7 @@ flowchart LR
 | **A5G Plan and stored answers** (after E1; owner, 2026-12-28) | no roadmap stage: increment A5G of the [agent's roadmap](../agent/06-roadmap.md) ([plan](../plans/agent-plan-and-answers.md)): a tool call written as text is not stored as an answer; a study whether the plan of a session helps, after a turn and inside it, by which neither form of it was built; the agent's evals checked after their move and read on two models | in the turns of both models no written call is stored; the study's rules read on each; three passes of each model over one build, for later changes to be held against | — |
 | **A5H Agent cases v2 and the map in the loop** (after A5G; owner, 2026-12-29) | no roadmap stage: increment A5H of the [agent's roadmap](../agent/06-roadmap.md) ([plan](../plans/agent-map-and-cases.md)): the empty plan out of what the model reads, and three faults of the loop mended; a second version of the agent's questions, in which a subject without a name lies on the map as it does on a real corpus; the places of a question shown to the model, only if they are measured to help | the clean base loses nothing against A5G's passes on either model; version 2 is frozen beside version 1 and read on both; the places are read by the rules that the plan fixed before the first run, or stopped where it says | — |
 | **O1 Traces in MLflow** (beside A5H; owner, 2026-12-29) | no roadmap stage: increment O1 of the [agent's roadmap](../agent/06-roadmap.md) ([plan](../plans/traces-in-mlflow.md)): an MLflow server that comes up with a chat provider, with two projects: the agent, a turn as one trace with what the model was given, what it answered and each tool call; and the node descriptions, each written description with its model calls | from MLflow's page alone a reader can say what the model was given at each step of a turn, what it thought, which tool it called and why the turn ended; as many descriptions are traced as are written; with MLflow stopped, off or absent both services answer and stop as before | — |
+| **N1 Narrow subjects** (after A5H; owner, 2026-12-29) | no roadmap stage: increment N1 of the [agent's roadmap](../agent/06-roadmap.md) ([plan](../plans/narrow-subjects.md)): a passage found by the nearest of its sentence windows and not only by the vector of the whole (#515), and the topics and communities of a subject found by the passages nearest to it and not by their centres (#514), both from one pool of candidates; windows only for a corpus that binds them | without a model, on version 2 of the agent's questions and on the lifelong corpus, by rules that the plan fixed before the first number; a corpus without windows answers a search as before; then one pass of both models against those of A5H.3 | — |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
@@ -179,6 +180,11 @@ O1 Traces in MLflow (owner, 2026-12-29) adds no stage either. Its plan:
 [`docs/plans/traces-in-mlflow.md`](../plans/traces-in-mlflow.md). O1.2, built 2026-12-29, is the server in the
 stack, the module both services trace with and the project of the descriptions, O1.3, built the same day, the agent's
 project, and O1.4 the live walk. No migration.
+
+N1 Narrow subjects (owner, 2026-12-29) adds no stage either. Its plan:
+[`docs/plans/narrow-subjects.md`](../plans/narrow-subjects.md). N1.1 is the bench and the choice of a way, without a
+model, N1.2 the store of the windows and its cost, N1.3 the search over it (#515), N1.4 the map's locator (#514) and N1.5
+the agents' reading. N1.2 brings a migration, if N1.1 finds a way that holds.
 
 **Status on 2026-12-29.**
 

@@ -39,7 +39,7 @@
     "comparison": {"differences": 16, "reported": 14, "contradictions": 2, "states": 4, "newest": 3}
   },
   "spend": {
-    "package": "A5H", "cap": 30,
+    "package": "N1", "cap": 10,
     "first": {
       "claude-haiku-5-5": {"agent": 0.02, "baseline": 0.003},
       "claude-sonnet-5-5": {"agent": 0.08, "baseline": 0.05},
