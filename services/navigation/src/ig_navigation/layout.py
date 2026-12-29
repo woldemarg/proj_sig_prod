@@ -5,17 +5,23 @@ The packing. A node's circle has an area in proportion to its `memberships` (a c
 d3-hierarchy's `packSiblings` implements it (`src/pack/siblings.js`, unchanged since its release 3.1.2; the notice of
 its repository's licence is below), and scaled so that the circle enclosing them is their parent's: level-2
 communities in the unit circle, level-1 communities in theirs, concepts in theirs. It takes square roots and the four
-operations only, which IEEE arithmetic rounds the same everywhere, and nothing random, so a run and a profile give the
-same rows on every platform. ponytail: the enclosing circle is centred on the siblings' bounding box rather than the
-smallest one (Welzl's), which leaves a little slack in a parent.
+operations only, which IEEE arithmetic rounds the same everywhere, and nothing random. ponytail: the enclosing circle
+is centred on the siblings' bounding box rather than the smallest one (Welzl's), which leaves a little slack in a
+parent.
 
-The handler reads the run's communities and members, with the corpus's newest epoch, in one `REPEATABLE READ`
-transaction (10 §8 rule 3), packs outside any transaction and writes in one: the circles, the layout `ready` with its
-build time, `served` switched unless a run of a newer epoch is already served, the layouts of runs that analytics has
-pruned deleted but the served one and this build's own, and `navigation.layout.built.v1`. A layout already `ready`, or
-a run without communities (pruned), completes the job without work. A failure, a lost lease included, marks the layout
-`failed` and leaves `served` as it was. A concept's member count is the one the build reads, at or beyond the epoch it
-records, so two builds of a run are equal on one graph state (PL-79).
+The places kept (PL-194). A node that the served layout holds keeps its place there, as a share of its parent's circle,
+at every level; siblings are then moved apart by as little as it takes (`settle`) in the circle that their packing
+takes, so that circles stay about as large as packed ones. The arithmetic is the same: a run, a profile and the served
+layout give the same rows on every platform. Siblings of which the served layout holds none are packed: a corpus's
+first run, and one after a regrow, whose concepts and communities are all new.
+
+The handler reads the run's communities and members, the served layout and the corpus's newest epoch in one `REPEATABLE
+READ` transaction (10 §8 rule 3), packs outside any transaction and writes in one: the circles, the layout `ready` with
+its build time, `served` switched unless a run of a newer epoch is already served, the layouts of runs that analytics
+has pruned deleted but the served one and this build's own, and `navigation.layout.built.v1`. A layout already `ready`,
+or a run without communities (pruned), completes the job without work. A failure, a lost lease included, marks the
+layout `failed` and leaves `served` as it was. A concept's member count is the one the build reads, at or beyond the
+epoch it records, so two builds of a run are equal on one graph state (PL-79) and one served layout.
 
 d3-hierarchy: Copyright 2010-2026 Mike Bostock. Permission to use, copy, modify, and/or distribute this software for
 any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice
@@ -35,6 +41,7 @@ from ig_common.worker import Task
 from psycopg.types.json import Jsonb
 
 JOB, BUILT = "navigation.build_layout", "navigation.layout.built.v1"
+ROUNDS, TIGHT = 300, 100  # of `settle`: all, and those before its circle widens
 Circle = tuple[float, float, float]  # x, y, r
 Row = tuple[str, int, str | None, float, float, float]  # node_ref, level, parent_ref, x, y, r
 
@@ -126,21 +133,88 @@ def _enclosing(circles: Sequence[Circle]) -> Circle:
     return cx, cy, max(math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) + r for x, y, r in circles)
 
 
+def _direction(turns: int) -> tuple[float, float]:
+    """A unit vector turned `turns` times by the angle of the 3-4-5 triangle, whose multiples never coincide."""
+    x, y = 1.0, 0.0
+    for _ in range(turns):
+        x, y = 0.6 * x - 0.8 * y, 0.8 * x + 0.6 * y
+    return x, y
+
+
+def settle(radii: Sequence[float], places: Sequence[tuple[float, float]], size: float) -> list[tuple[float, float]]:
+    """The centres of circles of `radii` set at `places`, moved apart inside a circle of radius `size` around the
+    origin: each round brings back what lies outside and parts each overlapping pair, the smaller circle moving more.
+    After `TIGHT` rounds the circle around them widens by a thousandth a round, which frees a wedged pair; what still
+    overlaps after `ROUNDS` is parted by spreading all the centres."""
+    xs, ys = [x for x, _ in places], [y for _, y in places]
+    n, widest = len(radii), max(radii)
+    for turn in range(ROUNDS):
+        if turn >= TIGHT:
+            size *= 1.001
+        for i, r in enumerate(radii):
+            away = math.sqrt(xs[i] * xs[i] + ys[i] * ys[i])
+            if away > size - r:
+                xs[i], ys[i] = xs[i] * ((size - r) / away), ys[i] * ((size - r) / away)
+        apart, order = True, sorted(range(n), key=lambda i: (xs[i], i))
+        for at, i in enumerate(order):
+            for j in order[at + 1 :]:
+                if xs[j] - xs[i] >= radii[i] + widest:  # nor does any circle after it reach this one
+                    break
+                dx, dy, touch = xs[j] - xs[i], ys[j] - ys[i], radii[i] + radii[j]
+                d = math.sqrt(dx * dx + dy * dy)
+                if d >= touch * (1 - 1e-9):
+                    continue
+                apart = False
+                ux, uy = (dx / d, dy / d) if d > touch * 1e-9 else _direction(i + j)
+                a, b = radii[i] * radii[i], radii[j] * radii[j]
+                back, on = (touch - d) * (b / (a + b)), (touch - d) * (a / (a + b))
+                xs[i], ys[i] = xs[i] - ux * back, ys[i] - uy * back
+                xs[j], ys[j] = xs[j] + ux * on, ys[j] + uy * on
+        if apart:
+            break
+    spread = 1.0
+    for i in range(n):
+        for j in range(i):
+            dx, dy = xs[i] - xs[j], ys[i] - ys[j]
+            spread = max(spread, (radii[i] + radii[j]) / math.sqrt(dx * dx + dy * dy))
+    return [(x * spread, y * spread) for x, y in zip(xs, ys, strict=True)]
+
+
 def laid(
-    nodes: Mapping[str | None, Sequence[Node]], parent: str | None = None, frame: Circle = (0.0, 0.0, 1.0)
+    nodes: Mapping[str | None, Sequence[Node]],
+    before: Mapping[str, Circle] | None = None,
+    parent: str | None = None,
+    frame: Circle = (0.0, 0.0, 1.0),
 ) -> Iterator[Row]:
-    """The rows of the children of `parent` packed into `frame`, each followed by its own children's, and so on."""
+    """The rows of the children of `parent` in `frame`, each followed by its own children's, and so on. Where `before`,
+    the circles of the layout shown until now, holds `parent` and some of its children, those keep their places in it
+    (one from another parent comes in at the side it was on) and the new ones start at the rim; else all are packed."""
     children = sorted(nodes.get(parent, ()), key=lambda node: (-node.area, node.id))
     if not children:
         return
+    before = before or {}
     radii = [math.sqrt(node.area) for node in children]
     centres = pack(radii)
     cx, cy, scale = _enclosing([(x, y, r) for (x, y), r in zip(centres, radii, strict=True)])
+    held = (0.0, 0.0, 1.0) if parent is None else before.get(parent)
+    if held and len(children) > 1 and any(node.ref in before for node in children):
+        places, new = [], 0
+        for node, r in zip(children, radii, strict=True):
+            if was := before.get(node.ref):
+                x, y = (was[0] - held[0]) / held[2], (was[1] - held[1]) / held[2]
+                places.append((x * scale, y * scale))
+            else:
+                x, y = _direction(new)
+                places.append((x * (scale - r), y * (scale - r)))
+                new += 1
+        centres = settle(radii, places, scale)
+        cx, cy = 0.0, 0.0
+        scale = max(math.sqrt(x * x + y * y) + r for (x, y), r in zip(centres, radii, strict=True))
     fx, fy, fr = frame
     for node, (x, y), r in zip(children, centres, radii, strict=True):
         circle = fx + fr * ((x - cx) / scale), fy + fr * ((y - cy) / scale), fr * (r / scale)
         yield node.ref, node.level, parent, *circle
-        yield from laid(nodes, node.ref, circle)
+        yield from laid(nodes, before, node.ref, circle)
 
 
 NODES = """
@@ -151,6 +225,10 @@ SELECT 'concept:' || m.concept_id, m.concept_id, 0, 'community:' || m.community_
 FROM analytics_api.community_members_v1 m LEFT JOIN graph_api.concepts_v1 c ON c.concept_id = m.concept_id
 WHERE m.run_id = %(run)s AND m.corpus_id = %(corpus)s
 """  # a concept the active growth run no longer holds counts 1
+SHOWN = """
+SELECT n.node_ref, n.x, n.y, n.r FROM navigation.served s
+JOIN navigation.layout_nodes n USING (corpus_id, run_id, layout_profile) WHERE s.corpus_id = %s
+"""
 SEEN = "SELECT max(epoch) FROM graph_api.epochs_v1 WHERE corpus_id = %s"
 STATUS = """
 INSERT INTO navigation.layouts AS l (corpus_id, run_id, layout_profile, status) VALUES (%s, %s, %s, %s)
@@ -195,12 +273,13 @@ def build_layout(task: Task) -> None:
         nodes: dict[str | None, list[Node]] = {}
         for ref, node_id, level, parent, area in conn.execute(NODES, {"run": run_id, "corpus": corpus}):
             nodes.setdefault(parent, []).append(Node(ref, node_id, level, area))
+        before = {ref: (x, y, r) for ref, x, y, r in conn.execute(SHOWN, (corpus,))}
         [(seen,)] = conn.execute(SEEN, (corpus,)).fetchall()
     if not nodes or conn.execute(STATUS, (*key, "building")).fetchone() is None:  # pruned, or `ready` already
         with task.finish([]):
             return
     try:
-        rows = list(laid(nodes))
+        rows = list(laid(nodes, before))
         seconds = round(time.perf_counter() - started, 6)
         result = {
             "run_id": run_id,
