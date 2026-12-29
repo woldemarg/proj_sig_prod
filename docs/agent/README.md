@@ -16,9 +16,10 @@ previews cut around the match and tools that a model of modest size can use, hel
 [A5G](../plans/agent-plan-and-answers.md) keeps a tool call written as text from being stored as an answer, and found no
 use for a plan that the loop writes; the configured model was asked in it, `claude-sonnet-5-5` is still to be asked.
 [A5H](../plans/agent-map-and-cases.md) is in work: a clean base, version 2 of the agent's questions, and the map in the
-loop. What is left is in the [Roadmap, A6](06-roadmap.md#a6-later). The
-set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph the agent reads and everything that is built,
-the agent in [13](../ssd/services/13-agent-ssd.md), and follows its conventions.
+loop. So is [O1](../plans/traces-in-mlflow.md): the traces of a turn and of a written description in MLflow. What is
+left is in the [Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which
+specifies the graph the agent reads and everything that is built, the agent in
+[13](../ssd/services/13-agent-ssd.md), and follows its conventions.
 
 | Date | Revision |
 |---|---|

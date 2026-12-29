@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | A1 and A2 built, 2026-12-24; A3 and A4 built, 2026-12-25, with one rule of A4's gate failed as written; A5 built, its gate held on both models, 2026-12-26; the follow-up to A5 built, its gate held on an open model of modest size, 2026-12-27; A5G built, read on the configured model and on that one, 2026-12-29; A5H in work; A6 Proposed |
+| **Status** | A1 and A2 built, 2026-12-24; A3 and A4 built, 2026-12-25, with one rule of A4's gate failed as written; A5 built, its gate held on both models, 2026-12-26; the follow-up to A5 built, its gate held on an open model of modest size, 2026-12-27; A5G built, read on the configured model and on that one, 2026-12-29; A5H and O1 in work; A6 Proposed |
 | **Scope** | The increments that build the node descriptions, the tools and the agent; their gates, order and dependencies; what each changes in `docs/ssd` |
 | **Depends on** | the decisions of [Overview §10](00-agent-overview.md#10-decision-register) |
 
@@ -39,6 +39,7 @@ built system, but for increment A6 and the backlog (section 7), which are [Propo
 | A5 follow-up | Newest value first, previews around the match | `navigation`, `agent` | the `agent` route | A5 | **built**; gate of 2026-12-27: it holds on an open model of 26 billion parameters. Of the two models of A5 `claude-haiku-5-5` was asked in A5G, `claude-sonnet-5-5` is not yet |
 | A5G | The agent's plan, the map, and what is stored as an answer | `agent`, the page, the evals | the `agent` route | A5 follow-up | **built**; read on both models 2026-12-29: no written call is stored; neither form of a plan is built |
 | A5H | A clean base, version 2 of the agent's questions, and the map in the loop | `agent`, the evals | the `agent` route | A5G | in work since 2026-12-29 |
+| O1 | Traces in MLflow | `agent`, `description`, the stack | no; its live walk the `agent` and `summary` routes | A2, A5 | in work since 2026-12-29 |
 | A6 | Later | | | A5 | — |
 
 ```mermaid
@@ -150,6 +151,15 @@ What waits are the decisions of section 4.
 | **Builds** | version 3 of the system text, without the plan; a search that reads `AND`, brackets and a phrase in quotes; two lines of the loop said otherwise; a second version of the suite, in which a subject lies on the map as it does on a real corpus (#489). The places of a question (`context.places`) only if they are shown to help |
 | **Gate** | the clean base against the three passes of each model that A5G left; the map of a real corpus read without a model; the places shown against not shown, on version 2 and on that corpus |
 
+### O1. Traces in MLflow
+
+| | |
+|---|---|
+| **State** | In work since 2026-12-29 ([plan](../plans/traces-in-mlflow.md)), epic #505 |
+| **Why** | A turn or a written description can be followed only by log lines, stored rows and a debug switch that writes files for named corpora. The loop rebuilds its context between steps, and nobody can open one turn and see what the model was given |
+| **Builds** | an MLflow server that comes up with a chat provider, and two projects in it: a turn as one trace, with the steps of the graph, the model calls and the tool calls; a written description as one trace, with its model calls. It decides RQ-9 |
+| **Gate** | a live walk: from MLflow's page alone one turn is told step by step; as many descriptions are traced as are written; with MLflow stopped in the middle of a turn the turn answers |
+
 ### A6. Later
 
 Each is opened by evidence from A5 and its follow-up, not by this plan:
@@ -166,7 +176,6 @@ Each is opened by evidence from A5 and its follow-up, not by this plan:
 | Workers per domain | a sweep that runs out of budget on a real corpus (AG-8) |
 | A stored state of a running turn | a turn that must wait for its reader, or turns long enough that losing one matters (RQ-8 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions)) |
 | A library of verified notes | analysts verifying notes and asking for them in the next session (AG-10) |
-| A turn's trace in a store of its own | a turn that the ledger, the metrics and a debug run do not explain (RQ-9) |
 | A server of the Model Context Protocol over the tool catalogue | an outside agent that is to work with the graph (AG-16); TQ-12 of the [Toolset](01-toolset-ssd.md#12-open-questions) is decided then |
 | A support check of each citation | a support rate below what the owner accepts (RQ-5) |
 | Entity merging | split entities found to break the profile flow (OQ-2); it belongs to the `entity` service and Stage 5 |
@@ -182,7 +191,6 @@ waits for an outside agent. What waits:
 
 | Before | Decision | Whose |
 |---|---|---|
-| a turn's trace | RQ-9 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions): the back end of traces, MLflow as the candidate, and whether a corpus's text may be held in its traces | the owner |
 | loading a corpus that will be asked for lists and comparisons | its entity types, chosen from the kinds its questions list ([03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-134); what its loader writes as a document's `date` and `kind`, and what it turns a source of rows into ([Overview §9](00-agent-overview.md#9-constraints-and-assumptions), AS-4 and AS-5) | the owner |
 
 ---
