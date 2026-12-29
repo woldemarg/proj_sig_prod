@@ -397,6 +397,33 @@ def test_an_epoch_of_another_cause_on_a_latent_only_corpus_takes_the_latent_mark
     assert rows(url, PENDING) == []
 
 
+def test_a_build_that_commits_while_an_epoch_is_being_published_stays_out_of_it(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profile = layered(url)
+    sealed_with_names(url, 1)
+    applied(url, "latent", "structural")
+    assert run(url, epochs.JOB)
+    counts, thresholds = counters(url, 1)
+    sealed_with_names(url, 2)
+    with connect(url, "coordinator") as conn:
+        enqueue(conn, sweep(growth, "sweep"))
+    execute, built = psycopg.Connection.execute, []
+
+    def building(self: psycopg.Connection, query: Any, *args: Any, **kwargs: Any) -> Any:
+        result = execute(self, query, *args, **kwargs)
+        if not built and "graph.structural_state" in str(query):  # the publication has read the layer's marker
+            built.append(True)
+            applied(url, "structural")
+        return result
+
+    monkeypatch.setattr(psycopg.Connection, "execute", building)
+    assert run(url, epochs.JOB)
+    monkeypatch.undo()
+    assert rows(url, BUILT, 2), "premise: batch 2 was built"
+    assert rows(url, EPOCHS)[1:] == [(2, "threshold_sweep", 1, 1, profile, counts, thresholds)]
+
+
 def test_a_restructure_campaign_sweeps_under_its_profile_into_one_epoch_and_the_next_batch_builds_under_it(
     url: str, growth: str
 ) -> None:
