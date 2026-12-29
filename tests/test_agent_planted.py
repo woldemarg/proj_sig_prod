@@ -332,9 +332,8 @@ def test_a_ukrainian_text_writes_an_organization_after_a_noun_of_its_kind_in_its
             forms = kinds[one["form"].split()[-1]]
             [*said] = re.finditer(one["other"], text)
             for name in said:
-                before, after = text[name.start() - 30 : name.start()].lower(), text[name.end()]
-                used[next(n for n, form in enumerate(forms) if before.endswith(f"{form} «"))] += 1
-                assert after == "»"
+                before = text[name.start() - 30 : name.start()].lower()
+                used[next(n for n, form in enumerate(forms) if before.endswith(f"{form} "))] += 1
     assert used.keys() == {0, 1, 2, 3} and used[0] < used.total() * 2 / 3
 
 

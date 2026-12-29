@@ -6,7 +6,9 @@
 `<set>` is a committed corpus of the design by its name, or the directory that `planted.py` wrote. `load` creates the
 corpus under the design's entity types and the deployment's profiles, but for the analytics one, which takes the
 design's values: at the shipped ones the domains of so small a map are two to five, by the order in which its chunks
-were filed. It registers each document with its day and kind, seals them and waits until their map is served.
+were filed; and a corpus with `places` a finer first level, by which its five largest communities hold as much of it as
+those of the lifelong corpus do. It registers each document with its day and kind, seals them and waits until their map
+is served.
 `check` prints counts, no name of the corpus's, and exits 1 where one of these does not hold:
 
 - the corpus's current documents are those that were written, and none of an earlier draw;
@@ -32,7 +34,7 @@ from typing import Any
 import httpx
 import psycopg
 from ig_ingestion import loader
-from planted import DESIGN, placed, stored
+from planted import DESIGN, placed, stored, told
 from score import folded, score, share, stated, truthful
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "compose"))  # as pytest's `pythonpath` has it
@@ -56,23 +58,23 @@ WHERE corpus_id = %(corpus)s AND r.current AND c.status = 'active' AND c.level =
 """
 
 
-def mapped(api: httpx.Client, corpus: str) -> None:
-    """Binds the corpus to the shipped analytics profile with the design's values in it."""
+def mapped(api: httpx.Client, corpus: str, values: Json) -> None:
+    """Binds the corpus to the shipped analytics profile with the design's `values` in it."""
     [shipped] = json.loads(files("ig_analytics").joinpath("live.json").read_text("utf-8"))
-    profile = {"kind": "analytics", "name": "agent-gate", "config": shipped["config"] | DESIGN["analytics"]}
+    profile = {"kind": "analytics", "name": "agent-gate", "config": shipped["config"] | values}
     registered = api.post("/v1/profiles", json=profile).raise_for_status().json()["profile_id"]
     record = api.get(f"/v1/corpora/{corpus}").raise_for_status().json()
     profiles = record["profiles"] | {"analytics": registered}
     api.put(f"/v1/corpora/{corpus}", json={"title": record["title"], "profiles": profiles}).raise_for_status()
 
 
-def load(api: httpx.Client, corpus: str, documents: Path) -> None:
+def load(api: httpx.Client, corpus: str, of: str | Path) -> None:
     types = {"entities": [{"label": label} for label in DESIGN["entity_types"]]}
     created = api.put(f"/v1/corpora/{corpus}", json={"title": corpus, "entity_types": types})
     if created.status_code != 409:  # there from an earlier run, which this one goes on with
         created.raise_for_status()
-    mapped(api, corpus)
-    loader.load(api, corpus, corpus, loader.jsonl(documents))
+    mapped(api, corpus, DESIGN["analytics"] | (DESIGN["places"]["analytics"] if "papers" in told(of) else {}))
+    loader.load(api, corpus, corpus, loader.jsonl(placed(of)[0]))
     while not waves.served(api, corpus):
         time.sleep(waves.POLL)
 
@@ -159,7 +161,7 @@ def main(what: str, corpus: str, of: str, *run: str) -> int:
         return 0 if check(os.environ["IG_ADMIN_DATABASE_URL"], corpus, of, Path(out)) else 1
     headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
     with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as api:
-        load(api, corpus, placed(of)[0])
+        load(api, corpus, of)
     return 0
 
 
