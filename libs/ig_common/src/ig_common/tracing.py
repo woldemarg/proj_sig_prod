@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from mlflow.tracing.export.async_export_queue import AsyncTraceExportQueue
 
 log = logging.getLogger("ig_common.tracing")
-RETRY = 30.0  # seconds until a server that did not answer is asked again
+RETRY = 5.0  # seconds until a server that did not answer is asked again: the stack starts it beside the services
 SWEEP, PAGE, GAP = 3600.0, 100, 1.0  # old traces are deleted each hour, so many at a call, with so long between two
 QUIET = 60.0  # seconds without a second line about what is lost at one place: a turn has dozens of steps
 EXIT = 1.0  # seconds a process that ends gives what is not sent yet; what is then left is lost
@@ -145,6 +145,12 @@ def tag(**tags: object) -> None:
         _safely(_tagged, live.trace_id, _texts(tags))
 
 
+def retried(code: str) -> None:
+    """What the open step waits for failed by `code` and is asked for once more."""
+    if live := _live.get():
+        _safely(lambda: live.set_attribute("retried", [*(live.get_attribute("retried") or []), code]))
+
+
 def _tagged(trace: str, tags: dict[str, str]) -> None:
     from mlflow.tracing.trace_manager import InMemoryTraceManager
 
@@ -238,17 +244,24 @@ class _Unquoted(logging.Handler):
 def _kept(url: str, project: str, days: int) -> None:
     """The thread that sets MLflow up once it answers, and then deletes what is older than `days`, for good."""
     global _project
-    silent = False
+    told = False
     while True:
+        pause = SWEEP
         try:
             if _project is None:
                 _project = _set_up(url, project)
                 log.info("traces are written to MLflow")
-            pause, silent = GAP if _swept(_project, days) == PAGE else SWEEP, False
-        except Exception as error:
-            if not silent:
-                log.warning("MLflow does not answer, and is asked again every %d s: %s", RETRY, type(error).__name__)
-            pause, silent = RETRY, True
+            if _swept(_project, days) == PAGE:
+                pause = GAP
+        except Exception as failure:
+            error = type(failure).__name__
+            if _project is not None:  # told each time: text of the corpora is kept past its age
+                log.warning("old traces were not deleted, tried again in %d s: %s", pause, error)
+            else:
+                pause = RETRY
+                if not told:
+                    log.warning("MLflow does not answer, and is asked again every %d s: %s", pause, error)
+                told = True
         time.sleep(pause)
 
 
