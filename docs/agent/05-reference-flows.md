@@ -498,7 +498,8 @@ their seeds when they are asked for.
 
 - **a subject that no name tells has a place on the map**: the documents that hold it lie in two or three topics of two
   trades, in the shares that one subject of a real corpus was measured to have (0.69, 0.11 and 0.06 of it in its first
-  three communities). There are 16 such questions, eight in each language, where version 1 has six;
+  three communities). Twelve questions ask for such a subject, six in each language, where version 1 has three; four more
+  ask what each trade does about one matter, which lies over six trades;
 - every Ukrainian organization stands under a word that says what it is, in the case of the sentence;
 - the truth marks a member of a list that is told of over two sentences, and the scorer counts those told of within one
   apart; a topic of an overview counts by a citation of one of its documents too;

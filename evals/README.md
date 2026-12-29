@@ -60,8 +60,9 @@ One pass of the questions of a synthetic corpus, asked of the agent and of plain
   earlier gate are not here: `planted.py dev <directory>` and `planted.py test <directory>` write them again.
 - **Version 2**, `dev-cases-2` (the demonstration `agent-cases-2-dev`) and `test-cases-2` in `suites/agent-cases-2/`, by
   the same commands. Take it for what version 1 cannot tell: a subject that no name tells lies in two or three topics
-  of its map, as on a real one, and 16 of its 86 questions ask for such a subject, where version 1 has six. Take
-  version 1 to hold a build against the passes that are recorded there. Numbers of the two are not one scale.
+  of its map, as on a real one. Twelve of its 86 questions ask for such a subject, where version 1 has three, and four
+  more ask what each trade does about one matter. Take version 1 to hold a build against the passes that are recorded
+  there. Numbers of the two are not one scale.
 - **Commands.** The corpus loaded, as a demonstration or by the first of these; then where its facts stand; then an arm
   at a time, into a new folder, `evals/runs/<run>`; the folder keeps one set, one model and one set of the corpus's
   profiles:
@@ -92,7 +93,7 @@ One pass of the questions of a synthetic corpus, asked of the agent and of plain
   | `google/gemma-4-26b-a4b-it` | 36 minutes, 1.18 USD | 11 minutes, 0.25 USD |
   | `claude-haiku-5-5` | 12 minutes, 0.94 USD | 5 minutes, 0.15 USD |
 
-  Version 2, one pass: `google/gemma-4-26b-a4b-it` 40 minutes and 1.62 USD, both baselines 21 minutes and 0.28 USD;
+  Version 2, one pass: `google/gemma-4-26b-a4b-it` 40 minutes and 1.62 USD, both baselines 22 minutes and 0.29 USD;
   `claude-haiku-5-5` 13 minutes and 0.98 USD, both baselines 6 minutes and 0.18 USD.
 
 - **Last result of version 2** (2026-12-29), one pass of each model
@@ -147,7 +148,7 @@ Does one turn carry many questions, does a conversation keep what it told, and d
   | `talks` | `test-cases` | two conversations of 18 questions and then six about the conversation itself (`again-1` to `again-10`, `summary-1`, `summary-2`) |
   | `follows` | `dev-cases` | ten conversations of three: a list (`list-<n>`), a question of one fact (`aside-<n>`), then one about a name that a document of the list mentions beside the others (`beside-<n>`), so its answer stands where the first turn looked |
   | `follows-test` | `test-cases` | the same |
-  | `wide-2` | `dev-cases-2` | eight: four of named things, four by subject, which between them ask for 12 of the 16 subjects of no name and the four overviews |
+  | `wide-2` | `dev-cases-2` | eight: four of named things, four by subject, which between them ask 12 of the 16 sweeps of no name and the four overviews |
   | `wide-test-2` | `test-cases-2` | six: two of named things, the same four by subject |
 
   `long.json` of version 2 also names ten continuations that ask a plain fact of a document of a list; nothing asks them
@@ -173,6 +174,10 @@ Does one turn carry many questions, does a conversation keep what it told, and d
   |---|---|---|---|---|
   | `google/gemma-4-26b-a4b-it` | 13 minutes, 112 calls, 0.30 USD | 14 minutes, 94 calls, 0.22 USD | 61 minutes, 396 calls, 0.92 USD | 17 minutes, 268 calls, 0.45 USD |
   | `claude-haiku-5-5` | not asked | 4 minutes, 83 calls, 0.20 USD | 20 minutes, 337 calls, 0.65 USD | 6 minutes, 217 calls, 0.25 USD |
+
+  The four by subject of `wide-test-2`: 11 minutes, 112 calls, 0.29 USD on the open model; 2 minutes, 85 calls, 0.12 USD
+  on `claude-haiku-5-5`. Of the 236 sentences planted for them the answers state 41 and 85, 2026-12-29
+  ([report](../docs/reports/agent-map-and-cases.md#the-first-reading)).
 
 - **Last result** on the open model (2026-12-28). Of what was planted for the wide questions, a passage was read for
   0.64 and the answers state 0.54
@@ -253,7 +258,9 @@ by each way that the agent's tools have of finding them, and by about the best t
   their share of the corpus, so S0a holds. S0b fails: the two ways that the tools have reach 0.79 and 0.73, 3.5 and 3.9
   times, but are above the five largest communities on 10 questions, where 13 of 18 are asked. On `test-cases` both
   fail: a subject that no name tells has no place there
-  ([report](../docs/reports/agent-map-and-cases.md#the-map-of-a-real-corpus-a5h2-issue-499)).
+  ([report](../docs/reports/agent-map-and-cases.md#the-map-of-a-real-corpus-a5h2-issue-499)). On `dev-cases-2` and
+  `test-cases-2` S0a holds and S0b fails
+  ([report](../docs/reports/agent-map-and-cases.md#the-corpus-held-to-its-rules)).
 
 ### The agent over a real corpus
 
