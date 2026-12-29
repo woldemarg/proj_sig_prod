@@ -58,7 +58,7 @@ def rules(runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str]) -> dict
     ended = passes.main(str(after.at), str(after.out), str(before.out))
     rows = re.findall(r"^\| (\S+) [^|]*\| (yes|NO) \| (.*) \|$", capsys.readouterr().out, re.M)
     found = {name: (holds == "yes", said) for name, holds, said in rows}
-    decide = [holds for name, (holds, _) in found.items() if name not in ("3", "4")]  # which are printed alone
+    decide = [holds for name, (holds, _) in found.items() if name not in ("3", "4")]  # which are printed only
     assert (ended == 0) == all(decide) and len(found) == 12
     return found
 
@@ -295,17 +295,18 @@ def test_a_loss_is_wider_than_the_passes_are_apart_and_on_more_questions_than_ar
     assert (name, held) == ("no loss: roster", holds) and "up to 0.04 apart" in said
 
 
+@pytest.mark.parametrize("wider", [0, 1])
 def test_the_passes_of_either_build_say_what_a_loss_is_wider_than(
-    runs: tuple[Asked, Asked], capsys: pytest.CaptureFixture[str]
+    runs: tuple[Asked, Asked], wider: int, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    after, before = runs
+    after, _ = runs
     chains = after.of("chain")
     for arm in AGENTS:
         after.answers(arm, chains[0], "Nothing is said of it.")
     found = rules(runs, capsys)
     assert failed(found) == ["6.1"] and found["6.1"][1].startswith("-0.0385, passes of one build are up to 0.0 apart")
-    for key in chains[1:3]:  # of 26: one pass of the earlier build is 2 lower than the others
-        before.answers("agent-2", key, "Nothing is said of it.")
+    for key in chains[1:3]:  # of 26: one pass of one of the builds is 2 lower than its others
+        runs[wider].answers("agent-2", key, "Nothing is said of it.")
     assert failed(rules(runs, capsys)) == []
 
 
@@ -320,8 +321,8 @@ def test_rules_that_were_set_before_the_spread_was_known_are_printed_and_decide_
     previewed(after, "agent-1", key, after.questions[key]["items"][0]["facts"], after.where, "search")
     assert passes.main(str(after.at), str(after.out), str(before.out)) == 0
     told, record = capsys.readouterr().out, json.loads((after.out / "run.json").read_text("utf-8"))["metrics"]
-    assert "| 3 previews, printed alone | NO |" in told and "| 4 no loss, printed alone | yes |" in told
-    assert {"3 previews, printed alone", "4 no loss, printed alone"} <= {*map(str, record["rules"])}
+    assert "| 3 previews, printed only | NO |" in told and "| 4 no loss, printed only | yes |" in told
+    assert {"3 previews, printed only", "4 no loss, printed only"} <= {*map(str, record["rules"])}
 
 
 def test_several_passes_are_one_by_the_median_the_sum_and_the_majority() -> None:

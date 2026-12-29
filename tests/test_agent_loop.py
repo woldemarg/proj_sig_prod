@@ -662,8 +662,8 @@ def test_a_turn_opens_with_the_passages_nearest_to_its_question_and_to_the_one_b
     before = f"What is A{'?' * 1_990}"
     kept = Kept(earlier=[Earlier("Before it?", "answered", None), Earlier(before, "answered", None)])
     model = Model(calls(("read", {"scope": SCOPE})), says("It is so [chunk:2]."))
-    turned(model, profile(context=NEAREST), answer, kept, question="And who, OR what, made (OR-12) AND why?")
-    asked = f"{before}\nAnd who, or what, made (OR-12) and why?"[-2_000:]  # as much of it as one may hold, one search
+    turned(model, profile(context=NEAREST), answer, kept, question='And who, OR what, made (OR-12) AND" why?')
+    asked = f'{before}\nAnd who, or what, made (OR-12) and" why?'[-2_000:]  # as much as one may hold, one search
     assert [(path, body.get("query"), body.get("k"), body.get("refs"), body.get("around")) for path, body in sent] == [
         ("search", asked, 20, None, None),
         ("chunks:read", None, None, ["chunk:1", "chunk:2"], 0),

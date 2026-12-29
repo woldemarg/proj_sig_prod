@@ -178,7 +178,8 @@ def no_loss(before: Records, after: Records) -> Rule:
 
 
 def no_fall(families: tuple[str, ...], was: Records, now: Records, within: float) -> Rule:
-    """A loss is wider than what passes of one build are apart, `within`, and falls on more questions than are won."""
+    """A loss is wider than what passes of one build are apart, `within`, and falls on more questions than are won. Of
+    builds of one pass each nothing tells how far apart they are, and any loss is one."""
     pairs = [(recall(one), recall(was[key])) for key, one in now.items() if one["asked"]["family"] in families]
     won, differ, _ = ahead(pairs)
     change = round(fmean(float(mine - theirs) for mine, theirs in pairs), 4)
@@ -272,7 +273,7 @@ def main(corpus: str, after: str, before: str = "") -> int:
     if before or any(arm in arms for arm in BASELINES):
         complete(questions, arms, BASELINES)
         judged += first_gate(questions, passes, arms)
-    told_of = [*judged, *((f"{name}, printed alone", holds, said) for name, holds, said in printed)]
+    told_of = [*judged, *((f"{name}, printed only", holds, said) for name, holds, said in printed)]
     recorded(outs["after"], arms, told_of, apart=differ["after"])
     table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in told_of])
     return 0 if all(holds for _, holds, _ in judged) else 1

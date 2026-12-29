@@ -676,6 +676,8 @@ def test_a_search_for_many_things_says_which_it_left() -> None:
         ("a AND (b OR c", ["a b", "a c"]),  # a bracket without its pair stands in no thing
         ("a) x AND b)", ["a x b"]),
         ("a AND a OR a AND OR", ["a a", "a"]),
+        ("(a OR ) AND b OR (OR) AND c", ["a b", "c"]),  # nothing is no alternative
+        ("(a OR b OR c) AND (d OR e)", ["a d", "a e", "b d", "b e", "c d", "c e"]),
         ("AND", ["AND"]),
         ("a (b OR c) and SAND", ["a (b", "c) and SAND"]),  # without one, a query is read as it was
         ('"a AND b" OR c', ['"a AND b"', "c"]),
@@ -693,8 +695,30 @@ def test_past_the_most_of_a_search_each_alternative_of_a_query_has_things_looked
     assert found(result)["not_looked_for"] == ["x a6", "y b6 z", "x a7", "y b7 z"]
 
 
+def test_each_word_of_two_brackets_is_looked_for_before_all_that_they_come_to() -> None:
+    first, second = [" OR ".join(f"{one}{n}" for n in range(4)) for one in "ab"]
+    _, sent = asked(hits(1), "search", {"query": f"({first}) AND ({second})"})
+    said = [json.loads(request.content)["query"] for request in sent]
+    assert len(said) == catalogue.SOUGHT and {word for one in said for word in one.split()} == {
+        f"{one}{n}" for one in "ab" for n in range(4)
+    }
+
+
+def test_what_a_search_left_is_named_within_the_length_of_its_query_and_then_counted() -> None:
+    long, many = "a letter of the northern branch on the delays", " OR ".join(f"b{n}" for n in range(60))
+    query = f"{long} AND ({many})"
+    result, sent = asked(hits(1), "search", {"query": query}, 3000)
+    assert len(sent) == catalogue.SOUGHT and result.counts["results"] == 1
+    *named, last = found(result)["not_looked_for"]
+    assert named == [f"{long} b{n}" for n in range(12, 12 + len(named))] and len(" OR ".join(named)) <= len(query)
+    assert last == f"… and {60 - 12 - len(named)} more" and len(named) > 5
+
+
 def test_the_brackets_of_a_query_are_not_multiplied_out_without_end() -> None:
-    assert len(catalogue.things(" AND ".join(["(a OR b)", "(c OR d)"] * 60))) <= catalogue.WAYS
+    first, *more = catalogue.things(" AND ".join(["(a OR b)", "(c OR d)"] * 60))
+    assert first.split() == ["a", "c"] * 60 and len(more) < 400  # what is kept is what stands first
+    named = [f"n{n}" for n in range(300)]  # as many as a query has room for, and none of them is lost
+    assert catalogue.things(f"({' OR '.join(named)}) AND y") == [f"{one} y" for one in named]
     assert catalogue.things("(" * 900 + "a AND b") == ["a b"]
 
 

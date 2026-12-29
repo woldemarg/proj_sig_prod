@@ -369,10 +369,14 @@ class Workspace:
     def in_order(self) -> list[StoredNote]:
         return sorted(self.notes.values(), key=lambda note: (note.path != PLAN, note.generated.at, note.path))
 
+    def listed(self) -> list[StoredNote]:
+        """The notes that the model is told of."""
+        return [note for note in self.in_order() if note.path != PLAN or self.plan()]
+
     def index(self, most: int | None = None) -> str:
         """A line for each note under its folder, the newest last, and for each earlier answer. Within `most` characters
         the newest notes that fit, and the number of the older ones by folder; a context lists the answers apart."""
-        notes = [note for note in self.in_order() if note.path != PLAN or self.plan()]
+        notes = self.listed()
         ends = accumulate(len(line(note)) + 1 for note in reversed(notes))
         fit = len(notes) if most is None else sum(end <= most - 120 for end in ends)  # 120 for the lines around them
         old, new = notes[: len(notes) - fit], notes[len(notes) - fit :]
@@ -619,7 +623,7 @@ class Workspace:
 
     def _search(self, query: str, bound: int) -> Result:
         words, found = query.casefold().split(), list[dict[str, Any]]()
-        for note in [*self.in_order(), *self.answers.values()]:
+        for note in [*self.listed(), *self.answers.values()]:
             rows = [note.title, note.description, *note.tags, *note.body.split("\n")]
             if all(word in "\n".join(rows).casefold() for word in words):
                 first = next((row for row in rows if any(word in row.casefold() for word in words)), note.title)

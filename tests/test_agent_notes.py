@@ -191,16 +191,26 @@ def test_an_earlier_answer_has_the_tables_that_it_included() -> None:
 
 
 def test_under_version_3_an_empty_plan_is_not_shown_until_a_line_stands_in_it() -> None:
-    views = calls(("notes", {"command": "view"}))
+    views = calls(("notes", {"command": "view"}), ("notes", {"command": "search", "query": "found"}))
     writes = calls(("notes", {"command": "insert", "path": "plan.md", "line": 1, "content": "- x is so [chunk:1]"}))
-    for version, shown in ((2, True), (3, False)):
+    for version, shown in ((1, True), (2, True), (3, False)):
         given = profile(prompt={"version": version})
         _, kept = turned(model := Model(views, READS[0], writes, views, says("A.")), given)
         line, listed = "- [Plan](plan.md)", [results(model, n)[0]["content"] for n in (1, 4)]
         assert [("# Your plan, plan.md" in first(model)), (line in first(model)), (line in listed[0])] == [shown] * 3
         assert line in listed[1]
+        found = [[one["path"] for one in results(model, n)[1]["notes"]] for n in (1, 4)]
+        assert found == [["plan.md"] * shown, ["plan.md"]]
         turned(after := Model(says("A.")), given, kept=kept)  # the session's next turn
         assert "- x is so [chunk:1]" in first(after) and line in first(after)
+
+
+@pytest.mark.parametrize(
+    ("body", "shown"), [("## Found\n\n###### Left", False), ("## Found\n\n#tag", True), ("####### x", True)]
+)
+def test_a_heading_alone_is_no_line_of_a_plan(body: str, shown: bool) -> None:
+    space = Workspace([note("plan.md", "P").model_copy(update={"body": body})], "", keeps_plan=False)
+    assert (space.plan() == body, "plan.md" in space.index()) == (shown, shown)
 
 
 def test_a_draft_is_said_to_be_the_model_s_own_where_there_is_one() -> None:
