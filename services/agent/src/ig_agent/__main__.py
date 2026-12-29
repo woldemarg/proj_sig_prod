@@ -83,6 +83,7 @@ def create(
 def main() -> None:
     config = settings.load(Settings)
     logs.configure("agent")
+    tracing.start(config.mlflow_url, "agent", config.trace_days, (turns.Stopped,))
     try:
         with psycopg.connect(config.database_url, autocommit=True) as conn:
             register(conn, "ig_agent")

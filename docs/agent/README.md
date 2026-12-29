@@ -66,8 +66,8 @@ on 2026-12-25: [ADR 0012](../ssd/adr/0012-question-answering-agent.md).
 
 An untagged statement is of the built system. The exceptions wait, and their untagged statements are [Proposed]: the
 library of notes ([Memory §9](03-working-memory-ssd.md#9-notes-beyond-a-session)), the server for outside agents
-([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)), a turn's trace ([Loop
-§2](07-loop-library.md#2-a-turns-trace-and-mlflow)), and increment A6 and the backlog of the [Roadmap](06-roadmap.md).
+([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)), and increment A6 and the backlog of the
+[Roadmap](06-roadmap.md).
 Where this set and `docs/ssd` differ, `docs/ssd` holds. [Existing] marks what was there before the agent. Numbers follow
 the same rule: a measured value names its report, a starting value says it is one, and this set adds no performance
 target.

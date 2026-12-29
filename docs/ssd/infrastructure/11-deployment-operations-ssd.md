@@ -490,8 +490,12 @@ an MLflow server of the stack, each to a project of its own, through `ig_common.
   messages whole, the answer, why it ended and its tokens, and among them the repair, whose prompt says what failed. Its
   tags are `corpus_id`, `node_ref`, `kind`, `origin`, `profile`, `prompt_version`, `model`, `state`, the `epoch` and the
   `run_id` that were read, `repaired`, the `reason` and `message` of a failure, and the `correlation_id` of the request
-  or the job, by which the texts written for one request are found together. The agent's project comes with O1.3 of its
-  [plan](../../plans/traces-in-mlflow.md).
+  or the job, by which the texts written for one request are found together.
+- [Proposed, PL-198] The project `agent` has a trace for each turn, under its session: the question and the answer, the
+  steps of the graph in short, each request to the model and its reply, each tool call and what the model read of it. Its
+  tags are `corpus_id`, `turn_id`, `profile`, `prompt_version`, `model`, `state`, the `reason` of a failure, the `epoch`
+  and the `run_id` that were read last, and the `correlation_id`, which the descriptions written for the turn share
+  ([Loop §2](../../agent/07-loop-library.md)).
 - **Tracing changes nothing of the work.** It begins when the server first answers, asked again every 30 seconds until
   then, and no service waits for that; what was begun before leaves no trace, not a part of one. MLflow's threads send
   what is written, from a queue of 200; a full queue drops it, and a write has one attempt of 5 seconds. A step whose

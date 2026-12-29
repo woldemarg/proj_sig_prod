@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | AG-15 accepted on 2026-12-25 and built in increment A5 ([13 §7.2](../ssd/services/13-agent-ssd.md#72-the-loop)); the trace of section 2 is not built yet: RQ-9 was decided on 2026-12-29, and increment O1 builds it ([plan](../plans/traces-in-mlflow.md)) |
+| **Status** | AG-15 accepted on 2026-12-25 and built in increment A5 ([13 §7.2](../ssd/services/13-agent-ssd.md#72-the-loop)); the trace of section 2 is built in increment O1 (RQ-9 decided on 2026-12-29, [plan](../plans/traces-in-mlflow.md)) |
 | **Owner** | `agent` |
 | **Decisions** | AG-15 in [Overview §10](00-agent-overview.md#10-decision-register); RQ-8 and RQ-9 in [Runtime §12](04-agent-runtime-ssd.md#12-open-questions) |
 
-Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement of section 1 is of the built system, one
-of section 2 is [Proposed]. This was §11.1 and §11.2 of the [Runtime](04-agent-runtime-ssd.md), whose sections it names.
+Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is of the built
+system. This was §11.1 and §11.2 of the [Runtime](04-agent-runtime-ssd.md), whose sections it names.
 
 ---
 
@@ -115,11 +115,12 @@ this repository has today, all under permissive licences (MIT, Apache 2.0, BSD; 
 Version 1.0 is of October 2025; three minor versions have followed, the last in December 2026. Its stated policy
 keeps a stable interface within a major version and removes one only in the next; within it, a stream's output has
 gained a newer form beside the default one. The pin moves on purpose, with the unit tests of Runtime §10 as its check.
-The count is the graph library's alone: MLflow's tracing package, if RQ-9 takes it, adds 13 more (section 2).
+The count is the graph library's alone: MLflow's tracing package adds its own (section 2).
 
 **What it gives, and when.** In the first version the graph is not less code than the loop written by hand: the nodes
 are the same functions. It gives the layout (a node per state, each tested alone, and a picture of the graph drawn from
-the code), the stream, and a turn's trace with no tracing code in the nodes ([section 2](#2-a-turns-trace-and-mlflow)).
+the code), the stream, and one place where every node is wrapped, so that a turn is traced with no tracing code in the
+nodes ([section 2](#2-a-turns-trace-and-mlflow)).
 Its weight is in the later parts: the fan-out with gathered results, the pause and the stored state are what would
 otherwise be written here. And the choice is cheap to leave: the nodes are plain functions of this service and the graph
 is a page, so the loop of Runtime §7.2 can be run by hand again without a change to a node.
@@ -128,7 +129,7 @@ Alternatives considered for the runtime:
 
 | Alternative | Why not |
 |---|---|
-| The loop written by hand, this set's earlier choice | Near equal for the first version, with no dependency: a turn's trace would be marked by hand, span by span ([section 2](#2-a-turns-trace-and-mlflow)). Workers, a pause and a stored turn would each be built here, and they are the roadmap's parts that a runtime changes the cost of |
+| The loop written by hand, this set's earlier choice | Near equal for the first version, with no dependency: each step of a turn's trace would be marked by hand ([section 2](#2-a-turns-trace-and-mlflow)). Workers, a pause and a stored turn would each be built here, and they are the roadmap's parts that a runtime changes the cost of |
 | Pydantic AI | [Reference, S6] The nearest alternative, read from its package and its interface and not run. Version 2.84, MIT. A ready agent loop that is neutral to the provider: it takes a model client of one's own, has limits of its own on requests, tool calls and tokens, and reaches a stored run through another engine (Temporal, DBOS and others). It is lighter: 8 packages over a service's 21. Not taken: its loop is ready-made, so the hand-off in two steps, the bound on a step and a budget's end would be fitted into another's loop, where a graph makes each a node of this service; a stored run means one more engine, with a store or a service of its own; and its second major version came nine months after its first. MLflow's package holds a tracing integration for it too. What the later parts need of it, workers that are gathered and a turn that waits, was not examined. The second choice if the graph library proves a burden |
 | A durable-execution engine under a loop written by hand (Temporal, DBOS) | It answers one later part, a turn that survives a restart, and nothing of the first version. The system already keeps durable work as jobs in PostgreSQL ([ADR 0003](../ssd/adr/0003-orchestration-and-messaging.md)), and a turn asked again starts from its notes with no engine. Read from their package pages only |
 | A provider's own agent kit, or its hosted loop | Built around one provider's interface, where here the gateway is the only path to a model ([ADR 0008](../ssd/adr/0008-llm-gateway.md)) and the model may be one with a small window on another server (AG-12). On the package index the two kits looked at are at version 0.x, one of them marked alpha. The row "A hosted agent loop" of Runtime §11 gives the rest |
@@ -138,47 +139,49 @@ Alternatives considered for the runtime:
 
 ## 2. A turn's trace, and MLflow
 
-[Existing] Trace context is part of every contract: it crosses HTTP in `traceparent` and the queue in jobs and events.
-The export of spans over OTLP to a telemetry collector is specified and not built
-([11 §7](../ssd/infrastructure/11-deployment-operations-ssd.md#7-observability)). Corpus text must not appear in a trace
-([11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security), data protection). No back end for traces
-is named, and MLflow is not in this repository.
+With a chat provider the stack starts MLflow
+([11 §7](../ssd/infrastructure/11-deployment-operations-ssd.md#7-observability)), and each turn is one trace in its
+project `agent`. The turns of a session are read there as one conversation.
 
-MLflow is weighed here as that back end for the agent: a turn as one trace, its steps as spans, read beside the runs
-of the reference flows. How easily a runtime is traced in it is one of the things AG-15 is judged on.
+| Span | What it holds |
+|---|---|
+| `turn`, the root | the question; the answer with its citations |
+| a step of the graph: `opened`, `model`, `tools`, … in their order, under the root | what the step starts from in short: the messages and results its context holds, the tokens estimated for the next request, the calls made, and the flags of the state that are set. What it decides: the reply it goes on with, where a command sends the turn, why a context is left, and the lines that the loop says in messages of its own. A line that it puts at the end of a tool's result is read in the next request |
+| `chat`, under the step that asks | the request as the gateway gets it, whole: the messages, the tools offered and the bounds; the reasoning, the text and the calls that came back, why the reply ended, the model and its tokens, the cached ones too. The opaque `replay` of a turn (Runtime §6.3) is left out of what is shown, not of what is sent |
+| a tool by its name, under the step that calls it | its arguments; the result as the model reads it, and the code and message of a failure. The calls that the loop makes itself, the map, the first search and reading, and the notes it writes, are there as the model's are |
 
-[Reference, S7] What was run: MLflow 3.19 with its tracing switched on for a reduced form of the graph of section 1,
-with a scripted model, a local store and no server.
+Its tags, by which the list is filtered: `corpus_id`, `turn_id`, `profile`, `prompt_version`, `model`, `state`
+(`answered`, `cancelled` or `failed`), the `reason` of a failure (its code, [10
+§7](../ssd/infrastructure/10-contracts-and-data-models.md#7-error-model)), the `epoch` and the `run_id` that were read
+last, and the `correlation_id` of the turn's request. A description that the turn's `describe` had written has that
+correlation id too, in the project `node-descriptions`.
+
+- **No node and no tool holds tracing code.** A node is wrapped where the graph is built and a tool where its call is
+  run (`traced`), and the model's one door, the turn's `ask`, is wrapped once. A thread that runs a tool takes the trace
+  along in a context of its own, one for each call. The spans, and all that reaches into MLflow, are one module of the
+  shared code, `ig_common.tracing`.
+- **Text, of every corpus** (RQ-9). What a turn was given is kept nowhere else: the loop builds its context anew between
+  steps. The trace store is the one place beside the data where that text may lie (11 §6), and a trace is deleted by
+  its age alone.
+- **A step's state is never shown whole.** It is the history, and the requests under the steps hold that.
+- **A turn does not depend on it** (criterion 8). MLflow's threads send, and what fails is one log line without its
+  text. A turn that began before MLflow first answered leaves no trace, nor a part of one. [Measured] On a scripted turn
+  of 10 model calls, 41 spans and 0.4 MB, whose model answers in 50 ms, the calls into tracing take 50 to 60 ms. With
+  MLflow down the turn is no longer than untraced; with it up a quarter of a second longer, since the turn's own writes
+  to the database slow down while MLflow stores the trace on the same machine.
+- **Nothing else leaves**: neither MLflow nor its package calls an address outside the stack.
+
+[Reference, S7] How it was chosen. MLflow 3.19 was run with its tracing of the graph library switched on for a reduced
+form of the graph of section 1, with a scripted model, a local store and no server:
 
 | Asked | Found |
 |---|---|
 | Is the graph traced with no change to it? | Yes, by one call at the start: a trace per run, a span for the graph and a span per node |
-| Does a model call show as a model span, with its token counts? | Not when the gateway's client is a plain function: the node's span is all there is. Yes in two ways, both run: the client marked with MLflow's decorator and its counts set on the span; or the client written as the graph library's chat-model class, which is traced as a model call with no mark |
-| A tool call? | By the same decorator on the function that executes a call |
+| What does a span record? | Its input and its output. For a node that is the graph's state, the history with it, at every step |
+| Does a model call show as a model span, with its token counts? | Not when the gateway's client is a plain function, as it is here: the node's span is all there is |
+| A tool call? | Only by a mark on the function that executes it |
 | Does a turn's trace join navigation's and the gateway's? | MLflow gives the `traceparent` header for an outgoing call. A trace joined across services was not run |
-| What does a span record? | Its input and its output. For a node that is the graph's state, the history with it: corpus text was in the stored trace, in every form of the client |
-| Can the text be kept out? | Yes, by a filter that MLflow applies to every span before it is stored. With one that keeps sizes only, no text was left in the stored trace, and the spans and the token counts stayed. Run on the way to MLflow's own store; on the way to a collector it is still to be run |
-| Does MLflow itself call out? | Yes, by default: its own usage telemetry, three attempts at a public address in the run. With `MLFLOW_DISABLE_TELEMETRY=true` there was none |
-| Where do the spans go? | The tracing package keeps no store. It sends to an MLflow server, or over OTLP to a collector; an MLflow server takes OTLP in turn. Read in its source, not run. The package adds 13 packages to the service, under the Apache 2.0 licence |
 
-What follows for the agent:
-
-- **The trace is the graph's.** Tracing is switched on once, when the service starts; no node holds tracing code.
-  The gateway's client and the function that executes a tool call carry one mark each, so that a turn's trace shows
-  its model calls with their token counts and its tool calls by name. The trace is tagged with the turn's and the
-  session's id, so that a turn of Runtime §5 and its trace name each other.
-- **Sizes, not text.** The filter is part of the service and is on wherever tracing is, in every environment: a
-  span keeps names, sizes, durations and token counts. This is the rule of 11 §6 and of Runtime §4, not a choice
-  made here, and the service has no setting that lifts it. Whether a corpus's text may ever be held in the
-  deployment's own traces, as a planted corpus's might when the flows are judged, is RQ-9: a yes amends 11 §6.
-- **Nothing else leaves.** `MLFLOW_DISABLE_TELEMETRY=true` is set in every environment. Criterion 7 of Runtime §10
-  counts the tracing store among the addresses a turn may reach, and no other.
-- **The store is not the agent's.** The architecture names a telemetry collector and its back ends
-  ([01 §10](../ssd/01-target-architecture.md#10-infrastructure-components)); none is deployed with the stack today. The
-  agent exports as 11 §7 says, over OTLP to the collector. Whether an MLflow server stands behind it is RQ-9. With no
-  collector, tracing is off and nothing of this section is needed: the ledger and the metrics of Runtime §4 stand
-  without it.
-
-On this criterion the runtimes of section 1 compare so: the graph library is traced by one call (run); MLflow's
-package holds an integration of the same kind for Pydantic AI (present, not run); a loop written by hand is marked
-by hand, span by span.
+So the one call is not taken: it shows the state many times over and neither of the two things asked for. With a mark on
+the model's door and one on the tools', a third where the nodes are added costs a line and shows each step in short. The
+runtimes of section 1 compare alike on this: any of them would take the same marks.

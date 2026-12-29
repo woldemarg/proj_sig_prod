@@ -8,6 +8,7 @@ the work raises is passed on as it was. MLflow's own threads send what is writte
 import atexit
 import contextlib
 import contextvars
+import importlib.util
 import json
 import logging
 import os
@@ -39,6 +40,8 @@ MLFLOW = {  # its defaults suit a server far away: two minutes for a write and s
     "MLFLOW_ASYNC_TRACE_LOGGING_MAX_QUEUE_SIZE": "200",
     "MLFLOW_ASYNC_TRACE_LOGGING_MAX_WORKERS": "2",
 }
+# what MLflow asks for at every step and its tracing package lacks: Python looks for a missing module anew each time
+ABSENT = ("IPython", "dbruntime", "mlflow.agent", "mlflow.pyfunc", "pyspark")
 
 _project: str | None = None  # its id on the server, once that has answered: tracing is on
 _queue: AsyncTraceExportQueue | None = None
@@ -75,7 +78,7 @@ class Span:
 
     def _answered(self, live: LiveSpan, answer: dict[str, Any]) -> None:
         [choice], used = answer["choices"], answer["usage"]
-        said = {"message": _shown(choice["message"]), "finish_reason": choice["finish_reason"]}
+        said = {"message": shown(choice["message"]), "finish_reason": choice["finish_reason"]}
         live.set_outputs(_plain({"choices": [said]}))
         tokens = {
             "input_tokens": used["prompt_tokens"],
@@ -127,9 +130,9 @@ def span(name: str, kind: str, given: Any, **attributes: Any) -> AbstractContext
 def chat(request: dict[str, Any]) -> AbstractContextManager[Span]:
     """A model call inside the open trace: the `request` as the gateway gets it, but for a turn's `replay`, which is the
     provider's own form of what the turn says."""
-    shown = request | {"messages": [_shown(message) for message in request["messages"]]}
-    given = {"mlflow.message.format": "openai", "mlflow.chat.tools": request.get("tools") or []}
-    return span("chat", "CHAT_MODEL", shown, **given)
+    given = request | {"messages": [shown(message) for message in request["messages"]]}
+    form = {"mlflow.message.format": "openai", "mlflow.chat.tools": request.get("tools") or []}
+    return span("chat", "CHAT_MODEL", given, **form)
 
 
 def tag(**tags: object) -> None:
@@ -171,14 +174,14 @@ def _open(live: LiveSpan | None) -> Iterator[Span]:
     try:
         yield opened
     except BaseException as error:
-        state = "failed"
+        state, reason = "failed", getattr(error, "code", "internal_error")  # of 10 §7
         if isinstance(error, Exception) and not isinstance(error, _cancelled):
             opened.failed(error)
         else:  # stopped on purpose, or the process ends
-            state = "cancelled"
+            state, reason = "cancelled", None
             _safely(live.set_attribute, "state", state)
         if live.parent_id is None:
-            tag(state=state)
+            tag(state=state, reason=reason)
         raise
     finally:
         _safely(_live.reset, before)  # which another context than the one it was opened in refuses
@@ -200,7 +203,7 @@ def _plain(value: Any) -> Any:
     return json.loads(text, parse_int=lambda digits: n if -(2**63) <= (n := int(digits)) < 2**63 else digits)
 
 
-def _shown(message: dict[str, Any]) -> dict[str, Any]:
+def shown(message: dict[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in message.items() if name != "replay"}
 
 
@@ -248,6 +251,9 @@ def _set_up(url: str, project: str) -> str:
     from mlflow.tracing import provider
     from mlflow.tracing.client import TracingClient
 
+    for name in ABSENT:
+        if importlib.util.find_spec(name) is None:
+            sys.modules[name] = None  # type: ignore[assignment]
     mlflow.set_tracking_uri(url)
     found = mlflow.set_experiment(project).experiment_id
     store: Any = TracingClient().store

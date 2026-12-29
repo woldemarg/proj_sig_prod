@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 import psycopg
-from ig_common import gateway, http
+from ig_common import gateway, http, tracing
 from ig_common.http import ApiError, Conn
 from ig_common.worker import JobFailed
 from psycopg.types.json import Jsonb
@@ -158,6 +158,8 @@ class Kept:
 
     def put(self, steps: list[loop.Step], usage: Usage, basis: Basis | None, notes: Changed) -> None:
         self.usage = usage
+        if basis:
+            tracing.tag(**basis.model_dump())
         self._set(steps, notes, usage=usage.model_dump(), basis=basis and basis.model_dump(mode="json"))
 
     def refs(self) -> list[StepRef]:
@@ -294,7 +296,9 @@ class Turns:
 
             aside("request", body)
             headers = {"X-Correlation-Id": reader.correlation_id}
-            reply = gateway.turn(self.gateway, body, heard, until, headers, before=kept.look)
+            with tracing.chat(body) as call:
+                reply = gateway.turn(self.gateway, body, heard, until, headers, before=kept.look)
+                call.answered(reply)
             aside("reply", reply)
             return reply
 
@@ -318,9 +322,14 @@ class Turns:
         kept, turn, state = running.kept, running.turn, "answered"
         correlation, error = turn.reader.correlation_id, None
         context = {"corpus_id": turn.corpus, "correlation_id": correlation}
+        tags = {"turn_id": kept.turn_id, "profile": turn.name, "prompt_version": turn.profile.prompt.version}
         try:
-            for row in loop.run(turn):
-                running.events.append(told(row))
+            with tracing.root("turn", turn.question, session=str(kept.session), **context, **tags) as trace:
+                for row in loop.run(turn):
+                    running.events.append(told(row))
+                    if isinstance(row, Answer):
+                        trace.gave(row.model_dump())
+                tracing.tag(state=state)
         except Stopped:
             state = "stopped"
         except ApiError as failure:
