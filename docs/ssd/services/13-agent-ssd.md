@@ -319,13 +319,14 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 | `repair` | asks for the answer again with `tool_choice: none`, telling which marks failed, repeated once as `answer` is; with no answer the first one stays | `check` |
 
 - **A call written as text is no answer.** A small model sometimes ends a reply with a call in words, which nothing
-  runs. The catalogue knows one by its form (`written`): a tag of calls that opens one, a tool's name with one of that
+  runs. The catalogue knows one by its form (`writes`): a tag of calls that opens one, a tool's name with one of that
   tool's own arguments, a line that begins with a tool's name and an object, or an object that names a tool and its
   arguments. A tool's name in a sentence, a call set as code inside a line, as the log and the headings of results have
-  it, and a function of that name with arguments of its own are none. With tools the model is told so and goes on;
-  without them it is asked once more, and then what stands for an empty reply stands for this one (the draft, the
-  answer not repaired, or the turn's failure). [Measured] Of 3,645 answers that earlier runs had stored six were such texts, all of the open model
-  of 26 billion parameters, and the rule takes no other ([report](../../reports/agent-service.md)).
+  it, and a function of that name with arguments of its own are none; a call set as code that is all of the last line,
+  as a model copies it from there, is one. With tools the model is told so and goes on; without them it is asked once
+  more, and then what stands for an empty reply stands for this one (the draft, the answer not repaired, or the turn's
+  failure). [Measured] Of 3,645 answers that earlier runs had stored six were such texts, all of the open model of 26
+  billion parameters, and the rule takes no other ([report](../../reports/agent-service.md)).
 - **An answer is taken where nothing is left** (`complete`). The loop names what is left by two things. A request with
   the question and the draft alone, without tools or reasoning and not streamed, asks for the parts of the question that
   have no answer; one that is cut or fails names none. And `ig_agent.unread` counts, for each thing that the turn looked

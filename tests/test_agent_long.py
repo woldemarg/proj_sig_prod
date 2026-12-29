@@ -299,6 +299,7 @@ def test_the_tables_are_printed_and_kept_in_the_run_s_record(
     assert "| wide | agent | 3/4 | 0.75 |" in told and "| wide, uk | agent | 1/2 | 0.50 |" in told
     assert "| wide | agent | 391 | 256 | 256 |" in told and "| questions asked | 6 of 6 |" in told
     assert "| subject | agent | 99 | 99 | 99 |" in told
+    assert "| subject | agent | 2/2 | 1.00 |  | 1.0 |" in told  # no mark in it is judged, which is no support of 0
     assert "| wide | agent | 4 | 0 | 0 | 0 | 0.0 |" in told and "| long turns, by what they left | none |" in told
     assert "| answers that cite what was not read | none |" in told
     assert "agent: 6 tool calls in 6 turns" in told
