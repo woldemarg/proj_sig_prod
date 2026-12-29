@@ -20,6 +20,7 @@ from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Annotated, Any
 
 import pydantic
+from pydantic_core import to_jsonable_python
 
 from ig_common import settings
 
@@ -39,6 +40,7 @@ MLFLOW = {  # its defaults suit a server far away: two minutes for a write and s
     "MLFLOW_USE_BATCH_SPAN_PROCESSOR": "false",  # a second store before the queue, which is the bounded one
     "MLFLOW_ASYNC_TRACE_LOGGING_MAX_QUEUE_SIZE": "200",
     "MLFLOW_ASYNC_TRACE_LOGGING_MAX_WORKERS": "2",
+    "MLFLOW_TRACE_BUFFER_TTL_SECONDS": "7200",  # an open trace is dropped at this age: a turn may take over an hour
 }
 # what MLflow asks for at every step and its tracing package lacks: Python looks for a missing module anew each time
 ABSENT = ("IPython", "dbruntime", "mlflow.agent", "mlflow.pyfunc", "pyspark")
@@ -57,7 +59,8 @@ class Settings(settings.Settings):
 
 
 class Span:
-    """A step of a trace while it is open; with none to write to, each method does nothing."""
+    """A step of a trace while it is open; with none to write to, each method does nothing. What it holds may be given
+    as a call that makes it, which is then made only for a trace, and does no harm where it fails."""
 
     def __init__(self, live: LiveSpan | None) -> None:
         self.live = live
@@ -197,14 +200,19 @@ def _safely[T](call: Callable[..., T], *given: Any) -> T | None:
 
 
 def _plain(value: Any) -> Any:
-    """`value` as a span can hold it: one whole number beyond 64 bits, or half of a surrogate pair, and MLflow would
-    send none of it."""
-    text = json.dumps(value, ensure_ascii=False, default=str).encode("utf-8", "replace")
+    """`value`, or what it makes, as a span can hold it: one whole number beyond 64 bits, or half of a surrogate pair,
+    and MLflow would send none of it."""
+    made = value() if callable(value) else value
+    text = json.dumps(made, ensure_ascii=False, default=_as_json).encode("utf-8", "replace")
     return json.loads(text, parse_int=lambda digits: n if -(2**63) <= (n := int(digits)) < 2**63 else digits)
 
 
 def shown(message: dict[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in message.items() if name != "replay"}
+
+
+def _as_json(one: object) -> Any:
+    return to_jsonable_python(one, fallback=str)
 
 
 def _texts(tags: dict[str, object]) -> dict[str, str]:

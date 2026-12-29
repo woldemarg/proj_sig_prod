@@ -167,7 +167,7 @@ def test_what_mlflow_would_lose_a_span_or_a_trace_for_is_written_as_a_text(serve
         trace.gave(2**63)
     assert tracing.drained(5)
     [[span]] = server.spans.values()
-    assert span.given == {"n": str(2**70), "edges": edges, "some": "{1}", "half": "a?b"} and span.gave == str(2**63)
+    assert span.given == {"n": str(2**70), "edges": edges, "some": [1], "half": "a?b"} and span.gave == str(2**63)
     assert len(server.traces) == 1
 
 

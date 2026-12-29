@@ -9,8 +9,10 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from agenttest import BASIS, EMPTY, LOOK, READS, Model, calls, extract, profile, says, small
-from ig_agent import prompt, turns
+from agenttest import BASIS, EMPTY, LOOK, READS, SHIPPED, Model, calls, extract, profile, says, small
+from ig_agent import loop, prompt, turns
+from ig_agent.traced import node
+from ig_agent.transcript import Basis, Usage
 from ig_common import tracing
 from pgtest import connect, needs_database, rows
 from test_agent_turns import SESSIONS, begun, ended, rebound, served, session  # noqa: F401
@@ -54,7 +56,7 @@ def test_a_turn_is_one_trace_of_its_steps_its_calls_of_the_model_and_its_tools(
             together.wait(20)
         return small(path, body)
 
-    look = calls(*[("search", {"query": f"q{n}"}) for n in range(4)], say="I look.", think="Where?")
+    look = calls(*[("search", {"query": f"q{n}"}) for n in range(4)], say="I look.\n" * 3, think="Where?")
     model = Model(look, says("Alpha [chunk:99]."), says("Alpha [chunk:1]."))  # a mark that does not hold
     with served(url, model, answer=answer) as client:
         turn = ended(client, session, begun(client, session, "Що сталося?"))
@@ -80,13 +82,14 @@ def test_a_turn_is_one_trace_of_its_steps_its_calls_of_the_model_and_its_tools(
     shown = [body | {"messages": [bare(one) for one in body["messages"]]} for body in model.sent]
     assert [chat.given for chat in chats] == shown and shown != model.sent  # the gateway gets a turn's `replay`
     [choice] = chats[0].gave["choices"]
-    assert choice["message"] == bare({"role": "assistant"} | look["message"])  # its reasoning too
+    assert choice["message"] == bare({"role": "assistant"} | look["message"])  # its reasoning too, and each line
 
     tools = {span.given["query"]: span for span in spans(server, key, "TOOL") if span.name == "search"}
     read = [one["content"] for one in model.sent[1]["messages"] if one["role"] == "tool"]
     assert [tools[f"q{n}"].gave for n in range(3)] == read[:3] and read[3].startswith(tools["q3"].gave)
     steps = spans(server, key, "CHAIN")
     assert all(len(json.dumps([step.given, step.gave])) < 1000 for step in steps)  # the texts are under them
+    assert steps[1].gave["reply"]["content"] == "I look.\n"  # the loop goes on with a line said three times as one
     assert [step.gave["goto"] for step in steps if step.name == "check"] == ["repair", "__end__"]
     assert "replay" not in json.dumps([[span.given, span.gave] for span in server.spans[key]])
 
@@ -119,6 +122,32 @@ def test_a_step_says_what_it_decided_and_what_the_loop_told_the_model(
     assert not any("said" in step.gave for step in (first, second, tools))  # what others say is under them
     [note] = [span for span in spans(server, key, "TOOL") if span.name == "notes"]  # which the loop itself wrote
     assert "Alpha is said" in json.dumps(note.given) and not note.failed
+
+
+def test_a_step_is_told_in_short_and_one_that_cannot_be_told_is_run_all_the_same(server: Server) -> None:
+    basis = Basis.model_validate(BASIS)
+
+    def rewrite(state: Any) -> dict[str, Any]:
+        return {"draft": "Alpha. " * 500, "basis": basis, "followed": frozenset({"Alpha"})}
+
+    def broken(state: Any) -> Any:
+        return None
+
+    begun = {"history": [], "had": [], "size": 5, "usage": Usage(), "last": "", "missed": False, "offered": False}
+    begun |= {"lacking": 0}
+    with tracing.root("turn", "q"):
+        node(rewrite)(begun)
+        assert node(rewrite)({})["basis"] is basis and node(broken)(begun) is None
+    assert tracing.drained(5)
+    [key] = server.traces
+    told, untold = spans(server, key, "CHAIN")
+    assert told.gave == {"basis": basis.model_dump(mode="json"), "followed": ["Alpha"]}
+    assert (untold.name, untold.gave) == ("broken", None)
+
+
+def test_a_trace_stays_open_for_as_long_as_a_turn_may_run() -> None:
+    most = max(one["budget"]["seconds"] for one in SHIPPED.values()) + turns.CALLS_AFTER * (turns.CALL + loop.LATE)
+    assert int(tracing.MLFLOW["MLFLOW_TRACE_BUFFER_TTL_SECONDS"]) > most
 
 
 def test_two_turns_at_once_are_two_traces_that_share_nothing(
@@ -186,15 +215,19 @@ def test_a_tool_that_fails_is_marked_and_so_is_a_turn_that_does_and_not_the_one_
         assert ended(client, session, begun(client, session))["state"] == "answered"
     with served(url, Model(LOOK, *[EMPTY] * 5)) as client:
         assert ended(client, session, begun(client, session))["state"] == "failed"
+    ours = {"status": 401, "error": {"code": "unauthenticated", "message": "m", "retryable": False}}
+    with served(url, lambda _: dict(ours)) as client:  # the row says `internal_error`: it is nothing of the reader's
+        assert ended(client, session, begun(client, session))["error"]["code"] == "internal_error"
     assert tracing.drained(5)
-    of = {server.tags(key)["state"]: key for key in server.traces}
+    of = {server.tags(key).get("reason", "answered"): key for key in server.traces}
+    assert {*of} == {"answered", "upstream_error", "unauthenticated"}
     assert {(span.name, span.failed) for span in spans(server, of["answered"], "TOOL")} == {
         ("map", False), ("nosuch", True), ("search", True), ("search", False)
     }  # fmt: skip
     assert [span.given for span in spans(server, of["answered"], "TOOL") if span.failed] == [{"a": 1}, "{"]
     [root] = [span for span in server.spans[of["answered"]] if not span.parent]
-    [fallen] = [span for span in server.spans[of["failed"]] if not span.parent]
-    assert (root.failed, fallen.failed) == (False, True) and server.tags(of["failed"])["reason"] == "upstream_error"
+    [fallen] = [span for span in server.spans[of["upstream_error"]] if not span.parent]
+    assert (root.failed, fallen.failed) == (False, True) and server.tags(of["upstream_error"])["state"] == "failed"
 
 
 def test_a_turn_that_began_before_mlflow_answered_leaves_no_pieces(url: str, session: str) -> None:  # noqa: F811
@@ -210,7 +243,7 @@ def test_a_turn_that_began_before_mlflow_answered_leaves_no_pieces(url: str, ses
             assert ended(client, session, begun(client, session))["state"] == "answered"
             assert tracing.drained(5) and not servers[0].spans and not servers[0].traces
             ended(client, session, begun(client, session))
-        assert tracing.drained(5) and len(servers[0].traces) == 1
+        assert tracing.drained(5) and len(servers[0].traces) == len(servers[0].spans) == 1
 
 
 def test_a_turn_is_the_same_whatever_mlflow_does_with_its_trace(url: str, session: str) -> None:  # noqa: F811

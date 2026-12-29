@@ -328,7 +328,7 @@ class Turns:
                 for row in loop.run(turn):
                     running.events.append(told(row))
                     if isinstance(row, Answer):
-                        trace.gave(row.model_dump())
+                        trace.gave(row)
                 tracing.tag(state=state)
         except Stopped:
             state = "stopped"

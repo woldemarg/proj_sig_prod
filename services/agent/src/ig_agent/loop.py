@@ -410,7 +410,7 @@ def looked(history: list[Message]) -> bool:
     return any(not of_notes(call) for one in history for call in one.get("tool_calls") or [])
 
 
-@traced.tool(lambda turn, call, *_: (call["function"]["name"], call["function"]["arguments"]))
+@traced.tool(lambda turn, call, *_: (call["function"]["name"], parsed(call) or call["function"]["arguments"]))
 def ran(turn: Turn, call: Message, bound: int, basis: Basis | None, had: list[Had]) -> tuple[Result, int]:
     """What a call came to, within `bound` characters, and its milliseconds. One of the graph whose turn is out of time
     is not begun, so that a step ends soon after it; the notes are written then. Nor is one that the context `had` the

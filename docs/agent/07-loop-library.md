@@ -115,7 +115,7 @@ this repository has today, all under permissive licences (MIT, Apache 2.0, BSD; 
 Version 1.0 is of October 2025; three minor versions have followed, the last in December 2026. Its stated policy
 keeps a stable interface within a major version and removes one only in the next; within it, a stream's output has
 gained a newer form beside the default one. The pin moves on purpose, with the unit tests of Runtime §10 as its check.
-The count is the graph library's alone: MLflow's tracing package adds its own (section 2).
+The count is the graph library's alone: MLflow's tracing package adds 13 of its own.
 
 **What it gives, and when.** In the first version the graph is not less code than the loop written by hand: the nodes
 are the same functions. It gives the layout (a node per state, each tested alone, and a picture of the graph drawn from
@@ -153,8 +153,9 @@ project `agent`. The turns of a session are read there as one conversation.
 Its tags, by which the list is filtered: `corpus_id`, `turn_id`, `profile`, `prompt_version`, `model`, `state`
 (`answered`, `cancelled` or `failed`), the `reason` of a failure (its code, [10
 §7](../ssd/infrastructure/10-contracts-and-data-models.md#7-error-model)), the `epoch` and the `run_id` that were read
-last, and the `correlation_id` of the turn's request. A description that the turn's `describe` had written has that
-correlation id too, in the project `node-descriptions`.
+last, and the `correlation_id` of the turn's request. The code is the one that the failing call gave: where the turn's
+row says `internal_error`, because the fault is the service's own, the trace says which. A description that the turn's
+`describe` had written has that correlation id too, in the project `node-descriptions`.
 
 - **No node and no tool holds tracing code.** A node is wrapped where the graph is built and a tool where its call is
   run (`traced`), and the model's one door, the turn's `ask`, is wrapped once. A thread that runs a tool takes the trace
@@ -168,7 +169,8 @@ correlation id too, in the project `node-descriptions`.
   text. A turn that began before MLflow first answered leaves no trace, nor a part of one. [Measured] On a scripted turn
   of 10 model calls, 41 spans and 0.4 MB, whose model answers in 50 ms, the calls into tracing take 50 to 60 ms. With
   MLflow down the turn is no longer than untraced; with it up a quarter of a second longer, since the turn's own writes
-  to the database slow down while MLflow stores the trace on the same machine.
+  to the database slow down while MLflow stores the trace on the same machine. The plan's bound of 50 ms a turn is thus
+  not kept with the server up. In the agent's gates a turn with a real model took ten to forty seconds at the median.
 - **Nothing else leaves**: neither MLflow nor its package calls an address outside the stack.
 
 [Reference, S7] How it was chosen. MLflow 3.19 was run with its tracing of the graph library switched on for a reduced

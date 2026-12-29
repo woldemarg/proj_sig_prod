@@ -225,9 +225,9 @@ so that a run can be resumed. A ready agent loop with middleware, a larger ready
 tracing service are built on it, as separate packages and services. [Reference, S7] MLflow's tracing follows a graph
 of it by one call, a span per node with the state in it ([Loop §2](07-loop-library.md#2-a-turns-trace-and-mlflow)).
 
-**Taken:** the graph, its state and its stream, as the runtime of the loop (AG-15), and with them the one place where a turn's steps are traced;
-later, when the need is shown, the fan-out for workers per domain, and the pause and the saver for a turn that waits
-or must survive a restart ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)).
+**Taken:** the graph, its state and its stream, as the runtime of the loop (AG-15), and with them the one place where a
+turn's steps are traced; later, when the need is shown, the fan-out for workers per domain, and the pause and the saver
+for a turn that waits or must survive a restart ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)).
 
 **Not taken:** the ready agent loops, whose rules for a long context (summarising, clearing old results) are the
 ones this set replaces with a hand-off through the notes; the library's message classes and provider integrations,

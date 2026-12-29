@@ -8,10 +8,9 @@ from typing import Any
 from ig_common import tracing
 from langgraph.types import Command, Overwrite
 
-from ig_agent.catalogue import meaning
 from ig_agent.results import Result
 
-ELSEWHERE = {"card", "failed", "had", "history", "reply", "usage"}  # of a change: told in short, or by the calls
+ELSEWHERE = {"card", "draft", "failed", "had", "history", "reply", "usage"}  # of a change: in short, or in the calls
 
 
 def node[**P, C](step: Callable[P, C]) -> Callable[P, C]:
@@ -20,9 +19,9 @@ def node[**P, C](step: Callable[P, C]) -> Callable[P, C]:
 
     @functools.wraps(step)
     def run(*given: P.args, **named: P.kwargs) -> C:
-        with tracing.span(step.__name__, "CHAIN", begins(given[0])) as span:
+        with tracing.span(step.__name__, "CHAIN", lambda: begins(given[0])) as span:
             change = step(*given, **named)
-            span.gave(decided(change))
+            span.gave(lambda: decided(change))
             return change
 
     return run
@@ -52,17 +51,16 @@ def decided(change: Any) -> dict[str, Any]:
 def tool[**P, R: (Result, tuple[Result, int])](
     called: Callable[..., tuple[str, Any]],
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    """For what runs a tool: `called` takes the same and names it and its arguments, as the model wrote them or not."""
+    """For what runs a tool: `called`, given the same, names it and its arguments."""
 
     def around(run: Callable[P, R]) -> Callable[P, R]:
         @functools.wraps(run)
         def ran(*given: P.args, **named: P.kwargs) -> R:
             name, asked = called(*given, **named)
-            shown = meaning(asked) or asked if isinstance(asked, str) else asked
-            with tracing.span(name, "TOOL", shown) as span:
+            with tracing.span(name, "TOOL", asked) as span:
                 made = run(*given, **named)
                 result = made[0] if isinstance(made, tuple) else made
-                span.gave(result.message())
+                span.gave(result.message)
                 if result.error:
                     span.failed("{code}: {message}".format(**result.error))
                 return made
