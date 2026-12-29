@@ -92,15 +92,18 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Version 1 is the
 text that the third gate was read under, and the rule holds from there. Every profile offers `notes`: what a turn leaves
-a context with is in them. The two for the larger windows offer all nine tools, which take 21,431 characters with
-version 2 of the text, or 9,741 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
-`search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,208 characters,
-6,004 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-32k`, 69 tokens, and
+a context with is in them. The two for the larger windows offer all nine tools, which take 21,338 characters with
+version 3 of the text, or 9,699 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
+`search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,115 characters,
+5,961 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-32k`, 111 tokens, and
 past that is paid for with another part. A corpus stays on the profile that it is bound to. One of version 1 fits too,
 and its text is the same to the letter, and its answer is the one that the model ends its look with, as before; the
 tools and the rest of the loop are those of this release, so its turns differ from those of the release before. Version
 2 is written for models of modest size too, and `window-200k` alone opens a turn with the passages nearest to its
-question (section 7.5): the two others have no room for them.
+question (section 7.5): the two others have no room for them. Version 3 is version 2 without the plan: it does not ask
+the model to keep `plan.md`, and a plan in which no line stands but its headings is then in no opening, no index and no
+search of the notes. One that the model writes is shown as before. [Measured] Of 189 long turns three had kept it
+([report](../../reports/agent-map-and-cases.md)).
 
 ---
 
@@ -247,8 +250,15 @@ a node is called is its title or, without one, its three leading terms.
 - **A query may name several things**, `first name OR second name`, `OR` between them in capitals, and each is looked
   for by itself: one search for all of them ranks what is a little near to each and finds what is near to none. The best
   of each come first, each with the thing it was found `for`; they share the number asked for, two each at the least,
-  twelve things at the most, and `not_looked_for` names the rest. That is the model's way to say so: a reader's own
-  question is one thing, whatever it says.
+  twelve things at the most, and `not_looked_for` names the rest, as many as the query itself has room for, and counts
+  what is left of them. That is the model's way to say so: a reader's own question is one thing, whatever it says.
+- **A query that holds an `AND` too is read as a model means it**: brackets first, then `AND`, then `OR`, and what an
+  `AND` joins is one thing, its words together. `a OR b AND (x OR y)` looks for `a`, `b x` and `b y`. A phrase in quotes
+  is one word whatever stands in it, and what stands beside a bracket is joined to each of its alternatives. A bracket
+  that is not closed ends with the query. The twelve are taken in turn from each alternative, and of two brackets that
+  are joined the first words of both come first. It is a ranking still and no filter. No tool's definition offers an
+  `AND`: [measured] a model of modest size wrote one into 92 of 641 searches, and before, the word and half a bracket
+  were looked for with the rest ([report](../../reports/agent-map-and-cases.md)). A query without one is read as above.
 - **What is read by `refs` comes with what stands around it**, three chunks before and after unless the call says
   otherwise, so a short document comes whole: what a text says of a thing often stands in a passage that does not name
   it. Where the room ends before the first passage asked for, that passage is read without what stands around it. A
@@ -337,7 +347,7 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   that has three letters or digits. A word of five letters or more, of four in Cyrillic, where the last one changes with
   the case, is asked for without its last third, and a designation, which has other signs, as it stands. A text with
   more than four such words is a sentence and has none. A thing with more than 100 passages is passed over, and of the
-  others the twelve with the most are told. The model gets its draft back with them, each by its name, its scope and its
+  others the twelve with the most are told. The model is told that its draft is kept, and gets it back with them, each by its name, its scope and its
   count, and with the call that reads one on, or with the request to read several in one step, as many as
   `limits.parallel` allows and as its bound gives 5,000 characters each (`again`, `reason` `unfinished`). A thing is
   told of until a `read` asks for it by its scope (`followed`), and none where all were told of and no count fell since;

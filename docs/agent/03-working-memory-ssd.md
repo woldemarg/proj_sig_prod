@@ -82,8 +82,9 @@ answers/<n>.md                 generated: what the session's turn <n> answered
   index, listed as a note is, and no command changes it. An answer does not include it, since it would hold all that it
   included too: it tells anew what it needs, and names the earlier one by its question. A question without an answer has
   no such note. What a conversation told is so as near as what its turns wrote down.
-- **`plan.md`** is the one note every session has. The loop creates it with the question; the model keeps in it the
-  sub-questions it raised, what it covered and what is left. For a sweep over forty domains it is the list of domains
+- **`plan.md`** is the one note every session has. The loop creates it with the question; the model may keep in it the
+  sub-questions it raised, what it covered and what is left. From version 3 of the system text on it is not asked to,
+  and sees the plan in an opening, in the index and in a search of its notes only once a line stands in it. For a sweep over forty domains it is the list of domains
   with a mark on each: found; looked and found nothing; not visited. The answer reports the three apart ([Runtime
   §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)). [Measured] The models do not keep it: it was written
   in 1 % of the long turns of one and 14 % of the other's, and never as a list of what to do. Two ways for the loop to

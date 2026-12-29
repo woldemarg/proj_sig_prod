@@ -90,7 +90,7 @@ A new profile kind, `agent`, bound per corpus like the others
 | Parameter | Meaning | Starting value |
 |---|---|---|
 | `route` | the gateway route | `agent` |
-| `prompt.version` | the system text, which the service holds by version, so that a corpus's profile cannot carry another | 2, section 7.2 |
+| `prompt.version` | the system text, which the service holds by version, so that a corpus's profile cannot carry another | 3, section 7.2 |
 | `tools` | the tools offered | all nine |
 | `budget.steps` | model calls per turn | 40 |
 | `budget.seconds` | a turn's time: a guard against one that hangs, since `steps` is what a long question uses up ([measured] the open model takes up to 854 for them) | 1,800 |
@@ -115,7 +115,7 @@ A new profile kind, `agent`, bound per corpus like the others
 ```json
 {
   "route": "agent",
-  "prompt": {"version": 2},
+  "prompt": {"version": 3},
   "tools": ["search", "read", "find_entities", "find_nodes", "facet", "map", "describe", "neighbors", "notes"],
   "budget": {"steps": 40, "seconds": 1800, "tokens": 2000000, "notice": 0.8},
   "limits": {"result_chars": 12000, "read_chars": 40000, "step_chars": 60000, "describe_seconds": 60,
@@ -190,9 +190,9 @@ first answered the questions of the second and the third inner gate, the two oth
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
 | tokens to spare under rule 1 | 8,182 | 545 | 27 |
-| `F`: the tools and the system text, in tokens | 9,741 | 9,741 | 6,004, with four tools of the nine |
-| tokens to spare under rule 2 | 39,985 | 77 | 69 |
-| tokens to spare under rule 3 | 68,713 | 6,622 | 1,724 |
+| `F`: the tools and the system text, in tokens | 9,699 | 9,699 | 5,961, with four tools of the nine |
+| tokens to spare under rule 2 | 40,028 | 119 | 111 |
+| tokens to spare under rule 3 | 68,755 | 6,665 | 1,766 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full
@@ -477,7 +477,7 @@ turn(question):
   prefix  := [tools, system text]                                   # never changes within a turn
   opening := question
              + the corpus card: map of the top level, as full as context.card_chars allows
-             + the workspace index within context.index_chars, and plan.md
+             + the workspace index within context.index_chars, and plan.md once a line stands in it
              + the session's earlier turns within context.recall_chars
              + the passages nearest to the question within context.nearest_chars, and where to look on
   record the card, the search and the reading as step 0 with their refs     # the ledger holds what the opening showed
@@ -600,7 +600,7 @@ it asks of the model:
 - a list of everything of a kind is taken to its end, and the answer says how far; a kind that is no type has no list;
 - of several sources each is read and set down with its date and kind before a difference is called a contradiction;
 - one name may be several entities, and one thing may stand under several; a name may stand where it was not recognised;
-- notes as the work goes, sent with the next calls, with sources, `plan.md` current, a list as one note with a row an
+- notes as the work goes, sent with the next calls, with sources, a list as one note with a row an
   item, included in the answer by its path; no note for a question that one reading answers. The reason is told with it,
   that what was read is gone once the answer is given: asked for "a longer task" alone, the model of the second gate
   wrote none. A context that reads for the second time with no note written is told so once, at the end of those
@@ -611,6 +611,9 @@ it asks of the model:
 - what the text says apart from what is concluded; what was not found, and what was not reached; the question's
   language.
 
+Versions 1 and 2 asked for `plan.md` to be kept current as well, and version 3 does not: the models did not keep it
+([Memory §4](03-working-memory-ssd.md#4-the-workspace)). Under it a plan without a line is not shown either.
+
 ### 7.3 Budgets
 
 | Budget | Counted as | At the notice share | When spent |
@@ -620,7 +623,7 @@ it asks of the model:
 | `budget.tokens` | the sum of the gateway's reported usage | the same | the same two calls follow |
 
 A turn that ends on a budget is `answered` with `partial: true`, and so is one that ends on a second reply in a row
-which is none (section 6.3); the answer says what was not covered, from `plan.md`. The steps budget, counted so, is never passed. Time and tokens may be passed by five calls at the most: the
+which is none (section 6.3); the answer says what was not covered. The steps budget, counted so, is never passed. Time and tokens may be passed by five calls at the most: the
 two kept back, the repair, and a repeat of the answer and of the repair. An answer that has a draft is written past
 a budget too: that call, the repair and a repeat of each are four. What a context read is asked for once: where no text
 comes, or the cap cuts it, the answer is written, or the fresh context opened, from the notes there are. A repeat at a

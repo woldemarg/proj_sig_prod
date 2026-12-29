@@ -86,10 +86,10 @@ One pass of the 76 questions of a synthetic corpus, asked of the agent and of pl
   | `google/gemma-4-26b-a4b-it` | 36 minutes, 1.18 USD | 11 minutes, 0.25 USD |
   | `claude-haiku-5-5` | 12 minutes, 0.94 USD | 5 minutes, 0.15 USD |
 
-- **Last result** (2026-12-29), three passes of each model on one build
-  ([report](../docs/reports/agent-service.md#the-gate-of-stored-answers-three-passes-on-two-models-2026-12-29)): a gain
-  in recall over the better baseline, where one search is not enough, of 0.430 on `claude-haiku-5-5` and of 0.289 on
-  the open model, no loss on a focused question, every citation given. All five rules hold on both.
+- **Last result** (2026-12-29), three passes of each model on the build with version 3 of the system text
+  ([report](../docs/reports/agent-map-and-cases.md#a-clean-base-a5h1-issue-498)): a gain in recall over the better
+  baseline, where one search is not enough, of 0.398 on `claude-haiku-5-5` and of 0.343 on the open model, no loss on a
+  focused question, every citation given. All five rules hold on both.
 
 ### Several passes
 
@@ -107,8 +107,10 @@ of each, asked in turn.
   lies inside it says nothing.
 - **Cost and time**, on the open model: 2 h 27 min and 8.5 USD for three passes of two builds and the baselines. Three
   passes of one build with the baselines: 2 h 18 min and 5.06 USD on it, 41 minutes and 2.96 USD on `claude-haiku-5-5`.
-- **Last result of two builds** (2026-12-27, the open model): all five rules hold; the later build's recall on wide
-  questions is 0.507 above the earlier one's ([report](../docs/reports/agent-service.md#results-2026-12-27)).
+- **Last result of two builds** (2026-12-29, both models, version 3 of the system text after version 2): no recall is
+  lost by more than the passes of one build differ, on either model; the newest value stands in the opening paragraph in
+  6 of 8 on `claude-haiku-5-5` and in 8 of 8 on the open model
+  ([report](../docs/reports/agent-map-and-cases.md#the-rules)).
 - **Last result of one build** (2026-12-29, both models): the first gate's five rules hold on both. Of the two on
   differences the open model holds both, and `claude-haiku-5-5` misses the first: the newest value stands in the opening
   paragraph in 6 of 8, where 7 are asked
@@ -201,8 +203,8 @@ restart?
 
 - **Cost and time.** On a stack without a chat provider, as the recorded run's was, no paid model: 2 h 58 min for 63
   epochs, 23 minutes of them a stop. With a provider the domains of every epoch are described too, which is paid for and
-  does not enter the run's record. From its card, without a record of each epoch: 11 minutes to the first map and 51 to a
-  settled corpus, and with a provider about a cent for the descriptions, written once.
+  does not enter the run's record. From its card, without a record of each epoch: 11 minutes to the first map and 51 to
+  a settled corpus, and with a provider about a cent for the descriptions, written once.
 - **Last result.** Recorded, 2026-12-20: a map was served at every epoch, and one document of 3,219 failed
   ([report](../docs/reports/lifelong-demo.md)). From its card, 2026-12-28: 52 batches, 8 maps on the way, one document
   failed and 170 retired ([report](../docs/reports/evals-and-demonstrations.md#the-three-cards)).
