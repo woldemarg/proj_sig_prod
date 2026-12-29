@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from agent_gate import AT_ONCE, LASTING, Spend, kept, said, table, tools, usd
+from agent_gate import AT_ONCE, LASTING, Spend, kept, said, sentences, table, tools, usd
 from ig_agent import catalogue, loop, planning, prompt
 from ig_agent.ledger import Ledger
 from ig_agent.navigation import Navigation, Reader, client
@@ -35,15 +35,15 @@ from ig_agent.workspace import PLANNED, Workspace
 from ig_common import gateway
 from long import LONG, questions, truth
 from planted import told
-from score import refs, score
+from score import bearing, refs, score
 
 Json = dict[str, Any]
 ROOM, PAGE, REPLY = 1_000_000, 100, 8000  # characters of a reading, so that none is cut; passages in one; its tokens
 LOST = " (no source holds)"  # what a line says of itself that has none
 FORMS = ("today", "kept", "written", "led")
 LED = (  # what the opening's last lines begin with in the form `led`, which no rule of the study asks for
-    "Your plan above holds what you read before in this conversation, each thing with its source: what it holds needs no"
-    " new look, and is cited as it stands there. Where it does not hold the answer: "
+    "Your plan above holds what you read before in this conversation, each thing with its source: what it holds needs"
+    " no new look, and is cited as it stands there. Where it does not hold the answer: "
 )
 
 
@@ -56,10 +56,11 @@ def chosen(what: str) -> tuple[Json, Json, Json]:
 
 
 def recorded(at: str, every: Json) -> tuple[Json, dict[str, set[str]]]:
-    """The records of an arm, and where the corpus's facts stand."""
+    """The records of an arm, and the passages where the corpus's facts stand."""
     folder = Path(at)
     where = json.loads((folder.parent / "where.json").read_text("utf-8"))
-    return kept(folder.parent, every)[folder.name], {key: set(some) for key, some in where.items()}
+    passages = {key: {ref for ref in some if ref.startswith("chunk:")} for key, some in where.items()}
+    return kept(folder.parent, every)[folder.name], passages
 
 
 def asked(model: httpx.Client, body: Json) -> Json:
@@ -71,16 +72,25 @@ def gate(route: str) -> httpx.Client:
     return gateway.client(os.environ["IG_LLM_GATEWAY_URL"], os.environ["IG_SERVICE_TOKEN"], route, timeout=300)
 
 
-def lost(own: Json, names: Json, where: dict[str, set[str]], record: Json) -> list[tuple[str, int, list[str]]]:
-    """The planted items that a turn read a passage of and did not state: each its question, its number, its facts."""
+def given(item: Json, spoken: dict[str, str], names: Json, where: dict[str, set[str]], some: set[str]) -> bool:
+    """Whether the passages among `some` give an item: by its name, or each sentence of what is told over several."""
+    if naming := bearing(item, spoken, names):
+        return any(where[fact] & some for fact in naming)
+    return all(where[fact] & some for fact in item["facts"])
+
+
+def lost(
+    own: Json, names: Json, spoken: dict[str, str], where: dict[str, set[str]], record: Json
+) -> list[tuple[str, int, Json]]:
+    """The planted items that a turn read and did not state: each its question, its number, itself."""
     read = {ref["ref"] for step in tools([record]) for ref in step["refs"] if ref["read"]}
     return [
-        (part, n, item["facts"])
+        (part, n, item)
         for part in record["asked"]["parts"]
         for n, (item, held) in enumerate(
             zip(own[part].get("items", []), score(own[part], names, where, said(record))["held"], strict=False)
         )
-        if not held and any(where[fact] & read for fact in item["facts"])
+        if not held and item["facts"] and given(item, spoken, names, where, read)
     ]
 
 
@@ -107,6 +117,7 @@ def noted(record: Json, corpus: str, nodes: Navigation, model: httpx.Client) -> 
 def compose(corpus: str, name: str, spend: str, out: str, what: str, at: str, *names_of: str) -> None:
     every, own, names = chosen(what)
     records, where = recorded(at, every)
+    spoken = sentences(LONG[what]["set"] if what in LONG else what)
     folder, tag = Path(out), "-".join(Path(at).parts[-2:])
     folder.mkdir(parents=True, exist_ok=True)
     model, nodes = gate("agent"), Navigation(client(os.environ["IG_NAVIGATION_API_URL"]))
@@ -131,7 +142,7 @@ def compose(corpus: str, name: str, spend: str, out: str, what: str, at: str, *n
             steps,
             "\n".join(line for line, end in ends(found) if end <= room),
         )
-        gone = lost(own, names, where, record)
+        gone = lost(own, names, spoken, where, record)
         states = score_of(own, names, where, record["asked"]["parts"], written)
         row = {
             "key": key,
@@ -142,9 +153,9 @@ def compose(corpus: str, name: str, spend: str, out: str, what: str, at: str, *n
             "found": len(found),
             "usd": cost,
             "lost": len(gone),
-            "in kept": sum(any(where[fact] & {*refs(bare[:NOTE])} for fact in facts) for _, _, facts in gone),
+            "in kept": sum(given(item, spoken, names, where, {*refs(bare[:NOTE])}) for _, _, item in gone),
             "in written": sum(
-                states[part][n] or any(where[fact] & {*refs(written)} for fact in facts) for part, n, facts in gone
+                states[part][n] or given(item, spoken, names, where, {*refs(written)}) for part, n, item in gone
             ),
             "said in written": sum(states[part][n] for part, n, _ in gone),
             "lines": sum(map(bool, map(str.strip, found.splitlines()))),
