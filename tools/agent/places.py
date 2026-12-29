@@ -174,11 +174,17 @@ def rows(placed: Placed, questions: Iterable[Asked]) -> list[Row]:
     return found
 
 
+def times(held: tuple[Fraction, Fraction]) -> Fraction:
+    """How many times what nodes hold of the corpus they hold of a question."""
+    mine, all_of = held
+    return mine / all_of if all_of else Fraction(0)
+
+
 def places(some: list[Row], way: str) -> tuple[bool, str]:
     """Whether the nodes of a way hold, at the median, half of what bears on a question and twice what they hold of the
     corpus."""
     held = median(row.ways[way][0] for row in some)
-    lift = median(mine / all_of if all_of else Fraction(0) for mine, all_of in (row.ways[way] for row in some))
+    lift = median(times(row.ways[way]) for row in some)
     return held >= HALF and lift >= TWICE, f"{way} {float(held):.2f}, {float(lift):.1f} times the corpus's"
 
 
@@ -221,8 +227,10 @@ def printed(questions: list[Asked], found: list[Row]) -> bool:
     )
     print("its share in the communities that hold the most of it, outside all that lead, and found without the map\n")
     told_in([*SHAPE], lambda row: [*row.first, row.outside, row.without])
-    print("each question that the rules read, by turns: its share by way, and in brackets of the corpus\n")
-    each = [[f"{float(mine):.2f} ({float(of):.2f})" for mine, of in (row.ways[way] for way in WAYS)] for row in judged]
+    print("each question that the rules read, by turns: its share by way (that of the corpus, how many times it)\n")
+    each = [
+        ["{:.2f} ({:.2f}, {:.1f})".format(*map(float, (*of, times(of)))) for of in one.ways.values()] for one in judged
+    ]
     table(["question", *WAYS], [[str(n), *line] for n, line in enumerate(each, 1)])
     read = rules(judged)
     table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in read])

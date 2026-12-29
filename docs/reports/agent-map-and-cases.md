@@ -173,33 +173,33 @@ The lifelong corpus, loaded from its card under the shipped profiles, whose grow
 force, 44,066 passages, 1,222 topics, 62 communities, 25 domains; 47 minutes from the load's start to a settled map.
 Eighteen questions were written from its documents, nine in English and nine in Ukrainian: 12 ask about one subject of
 the corpus, six about subjects of two or three genres. What bears on a question is every passage of the documents of its
-subjects, 391 to 2,801 of them. Read twice, the numbers are the same to the digit.
+subjects, 391 to 2,801 of them. Read four times, the numbers are the same to the digit.
 
 For each question, the share of those passages that five communities hold, and in brackets what the same five hold of the
-whole corpus. «Best» takes, one at a time, the community that adds the most, which is about the best that any way of
+whole corpus and how many times that the first is, counted before either is rounded. «Best» takes, one at a time, the community that adds the most, which is about the best that any way of
 finding them could do; `find_nodes` takes those whose topics are nearest to the question; «nearest passages» those that
 hold the most of the 20 passages nearest to it; «largest» the five largest, whatever is asked, 0.51 of the corpus.
 
 | # | language | subjects | passages | best | `find_nodes` | nearest passages | largest |
 |---|---|---|---|---|---|---|---|
-| 1 | en | 1 | 822 | 0.99 (0.31) | 0.98 (0.36) | 0.89 (0.13) | 0.98 |
-| 2 | uk | 1 | 699 | 0.82 (0.15) | 0.70 (0.06) | 0.71 (0.08) | 0.14 |
-| 3 | en | 1 | 391 | 0.92 (0.20) | 0.82 (0.25) | 0.84 (0.16) | 0.12 |
-| 4 | uk | 1 | 423 | 0.99 (0.19) | 0.95 (0.16) | 0.95 (0.16) | 0.09 |
-| 5 | en | 1 | 413 | 0.67 (0.15) | 0.42 (0.17) | 0.55 (0.10) | 0.12 |
-| 6 | uk | 1 | 565 | 0.81 (0.20) | 0.69 (0.29) | 0.67 (0.13) | 0.34 |
-| 7 | en | 1 | 1,053 | 0.99 (0.43) | 0.86 (0.27) | 0.97 (0.25) | 0.98 |
-| 8 | uk | 1 | 1,029 | 0.97 (0.31) | 0.94 (0.33) | 0.92 (0.16) | 0.94 |
-| 9 | en | 1 | 1,022 | 0.98 (0.37) | 0.96 (0.27) | 0.94 (0.13) | 0.96 |
-| 10 | uk | 1 | 1,003 | 0.97 (0.43) | 0.92 (0.26) | 0.75 (0.19) | 0.94 |
-| 11 | en | 1 | 950 | 0.64 (0.33) | 0.39 (0.16) | 0.20 (0.07) | 0.52 |
-| 12 | uk | 1 | 964 | 0.95 (0.32) | 0.67 (0.16) | 0.66 (0.23) | 0.79 |
-| 13 | en | 2 | 1,815 | 0.91 (0.37) | 0.89 (0.20) | 0.72 (0.28) | 0.35 |
-| 14 | uk | 2 | 1,492 | 0.71 (0.08) | 0.55 (0.05) | 0.57 (0.20) | 0.12 |
-| 15 | en | 3 | 2,801 | 0.68 (0.30) | 0.46 (0.11) | 0.55 (0.23) | 0.32 |
-| 16 | uk | 2 | 1,978 | 0.94 (0.43) | 0.82 (0.35) | 0.82 (0.46) | 0.89 |
-| 17 | en | 3 | 1,879 | 0.76 (0.27) | 0.61 (0.15) | 0.61 (0.15) | 0.41 |
-| 18 | uk | 2 | 1,970 | 0.96 (0.40) | 0.76 (0.27) | 0.79 (0.25) | 0.59 |
+| 1 | en | 1 | 822 | 0.99 (0.31, 3.2) | 0.98 (0.36, 2.7) | 0.89 (0.13, 7.0) | 0.98 |
+| 2 | uk | 1 | 699 | 0.82 (0.15, 5.3) | 0.70 (0.06, 10.8) | 0.71 (0.08, 8.7) | 0.14 |
+| 3 | en | 1 | 391 | 0.92 (0.20, 4.5) | 0.82 (0.25, 3.4) | 0.84 (0.16, 5.3) | 0.12 |
+| 4 | uk | 1 | 423 | 0.99 (0.19, 5.3) | 0.95 (0.16, 6.0) | 0.95 (0.16, 6.0) | 0.09 |
+| 5 | en | 1 | 413 | 0.67 (0.15, 4.6) | 0.42 (0.17, 2.5) | 0.55 (0.10, 5.3) | 0.12 |
+| 6 | uk | 1 | 565 | 0.81 (0.20, 4.0) | 0.69 (0.29, 2.3) | 0.67 (0.13, 5.3) | 0.34 |
+| 7 | en | 1 | 1,053 | 0.99 (0.43, 2.3) | 0.86 (0.27, 3.2) | 0.97 (0.25, 3.9) | 0.98 |
+| 8 | uk | 1 | 1,029 | 0.97 (0.31, 3.1) | 0.94 (0.33, 2.8) | 0.92 (0.16, 5.6) | 0.94 |
+| 9 | en | 1 | 1,022 | 0.98 (0.37, 2.7) | 0.96 (0.27, 3.6) | 0.94 (0.13, 7.4) | 0.96 |
+| 10 | uk | 1 | 1,003 | 0.97 (0.43, 2.2) | 0.92 (0.26, 3.6) | 0.75 (0.19, 3.9) | 0.94 |
+| 11 | en | 1 | 950 | 0.64 (0.33, 1.9) | 0.39 (0.16, 2.4) | 0.20 (0.07, 3.1) | 0.52 |
+| 12 | uk | 1 | 964 | 0.95 (0.32, 2.9) | 0.67 (0.16, 4.1) | 0.66 (0.23, 2.8) | 0.79 |
+| 13 | en | 2 | 1,815 | 0.91 (0.37, 2.4) | 0.89 (0.20, 4.4) | 0.72 (0.28, 2.6) | 0.35 |
+| 14 | uk | 2 | 1,492 | 0.71 (0.08, 8.9) | 0.55 (0.05, 10.5) | 0.57 (0.20, 2.9) | 0.12 |
+| 15 | en | 3 | 2,801 | 0.68 (0.30, 2.2) | 0.46 (0.11, 4.1) | 0.55 (0.23, 2.4) | 0.32 |
+| 16 | uk | 2 | 1,978 | 0.94 (0.43, 2.2) | 0.82 (0.35, 2.3) | 0.82 (0.46, 1.8) | 0.89 |
+| 17 | en | 3 | 1,879 | 0.76 (0.27, 2.7) | 0.61 (0.15, 3.9) | 0.61 (0.15, 3.9) | 0.41 |
+| 18 | uk | 2 | 1,970 | 0.96 (0.40, 2.4) | 0.76 (0.27, 2.8) | 0.79 (0.25, 3.2) | 0.59 |
 
 ### S0a and S0b
 
@@ -224,6 +224,8 @@ eight neither is, and they are of two kinds:
 
 The eight are question 1 and every question that asks about two of the four genres alone. The rule compares shares
 without their size, and this was seen only after it was read: it says where the rule was missed and does not mend it.
+By their size, each way holds more of the question for its share of the corpus than the five largest do on all 18. That
+was counted afterwards and decides nothing: five small communities would win it while holding little.
 `find_nodes` is under a half on question 11 and on two of the ten as well, 5 and 15.
 
 **Against version 1.** Read by the same tool, the six sweeps of `test-cases` that name no thing have no place: the best
