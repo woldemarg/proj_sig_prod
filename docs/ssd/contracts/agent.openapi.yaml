@@ -647,11 +647,12 @@ components:
           type: object
           description: >
             The mark's numbers, such as `steps_left` of a notice or `failed` of a repair; of `again`, the `reason`: the
-            reply was `cut` by its cap, `empty` or `crowded` with calls, the gateway's stream was `broken` off, or it was
-            the `draft` of an answer, or a writing of it that kept less than the draft does, and the answer is now written
-            from the passages that were read, or it was an answer that left something of the question or of what was
-            looked for (`unfinished`), and the look goes on, or `nothing` came of it: a second reply in a row was none,
-            or the gateway failed after an answer was sent back, and the turn ends with what it has.
+            reply was `cut` by its cap, `empty` or `crowded` with calls, or had a call `written` in it as text, the
+            gateway's stream was `broken` off, or it was the `draft` of an answer, or a writing of it that kept less
+            than the draft does, and the answer is now written from the passages that were read, or it was an answer
+            that left something of the question or of what was looked for (`unfinished`), and the look goes on, or
+            `nothing` came of it: a second reply in a row was none, or the gateway failed after an answer was sent back,
+            and the turn ends with what it has.
     Answer:
       type: object
       description: >

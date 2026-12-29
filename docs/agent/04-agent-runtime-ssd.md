@@ -348,11 +348,11 @@ Rules:
   up to the route's `max_tokens`, as far as the window still leaves the room that section 3.2 keeps for the replies
   after it, and at a step after a line that asks for a shorter one: what a model repeats without end it repeats under
   any cap. A finished turn may be empty, with no text and no call: the loop leaves it out and asks on with a message of
-  its own. At a step with `auto` such a repeat, of a cut turn or of an empty one, asks for no reasoning, which may be
-  what filled the reply, and is a step of `budget.steps`; after a second reply in a row that is no answer the turn
-  answers from what it has, as at a budget's end. [Reference] Current models check that a replayed history was not
-  edited, and a thinking block is valid only in the conversation that produced it; this is why the loop is append-only
-  (AR-9) and why a turn stays on one route (AR-12).
+  its own. So it does with one that writes a call out as text, which nothing runs. At a step with `auto` such a repeat
+  asks for no reasoning, which may be what filled the reply, and is a step of `budget.steps`; after a second reply in a
+  row that is no answer the turn answers from what it has, as at a budget's end. [Reference] Current models check that a
+  replayed history was not edited, and a thinking block is valid only in the conversation that produced it; this is why
+  the loop is append-only (AR-9) and why a turn stays on one route (AR-12).
 - **No forced tool.** `tool_choice` takes `auto` and `none` only. [Reference] Current models of the chat provider
   refuse a request that forces a tool; the loop steers by its prompt and ends a turn with `none`.
 - **`none` is said, not only set.** A request with `none` ends in a message that says that no tool can be called and asks
@@ -362,11 +362,14 @@ Rules:
   one, it answered 20 times of 20 ([report](../reports/scope-and-tool-calling.md)). The owner closed A4's gate on
   2026-12-25 on this condition: no request with `none` is sent without the message, and an answer that comes without a
   text is asked for once more.
-- **One repeat for each request with `none`.** A reply to it is no answer when it holds no text, or when the cap cut
-  it: in each empty one that the gate saw the model had thought until the cap. Either way the reply is left out and the
-  same request goes once more, its message still last and without reasoning, for a cut one with the higher cap of the
-  rule above, which a repair has from its start, since the answer it writes again may have needed it. There is no other
-  repeat beside this one. It is not counted in `budget.steps`, as the repair is not (section 7.3). When the second
+- **One repeat for each request with `none`.** A reply to it is no answer when it holds no text, when the cap cut it,
+  or when it writes a call out as text: in each empty one that the gate saw the model had thought until the cap, and
+  the six written calls that were stored as answers all stood in such replies. In each case the reply is left out
+  and the same request goes once more, its message still last and without reasoning, for a cut one with the higher cap
+  of the rule above, which a repair has from its start, since the answer it writes again may have needed it. Two
+  requests are asked once, since a turn goes on without them: the one that writes a context's notes down, of which what
+  came is kept, and the one that asks which parts of the question a draft leaves out. There is no other repeat beside
+  this one. It is not counted in `budget.steps`, as the repair is not (section 7.3). When the second
   reply is no answer either, an answer and a repair differ. Without an answer there is nothing to store: the turn fails
   (section 7.1), and the notes it wrote stay. Without a repair the first answer is there: that is the second miss of
   section 7.5, and it is stored ungrounded.

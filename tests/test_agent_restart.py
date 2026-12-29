@@ -92,9 +92,9 @@ def test_a_model_that_writes_no_note_goes_on_from_what_it_read() -> None:
     assert json.dumps(KEPT)[1:-1] in opened["content"] and "word word" not in opened["content"]
     log = opened["content"].split("# Your last calls\n\n")[1].split("\n\n")[0].split("\n")
     assert [line.split(" ", 3)[3] for line in log] == [
-        f'notes {{"command":"create","path":"findings/read-1.md"}}: {len(KEPT)} chars, 1 sources',
-        *(f'read {{"refs":["chunk:1"],"around":{n}}}: 1 documents, 1 chunks, 13000 chars' for n in (2, 1)),
-        "map {}: 2 nodes, 14 documents, 210 chunks",
+        f'`notes {{"command":"create","path":"findings/read-1.md"}}`: {len(KEPT)} chars, 1 sources',
+        *(f'`read {{"refs":["chunk:1"],"around":{n}}}`: 1 documents, 1 chunks, 13000 chars' for n in (2, 1)),
+        "`map {}`: 2 nodes, 14 documents, 210 chunks",
     ]
     [mark] = marks(kept)
     assert mark[:2] == (3, "handoff") and mark[2]["tokens"] > 20_000
@@ -257,7 +257,7 @@ def test_what_is_written_down_is_what_the_tools_gave_and_not_where_they_found_it
     searched = had("search", '{"results":1}', excerpts=shown)
     given = held.material([held.Had(None, read), searched, had("facet", '{"counts":2}'), refused])
     assert "\n[chunk:1] One.\n[chunk:2] T…\n" in given and "O…" not in given  # of one that was read, the whole
-    assert given.endswith('## facet {}\n{"counts":2}') and "results" not in given
+    assert given.endswith('## `facet {}`\n{"counts":2}') and "results" not in given
     assert held.material([had("search", "{}")]) == ""
     parts = [{"document": of, "text": {"chunk:2": text}} for text in ("T is…", "…made of W", "T is…")]
     twice = held.material([had("search", "{}", excerpts=parts[:2]), had("search", "{}", excerpts=parts[2:])])

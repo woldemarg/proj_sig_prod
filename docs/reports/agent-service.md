@@ -1847,7 +1847,8 @@ and is missed.
 **One answer of the 48 is no answer to a reader.** The Ukrainian turn that holds those seven stored the model's own
 reasoning, with a call written as text at its end. Its marks are valid, so it counts as grounded. Of 332 answers kept
 from seven readings and two passes of single questions, two are of this kind. The loop does not see it; that is a fault
-of its own and not of this change (issue #462), but such an answer is now shown to every later turn.
+of its own and not of this change (issue #462, [below](#a-call-written-as-text-is-no-answer-2026-12-28)), but such an
+answer is now shown to every later turn.
 
 **What it costs.** The turn's opening grows with the conversation, by 6,000 to 8,000 tokens at its end, and the turns take
 fewer calls: 377 in both conversations where they took 498, for 0.80 USD in place of 1.17. An answer was sent back 26
@@ -2052,3 +2053,36 @@ Three of these names, asked of the graph again without a model, give 2, 35 and 2
 name, by either link, has as many. The questions were not asked again of a model: a call that was refused is now
 answered, and nothing else is changed. A name with a number or a single letter, and several names in one item, are
 refused as before: without what a scope cannot ask for, it would ask for more than was meant. None of the 9 was so.
+
+## A call written as text is no answer (2026-12-28)
+
+Issue [#462](https://github.com/woldemarg/proj_sig_prod/issues/462). A model sometimes ends a reply with a call in
+words. Nothing runs it, the marks before it hold, and the reply was stored as an answer. The rule was drawn from the
+answers that are kept of the readings above, without a model.
+
+| Model | different answers | a call written as text | another answer that the rule takes |
+|---|---|---|---|
+| `google/gemma-4-26b-a4b-it` | 2,660 | 6 | 0 |
+| `claude-haiku-5-5` | 798 | 0 | 0 |
+| `claude-sonnet-5-5` | 187 | 0 | 0 |
+
+- *The six are spelt in six ways:* `<tool_call>{…}</tool_call>`, `<tool_code>{…}</tool_code>`, `name {…}` on a line,
+  `<call:name(…)>`, `name(key='…')` in a block of code, and a list `[{"name": {…}}, …]`. One stands after Ukrainian
+  text. Three of the six give `facet` an argument that it does not have. So the rule goes by the form and not by one
+  spelling: a tag of calls that opens one, a tool's name with that tool's own argument, a line that begins with a tool's
+  name and an object, an object that names a tool and its arguments. Some spellings that no model here used are known
+  too, as `default_api.search(…)`, `call:search{…}` and `<invoke name="search">`.
+- *Where they were written.* All six in a request without tools: five in the one that writes the answer once more; the
+  sixth at a budget's end, after a cut reply. There it was the second of two, so that turn would now fail, with
+  `upstream_error`, in place of a call for its answer. Five of the six cite nothing.
+- *A looser rule takes honest answers.* With a space allowed before a bracket, and a square bracket taken for an
+  argument, it takes three answers of `claude-haiku-5-5`, in which a tool's word stands before a reference. A name with
+  any bracket after it, `name()` or `name("…`, would take what a passage on software quotes, `file.read()` and
+  `re.search("…")`; none of the six is spelt so, and the rule leaves these forms out. It leaves out a call set as code
+  inside a line too, by which an answer may tell what it looked for; the loop's own log and the headings of its results
+  now set a call so. Since a model may copy such a line for a call, one that is all of a reply's last line is taken;
+  none of the answers above has one.
+- *What it does not see* is a reply of reasoning that holds no call, and a call whose every argument is made up where
+  neither a tag nor the form of its line tells it, `facet(text="…")` in a block of code. *What it takes and need not* is
+  a block of code or data in an answer that has a tool's name with one of its arguments, `search(query=…)`, or a tag of
+  calls with any call in it, as a passage on software may.

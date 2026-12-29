@@ -310,7 +310,7 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 | `opened` | begins a history: the first of a turn from the question, the top of the map, the index of the notes and the passages nearest to the question; the one after a hand-off from the notes themselves in the place of those passages (section 7.5) | `model` |
 | `model` | one request with `tool_choice: auto` | `complete` with an answer; `tools` with calls; `again` with neither |
 | `complete` | holds an answer against what is left, where the profile's `context.look_on` is on (below) | `model`, or `findings` where the context is full, with something left; else `rewrite`, or `check` where the context read no passage and did not begin with the last of several notes |
-| `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more, without reasoning | `model`, or `findings` as after `tools`, and where nothing came of it (`reason` `nothing`): after a second in a row, or where the gateway failed after an answer was sent back. The turn then answers with what it has |
+| `again` | leaves out a reply that the cap cut, that is empty, that has a call written in it as text, or that makes more calls than a step can answer, and asks once more, without reasoning | `model`, or `findings` as after `tools`, and where nothing came of it (`reason` `nothing`): after a second in a row, or where the gateway failed after an answer was sent back. The turn then answers with what it has |
 | `tools` | runs the reply's calls and appends their results | `model`; `findings` where the context is full or a budget has ended |
 | `findings` | writes down what the context read, by a request of its own and calls of `notes` that the loop makes (section 7.5); without a request where the tools gave nothing | `opened` for a fresh context, `answer` at a budget's end |
 | `rewrite` | where the profile's `context.rewrite` is on: writes the answer in a context of its own, a request without tools, from the passages that were read, the notes and the draft that the model ended with (section 7.5). Where the reply is no answer, or keeps less than the draft, it asks once more, without reasoning; the draft is the answer where nothing better comes | `check` |
@@ -318,6 +318,15 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 | `check` | checks the answer's sources (section 7.4) and stores it | `repair`, once, where a mark fails; else the end |
 | `repair` | asks for the answer again with `tool_choice: none`, telling which marks failed, repeated once as `answer` is; with no answer the first one stays | `check` |
 
+- **A call written as text is no answer.** A small model sometimes ends a reply with a call in words, which nothing
+  runs. The catalogue knows one by its form (`writes`): a tag of calls that opens one, a tool's name with one of that
+  tool's own arguments, a line that begins with a tool's name and an object, or an object that names a tool and its
+  arguments. A tool's name in a sentence, a call set as code inside a line, as the log and the headings of results have
+  it, and a function of that name with arguments of its own are none; a call set as code that is all of the last line,
+  as a model copies it from there, is one. With tools the model is told so and goes on; without them it is asked once
+  more, and then what stands for an empty reply stands for this one (the draft, the answer not repaired, or the turn's
+  failure). [Measured] Of 3,645 answers that earlier runs had stored six were such texts, all of the open model of 26
+  billion parameters, and the rule takes no other ([report](../../reports/agent-service.md)).
 - **An answer is taken where nothing is left** (`complete`). The loop names what is left by two things. A request with
   the question and the draft alone, without tools or reasoning and not streamed, asks for the parts of the question that
   have no answer; one that is cut or fails names none. And `ig_agent.unread` counts, for each thing that the turn looked
@@ -540,22 +549,22 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   told less than the same model did of those passages alone ([report](../../reports/agent-service.md)).
 - **The answer is written in a context of its own**, where the profile's `context.rewrite` is on, as the shipped ones
   have it. Where its context read passages, or began after a hand-off with several notes, of which an opening shows the
-  last that fit, the model's answer is a draft (`again`, `reason` `draft`): the question, the
-  notes, every passage of its context as plain text, by document and in the document's order, and the draft are sent
-  once more, and that reply is the answer. [Measured] At the end of a long context the model of 26 billion parameters
-  left out what stood far above, whatever it was told there; the draft keeps what it had right, the order of dated
-  values first. The draft stays where the passages do not fit beside it, where the gateway fails or is silent for
-  longer than its client waits, or where, asked for twice, the reply is no answer, cites nothing that holds or keeps
-  less than half of what the draft and its included notes cite: the same model sometimes wrote a call out as text
-  there, or what it would look for next. The second request asks for no reasoning. [Measured] Of 17 such requests of
-  long turns 13 were cut in the middle of the reasoning and 2 brought calls in words; without it all 17 brought an
-  answer ([report](../../reports/agent-service.md)). A passage and its document are one source in that count, whichever
-  of them a text names, and a passage named by its number alone, `[88]`, is that passage where the session read it:
-  such a mark fails the check of section 7.4, which has it written out. (A number that can be a year is text there and
-  here.) Where the repair does not mend them and the text is left with less than half of the draft's sources, the draft
-  is the answer after all. After a hand-off the notes hold what the contexts before it read, and the answer is written
-  from them and the passages at hand. A line of a passage that begins as a title or a reference does there is quoted
-  (`> `), so that no text of a corpus stands as another document's.
+  last that fit, the model's answer is a draft (`again`, `reason` `draft`): the question, the notes, every passage of
+  its context as plain text, by document and in the document's order, and the draft are sent once more, and that reply
+  is the answer. [Measured] At the end of a long context the model of 26 billion parameters left out what stood far
+  above, whatever it was told there; the draft keeps what it had right, the order of dated values first. The draft stays
+  where the passages do not fit beside it, where the gateway fails or is silent for longer than its client waits, or
+  where, asked for twice, the reply is no answer, cites nothing that holds or keeps less than half of what the draft and
+  its included notes cite: the same model sometimes wrote a call out as text there, which is no answer (section 7.2), or
+  what it would look for next. The second request asks for no reasoning. [Measured] Of 17 such requests of long turns 13
+  were cut in the middle of the reasoning and 2 brought calls in words; without it all 17 brought an answer
+  ([report](../../reports/agent-service.md)). A passage and its document are one source in that count, whichever of them
+  a text names, and a passage named by its number alone, `[88]`, is that passage where the session read it: such a mark
+  fails the check of section 7.4, which has it written out. (A number that can be a year is text there and here.) Where
+  the repair does not mend them and the text is left with less than half of the draft's sources, the draft is the answer
+  after all. After a hand-off the notes hold what the contexts before it read, and the answer is written from them and
+  the passages at hand. A line of a passage that begins as a title or a reference does there is quoted (`> `), so that
+  no text of a corpus stands as another document's.
 - **An answer at a budget's end** is written so too, over a draft only where one was sent back (section 7.2), and from
   as many of the passages as fit. The
   notes stand before them, within `context.notes_chars`: whole, those the turn wrote, the first one first, and after
@@ -667,7 +676,7 @@ policy starts it again.
 | Level | Tests |
 |---|---|
 | Database | a session's owner, corpus and alias; the list page by page with two sessions used at once; a repeated key; the sweep; the grants held exact against [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) |
-| Loop | against a scripted model and navigation: each edge of section 7.2; a cut and an empty reply at a step, at the answer and at its repair; a reply that breaks off once and twice; what is shown of a reply before what came of it; each budget's notice and end; a hand-off; a step's shared bound and the calls it has no room for; each request beginning with the one before it; an answer repaired, repaired in vain, and repaired by a reply that is no answer; no request past the window, on each shipped profile, from a model that asks for the most; each rule of the window |
+| Loop | against a scripted model and navigation: each edge of section 7.2; a cut and an empty reply, and one with a call written in it, at a step, at the answer and at its repair; a reply that breaks off once and twice; what is shown of a reply before what came of it; each budget's notice and end; a hand-off; a step's shared bound and the calls it has no room for; each request beginning with the one before it; an answer repaired, repaired in vain, and repaired by a reply that is no answer; no request past the window, on each shipped profile, from a model that asks for the most; each rule of the window |
 | Notes | each command and each rule on a workspace by hand; a chain after a rename and a deletion; three thousand commands at random, after which the rules hold and the store has what the memory has; a note written as a file and read back; an archive; what a context opens with at every bound; a hand-off, a budget's end and an answer with a table; through the API, a second turn, another reader, a deletion, and a write that fails with its step |
 | Sources | each kind of mark, valid, listed only, unknown and malformed; a bracket with several; what is text and no mark; what is left of a text |
 | Turns | through the API, on the database: an answer that cites what an earlier turn of its session read, and the same answer in another session; the stream against the stored turn and the contract; a cancel and a reader that leaves in the middle of an answer; what refuses a turn, and the place it gives back; two questions in one session; a cancel and a deletion while the turn runs; each failure's code; a step that outlasts the lease, a process that stopped, a thread that hangs; a turn that may reach no address but its three |

@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from itertools import product
@@ -14,14 +15,17 @@ from typing import Any
 import httpx
 import pytest
 import yaml
-from ig_agent import catalogue, held, navigation
+from ig_agent import catalogue, held, loop, navigation, workspace
 from ig_agent.results import LEAST, Result
+from ig_agent.transcript import ToolStep
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "ssd" / "contracts"
 READER = navigation.Reader("reader-1", "reader", str(uuid.uuid4()))
+CALLED = ToolStep(seq=1, call=1, tool="search", input={"query": "Alpha"}, outcome="ok", counts={"results": 2})
+FACETED = held.Had(("facet", '{"by":"entity"}'), Result('{"groups":[]}'))
 BASIS = {"epoch": 3, "run_id": "00000000-0000-4000-8000-0000000000aa"}
 DOCUMENT = {"ref": f"document:{uuid.UUID(int=7)}", "title": "Notes «A»", "date": "2024-01-15", "kind": None}
 
@@ -51,6 +55,69 @@ def asked(answer: Answer, name: str, arguments: dict[str, Any], bound: int = 120
 
     graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
     return catalogue.run(graph, name, arguments, "c", READER, bound), sent
+
+
+@pytest.mark.parametrize(
+    "text",
+    [  # as models wrote them in place of an answer, and in the forms that servers know
+        '<tool_call>\n{"facet": {"text": "Alpha"}, "scope": {"all": []}}\n</tool_call>',
+        '<tool_code>\n{"facet": {"text": {"query": "Alpha"}}}\n</tool_code>',
+        'It is not whole yet.\n\nfind_entities {"name":"Alpha"}\nfind_entities {"name":"Beta"}',
+        '<call:facet(text={"query": "Alpha"})></call>',
+        "Перевірю, чи це особа [chunk:3].\n\n```python\nfind_entities(name='Альфа')\n```",
+        'I will go on.\n\n[{"search": {"query": "Alpha OR Beta"}}, {"search": {"query": "Gamma"}}]',
+        '{"name": "read", "arguments": {"refs": ["chunk:1"]}}',
+        "<tool_call>\n<function=search>\n<parameter=query>Alpha</parameter>",
+        '<|tool_call>call:describe{node_ref:<|"|>community:7<|"|>}<tool_call|>',
+        'notes({"command": "view", "path": "plan.md"})',
+        'search: {"query": "Alpha"}',
+        'I will look further.\n\nfacet {"text": "Alpha"}',  # with an argument that it does not have
+        '```tool_code\nprint(default_api.search(query="Alpha"))\n```',
+        '```tool_code print(default_api.search(query="Alpha"))```',
+        'functions.search({"query": "Alpha"})',
+        "call:search{query:Alpha}",
+        '<invoke name="search">\n<parameter name="query">Alpha</parameter>',
+        '<tool_call>\n{"arguments": {"query": "a question of more words than a few, as most are"}, "name": "search"}',
+        "<tool_call>search\n<arg_key>query</arg_key>\n<arg_value>Alpha</arg_value>",
+        'It is not whole yet.\n\n`find_entities {"name": "Alpha"}`\n',  # a line of the log, less its time and outcome
+        '``search(query="Alpha")``',
+    ],
+)
+def test_a_call_that_a_text_holds_is_known(text: str) -> None:
+    assert loop.writes(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The `read` (with a scope) gave 12 passages, and the map (its top) shows six domains.",
+        "Three trade notes ([chunk:4], [chunk:5]) and one read ([chunk:6]) name it.",
+        "Пошук (search) нічого не дав, а `facet` за сутністю дав 12.",
+        'The guide opens the file with `file.read()` and looks with `re.search("a+", text)` [chunk:8].',
+        "It calls `read()` first and `map(f, rows)` last [chunk:8].",
+        "The guide has:\n\n```python\nread(mode='rb')\nsearch(pattern=x, text=y)\n```\n\n[chunk:8]",
+        'The record is {"name": "read", "size": 4} and its neighbors: {"left": 1} [chunk:9].',
+        "`re.search(query=1)` is an error, and so is ``search(query=`x`)`` [chunk:9].",
+        'I looked twice, by `search(query="Alpha")` and `facet {"text": "Alpha"}`, and found nothing.',
+        '`find_entities(name="A"); search(query="A")`, then `{"name": "search", "arguments": {"query": "A"}}`.',
+        "Models mark a call with <tool_call> tags, which a server must read, and </tool_call> [chunk:7].",
+        "The text between <tool_call></tool_call> is the call; my last call: search (by words) found 3 [chunk:7].",
+        'I looked by these:\n\n- `search {"query": "Alpha"}`\n- `facet {"text": "Alpha"}`',
+        "So I looked:\n\n"
+        + workspace.entry(CALLED)
+        + "\n"
+        + held.material([FACETED]),  # as the log and a result say it
+        "",
+    ],
+)
+def test_a_text_that_names_a_tool_or_quotes_code_holds_no_call(text: str) -> None:
+    assert not loop.writes(text)
+
+
+def test_a_long_run_of_blanks_or_of_empty_lines_costs_no_time() -> None:
+    for run in ("search" + " " * 40_000 + "x", "a" + " \n\n" * 13_000, "\n" * 40_000):
+        began = time.perf_counter()
+        assert not loop.writes(run) and time.perf_counter() - began < 1
 
 
 def found(result: Any) -> dict[str, Any]:

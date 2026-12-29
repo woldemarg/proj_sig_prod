@@ -249,11 +249,12 @@ def whole(text: str, copies: list[Inclusion]) -> str:
 
 
 def entry(step: ToolStep) -> str:
-    """A call's line of the log: when, what it asked, less what it wrote, and what it came to."""
+    """A call's line of the log: when, what it asked, less what it wrote, and what it came to. The call is set as code,
+    so that a model that tells of it by this line writes none."""
     given = {key: one for key, one in step.input.items() if step.tool != "notes" or key in ("command", "path")}
     came = ", ".join(f"{count} {name}" for name, count in step.counts.items())
     outcome = clipped(f"{step.error.code}, {step.error.message}", 200) if step.error else came or step.outcome
-    return f"- {step.at:%Y-%m-%d %H:%M:%S} {step.tool} {clipped(spelt(given), 400)}: {outcome}"  # a scope whole
+    return f"- {step.at:%Y-%m-%d %H:%M:%S} `{step.tool} {clipped(spelt(given), 400)}`: {outcome}"  # a scope whole
 
 
 def begun(asked: Insert) -> Create:

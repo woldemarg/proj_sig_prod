@@ -111,7 +111,7 @@ test("what the loop did is said in words, and a mark this page does not know by 
   assert.equal(said("notice", { steps_left: 5, seconds_left: 80, tokens_left: 40000 }), "close to the end of its budget: 5 steps, 80 seconds, 40k tokens left");
   assert.equal(said("budget", { budget: "steps" }), "its budget of steps has ended: the answer is written from the notes and what was read");
   assert.equal(said("handoff"), "a fresh context, started again from the notes");
-  const again = { cut: "that reply was cut short", empty: "that reply was empty", crowded: "that reply made too many calls", broken: "that reply broke off" };
+  const again = { cut: "that reply was cut short", empty: "that reply was empty", crowded: "that reply made too many calls", broken: "that reply broke off", written: "that reply wrote a call as text" };
   for (const [reason, why] of Object.entries(again)) assert.equal(said("again", { reason }), `${why}: asked for once more`);
   assert.equal(said("again", { reason: "draft" }), "the answer is written once more, from the passages that were read");
   assert.equal(said("again", { reason: "unfinished" }), "that is not all yet: it looks for what is left");

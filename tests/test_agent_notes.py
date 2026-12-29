@@ -270,7 +270,7 @@ def test_a_context_goes_on_from_the_notes_of_the_model_too() -> None:
     assert outcomes(kept) == [("read", "ok"), ("notes", "ok"), ("read", "ok"), ("notes", "ok")]
     said = first(model, 4)
     assert "- [T](findings/t.md): T" in said and "| a [chunk:1] |" in said and "- B [chunk:1]" in said
-    assert 'notes {"command":"create","path":"findings/t.md"}: 15 chars, 1 sources' in said  # not what it wrote
+    assert '`notes {"command":"create","path":"findings/t.md"}`: 15 chars, 1 sources' in said  # not what it wrote
     answer = kept.answer
     assert answer and [(one.path, one.body) for one in answer.inclusions] == [("findings/t.md", "| a [chunk:1] |")]
     assert [one.ref for one in answer.citations] == ["chunk:1"] and answer.grounded and not answer.partial

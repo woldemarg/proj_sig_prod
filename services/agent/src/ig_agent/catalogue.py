@@ -631,6 +631,40 @@ def definitions(names: list[str], more: Mapping[str, Described] = MappingProxyTy
     return tools
 
 
+QUOTED = re.compile(r"(?<!`)`{1,2}[^`\n]+`{1,2}(?!`)")  # code inside a line, and no block of it
+
+
+def writes(tools: list[dict[str, Any]]) -> Callable[[str], bool]:
+    """What tells whether a text writes out a call of one of the `tools`, which nothing runs: a tool's name with an
+    argument of its own, a line that begins with a tool's name and an object, or an object that names a tool and its
+    arguments; and a tag of calls that opens any, since a model makes tools up too. A tool's name in a sentence is none,
+    and a call that is set as code inside a line is told of; but one that is the whole of the last line, as a model
+    copies it from its log, is written."""
+    own = {one["function"]["name"]: "|".join(one["function"]["parameters"]["properties"]) for one in tools}
+    names = "|".join(own)
+    called = "|".join(
+        rf"""{name}(?:\(\s*(?:{keys})\s*=|["']?\s*+(?:[:(]\s*+)?\{{\s*["'](?:{keys})["']\s*:)"""
+        for name, keys in own.items()
+    )
+    forms = (
+        rf"(?<![\w.])(?:(?:default_api|functions)\.)?(?:{called})",  # as code of some models has it
+        rf"""^[ \t]*+(?:{names})\s*+\{{\s*["']\w+["']\s*:""",  # an argument may be made up where its line is a call
+        rf"""<\|?(?:tool_calls?|tool_code|function_calls?)\|?>\s*+(?:[\[{{]\s*["'{{]|<(?!/)|(?:{names})\s*[\n({{<])""",
+        rf"\bcall:(?:{names})[({{]",
+        rf"""<(?:\w+:)?invoke name=["'](?:{names})\b""",
+        rf'"name"\s*:\s*"(?:{names})"\s*,\s*"(?:arguments|parameters|input)"',
+    )
+    call = re.compile("|".join(forms), re.MULTILINE)
+
+    def holds(text: str) -> bool:
+        before, _, last = text.rstrip().rpartition("\n")
+        if QUOTED.fullmatch(last.strip()):
+            last = last.strip("` \t")
+        return bool(call.search(QUOTED.sub("", f"{before}\n{last}")))
+
+    return holds
+
+
 def form(pattern: str) -> str:
     """What a text of this pattern is, in words, since a model is to write one."""
     if kinds := [kind for kind in ("chunk", "entity", "concept", "community", "document") if kind in pattern]:
