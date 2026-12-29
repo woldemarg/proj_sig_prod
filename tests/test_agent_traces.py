@@ -71,8 +71,9 @@ def test_a_turn_is_one_trace_of_its_steps_its_calls_of_the_model_and_its_tools(
         *((1, "repair"), (2, "chat"), (1, "check")),
     ]
     [(correlation,)] = rows(url, "SELECT correlation_id::text FROM agent.turns")
-    told = {"corpus_id": "c", "turn_id": turn["turn_id"], "profile": turn["agent_profile"], "prompt_version": "2"}
-    told |= {"model": "m-1", "state": "answered", "correlation_id": correlation}
+    told = {"corpus_id": "c", "turn_id": turn["turn_id"], "profile": turn["agent_profile"]}
+    told |= {"prompt_version": str(profile().prompt.version), "correlation_id": correlation}
+    told |= {"model": "m-1", "state": "answered"}
     assert server.tags(key) == told | {name: str(value) for name, value in BASIS.items()}
     assert server.traces[key]["trace_metadata"]["mlflow.trace.session"] == session
     [root] = [span for span in server.spans[key] if not span.parent]
