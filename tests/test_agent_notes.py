@@ -60,11 +60,11 @@ def outcomes(kept: Kept) -> list[tuple[str, str]]:
     return [(step.tool, step.outcome) for step in kept.rows if isinstance(step, ToolStep)]
 
 
-def test_a_turn_opens_with_the_plan_the_index_and_what_was_asked_before() -> None:
+def test_a_turn_opens_with_the_index_and_what_was_asked_before_and_with_no_plan_that_is_empty() -> None:
     model = Model(says("An answer."))
     _, kept = turned(model)
     assert [*kept.held] == ["plan.md"] and kept.held["plan.md"].generated.by == "agent:agent@1"
-    assert "- [Plan](plan.md): What is said of A?" in first(model) and "## Left to look at" in first(model)
+    assert "plan.md" not in first(model) and "# Your notes, index.md" not in first(model)
     assert "Earlier" not in first(model) and "last calls" not in first(model)
 
     table = [Inclusion(path="findings/t.md", under="findings/t.md", title="Of rows", body="| a |")]
@@ -74,7 +74,8 @@ def test_a_turn_opens_with_the_plan_the_index_and_what_was_asked_before() -> Non
         Earlier("Why did it fail?", "failed", None),
     ]
     model = Model(says("An answer."))
-    turned(model, kept=earlier(*kept.held.values(), before=before), question="And the third of those?")
+    held = [*kept.held.values(), note("findings/t.md", "T")]
+    turned(model, kept=earlier(*held, before=before), question="And the third of those?")
     said = first(model)
     assert said.startswith("The question:\n\nAnd the third of those?\n\n# The top of the map\n\n{")
     assert said.index("# The top of the map") < said.index("# Your notes, index.md")
