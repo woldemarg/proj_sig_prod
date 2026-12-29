@@ -18,8 +18,9 @@ use for a plan that the loop writes; the configured model was asked in it, `clau
 [A5H](../plans/agent-map-and-cases.md) took out the plan that no model kept and gave the agent's questions a second
 version, both read on the two models ([report](../reports/agent-map-and-cases.md)); the map of a real corpus holds
 places, and the tools do not find a subject that is a small part of one, so none is shown to a model yet.
-[O1](../plans/traces-in-mlflow.md), the traces of a turn and of a written description in MLflow, is in work too. What is
-left is in the [Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which
+[O1](../plans/traces-in-mlflow.md), the traces of a turn and of a written description in MLflow, is in work too, and so is
+[N1](../plans/narrow-subjects.md), a search by sentences and a locator that finds such a subject. What is left is in the
+[Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which
 specifies the graph the agent reads and everything that is built, the agent in [13](../ssd/services/13-agent-ssd.md),
 and follows its conventions.
 
