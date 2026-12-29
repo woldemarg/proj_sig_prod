@@ -5,7 +5,8 @@
    rows never change once a batch that holds it is extracted, whenever the batch is resolved (PL-28).
 2. The profile's one model (`models.default`; routing arrives with a second model), texts in order of length, in
    portions of the worker's batch size.
-3. Per text, the best-scored span per canonical form, with its offsets (the prototype's `extract`).
+3. Per text, the best-scored span per canonical form, with its offsets (the prototype's `extract`). A profile may have
+   the model read a Cyrillic text with a space for each quotation mark (`mask_quotes`); the offsets are the text's own.
 4. Each portion's rows are inserted `ON CONFLICT DO NOTHING` in a statement of their own, after a check of the lease:
    a repeated or concurrent job of the batch stores each text once and extracts only what is missing.
 5. A portion that makes the model fail is tried text by text; a text that still fails gets a failure row, and the job
@@ -38,7 +39,7 @@ from typing import Any
 
 import httpx
 import psycopg
-from ig_common.forms import canon
+from ig_common.forms import CYRILLIC, QUOTES, canon
 from ig_common.worker import JobFailed, Released, Task
 from psycopg.types.json import Jsonb
 
@@ -99,6 +100,31 @@ def prompts(config: dict[str, Any]) -> Labels:
     """The profile's labels as the model takes them: as they are, or mapped to their descriptions when it has any."""
     given = config.get("descriptions")
     return {label: given.get(label, label) for label in config["labels"]} if given else config["labels"]
+
+
+def shown(text: str, config: dict[str, Any]) -> str:
+    """The text as the profile has the model read it: under `mask_quotes`, one with a Cyrillic letter has a space for
+    each quotation mark, so that every offset stays."""
+    return QUOTES.sub(" ", text) if config.get("mask_quotes") and CYRILLIC.search(text) else text
+
+
+def entities(predict: Predict, texts: list[str], config: dict[str, Any]) -> list[list[Entity]]:
+    """The model's spans of each text under the profile, each as the text itself has it, however it was `shown`."""
+    read = [shown(text, config) for text in texts]
+    found = predict(read, prompts(config), config["threshold"])
+    return [
+        spans if seen == text else [_written(text, entity) for entity in spans]
+        for text, seen, spans in zip(texts, read, found, strict=True)
+    ]
+
+
+def _written(text: str, entity: Entity) -> Entity:
+    """A span found in the text as `shown`, as the text has it: with the mark right after it when one inside is open,
+    since a model that reads a space there ends the span before it."""
+    start, end = entity["start"], entity["end"]
+    if len(QUOTES.findall(text, start, end)) % 2 and QUOTES.match(text, end):
+        end += 1
+    return entity | {"text": text[start:end], "end": end}
 
 
 def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
@@ -269,7 +295,7 @@ def _predict(predict: Predict, texts: list[str], config: dict[str, Any]) -> tupl
     """The spans of each text, or None and the error's class name for a text that makes the model fail; a failing
     portion is tried again text by text."""
     try:
-        return list(predict(texts, prompts(config), config["threshold"])), [""] * len(texts)
+        return list(entities(predict, texts, config)), [""] * len(texts)
     except Exception as error:  # noqa: BLE001 - which text fails is found below; the error names its class, never the text
         if type(error).__name__ in DEVICE:
             raise
@@ -292,6 +318,6 @@ def _store(
     columns = {
         "hashes": [h for h, _, _ in rows],
         "spans": [Jsonb(best_spans(spans)) for _, _, spans in rows],
-        "truncated": [window is not None and len(TOKEN.findall(text)) > window for _, text, _ in rows],
+        "truncated": [window is not None and len(TOKEN.findall(shown(text, config))) > window for _, text, _ in rows],
     }
     return conn.execute(INSERT, params | columns).rowcount

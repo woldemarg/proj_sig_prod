@@ -73,7 +73,7 @@ class Cased(str):
 
     def __format__(self, ending: str) -> str:
         if self.kind:
-            return f"{self.kind[ENDINGS.index(ending)]} {self!s}"  # in «» the extractor misses about half of them
+            return f"{self.kind[ENDINGS.index(ending)]} {self!s}"  # in «» the extractor missed about half (PL-201)
         return " ".join(word + ending for word in self.split())
 
 
