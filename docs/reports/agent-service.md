@@ -2509,7 +2509,9 @@ The follow-up's two rules on differences:
 
 Haiku names the newest value first, with its day, in all of its 24 answers to dated differences. The rule asks for it
 in the opening paragraph, and in five of them that paragraph says that the documents disagree and leaves the value, or
-its day, to the next one. The instruction asks for it in the opening too, so it is a miss, of form and not of fact.
+its day, to the next one. The instruction asks for it in the first sentence, so it is a miss, of form and not of fact.
+The one call that is plain retrieval keeps the form, 8 of 8 on Haiku and 7 on the open model; it gives both sources in
+18 of the 20 comparisons, where the agent does in all, in every pass.
 
 ### What the passes differ by
 
@@ -2520,14 +2522,17 @@ its day, to the next one. The instruction asks for it in the opening too, so it 
 | one fact and follow-ups (16) | 1.00 | 1.00 | 1.00 | 0 | 1.00 | 0.94 | 1.00 | 0.06 |
 | USD of a pass | 0.94 | 1.01 | 0.86 | **1.18 times** | 1.18 | 2.03 | 1.60 | **1.72 times** |
 
-- **Recall holds, the price of the open model does not.** The bound on the price that the milestone set, 1.25 times, was
-  read on the build before; by it the second pass here would have been turned away, though it is the same build. Three
-  turns make 0.47 of the 0.85 USD between the first two passes: two questions about a chain and one follow-up, of 33 to
-  37 calls each, where the first pass took 5 to 13. A bound on the open model's price has to be read on the turns that
-  are not the dearest, or on more passes.
-- **One turn lost its answer by looking on.** That follow-up, in Ukrainian, asks about «this matter». Its fourth draft
-  gave the right sum and the right person. The loop named three things with passages unread, as it does while any are
-  left, and the model went on and answered with another matter's. It is one of 18 follow-ups, and the only one missed.
+- **Recall holds, the price of the open model does not.** The bound that the milestone set, 1.25 times, was read on the
+  build before; by it both later passes here would have been turned away, at 1.72 and 1.35 times the first, though the
+  build is the same. Three turns make 0.47 of the 0.85 USD between the first two: two questions about a chain and one
+  follow-up, of 33 to 37 calls each, where the first pass took 5 to 13. A bound on the open model's price has to leave
+  the dearest turns out, or be read on more passes.
+- **One follow-up found the right answer and gave it up.** It asks, in Ukrainian, about «this matter». Three drafts told
+  of other people's matters, and the loop sent the turn on each time, since things that it had looked for were left
+  unread. The fourth draft was right. It was sent on too, and the model took that for a refusal of what it had said, «I
+  already tried (…) and it was rejected», and ended on its first answer. The line it was told begins «That is not taken
+  as the answer yet». The open model's reasoning speaks of an answer refused in 10 of the 140 turns that were sent on,
+  Haiku's in 2 of 138.
 - One pass of a single family differs from the next by up to 0.19 on the open model (chains), so a family of 4 to 10
   questions decides nothing alone, as the plan has it.
 
@@ -2545,9 +2550,10 @@ By family, over the three passes, with the better baseline of each family beside
 
 Both models are ahead of the better baseline in every family where one search is not enough, but not in each language:
 the two Ukrainian overviews are equal on both, and over Ukrainian lists of one kind the open model's 0.34 is what plain
-retrieval gives. There the answer loses, not the search: of the 486 members planted, over the three passes, it read the
-passages of 351 and stated 106, for the two reasons told [above](#conversations-and-continuations). The rule pools
-families and languages, so it holds and does not show this.
+retrieval gives. There the answer loses more than the search: of the 486 members planted, over the three passes, it
+read the passages of 351 and stated 106. The 245 between them are left out for the two reasons told
+[above](#conversations-and-continuations), but for three; of the 135 never read, 123 are of the one list of 102 members.
+The rule pools families and languages, so it holds and does not show this.
 
 ### The tools
 
@@ -2556,21 +2562,21 @@ Over the 228 turns of each model's three passes:
 | Tool | Haiku: calls | of all | turns | open model: calls | of all | turns |
 |---|---|---|---|---|---|---|
 | `read` | 765 | 30 % | 228 | 720 | 39 % | 228 |
-| `search` | 724 | 29 % | 228 | 604 | 32 % | 228 |
+| `search`, one a turn the loop's own | 724 | 29 % | 228 | 604 | 32 % | 228 |
 | `find_entities` | 383 | 15 % | 157 | 237 | 13 % | 119 |
 | `facet` | 294 | 12 % | 158 | 34 | 2 % | 26 |
-| `map` | 228 | 9 % | 228 | 228 | 12 % | 228 |
+| `map`, the loop's own first call | 228 | 9 % | 228 | 228 | 12 % | 228 |
 | `notes` | 97 | 4 % | 89 | 32 | 2 % | 25 |
 | `neighbors` | 28 | 1 % | 27 | 0 | 0 % | 0 |
 | `describe` | 18 | 1 % | 8 | 5 | 0 % | 5 |
 | `find_nodes` | 2 | 0 % | 2 | 5 | 0 % | 4 |
 | all | 2539 | | 228 | 1865 | | 228 |
 
-The two work alike: the nearest passages first, then searches and reading, and a look by name in half of the turns or
-more. Haiku counts with `facet` where the open model hardly does, in 158 turns against 26, and keeps notes in 89 against
-25. The map below its top level is used by neither: `describe`, `find_nodes` and `neighbors` together are 48 of 2,539
-calls, and 10 of 1,865. Haiku's calls failed 8 times, the open model's 71, of which 53 repeated a call that the context
-already held and were told so.
+The loop opens every turn with the top of the map and the nearest passages; from there both models search and read, and
+look by name in half of the turns or more. Haiku counts with `facet` where the open model hardly does, in 158 turns
+against 26, and keeps notes in 89 against 25. The map below its top level is hardly used by either: `describe`,
+`find_nodes` and `neighbors` together are 48 of 2,539 calls, and 10 of 1,865. Haiku's calls failed 8 times, the open
+model's 71, of which 53 repeated a call that the context already held and were told so.
 
 ### What is left to the owner
 
@@ -2578,9 +2584,10 @@ Nothing in the shipped profiles changes. What the milestone found and did not bu
 
 | Found | What a change would be | What it may give, and cost |
 |---|---|---|
-| The open model writes `AND` into 48 of its 304 searches, 15 of the 31 in the wide questions about subjects without a name, and the tool takes it for a word | the tool reads it, or its answer says what it did not read | in the wide questions the open model read 20 of 99 things planted about such subjects, where Haiku read 67. No call is added; a gate on the open model |
-| The empty plan stands in every opening, and the system text asks the model to keep it; of 189 long turns three did | a version of the system text without both | a shorter prefix, and one thing less that a small model is told and does not do. A gate on both models, since every opening changes; the three passes here are its arm to be held against |
+| The open model writes `AND` into 112 of its own 590 searches, and into 15 of the 31 in the wide questions about subjects without a name; the tool takes it for a word. Haiku writes none in 663 | the tool reads it, or its answer says what it did not read | in the wide questions the open model read 20 of 99 things planted about such subjects, where Haiku read 67. No call is added; a gate on the open model |
+| The empty plan stands in every opening, and the system text asks the model to keep it; of the 189 long turns of the first reading three did | a version of the system text without both | a shorter prefix, and one thing less that a small model is told and does not do. A gate on both models, since every opening changes; the three passes here are its arm to be held against |
+| The loop's line «That is not taken as the answer yet» is read as a verdict on what the answer says, in 10 of 140 turns on the open model | a line which says that the answer may be right and that something is left unread | an answer that a look has found is kept; here one was lost. No call is added; a gate on both models |
 | Haiku tells its reader of «my earlier draft» in 10 of 154 answers, and in 7 of the 152 of the two further passes | one sentence in the line that asks for the check | an answer that does not speak of what its reader never saw. A gate on Haiku |
 | Members that a document ties to a thing over two sentences are left out, by Haiku in the search and by the open model in the answer: 31 and 33 of 180 stated | first a decision whether such a tie counts, in version 2 of the suite ([#489](https://github.com/woldemarg/proj_sig_prod/issues/489)) | a third of the members of these lists |
-| Over Ukrainian lists the open model does no better than plain retrieval: it states 106 of the 351 members that it read | the same decision for names that no word calls an organization; if they count, the check of a draft could name what was read and left out | up to twice the recall of these lists, 0.34 now. No call is added; a gate on the open model |
+| Over Ukrainian lists the open model does no better than plain retrieval: it states 106 of the 351 members that it read | the same decision for names that no word calls an organization; if they count, the check of a draft could name what was read and left out | from 0.34 up to 0.64 of these lists, if such names count and the ties over two sentences do not. No call is added; a gate on the open model |
 | A record of a long turn is used where it tells what is asked next | the written form, behind its key | a plain follow-up answered in about half of its calls; one more call after three turns of five |

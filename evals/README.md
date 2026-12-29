@@ -101,11 +101,12 @@ of each, asked in turn.
 - **Commands.** The gate's, each build's from its own checkout, with an arm `agent-1`, `agent-2`, `agent-3` in a run's
   folder for each build, the baselines in the later one's; then
   `uv run python tools/agent/passes.py test-cases evals/runs/<later> [evals/runs/<earlier>]`, which completes the record
-  of each and keeps the rules in the later one's. Of one build alone it reads the rules that hold no two together.
+  of each and keeps the rules in the later one's. Of one build alone it reads the rules that compare no builds; those of
+  the first gate need the baselines in its folder.
   It prints too what the passes of one build differ by, in recall and in USD. A difference between two builds that
   lies inside it says nothing.
 - **Cost and time**, on the open model: 2 h 27 min and 8.5 USD for three passes of two builds and the baselines. Three
-  passes of one build with the baselines: 2 h 44 min and 5.06 USD on it, 41 minutes and 2.96 USD on `claude-haiku-5-5`.
+  passes of one build with the baselines: 2 h 18 min and 5.06 USD on it, 41 minutes and 2.96 USD on `claude-haiku-5-5`.
 - **Last result of two builds** (2026-12-27, the open model): all five rules hold; the later build's recall on wide
   questions is 0.507 above the earlier one's ([report](../docs/reports/agent-service.md#results-2026-12-27)).
 - **Last result of one build** (2026-12-29, both models): the first gate's five rules hold on both. Of the two on

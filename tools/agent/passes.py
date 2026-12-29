@@ -6,7 +6,7 @@ asked several times of two builds of the agent, and its rules read from the answ
 `<set>` is the corpus as `agent_gate.py` takes it. `<after>` and `<before>` are the run's folders that it wrote with the
 later and the earlier build, each with the `where.json` of its own deployment: each arm named
 `agent-<n>` is one pass of the agent, and the baselines stand in `<after>`. Without `<before>` the rules that hold two
-builds together are not read, and without the baselines too the first two alone.
+builds together are not read, and without the baselines as well only the first two are.
 
 **Several passes are one result**: what is so or not of a question by the majority of the passes, its recall by the
 median one, support by the counts of all, added up, a list's precision by the mean, where a pass that lists nothing
