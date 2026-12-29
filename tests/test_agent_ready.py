@@ -181,7 +181,9 @@ def test_the_check_reads_the_database_and_keeps_what_gives_each_sentence(
     documents("one", "two")  # one that did not come through
     assert not ready.check("url", "c", tmp_path, tmp_path / "run")
     documents("one")
-    (tmp_path / "truth.json").write_text(json.dumps(truth | {"papers": {"glass": ["two"]}}), encoding="utf-8")
+    (tmp_path / "truth.json").write_text(
+        json.dumps(truth | {"papers": {"glass": ["one"], "clay": ["two"]}}), encoding="utf-8"
+    )
     assert ready.check("url", "c", tmp_path, tmp_path / "run")  # a topic is no sentence, and is not counted as one
     truth["facts"]["f2"] = {"document": "one", "start": 36, "end": 42}  # a sentence that states no name
     (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")

@@ -304,8 +304,30 @@ def test_an_answer_that_begins_with_another_thing_s_value_is_led_by_none(text: s
     assert (measured["led"], measured["told"]) == (right, right)
 
 
+def test_what_a_list_says_of_another_thing_takes_nothing_from_a_state_that_is_told() -> None:
+    sides = [one | {"fact": f"f{n}"} for n, one in enumerate(DAYS, 1)]
+    question = {"family": "comparison", "by": "state", "items": [], "sides": sides}
+    text = "The papers tell of two.\n\n- The other press: 738 litres.\n- This one: 562 as of 4 May 2023."
+    measured = score.score(question, NAMES, WHERE, {"text": text, "inclusions": []})
+    assert (measured["led"], measured["told"]) == (False, True)
+
+
 def test_two_things_of_one_name_are_told_apart() -> None:
     assert not told("Tasdin Merok.", mixed=["a"])["mixed"] and told("Orvel Works.", mixed=["a"])["mixed"]
+
+
+def test_where_an_answer_looks_is_told_by_the_documents_of_its_rubrics_that_it_cites() -> None:
+    third = D1[:-1] + "3"
+    where = {"p1": {"chunk:1", "chunk:2", D1}, "p2": {"chunk:3", D2}, "p3": {"chunk:4", third}}
+    papers = {"a-1": ["p1", "gone"], "b-2": ["p2"], "c-3": ["p3"]}  # one that was retired has no reference
+
+    def looked(text: str, *rubrics: str) -> tuple[Any, ...]:
+        return tuple(score.looked({"rubrics": [*rubrics]}, papers, where, {"text": text, "inclusions": []}).values())
+
+    text = f"One [chunk:1]. Its next [chunk:2, {D1}]. Another [chunk:4], and a place [community:7]."
+    assert looked(text, "a-1", "b-2") == (1, [1, 2], [3, 4])  # a document once, and no node
+    assert looked(f"{text} And [chunk:1, {D2}].", "a-1", "b-2") == (2, [2, 2], [5, 6])  # a mark counts each time
+    assert looked("None.", "a-1") == (0, [0, 1], [0, 0])
 
 
 def test_the_sign_test_drops_ties() -> None:

@@ -203,8 +203,8 @@ def astray(text: str, names: Json, sides: list[Json]) -> bool:
     own = [names[one["value"]] for one in sides]
     said = TITLED.sub("", opening(text, own))
     ends = [at for one in own if (at := place(one, said)) is not None]
-    others = (one for one in names.values() if one["label"] == "value" and one not in own)
-    return any(stated(one, said[: min(ends, default=len(said))]) for one in others)
+    before = said[: min(ends, default=len(said))]
+    return any(stated(one, before) for one in names.values() if one["label"] == "value")
 
 
 def led(text: str, names: Json, sides: list[Json]) -> bool:
@@ -214,6 +214,21 @@ def led(text: str, names: Json, sides: list[Json]) -> bool:
     at = place(newest, said)
     day = max(one["date"] for one in sides)
     return at is not None and dated(day, said) and not any(stated(one, said[:at]) for one in older)
+
+
+def looked(question: Json, papers: dict[str, list[str]], where: Where, answer: Json) -> Json:
+    """Where an answer looks over a corpus whose documents carry labels, by its marks: `documents`, how many of those of
+    the question's `rubrics` it cites, each once; `rubrics`, how many of them; `inside`, the marks that lie in them of
+    all. That is where it looked, and not whether it is right."""
+    marks = [ref for ref in refs(folded(whole(answer))) if ref.startswith(("chunk:", "document:"))]
+    of = {code: [where.get(paper, set()) for paper in papers[code]] for code in question["rubrics"]}
+    cited = {code: sum(bool(given.intersection(marks)) for given in papers) for code, papers in of.items()}
+    inside = set[str]().union(*(given for papers in of.values() for given in papers))
+    return {
+        "documents": sum(cited.values()),
+        "rubrics": [sum(map(bool, cited.values())), len(cited)],
+        "inside": [sum(ref in inside for ref in marks), len(marks)],
+    }
 
 
 def rows(found: list[Unit], names: list[Json]) -> list[Unit]:

@@ -222,11 +222,7 @@ class World:
     def beside(self, fact: Fact, trades: list[str], language: str) -> bool:
         """In a corpus with places, plants a sentence in a passage of its own of a document that is there, in one of
         the trades and with the fewest others: whether there was one."""
-        free = [
-            one.passages
-            for one in self.papers
-            if self.places and one.language == language and one.trade in trades and not one.alone
-        ]
+        free = [one.passages for one in self.papers if self.places and one.language == language and one.trade in trades]
         least = min(map(len, free), default=PASSAGES)
         if least < PASSAGES:
             self.rng.choice([one for one in free if len(one) == least]).append([fact])

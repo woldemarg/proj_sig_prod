@@ -157,7 +157,7 @@ def test_a_name_is_stated_by_each_of_its_spellings_and_no_number_is_planted_twic
     assert len(exact) == len(set(exact)) > 100
 
 
-def test_no_planted_word_begins_another_or_a_word_of_the_vocabularies(corpus: Built) -> None:
+def test_no_planted_word_begins_another_or_a_word_of_the_vocabularies(corpus: Built, design: dict[str, Any]) -> None:
     _, truth = corpus
     twins = defaultdict(int)
     words = []
@@ -167,7 +167,7 @@ def test_no_planted_word_begins_another_or_a_word_of_the_vocabularies(corpus: Bu
             words += [word for form in one["forms"] for word in form] if twins[one["form"]] == 1 else []
     assert sorted(twins.values())[-3:] == [1, 2, 2]  # the two things of one name
     assert len(words) == len(set(words)) > 500
-    ordered = sorted([*words, *planted.VOCABULARY])
+    ordered = sorted([*words, *planted.VOCABULARY, *(planted.words_of(VARIED) if "places" in design else ())])
     wrong = [(a, b) for a, b in zip(ordered, ordered[1:], strict=False) if b.startswith(a) and {a, b} & set(words)]
     assert not wrong
 
@@ -226,6 +226,11 @@ def test_a_name_that_two_things_bear_is_asked_about_in_the_trade_of_its_own_docu
         of = {titles[truth["facts"][fact]["document"]].split(",")[0] for item in one["items"] for fact in item["facts"]}
         [trade] = {key for words in WORDS.values() for key, group in words["groups"].items() if group["title"] in of}
         titled += planted.trade_of(trade, one["language"]) in one["question"]
+        bearing = {
+            doc["title"].split(",")[0] for doc in documents if written(truth["names"][one["about"]], doc["text"])
+        }
+        titles_of = [{words["groups"][of]["title"] for words in WORDS.values()} for of in WORDS["en"]["groups"]]
+        assert sum(bool(some & bearing) for some in titles_of) == 2  # and of whatever else is said of either
     assert titled == 2
 
 
@@ -284,6 +289,10 @@ def test_a_paper_keeps_to_one_topic_and_the_truth_knows_which(
     for (key, spoken), own in acts.items():
         told = {paper for paper, text in texts.items() if any(act in text for act in own)}
         assert told == {paper for paper in topics[key] if language(texts[paper]) == spoken}
+    whole = {one["external_id"]: one["text"] for one in documents}
+    for at in truth["facts"].values():  # a sentence that is planted beside others too
+        text = whole[at["document"]]
+        assert re.search("[а-яіїєґ]{3}" if language(text) == "uk" else "[a-z]{3}", text[at["start"] : at["end"]])
     asked = {item["papers"] for one in truth["questions"] if one["family"] == "overview" for item in one["items"]}
     assert asked <= truth["papers"].keys() and asked >= set(TOPICS)
 
