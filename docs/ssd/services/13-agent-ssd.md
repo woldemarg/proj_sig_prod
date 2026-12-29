@@ -103,7 +103,8 @@ tools and the rest of the loop are those of this release, so its turns differ fr
 question (section 7.5): the two others have no room for them. Version 3 is version 2 without the plan: it does not ask
 the model to keep `plan.md`, and a plan in which no line stands but its headings is then in no opening, no index and no
 search of the notes. One that the model writes is shown as before. [Measured] Of 189 long turns three had kept it
-([report](../../reports/agent-map-and-cases.md)).
+([report](../../reports/agent-service.md)), and without the request nothing is lost by more
+than the passes of one build differ ([gate](../../reports/agent-map-and-cases.md)).
 
 ---
 
@@ -347,9 +348,10 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   that has three letters or digits. A word of five letters or more, of four in Cyrillic, where the last one changes with
   the case, is asked for without its last third, and a designation, which has other signs, as it stands. A text with
   more than four such words is a sentence and has none. A thing with more than 100 passages is passed over, and of the
-  others the twelve with the most are told. The model is told that its draft is kept, and gets it back with them, each by its name, its scope and its
-  count, and with the call that reads one on, or with the request to read several in one step, as many as
-  `limits.parallel` allows and as its bound gives 5,000 characters each (`again`, `reason` `unfinished`). A thing is
+  others the twelve with the most are told. The model is told that its draft is kept, and gets it back with them, each by
+  its name, its scope and its count, and with the call that reads one on, or with the request to read several in one
+  step, as many as `limits.parallel` allows and as its bound gives 5,000 characters each (`again`, `reason`
+  `unfinished`). A thing is
   told of until a `read` asks for it by its scope (`followed`), and none where all were told of and no count fell since;
   the parts are told of as long as they become fewer. A line of which neither the whole nor a word of four letters
   stands in the question is no part of it, so that "none" ends the look in any language. The request for the parts is
@@ -528,16 +530,17 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   with the rule and changes nothing. The refusal's code says which kind it was: `unread`, `unsourced`, `too_long`,
   `conflict`, `not_found` or `invalid_arguments`. A reference in the body is listed among the `sources` by itself; the
   model names a source only for a footnote.
-- **A context opens** with the question, the top of the map, the index of the notes, the plan and the session's earlier
-  turns, each within what the window's rules count for it (section 3.1). The top is what the tool `map` gives without a
-  `parent`, read once in a turn and kept as its first step, so that an answer may cite what it named; where it could not
-  be read, its place says why and the turn goes on. Of the index the newest lines that fit, and the number of the older
-  notes by folder. The earlier turns are numbered in the order they were asked: the last one answered, its question cut
-  at a quarter of the bound and its answer at half; a line for each other, as many of the last as fit; and in the place
-  of its line each answer that fits whole, the last first. After a hand-off come the last calls, ten at the most and as
-  many as 1,000 characters hold, a line each: what was asked, and what it came to or why it was refused. Then come the
-  notes that the turn wrote and those it opened, whole, as many as half of the room beside a full step holds, and the
-  names of the rest. The top of the map gives way where it does not fit beside them.
+- **A context opens** with the question, the top of the map, the index of the notes, the plan (under version 3 of the
+  system text, once a line stands in it) and the session's earlier turns, each within what the window's rules count for
+  it (section 3.1). The top is what the tool `map` gives without a `parent`, read once in a turn and kept as its first
+  step, so that an answer may cite what it named; where it could not be read, its place says why and the turn goes on.
+  Of the index the newest lines that fit, and the number of the older notes by folder. The earlier turns are numbered in
+  the order they were asked: the last one answered, its question cut at a quarter of the bound and its answer at half; a
+  line for each other, as many of the last as fit; and in the place of its line each answer that fits whole, the last
+  first. After a hand-off come the last calls, ten at the most and as many as 1,000 characters hold, a line each: what
+  was asked, and what it came to or why it was refused. Then come the notes that the turn wrote and those it opened,
+  whole, as many as half of the room beside a full step holds, and the names of the rest. The top of the map gives way
+  where it does not fit beside them.
 - **What a context read is written down before it is left** (`findings`), at a hand-off and at a budget's end, whatever
   the model asks for at that moment. The request holds the question, the earlier turns and what the tools gave: the
   passages as plain text by document, of one that a search listed and nothing read the part that it showed, and the

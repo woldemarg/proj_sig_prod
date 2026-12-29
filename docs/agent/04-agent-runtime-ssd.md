@@ -612,7 +612,8 @@ it asks of the model:
   language.
 
 Versions 1 and 2 asked for `plan.md` to be kept current as well, and version 3 does not: the models did not keep it
-([Memory §4](03-working-memory-ssd.md#4-the-workspace)). Under it a plan without a line is not shown either.
+([Memory §4](03-working-memory-ssd.md#4-the-workspace)). Under it a plan without a line stands in none of the
+contexts that this section opens, wherever the plan is named as a part of one.
 
 ### 7.3 Budgets
 
@@ -807,10 +808,9 @@ contexts before it read, and the passages of its own.
    stored with the answer. The numbers are the page's: it shows each reference as `[n]`, a link that opens the chunk in
    its document.
 5. An answer without a citation is stored as it is, with `citations: []`; the page shows that it names no source.
-6. **What was not found.** An answer to a question about the whole corpus says where it looked: the parts where it
-   found something, the parts it checked and found nothing in, and the parts it did not reach, from the marks of
-   `plan.md` ([Memory §4](03-working-memory-ssd.md#4-the-workspace)). A budget's end makes the third list longer; it
-   never moves a part into the second.
+6. **What was not found.** An answer to a question about the whole corpus says where it looked: the parts where it found
+   something, the parts it checked and found nothing in, and the parts it did not reach. A budget's end makes the third
+   list longer; it never moves a part into the second.
 7. **A table is included, not written again.** A line of the answer that holds only a note's path in double square
    brackets, `[[findings/x-table.md]]`, stands for that note's body, and after it for the bodies of the notes that
    continue it, in their order: a table of several notes is named once, by its first, and a note that two marks reach is

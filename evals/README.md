@@ -107,17 +107,17 @@ of each, asked in turn.
   lies inside it says nothing.
 - **Cost and time**, on the open model: 2 h 27 min and 8.5 USD for three passes of two builds and the baselines. Three
   passes of one build with the baselines: 2 h 18 min and 5.06 USD on it, 41 minutes and 2.96 USD on `claude-haiku-5-5`.
-- **Last result of two builds** (2026-12-29, both models, version 3 of the system text after version 2): no recall is
-  lost by more than the passes of one build differ, on either model; the newest value stands in the opening paragraph in
-  6 of 8 on `claude-haiku-5-5` and in 8 of 8 on the open model
-  ([report](../docs/reports/agent-map-and-cases.md#the-rules)).
+- **Last result of two builds** (2026-12-29, both models, version 3 of the system text after version 2): neither the
+  recall of profiles, lists and chains nor that of sweeps and overviews falls by more than the passes of one build
+  differ, on either model ([report](../docs/reports/agent-map-and-cases.md#the-rules)).
 - **Last result of one build** (2026-12-29, both models): the first gate's five rules hold on both. Of the two on
   differences the open model holds both, and `claude-haiku-5-5` misses the first: the newest value stands in the opening
   paragraph in 6 of 8, where 7 are asked
   ([report](../docs/reports/agent-service.md#the-first-gates-rules-on-three-passes)).
 - **What three passes of one build differ by** ([report](../docs/reports/agent-service.md#what-the-passes-differ-by)),
   in the recall of profiles, lists and chains together and in USD: 0.07 and 1.25 times on the open model's build of
-  2026-12-27, 0.02 and 1.72 times on that of 2026-12-29; 0.02 and 1.18 times on `claude-haiku-5-5`.
+  2026-12-27, 0.02 and 1.72 times on that of 2026-12-29; 0.02 and 1.18 times on `claude-haiku-5-5`. With version 3 of
+  the system text: 0.04 and 1.31 times, and 0.08 and 1.17 times.
 
 ### Long research
 
@@ -203,8 +203,8 @@ restart?
 
 - **Cost and time.** On a stack without a chat provider, as the recorded run's was, no paid model: 2 h 58 min for 63
   epochs, 23 minutes of them a stop. With a provider the domains of every epoch are described too, which is paid for and
-  does not enter the run's record. From its card, without a record of each epoch: 11 minutes to the first map and 51 to
-  a settled corpus, and with a provider about a cent for the descriptions, written once.
+  does not enter the run's record. From its card, without a record of each epoch: 11 minutes to the first map and 51 to a
+  settled corpus, and with a provider about a cent for the descriptions, written once.
 - **Last result.** Recorded, 2026-12-20: a map was served at every epoch, and one document of 3,219 failed
   ([report](../docs/reports/lifelong-demo.md)). From its card, 2026-12-28: 52 batches, 8 maps on the way, one document
   failed and 170 retired ([report](../docs/reports/evals-and-demonstrations.md#the-three-cards)).

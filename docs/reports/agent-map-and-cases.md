@@ -30,13 +30,21 @@ Three passes of the 76, and for F1 to F3 the four wide questions as well: 232 tu
 | Rule | Haiku | open model |
 |---|---|---|
 | C1 what held before holds | yes; «the newest value first», which did not, stays at 6 of 8 | yes, every one |
-| C2 no loss: profiles, lists, chains | yes: −0.062, where passes of one build are 0.083 apart | yes: +0.003 |
+| C2 no loss: profiles, lists, chains | yes, by the rule: −0.062, where the passes of this build are 0.083 apart; those of the build before were 0.021 | yes: +0.003 |
 | C2 no loss: sweeps, overviews | yes: −0.049, where they are 0.084 apart | yes: +0.060 |
 | C3 one fact and follow-ups, 16 | yes, 16 as before | yes, at the bound: 15 where it was 16 |
 | C4 the price of three passes; turns ended by a budget | yes: 2.60 USD where it was 2.81; none | yes: 4.41 USD where it was 4.81; one, and one before |
 | F1 no thing of a search holds an `AND` or half a bracket | yes; it wrote none in 735 searches | yes: none in 574 searches, of which 20 hold an `AND`; before, 92 of 641 did |
-| F2 the line is not taken for a refusal; a tool is called after it | **no**: taken so in none of 92 turns, in 1 of 92 before; but 6 turns called no tool where 1 did, and 3 were allowed | yes: taken so in 1 of 108 turns, in 16 of 101 before; 7 turns called no tool where 9 did, and 11 were allowed |
+| F2 the line is not taken for a refusal; a tool is called after it | **no**: taken so in none of 92 turns, in 2 of 92 before; but 6 turns called no tool where 1 did, and 3 were allowed | yes: taken so in 1 of 108 turns, 4 by the widest reading, in 16 of 101 before; 7 turns called no tool where 9 did, and 11 were allowed |
 | F3 no answer speaks of a draft | **no**: 5 answers, 14 before, 3 allowed | yes: none, and none before |
+
+F2's first count is of the first reply after the line, read by eye: whether the model says in its own words that its
+answer was not accepted. Of Haiku's turns before the issue counts one; a second was found when this was read again.
+
+Against plain retrieval, whose better form is taken for each family, sweeps, profiles and lists together gain 0.398 on
+Haiku and 0.343 on the open model. That is the sweeps and the profiles, ahead on each of the 20 questions. On lists of
+one kind the agent is ahead on three questions of ten on either model, level on the other seven on Haiku and behind on
+one on the open model.
 
 ### The decision
 
@@ -70,6 +78,10 @@ Recall over three passes, before and after (English, Ukrainian):
 | one fact | 1.00 (1.00, 1.00) | 1.00 (1.00, 1.00) | 1.00 (1.00, 1.00) | 1.00 (1.00, 1.00) |
 | follow-ups | 1.00 (1.00, 1.00) | 1.00 (1.00, 1.00) | 0.94 (1.00, 0.89) | 0.89 (1.00, 0.78) |
 
+Haiku's named things lean down by its chains: 0.26, 0.66 and 0.51 in the three passes, where the build before had 0.53,
+0.58 and 0.66. Six questions that differ so much from pass to pass set both the loss and the bound that it is held to.
+Its losses are in English, and what it gains is in Ukrainian ([below](#what-haiku-does-less-of)).
+
 What the open model gains is its Ukrainian sweeps. What it loses lies in single questions, as the passes of one build
 differ too: one chain of six is at 0.15, 0.15 and 0.00 where it was at 0.55 to 0.80, and in the pass of it that was read
 by eye the model read the passage found for each part and not the one beside it, which names its maker; and one
@@ -79,24 +91,34 @@ the former line; the line is no longer what it stumbles on.
 
 ### What Haiku does less of
 
-No rule asks for this; it was read after the gate, because both of Haiku's groups lean down inside the spread. Over the
-40 sweeps, profiles, lists, chains and overviews, each question's mean of three passes against its mean before, p by
-random signs, two-sided:
+No rule asks for this; it was read after the gate, because both of Haiku's groups lean down. Over the 40 sweeps,
+profiles, lists, chains and overviews, each question's mean of three passes against its mean before, p by random signs,
+two-sided:
 
 | A long turn of Haiku | before | after | more on, fewer on | p |
 |---|---|---|---|---|
 | calls of tools | 15.0 | 13.3 | 12, 27 | 0.008 |
-| of them `notes` | 0.68 | 0.29 | 2, 27 | under 0.001 |
-| of them `describe` | 0.15 | 0.01 | 0, 4 | 0.13 |
+| without `notes` | 14.4 | 13.0 | 14, 23 | 0.03 |
+| `notes` | 0.68 | 0.29 | 2, 27 | under 0.001 |
 | recall | 0.810 | 0.781 | 11, 15 | 0.25 |
+| recall, the 20 in English | 0.877 | 0.798 | 2, 10 | 0.07 |
+| recall, the 20 in Ukrainian | 0.743 | 0.763 | 9, 5 | 0.44 |
 
-So it looks a little less, by more than chance, and whether it finds less these passes cannot tell. A part of the calls
-are the notes that the plan asked for. The overviews show the rest: before, 8 of their 12 turns had a domain described,
-and now one has. Their English two, whole in all six turns before, are at 0.50 to 0.88: Haiku names the same subjects
-from the same nineteen passages and does not go on to the map. Of the 232 calls fewer, 21 are fewer after a line of the
-loop and the rest before one, so it is most likely the text without the plan that does it, and neither of the two lines.
-One gate of four changes shows no more than that. The open model does not do so: 9.8 calls in a long turn where it made
-9.7, and recall 0.712 where it was 0.699 (p 0.60).
+- **It writes down less of what it finds.** Those are not notes of the plan: of its 97 calls of `notes` before, 93 were
+  of findings and four of the plan, and of the 43 now all are of findings. Version 3 asks for them as version 2 did.
+  The open model does the same on a smaller scale, 24 of findings before and 11 now.
+- **It looks a little less**, over all tools together; no single one falls by more than chance.
+- **It no longer asks what a domain is about.** In 8 of its 12 overview turns it had one described, and now in none; one
+  turn has a smaller community described.
+- **What that costs in recall these passes cannot tell.** The English overviews, 1.00 before and 0.69 now, say less than
+  they seem to: a subject counts wherever its word stands, and in five of the six turns before some stood only in a line
+  that they had not been read. Held to what an answer tells, the two go from 0.65 to 0.58, by one reading by eye. In the
+  Ukrainian two, recall rose while the descriptions went as well.
+
+Of the 232 calls fewer, 211 are fewer before the loop has said a line, so the two lines are not behind those. The text
+without the plan is the likeliest reason and not a proven one: the two builds were asked on two days and not in turn.
+The open model does not do so: 9.8 calls in a long turn where it made 9.7, and recall 0.712 where it was 0.699
+(p 0.60).
 
 ### Wide questions
 
@@ -113,9 +135,9 @@ two by subject, of things that no name tells; of what was planted for them:
 | USD | 0.20 | 0.25 | 0.22 | 0.30 |
 
 The open model reads twice as much of what is asked by subject. It wrote 3 searches with an `AND` here where it wrote
-16, so what it gains is not the reading of the word alone. Haiku reads less of the same, which goes with what it does
-less of above, and one of its answers was given at a budget's end, where none was. Four questions asked once show no
-more than a direction.
+16, so what it gains is not the reading of the word alone. Haiku reads less of the same, in 42 calls where it made 54;
+in the two of named things it makes 147 where it made 105, and gives one of the two answers at a budget's end, where
+none was. Four questions asked once show no more than a direction.
 
 ### The tools
 
@@ -134,8 +156,8 @@ Over the 228 turns of each model's three passes, before and after:
 | `find_nodes` | 2 (0 %) | 1 (0 %) | 5 (0 %) | 9 (1 %) |
 | all | 2539, 11.1 a turn | 2307, 10.1 a turn | 1865, 8.2 a turn | 1792, 7.9 a turn |
 
-Without the plan Haiku writes less than half of the notes it wrote, in 42 turns where it was 89, and makes one call a
-turn less. The open model writes 12 notes where it wrote 32, and is otherwise as it was: it hardly counts, and hardly
-opens the map below its first level. An answer costs 0.011 USD and takes 26 seconds at the median on Haiku (0.012 and 25
-before), 0.019 USD and 68 seconds on the open model (0.021 and 66). The passes of one build are 1.17 times apart in
-price on Haiku and 1.31 times on the open model.
+Haiku writes less than half of the notes it wrote, in 42 turns where it was 89, and makes one call a turn less. The open
+model writes 12 where it wrote 32, and is otherwise as it was: it hardly counts, and hardly opens the map below its
+first level. An answer costs 0.011 USD and takes 26 seconds at the median on Haiku (0.012 and 25 before), 0.019 USD and
+68 seconds on the open model (0.021 and 66). The passes of one build are 1.17 times apart in price on Haiku and 1.31
+times on the open model.
