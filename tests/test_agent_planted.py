@@ -385,7 +385,9 @@ def test_a_sentence_beside_others_goes_into_the_paper_with_the_fewest() -> None:
     fact = Fact("f1", "It is said.")
     world.papers = [Paper(**of, passages=[[fact]] * n) for n in (2, 1, 2)] + [Paper("t", "uk", None, [])]
     assert world.beside(fact, ["t"], "en") and [len(one.passages) for one in world.papers] == [2, 2, 2, 0]
-    assert not world.beside(fact, ["another"], "en") and not World(random.Random(1)).beside(fact, ["t"], "en")
+    assert not world.beside(fact, ["another"], "en")
+    world.places = []
+    assert not world.beside(fact, ["t"], "en")
 
 
 def test_no_sentence_is_written_that_has_another_for_names_by_case(inflected: Built) -> None:
