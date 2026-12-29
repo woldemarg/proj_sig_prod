@@ -1,0 +1,6 @@
+f7b49a1014d2ea20d492db457f1b6f25d02c0963a0d6bac406bceb5cd47a1e18  ../../demos/agent-cases-2-dev/documents.jsonl
+b8bb21822d7ad1ec507085ade0238f326d30e0b2e1467294455169cc2dc6f02b  dev/questions.md
+34a01d0a6f60301d30e81ef68f0338cc492f2d2b7001ca57dc5b3605af8a4ee2  dev/truth.json
+51880a239f2da5b15ae6b3b0aae23037d0f7a579713fbba66beb7cfa13065a6c  test/documents.jsonl
+48f073484c56cefd246c6373df063306e208bea820f282f6226df84bfe83b6a4  test/questions.md
+f458685124966e7b3de7d1c868cac5459b83fdce2ff7fa70d1384c9f9d935c8b  test/truth.json

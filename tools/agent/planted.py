@@ -16,6 +16,13 @@ In a corpus with `cases` (docs/plans/agent-followup.md) a Ukrainian text writes 
 the sentences of `words/cases.json`, where `{x:ом}` gives each word of the name that ending. Every second question is
 Ukrainian, and what it asks about stands in texts of its own language, so that a measure is read for each; of one
 profile in each language a third stands in the other.
+
+In a corpus with `places` (docs/plans/agent-map-and-cases.md) a subject that no name tells has a place on the map: a
+document keeps to one topic of its trade, and the documents of a subject are those of a topic, of one in another trade
+and of a second in the first, in the three shares that `places` gives, and the rest are scattered over the other
+topics. It says more in more ways, by `words/varied.json`; a Ukrainian text writes an organization with a noun of its
+kind, in its case; a list tells which members the sentence that names them ties to the thing; and the truth knows the
+documents of every topic.
 """
 
 import datetime as dt
@@ -25,7 +32,7 @@ import random
 import re
 import sys
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -37,6 +44,7 @@ EVALS = HERE.parents[1] / "evals"
 DESIGN = json.loads((HERE / "design.json").read_text(encoding="utf-8"))
 WORDS = {language: json.loads((HERE / "words" / f"{language}.json").read_text("utf-8")) for language in ("en", "uk")}
 CASES = json.loads((HERE / "words" / "cases.json").read_text("utf-8"))  # said in place of `WORDS` in such a corpus
+VARIED = json.loads((HERE / "words" / "varied.json").read_text("utf-8"))  # said beside both, in a corpus with places
 ENDINGS = ("", "а", "у", "ом")  # of an invented name by its case: each ends in a hard consonant
 KINDS = ("report", "letter", "minutes", "manual")
 PASSAGES, PASSAGE = 4, 620  # passages of a document; the least characters of one, so that each is a chunk of its own
@@ -47,10 +55,25 @@ CYRILLIC = str.maketrans(dict(zip("abdefgiklmnoprstuvz", "абдефгіклмн
 Json = dict[str, Any]
 
 
+def joined(some: Any, more: Any) -> Any:
+    """Two parts of a vocabulary as one: a list goes on, and what one of them lacks is the other's."""
+    if isinstance(some, list):
+        return [*some, *more]
+    return some | {key: joined(some[key], one) if key in some else one for key, one in more.items()}
+
+
+CASED = {language: WORDS[language] | CASES[language] for language in WORDS}
+SAID = {language: joined(CASED[language], VARIED[language]) for language in WORDS}
+
+
 class Cased(str):
-    """A name each word of which takes the ending that a template asks for."""
+    """A name each word of which takes the ending that a template asks for, or a noun of its kind before it does."""
+
+    kind: Sequence[str] = ()
 
     def __format__(self, ending: str) -> str:
+        if self.kind:
+            return f"{self.kind[ENDINGS.index(ending)]} {self!s}"  # in «» the extractor misses about half of them
         return " ".join(word + ending for word in self.split())
 
 
@@ -70,6 +93,7 @@ class Paper:
     day: dt.date | None
     passages: list[list[Fact]]
     alone: bool = False  # no name stands in it that is not planted there
+    topic: str = ""  # what all of it is about, in a corpus with places
     title: str = ""
     text: str = ""
     kind: str = ""
@@ -82,6 +106,7 @@ class World:
 
     rng: random.Random
     cases: bool = False
+    places: list[float] = field(default_factory=list)
     asks: str = ""
     names: dict[str, Json] = field(default_factory=dict)
     papers: list[Paper] = field(default_factory=list)
@@ -91,7 +116,7 @@ class World:
 
     @property
     def words(self) -> dict[str, Json]:
-        return {of: WORDS[of] | CASES[of] for of in WORDS} if self.cases else WORDS
+        return SAID if self.places else CASED if self.cases else WORDS
 
     # What is planted.
 
@@ -116,6 +141,8 @@ class World:
         key = self.keep({"label": label, "form": form, "forms": [own]} | ({"apart": True} if apart else {}))
         if self.cases:
             self.spelt_twice(key)
+        if self.places and label == "organization":
+            self.names[key]["kind"] = VARIED["uk"]["kinds"][pattern.split()[-1]]
         return key
 
     def keep(self, named: Json) -> str:
@@ -145,7 +172,11 @@ class World:
 
     def form(self, key: str, language: str) -> str:
         named = self.names[key]
-        return Cased(named["other"]) if language == "uk" and "other" in named else str(named["form"])
+        if language != "uk" or "other" not in named:
+            return str(named["form"])
+        cased = Cased(named["other"])
+        cased.kind = named.get("kind", ())
+        return cased
 
     def fact(self, language: str, template: str, **of: str) -> Fact:
         """A sentence of `template`; what `of` gives by the key of a name is written as `language` spells it."""
@@ -157,10 +188,42 @@ class World:
     # Where it is planted.
 
     def paper(
-        self, *passages: list[Fact], language: str, trade: str | None = None, day: Any = ..., alone: bool = False
+        self,
+        *passages: list[Fact],
+        language: str,
+        trade: str | None = None,
+        day: Any = ...,
+        alone: bool = False,
+        topic: str = "",
     ) -> None:
         trade = trade or self.rng.choice(TRADES)
-        self.papers.append(Paper(trade, language, self.day() if day is ... else day, [*passages], alone))
+        self.papers.append(Paper(trade, language, self.day() if day is ... else day, [*passages], alone, topic))
+
+    def lie(self, count: int) -> list[tuple[str, str]]:
+        """The trades that `count` documents of a subject stand in, by turns; in a corpus with places the topics too:
+        by the shares, and the rest over the topics that are none of the three."""
+        if not self.places:
+            trades = self.rng.sample(TRADES, 4)
+            return [(trades[n % 4], "") for n in range(count)]
+        one, other = self.rng.sample(TRADES, 2)
+        first, third = self.rng.sample(TOPICS[one], 2)
+        homes = [(one, first), (other, self.rng.choice(TOPICS[other])), (one, third)]
+        lying = [home for home, share in zip(homes, self.places, strict=True) for _ in range(round(share * count))]
+        rest = [(trade, topic) for trade in TRADES for topic in TOPICS[trade] if (trade, topic) not in homes]
+        return lying + self.rng.sample(rest, count - len(lying))
+
+    def beside(self, fact: Fact, trades: list[str], language: str) -> bool:
+        """In a corpus with places, plants a sentence in a passage of its own of a document that is there, in one of
+        the trades and with the fewest others: whether there was one."""
+        free = [one.passages for one in self.papers if self.places and one.language == language and one.trade in trades]
+        least = min(map(len, free), default=PASSAGES)
+        if least < PASSAGES:
+            self.rng.choice([one for one in free if len(one) == least]).append([fact])
+        return least < PASSAGES
+
+    def known(self, **of: str) -> dict[str, str]:
+        """What an item says more in a corpus with places."""
+        return of if self.places else {}
 
     def day(self) -> dt.date:
         return dt.date(2019, 1, 1) + dt.timedelta(days=self.rng.randrange(6 * 365))
@@ -174,6 +237,7 @@ class World:
 
 
 TRADES = [*WORDS["en"]["groups"]]
+TOPICS = {trade: [*group["topics"]] for trade, group in WORDS["en"]["groups"].items()}
 
 
 def at(found: Any, *path: str) -> Any:
@@ -190,7 +254,11 @@ def texts(part: Any) -> Iterator[str]:
             yield from texts(one)
 
 
-VOCABULARY = {*re.findall(r"[^\W\d_]{3,}", " ".join(texts([WORDS, CASES])).lower())}
+def words_of(*parts: Any) -> set[str]:
+    return {*re.findall(r"[^\W\d_]{3,}", " ".join(texts(parts)).lower())}
+
+
+VOCABULARY = words_of(WORDS, CASES)
 
 
 def trade_of(trade: str, language: str) -> str:
@@ -223,7 +291,7 @@ def asked(world: World, n: int, *path: str, **of: str) -> Json:
 
 
 def sweeps(world: World, sizes: Json) -> Iterator[Json]:
-    for n, (label, kind) in enumerate(WORDS["en"]["types"].items()):
+    for n, (label, kind) in enumerate(world.words["en"]["types"].items()):
         items, halves = [], list[tuple[Fact, str]]()
         for _ in range(sizes["sweep_names"]):
             one, owner = world.name(label, world.rng.choice(kind["generic"])), world.name("organization")
@@ -239,15 +307,15 @@ def sweeps(world: World, sizes: Json) -> Iterator[Json]:
             for first in range(0, len(alike), 2):
                 world.paper(*alike[first : first + 2], language=language)
         yield asked(world, n, "types", label, "ask") | {"by": "type", "items": items}
-    for n, subject in enumerate(WORDS["en"]["subjects"]):
-        trades, items = world.rng.sample(TRADES, 4), []
-        for m in range(sizes["sweep_documents"]):
+    for n, subject in enumerate(world.words["en"]["subjects"]):
+        items = []
+        for trade, topic in world.lie(sizes["sweep_documents"]):
             language = world.language()
             fact = world.fact(language, world.pick(language, "subjects", subject, "says"))
-            world.paper([fact], trade=trades[m % 4], language=language)
+            world.paper([fact], trade=trade, language=language, topic=topic)
             items.append(item([fact]))
         yield asked(world, n, "subjects", subject, "ask") | {"by": "subject", "items": items}
-    for n, part in enumerate(WORDS["en"]["parts"]):
+    for n, part in enumerate(world.words["en"]["parts"]):
         trades, items, both = world.rng.sample(TRADES, sizes["sweep_trades"]), [], []
         joint = world.name("organization")
         for trade in trades:
@@ -296,31 +364,39 @@ def profiles(world: World, sizes: Json) -> Iterator[Json]:
             text = asked(world, n, "ask", "profile", x=x)
         for _ in range(sizes["profile_passing"]):  # said of it, and of no use to the question
             language = world.language()
-            world.paper(
-                [world.fact(language, world.pick(language, "passing"), x=x)], trade=trades[0], language=language
-            )
+            fact = world.fact(language, world.pick(language, "passing"), x=x)
+            if not world.beside(fact, trades, language):
+                world.paper([fact], trade=trades[0], language=language)
         yield record | text
 
 
 def rosters(world: World, sizes: Json) -> Iterator[Json]:
+    """In a corpus with places an item says how its member is tied, by the sentence that names it or by one beside it,
+    and a paper holds a plain fact of the thing, which no question of the gate asks for."""
     for n in range(DESIGN["questions"]["roster"]):
         x, trades = world.name("device"), world.rng.sample(TRADES, 2)
         papers = sizes["roster_long"] if n == 9 else sizes["roster_papers"]
         members = [world.name("organization") for _ in range(3 * papers)]
         world.spelt_twice(members[0])
-        bystander, said = world.name("organization"), dict[str, list[Fact]]()
+        bystander, said, named = world.name("organization"), dict[str, list[Fact]](), set[str]()
+        plain: Json = {}
         for m in range(papers):  # the first member is said of in the first and in the last, once in each spelling
             language = world.asks or ("en" if m == 0 else "uk" if m == papers - 1 else world.language())
             own = [*members[m::papers], *(members[:1] if m == papers - 1 else [])]
             near = [world.fact(language, world.pick(language, "roles"), x=x, n=one) for one in own[:2]]
             far = [world.fact(language, world.pick(language, "apart"), n=one) for one in own[2:]]
+            named.update(own[:2])
             for one, fact in zip(own, [*near, *far], strict=True):  # what `this machine` is, the near ones say
                 said.setdefault(one, []).extend([fact] if fact in near else [fact, *near])
             if m == 1:
                 far.append(world.fact(language, world.words[language]["bystander"], n=bystander))
+            if m == 2 and world.places:
+                what, value = [*WORDS["en"]["asked"]][n % 3], world.number()
+                far.append(world.fact(language, world.pick(language, "stated", what), x=x, n=value))
+                plain = {"plain": item(far[-1:], value) | asked(world, n, "asked", what, x=x)}
             world.paper(near, far, trade=trades[m % 2], language=language, alone=True)
-        items = [item(facts, one) for one, facts in said.items()]
-        yield asked(world, n, "ask", "roster", x=x) | {"about": x, "items": items, "bystanders": [bystander]}
+        items = [item(facts, one) | world.known(tie="near" if one in named else "apart") for one, facts in said.items()]
+        yield asked(world, n, "ask", "roster", x=x) | {"about": x, "items": items, "bystanders": [bystander]} | plain
 
 
 def focused(world: World, _: Json) -> Iterator[Json]:
@@ -398,9 +474,10 @@ def overviews(world: World, _: Json) -> Iterator[Json]:
         stems = [stem for language in WORDS for stem in at(WORDS[language], "groups", *path, "stems")]
         return world.keep({"label": "topic", "form": stems[0], "forms": [[one] for one in stems]})
 
-    yield asked(world, 0, "ask", "corpus") | {"by": "corpus", "items": [item([], topic(one)) for one in TRADES]}
+    items = [item([], topic(one)) | world.known(papers=one) for one in TRADES]
+    yield asked(world, 0, "ask", "corpus") | {"by": "corpus", "items": items}
     for n, trade in enumerate(world.rng.sample(TRADES, DESIGN["questions"]["overview"] - 1), 1):
-        items = [item([], topic(trade, "topics", one)) for one in WORDS["en"]["groups"][trade]["topics"]]
+        items = [item([], topic(trade, "topics", one)) | world.known(papers=f"{trade}, {one}") for one in TOPICS[trade]]
         yield asked(world, n, "ask", "domain", trade=trade) | {"by": "domain", "items": items}
 
 
@@ -413,10 +490,11 @@ FAMILIES = {
 # The documents.
 
 
-def filler(world: World, trade: str, language: str) -> Iterator[str]:
-    """Sentences on one topic of a trade, without an end: a clause of it, with a beginning or an end of its own."""
+def filler(world: World, trade: str, topic: str, language: str) -> Iterator[str]:
+    """Sentences on one topic of a trade, any if none is given, without an end: a clause of it, with a beginning or an
+    end of its own."""
     words, rng = WORDS[language], world.rng
-    acts = words["groups"][trade]["topics"][rng.choice([*words["groups"][trade]["topics"]])]["acts"]
+    acts = words["groups"][trade]["topics"][topic or rng.choice(TOPICS[trade])]["acts"]
     while True:
         for act in rng.sample(acts, len(acts)):
             lead, tail = rng.choice(words["leads"]), rng.choice(words["tails"]).format(n=rng.randint(2, 59))
@@ -437,7 +515,7 @@ def written(world: World, paper: Paper, own: dict[str, list[str]], n: int) -> di
     rng, spans, passages = world.rng, dict[str, tuple[int, int]](), []
     for planted in [*paper.passages, *([] for _ in range(PASSAGES - len(paper.passages)))]:
         said: list[Fact] = [*planted]
-        more, some = filler(world, paper.trade, paper.language), dict(own)
+        more, some = filler(world, paper.trade, paper.topic, paper.language), dict(own)
         if not planted and not paper.alone and rng.random() < 0.6:
             person, other = rng.sample(some["person"], 2)
             of = {label: rng.choice(names) for label, names in some.items()} | {"person": person, "other": other}
@@ -459,9 +537,12 @@ def written(world: World, paper: Paper, own: dict[str, list[str]], n: int) -> di
     return spans
 
 
-def built(seed: int, comparison: dict[str, int], cases: bool = False) -> tuple[list[Json], Json]:
+def built(
+    seed: int, comparison: dict[str, int], cases: bool = False, places: Iterable[float] = ()
+) -> tuple[list[Json], Json]:
     """The documents of a seed, and its truth: `comparison` says how many questions of each of its cases there are."""
-    world, questions = World(random.Random(seed), cases), list[Json]()
+    world, questions = World(random.Random(seed), cases, [*places]), list[Json]()
+    world.stems |= words_of(VARIED) if places else set()
     sizes = DESIGN["sizes"] | {"comparison": comparison}
     own = cast(world)
     for family, plant in FAMILIES.items():
@@ -477,14 +558,19 @@ def built(seed: int, comparison: dict[str, int], cases: bool = False) -> tuple[l
     while len(world.papers) < DESIGN["documents"]:
         world.paper(language=world.language())
     world.rng.shuffle(world.papers)
-    facts, documents = dict[str, Json](), list[Json]()
+    facts, documents, topics = dict[str, Json](), list[Json](), dict[str, list[str]]()
     for n, paper in enumerate(world.papers, 1):
         key = str(uuid.UUID(int=world.rng.getrandbits(128), version=4))
+        if places:
+            paper.topic = paper.topic or world.rng.choice(TOPICS[paper.trade])
+            for one in (paper.trade, f"{paper.trade}, {paper.topic}"):
+                topics.setdefault(one, []).append(key)
         for fact, (start, end) in written(world, paper, own[paper.trade], n).items():
             facts[fact] = {"document": key, "start": start, "end": end}
         metadata = {"kind": paper.kind} | ({"date": paper.day.isoformat()} if paper.day else {})
         documents.append({"external_id": key, "title": paper.title, "text": paper.text, "metadata": metadata})
-    return documents, {"seed": seed, "names": world.names, "facts": facts, "questions": questions}
+    truth = {"seed": seed, "names": world.names, "facts": facts, "questions": questions}
+    return documents, truth | ({"papers": topics} if places else {})
 
 
 def listed(corpus: str, truth: Json) -> str:

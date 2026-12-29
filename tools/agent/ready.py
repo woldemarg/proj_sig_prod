@@ -6,7 +6,9 @@
 `<set>` is a committed corpus of the design by its name, or the directory that `planted.py` wrote. `load` creates the
 corpus under the design's entity types and the deployment's profiles, but for the analytics one, which takes the
 design's values: at the shipped ones the domains of so small a map are two to five, by the order in which its chunks
-were filed. It registers each document with its day and kind, seals them and waits until their map is served.
+were filed; and a corpus with `places` a finer first level, by which its five largest communities hold as much of it as
+those of the lifelong corpus do. It registers each document with its day and kind, seals them and waits until their map
+is served.
 `check` prints counts, no name of the corpus's, and exits 1 where one of these does not hold:
 
 - the corpus's current documents are those that were written, and none of an earlier draw;
@@ -32,7 +34,7 @@ from typing import Any
 import httpx
 import psycopg
 from ig_ingestion import loader
-from planted import DESIGN, placed, stored
+from planted import DESIGN, placed, stored, told
 from score import folded, score, share, stated, truthful
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "compose"))  # as pytest's `pythonpath` has it
@@ -56,36 +58,40 @@ WHERE corpus_id = %(corpus)s AND r.current AND c.status = 'active' AND c.level =
 """
 
 
-def mapped(api: httpx.Client, corpus: str) -> None:
-    """Binds the corpus to the shipped analytics profile with the design's values in it."""
+def mapped(api: httpx.Client, corpus: str, values: Json) -> None:
+    """Binds the corpus to the shipped analytics profile with the design's `values` in it."""
     [shipped] = json.loads(files("ig_analytics").joinpath("live.json").read_text("utf-8"))
-    profile = {"kind": "analytics", "name": "agent-gate", "config": shipped["config"] | DESIGN["analytics"]}
+    profile = {"kind": "analytics", "name": "agent-gate", "config": shipped["config"] | values}
     registered = api.post("/v1/profiles", json=profile).raise_for_status().json()["profile_id"]
     record = api.get(f"/v1/corpora/{corpus}").raise_for_status().json()
     profiles = record["profiles"] | {"analytics": registered}
     api.put(f"/v1/corpora/{corpus}", json={"title": record["title"], "profiles": profiles}).raise_for_status()
 
 
-def load(api: httpx.Client, corpus: str, documents: Path) -> None:
+def load(api: httpx.Client, corpus: str, of: str | Path) -> None:
     types = {"entities": [{"label": label} for label in DESIGN["entity_types"]]}
     created = api.put(f"/v1/corpora/{corpus}", json={"title": corpus, "entity_types": types})
     if created.status_code != 409:  # there from an earlier run, which this one goes on with
         created.raise_for_status()
-    mapped(api, corpus)
-    loader.load(api, corpus, corpus, loader.jsonl(documents))
+    mapped(api, corpus, DESIGN["analytics"] | (DESIGN["places"]["analytics"] if "papers" in told(of) else {}))
+    loader.load(api, corpus, corpus, loader.jsonl(placed(of)[0]))
     while not waves.served(api, corpus):
         time.sleep(waves.POLL)
 
 
-def where(facts: Json, current: Rows) -> dict[str, set[str]]:
-    """The references that give each planted sentence: the chunks that hold it whole, and with one its document."""
+def where(truth: Json, current: Rows) -> dict[str, set[str]]:
+    """The references that give each planted sentence: the chunks that hold it whole, and with one its document. Of a
+    topic whose documents the truth knows, every chunk of theirs and they."""
     chunks = defaultdict[str, Rows](list)
     for external_id, *chunk in current:
         chunks[external_id].append(tuple(chunk))
     found = dict[str, set[str]]()
-    for key, at in facts.items():
+    for key, at in truth["facts"].items():
         holding = [one for one in chunks[at["document"]] if one[2] <= at["start"] and at["end"] <= one[3]]
         found[key] = {f"chunk:{chunk}" for _, chunk, *_ in holding} | {f"document:{one[0]}" for one in holding}
+    for key, papers in truth.get("papers", {}).items():
+        of = [one for paper in papers for one in chunks[paper]]
+        found[key] = {f"chunk:{one[1]}" for one in of} | {f"document:{one[0]}" for one in of}
     return found
 
 
@@ -130,13 +136,13 @@ def check(url: str, corpus: str, of: str | Path, run: Path) -> bool:
         current, links, [(domains,)] = (
             conn.execute(query, {"corpus": corpus}).fetchall() for query in (CURRENT, LINKED, DOMAINS)
         )
-    given, least = where(truth["facts"], current), DESIGN["checks"]
-    whole = sum(bool(refs) for refs in given.values())
+    given, least = where(truth, current), DESIGN["checks"]
+    whole = sum(bool(given[fact]) for fact in truth["facts"])
     same = {one[0] for one in current} == {one["external_id"] for one in documents}
     names = {written: pair for written, pair in linked(truth, documents, given, links).items() if pair[1]}
     wrong = scored(truth, given)
     print(f"{len(documents)} documents, {'all' if same else 'NOT those'} of the corpus's; {domains} domains")
-    print(f"{whole} of {len(given)} planted sentences in a chunk")
+    print(f"{whole} of {len(truth['facts'])} planted sentences in a chunk")
     for written, (held, every) in names.items():
         print(f"{held} of {every} names linked, {held / every:.3f}: {written}")
     print(f"{len(truth['questions'])} questions, the scorer wrong on {wrong or 'none'}")
@@ -146,7 +152,7 @@ def check(url: str, corpus: str, of: str | Path, run: Path) -> bool:
     kept = {key: sorted(refs) for key, refs in given.items()}
     run.mkdir(parents=True, exist_ok=True)
     (run / "where.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
-    return same and formed and whole == len(given) and not wrong
+    return same and formed and whole == len(truth["facts"]) and not wrong
 
 
 def main(what: str, corpus: str, of: str, *run: str) -> int:
@@ -155,7 +161,7 @@ def main(what: str, corpus: str, of: str, *run: str) -> int:
         return 0 if check(os.environ["IG_ADMIN_DATABASE_URL"], corpus, of, Path(out)) else 1
     headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
     with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as api:
-        load(api, corpus, placed(of)[0])
+        load(api, corpus, of)
     return 0
 
 

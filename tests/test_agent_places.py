@@ -12,7 +12,7 @@ import httpx
 import places
 import pytest
 from navigationtest import written
-from places import Asked, Json, Placed, Row, lifelong, planted, printed, rows, rules, share
+from places import Asked, Json, Placed, Row, accepted, lifelong, of_papers, planted, printed, rows, rules, share
 
 HOLDS = {"community:1": range(5), "community:2": range(5, 7), "community:3": range(7, 10)}  # of ten passages
 NEAR = (5, 6, 7, 0)  # nearest to whatever is asked
@@ -187,21 +187,90 @@ def test_the_program_ends_with_0_where_both_rules_hold(of: str, held: bool, monk
     asked = [Asked(("one", "en"), True, "A?", chunks(1))] * 5
     monkeypatch.setattr(places, "current", lambda url, corpus: [("chunk:1", f"{url} {corpus}")])
     monkeypatch.setattr(places, "lifelong", lambda at, served: asked if served == [("chunk:1", "url c")] else [])
-    monkeypatch.setattr(places, "planted", lambda name, at: asked if name == "planted" else [])
+    monkeypatch.setattr(places, "told", lambda name: {"questions": name})
+    monkeypatch.setattr(places, "planted", lambda truth, at: asked if truth["questions"] == "planted" else [])
     monkeypatch.setattr(places, "rows", lambda placed, _: [row(0.6, 0.6, 0.1 if held else 0.6)] * (placed.most - 2))
     for name in ("IG_API_URL", "IG_API_TOKEN", "IG_ADMIN_DATABASE_URL"):
         monkeypatch.setenv(name, "url" if "DATABASE" in name else "http://a")
     assert places.main(of, "c", "folder", "7") == (not held)
 
 
+def shaped(passages: Any, largest: Any, outside: float, without: float) -> Row:
+    of = row(0, passages, largest)
+    return of._replace(outside=Fraction(str(outside)), without=Fraction(str(without)))
+
+
+@pytest.mark.parametrize(
+    ("chunks", "sentences", "read"),
+    [
+        (shaped(0.6, 0.1, 0.25, 0), shaped(0.7, 0.1, 0, 0.45), (True, True, True)),
+        (shaped(0.6, 0.1, 0.25, 0), shaped(0.7, 0.1, 0, 0.46), (True, True, False)),  # less than a quarter more
+        (shaped(0.6, 0.1, 0.25, 0), shaped(0.9, 0.1, 0, 0.51), (True, True, False)),  # half is found without the map
+        (shaped(0.6, 0.1, 0.4, 0), shaped(0.7, 0.1, 0, 0.45), (True, True, True)),
+        (shaped(0.6, 0.1, 0.41, 0), shaped(0.7, 0.1, 0, 0.45), (False, True, True)),  # more scattered than a real one
+        (shaped(0.6, 0.1, 0.19, 0), shaped(0.7, 0.1, 0, 0.45), (False, True, True)),
+        (shaped(0.4, 0.1, 0.25, 0), shaped(0.7, 0.1, 0, 0.45), (False, True, True)),
+        (shaped(0.6, 0.6, 0.25, 0), shaped(0.7, 0.7, 0, 0.45), (False, True, True)),  # above the largest on none
+        (shaped(0.6, 0.1, 0.25, 0), shaped(0.49, 0.1, 0, 0.2), (True, False, True)),
+    ],
+)
+def test_a_corpus_is_accepted_by_its_shape_by_its_sentences_and_by_the_room_that_it_leaves(
+    monkeypatch: pytest.MonkeyPatch, chunks: Row, sentences: Row, read: tuple[bool, ...]
+) -> None:
+    monkeypatch.setitem(places.DESIGN, "places", {"primer": "passages", "outside": 0.3, "outside_by": 0.1})
+    held = accepted([chunks] * 5, [sentences] * 5)
+    assert tuple(holds for _, holds, _ in held) == read
+    assert [name for name, _, _ in held] == ["S0b, of its papers' chunks", "its sentences", "room"]
+
+
+def test_a_corpus_is_accepted_by_the_way_that_was_chosen_on_the_real_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(places.DESIGN, "places", {"primer": "passages", "outside": 0.3, "outside_by": 0.1})
+    ways = {"ranked": (Fraction(9, 10), Fraction(1, 5))}
+    [chunks, sentences] = [
+        one._replace(ways=one.ways | ways) for one in (shaped(0.4, 0.1, 0.3, 0), shaped(0.4, 0.1, 0, 0.1))
+    ]
+    assert [holds for _, holds, _ in accepted([chunks] * 5, [sentences] * 5)] == [False, False, True]
+
+
+@pytest.mark.parametrize("room", [True, False])
+def test_a_corpus_with_places_is_read_by_its_papers_and_by_its_sentences(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], room: bool
+) -> None:
+    sweep = {"family": "sweep", "by": "subject", "language": "en", "question": "A?", "items": [{"facts": ["f1"]}]}
+    truth = {"questions": [sweep] * 5, "facts": {"f1": {"document": "d1"}}, "papers": {}}
+    (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
+    (tmp_path / "where.json").write_text('{"f1": ["chunk:5"]}', encoding="utf-8")
+    monkeypatch.setitem(places.DESIGN, "places", {"primer": "passages", "outside": 0.3, "outside_by": 0.1})
+    for name, value in (("IG_ADMIN_DATABASE_URL", "u"), ("IG_API_URL", "http://a"), ("IG_API_TOKEN", "t")):
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(places, "current", lambda url, corpus: [("chunk:1", "d1"), ("chunk:2", "d1")])
+    chunks, sentences = shaped(0.6, 0.1, 0.25, 0), shaped(0.7, 0.1, 0, 0.45 if room else 0.46)
+    monkeypatch.setattr(
+        places, "rows", lambda _, asked: [chunks if len(one.facts) == 2 else sentences for one in asked]
+    )
+    assert places.main(str(tmp_path), "c", str(tmp_path)) == (0 if room else 1)
+    told = capsys.readouterr().out
+    assert "| its papers' chunks | en | 5 |" in told and "| sweep of no name | en | 5 |" in told
+    assert f"| room | {'yes' if room else 'NO'} |" in told
+
+
+def test_the_chunks_of_the_papers_of_a_subject_bear_on_it() -> None:
+    subject = {"family": "sweep", "by": "subject", "language": "uk", "question": "Які?"}
+    subject |= {"items": [{"facts": ["f1"]}, {"facts": ["f1", "f2"]}]}
+    questions = [subject, subject | {"by": "type"}, subject | {"family": "profile", "by": "plain"}]
+    facts = {"f1": {"document": "d1"}, "f2": {"document": "d2"}, "f3": {"document": "d3"}}
+    truth = {"questions": questions, "facts": facts}
+    served = [("chunk:1", "d1"), ("chunk:2", "d2"), ("chunk:3", "d3"), ("chunk:4", "d1")]
+    assert of_papers(truth, served) == [Asked(("its papers' chunks", "uk"), True, "Які?", chunks(1, 4, 2))]
+
+
 def test_what_was_planted_for_a_question_bears_on_it(tmp_path: Path) -> None:
     named = {"family": "sweep", "by": "type", "language": "en", "question": "Which?", "items": [{"facts": ["f1"]}]}
     subject = named | {"by": "subject", "language": "uk", "items": [{"facts": ["f1"]}, {"facts": ["f1", "f2"]}]}
     overview = {"family": "overview", "language": "en", "question": "What?", "items": [{"facts": []}]}
-    (tmp_path / "truth.json").write_text(json.dumps({"questions": [named, subject, overview]}), encoding="utf-8")
     (tmp_path / "where.json").write_text('{"f1": ["chunk:5"], "f2": ["chunk:9", "chunk:8"]}', encoding="utf-8")
     f1, f2 = {"chunk:5"}, {"chunk:9", "chunk:8"}
-    assert planted(str(tmp_path), tmp_path) == [
+    assert planted({"questions": [named, subject, overview]}, tmp_path) == [
         Asked(("sweep", "en"), False, "Which?", [f1]),
         Asked(("sweep of no name", "uk"), True, "Which?", [f1, f2]),
     ]
