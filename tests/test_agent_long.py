@@ -12,7 +12,7 @@ import agent_gate
 import httpx
 import long
 import pytest
-from agent_gate import Refused, Run
+from agent_gate import Refused, Run, sentences
 from gatetest import DOCUMENT, HAIKU, SIZE, TOOK
 from planted import DESIGN, dataset, stored, told
 from score import folded, refs, stated, truthful
@@ -27,7 +27,10 @@ def chatless(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("IG_CHAT_PROVIDER", "")  # a run's record says it
 
 
-@pytest.fixture(scope="module", params=["wide", "wide-test", "talks", "follows", "follows-test"])
+MANY = {"wide": 6, "wide-test": 4, "wide-2": 8, "wide-test-2": 6, "talks": 48, "follows": 30, "follows-test": 30}
+
+
+@pytest.fixture(scope="module", params=MANY)
 def what(request: pytest.FixtureRequest) -> str:
     return str(request.param)
 
@@ -36,13 +39,13 @@ def test_every_question_of_the_lists_is_one_of_the_corpus_it_names_in_its_langua
     own, _ = long.truth(what)
     asked = long.questions(what)
     assert long.LONG[what]["set"] in DESIGN["committed"]
-    assert len(asked) == {"wide": 6, "wide-test": 4, "talks": 48, "follows": 30, "follows-test": 30}[what]
+    assert len(asked) == MANY[what]
     for key, one in asked.items():
         assert key == one["id"] and key.rsplit("-", 1)[0] == one["family"]  # by which the ledger tells a family
         assert {own[part]["language"] for part in one["parts"]} <= {one["language"]} and len(one["question"]) < QUESTION
 
 
-@pytest.mark.parametrize("what", ["wide", "wide-test"])
+@pytest.mark.parametrize("what", ["wide", "wide-test", "wide-2", "wide-test-2"])
 def test_a_wide_question_asks_for_each_of_its_parts_in_their_own_words(what: str) -> None:
     own, _ = long.truth(what)
     for one in long.questions(what).values():
@@ -51,6 +54,35 @@ def test_a_wide_question_asks_for_each_of_its_parts_in_their_own_words(what: str
         assert points == [f"{n}. {own[part]['question']}" for n, part in enumerate(one["parts"], 1)]
         if one["family"] == "subject":  # none of its parts names a thing, or asks for the things of a type
             assert all("about" not in own[part] and own[part]["by"] != "type" for part in one["parts"])
+
+
+@pytest.mark.parametrize("what", ["wide-2", "wide-test-2"])
+def test_the_wide_questions_by_subject_ask_for_every_subject_of_no_name_but_a_few(what: str) -> None:
+    own, _ = long.truth(what)
+    lists = [one["parts"] for one in long.questions(what).values() if one["family"] == "subject"]
+    assert [[own[part].get("by") for part in parts[:3]] for parts in lists] == [["subject", "subject", "question"]] * 4
+    assert all(own[parts[3]]["family"] == "overview" for parts in lists)
+    assert len({part for parts in lists for part in parts}) == 16
+
+
+@pytest.mark.parametrize("corpus", long.LONG["continuations"]["sets"])
+def test_a_continuation_asks_a_plain_fact_that_stands_in_a_paper_of_its_list(corpus: str) -> None:
+    documents, truth = stored(corpus)
+    texts, own = {one["external_id"]: one["text"] for one in documents}, {one["id"]: one for one in truth["questions"]}
+    asked = {fact for one in own.values() for item in one["items"] for fact in item["facts"]}
+    after = long.LONG["continuations"]["after"]
+    assert {language: len(lists) for language, lists in after.items()} == {"en": 5, "uk": 5}
+    for language, lists in after.items():
+        for listed in lists:
+            plain, name = own[listed]["plain"], truth["names"][own[listed]["about"]]
+            [fact], [value] = plain["facts"], plain["state"]
+            at = truth["facts"][fact]
+            said = folded(texts[at["document"]][at["start"] : at["end"]])
+            assert stated(name, said) and stated(truth["names"][value], said) and fact not in asked
+            assert at["document"] in {
+                truth["facts"][one]["document"] for item in own[listed]["items"] for one in item["facts"]
+            }
+            assert plain["language"] == own[listed]["language"] == language and stated(name, folded(plain["question"]))
 
 
 @pytest.mark.parametrize(("what", "corpus"), [("follows", "dev-cases"), ("follows-test", "test-cases")])
@@ -228,6 +260,19 @@ def test_an_answer_that_mixes_two_things_of_one_name_is_told_of(tmp_path: Path, 
     other = kept.names[kept.own[part]["mixed"][0]]["form"]
     kept.states(key, f"{kept.true(*kept.asked[key]['parts'])}\n- {other}")
     assert mixed() == [key]
+
+
+def test_a_topic_of_a_wide_question_is_told_by_its_words_and_not_by_the_marks_of_the_other_parts(wide: Kept) -> None:
+    asked = wide.asked["subject-1"]
+    *sweeps, overview = asked["parts"]
+    wide.states("subject-1", wide.true(*sweeps))
+    held = [one | {"papers": "p"} for one in wide.own[overview]["items"]]
+    own = wide.own | {overview: wide.own[overview] | {"items": held}}
+    where = wide.where | {"p": set[str]().union(*wide.where.values())}  # each mark is of a paper of every topic
+    records = {"subject-1": json.loads((wide.arm / "subject-1.json").read_text("utf-8")) | {"asked": asked}}
+    long.held(own, wide.names, sentences("dev-cases"), where, records)
+    assert [all(part) for part in records["subject-1"]["score"]["each"]] == [True] * len(sweeps) + [False]
+    assert not any(records["subject-1"]["score"]["each"][-1])
 
 
 def test_what_a_name_has_to_do_with_a_thing_is_held_to_its_source(tmp_path: Path) -> None:

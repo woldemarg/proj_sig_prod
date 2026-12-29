@@ -30,6 +30,9 @@ found by the question's words alone. An overview has no planted passage and a co
 so neither is a part of it. The third has a line for each question that the rules read, in the set's order. Prints
 shares, no name of the corpus's. A question that the service could not embed is not
 read. It ends with 0 where both rules hold.
+
+A planted corpus with `places` (`planted.py`) is read twice, by its sentences and by every current chunk of the papers
+that hold them, as the lifelong one is, and ends with 0 where it is `accepted`.
 """
 
 import hashlib
@@ -45,17 +48,18 @@ from typing import Any, NamedTuple
 
 import httpx
 import psycopg
-from agent_gate import table
+from agent_gate import number, table
 from ig_agent import catalogue
 from ig_agent.loop import NEAREST
 from ig_agent.navigation import Navigation, Reader
-from planted import EVALS, told
+from planted import DESIGN, EVALS, told
 from ready import CURRENT
 from score import ahead
 
 Json = dict[str, Any]
 Facts = list[set[str]]  # what bears on a question, each by the references that give it
-ROOM, HALF, TWICE, CHANCE = 1_000_000, 0.5, 2, 0.05  # characters of a result, so that none is cut; what S0 asks for
+ROOM = 1_000_000  # characters of a result, so that none is cut
+HALF, TWICE, CHANCE, QUARTER = 0.5, 2, 0.05, Fraction(1, 4)  # what S0 asks for, and a corpus that leaves the map room
 UNNAMED = ("subject", "question")  # what a sweep goes by that names no thing
 PRIMERS, WAYS = ("ranked", "passages"), ("ranked", "passages", "largest", "topics", "oracle")
 SHAPE = ("first", "second", "third", "outside", "without the map")
@@ -188,12 +192,12 @@ def places(some: list[Row], way: str) -> tuple[bool, str]:
     return held >= HALF and lift >= TWICE, f"{way} {float(held):.2f}, {float(lift):.1f} times the corpus's"
 
 
-def rules(judged: list[Row]) -> list[tuple[str, bool, str]]:
+def rules(judged: list[Row], primers: Iterable[str] = PRIMERS) -> list[tuple[str, bool, str]]:
     """S0a: the map has places. S0b: one of the two ways that a turn has finds them, and is above the largest nodes on
     more questions than chance gives; of two that hold, the one with the greater share at the median is the primer."""
-    found = {way: places(judged, way) for way in ("oracle", *PRIMERS)}
+    found = {way: places(judged, way) for way in ("oracle", *primers)}
     said, holding = [found["oracle"]], list[str]()
-    for way in PRIMERS:
+    for way in primers:
         wins, differ, chance = ahead([(row.ways[way][0], row.ways["largest"][0]) for row in judged])
         said.append((found[way][0] and chance < CHANCE, f"{found[way][1]}, above the largest on {wins} of {differ}"))
         if said[-1][0]:
@@ -237,11 +241,42 @@ def printed(questions: list[Asked], found: list[Row]) -> bool:
     return all(holds for _, holds, _ in read)
 
 
-def planted(of: str, folder: Path) -> list[Asked]:
+def accepted(papers: list[Row], sentences: list[Row]) -> list[tuple[str, bool, str]]:
+    """What a corpus in which a subject has a place is taken by, read by the primer that `design.json` names: that way
+    finds the chunks of a subject's papers, as S0b asks, and what was planted in them, by the same two numbers; as much
+    of a subject lies outside the nodes that lead as on the corpus that its shares were measured on; and room, that the
+    nodes hold a quarter more of what was planted than a turn finds without them, and that this is no more than half."""
+    of = DESIGN["places"]
+    outside, without = median(row.outside for row in papers), median(row.without for row in sentences)
+    held = median(row.ways[of["primer"]][0] for row in sentences)
+    _, shaped, shape = rules(papers, [of["primer"]])[1]
+    near = abs(outside - number("outside", "places")) <= number("outside_by", "places")
+    return [
+        ("S0b, of its papers' chunks", shaped and near, f"{shape}; outside {float(outside):.2f} for {of['outside']}"),
+        ("its sentences", *places(sentences, of["primer"])),
+        ("room", without <= HALF and held >= without + QUARTER, f"{float(held):.2f}, without {float(without):.2f}"),
+    ]
+
+
+def of_papers(truth: Json, chunks: Iterable[tuple[str, str]]) -> list[Asked]:
+    """The sweeps of a planted corpus that name no thing, each with those of the `chunks`, told with their documents'
+    ids, that the papers of its planted sentences hold."""
+    held, found = dict[str, Facts](), list[Asked]()
+    for ref, document in chunks:
+        held.setdefault(document, []).append({ref})
+    for one in truth["questions"]:
+        if one["family"] == "sweep" and one["by"] in UNNAMED:
+            papers = dict.fromkeys(truth["facts"][fact]["document"] for item in one["items"] for fact in item["facts"])
+            facts = [fact for paper in papers for fact in held[paper]]
+            found.append(Asked(("its papers' chunks", one["language"]), True, one["question"], facts))
+    return found
+
+
+def planted(truth: Json, folder: Path) -> list[Asked]:
     """The questions that something was planted for, each with its sentences."""
     where = {fact: set(refs) for fact, refs in json.loads((folder / "where.json").read_text("utf-8")).items()}
     found = list[Asked]()
-    for one in told(of)["questions"]:
+    for one in truth["questions"]:
         facts = dict.fromkeys(fact for item in one.get("items", []) for fact in item["facts"])
         nameless = one["family"] == "sweep" and one["by"] in UNNAMED
         kind = "sweep of no name" if nameless else one["family"]
@@ -250,18 +285,27 @@ def planted(of: str, folder: Path) -> list[Asked]:
     return found
 
 
+def suite(folder: Path) -> list[tuple[Json, str]]:
+    """The questions over the lifelong corpus, each with its text, which is the one that the suite names."""
+    texts, questions = (
+        json.loads((folder / "questions.json").read_text("utf-8")),
+        json.loads(LIFELONG.read_text("utf-8")),
+    )
+    for one in questions:
+        if hashlib.sha256(texts[one["id"]].encode()).hexdigest() != one["sha256"]:
+            raise SystemExit(f"{one['id']}: the text is not the one that the suite names")
+    return [(one, texts[one["id"]]) for one in questions]
+
+
 def lifelong(folder: Path, chunks: Iterable[tuple[str, str]]) -> list[Asked]:
     """The questions over the lifelong corpus, each with those of the `chunks`, told with their documents' ids, that its
     rubrics hold."""
     rubric = {one["id"]: one["topic"] for one in json.loads((folder / "manifest.json").read_text("utf-8"))["documents"]}
-    texts, held = json.loads((folder / "questions.json").read_text("utf-8")), dict[str, Facts]()
+    held = dict[str, Facts]()
     for ref, document in chunks:
         held.setdefault(rubric[document], []).append({ref})
     found = list[Asked]()
-    for one in json.loads(LIFELONG.read_text("utf-8")):
-        text = texts[one["id"]]
-        if hashlib.sha256(text.encode()).hexdigest() != one["sha256"]:
-            raise SystemExit(f"{one['id']}: the text is not the one that the suite names")
+    for one, text in suite(folder):
         kind = "one rubric" if len(one["rubrics"]) == 1 else "several rubrics"
         facts = [fact for code in one["rubrics"] for fact in held[code]]
         found.append(Asked((kind, ""), True, text, facts))
@@ -275,13 +319,22 @@ def current(url: str, corpus: str) -> list[tuple[str, str]]:
 
 
 def main(of: str, corpus: str, folder: str, most: str = "5") -> int:
-    at = Path(folder)
-    lasting = of == "lifelong"
-    questions = lifelong(at, current(os.environ["IG_ADMIN_DATABASE_URL"], corpus)) if lasting else planted(of, at)
+    at, truth = Path(folder), {} if of == "lifelong" else told(of)
+    chunks = current(os.environ["IG_ADMIN_DATABASE_URL"], corpus) if not truth or "papers" in truth else []
+    questions = planted(truth, at) if truth else lifelong(at, chunks)
     headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
     with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as client:
-        found = rows(Placed(client, corpus, int(most)), questions)
-    return 0 if printed(questions, found) else 1
+        placed = Placed(client, corpus, int(most))
+        found = rows(placed, questions)
+        if "papers" not in truth:
+            return 0 if printed(questions, found) else 1
+        papers = of_papers(truth, chunks)
+        beside = rows(placed, papers)
+    printed(papers, beside)
+    printed(questions, found)
+    read = accepted(beside, [row for one, row in zip(questions, found, strict=True) if one.judged])
+    table(["accepted by", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in read])
+    return 0 if all(holds for _, holds, _ in read) else 1
 
 
 if __name__ == "__main__":

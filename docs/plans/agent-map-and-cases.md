@@ -103,8 +103,9 @@ truth before version 2 is shaped (A5H.3). The opening of a turn reads the 20 nea
 **6. The generator** (`tools/agent/planted.py`, 550 lines; a corpus's options are keys of its entry in `design.json`,
 as `cases` and `comparison` are). The four artificial things that #489 names, where they stand:
 
-- English organization names carry a kind word in 200 of 200, Ukrainian in 93 of 160: the Ukrainian name is its own
-  words with one ending each (`Cased.__format__`), and no word says what it is.
+- English organization names carry a kind word and Ukrainian ones do not: the Ukrainian name is its own words with one
+  ending each (`Cased.__format__`), and no word says what it is. Of the organizations that a sentence ties to the thing
+  asked about, the open model named 200 of 200 in English and 93 of 160 in Ukrainian.
 - A third of a list's members are tied to the machine by a neighbouring sentence (`apart`: «the machine of this
   document»): 31 and 33 of 180 stated.
 - Few sentence forms: `links` 8, `roles` 8, `passing` 5, `apart` 4, `maker`, `part`, `detail` 3, `founded` 2.

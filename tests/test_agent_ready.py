@@ -28,8 +28,16 @@ def test_it_runs_as_its_head_says() -> None:
 
 def test_a_sentence_is_given_by_the_chunks_that_hold_it_whole() -> None:
     chunks = [("one", "d", 1, 0, 25), ("one", "d", 2, 10, 42), ("one", "d", 3, 24, 42), ("two", "e", 4, 0, 99)]
-    assert ready.where(FACTS, chunks) == {"f1": {"chunk:1", "document:d"}, "f2": {"chunk:2", "document:d"}}
-    assert ready.where(FACTS, chunks[2:]) == {"f1": set(), "f2": set()}
+    truth = {"facts": FACTS}
+    assert ready.where(truth, chunks) == {"f1": {"chunk:1", "document:d"}, "f2": {"chunk:2", "document:d"}}
+    assert ready.where(truth, chunks[2:]) == {"f1": set(), "f2": set()}
+
+
+def test_a_topic_is_given_by_every_chunk_of_its_papers() -> None:
+    chunks = [("one", "d", 1, 0, 25), ("one", "d", 2, 25, 42), ("two", "e", 4, 0, 99), ("three", "f", 5, 0, 9)]
+    given = ready.where({"facts": {}, "papers": {"glass": ["one", "two"], "glass, melting": ["two"]}}, chunks)
+    assert given["glass"] == {"chunk:1", "chunk:2", "chunk:4", "document:d", "document:e"}
+    assert given["glass, melting"] == {"chunk:4", "document:e"}
 
 
 def test_a_name_is_linked_by_an_entity_of_that_name_in_that_chunk() -> None:
@@ -78,14 +86,18 @@ def test_a_scorer_that_is_wrong_is_found_on_the_questions_it_is_wrong_on(monkeyp
         assert set(ready.scored(truth, given)) == wrong
 
 
+@pytest.mark.parametrize(
+    ("truth", "values"),
+    [({}, DESIGN["analytics"]), ({"papers": {}}, DESIGN["analytics"] | DESIGN["places"]["analytics"])],
+)
 def test_a_document_goes_in_with_its_day_and_kind_and_the_map_is_waited_for(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, truth: dict[str, Any], values: dict[str, Any]
 ) -> None:
     lines = [
         {"external_id": f"d{n}", "title": f"T{n}", "text": f"Text {n}", "metadata": {"kind": "letter"}} for n in (1, 2)
     ]
-    documents = tmp_path / "documents.jsonl"
-    documents.write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+    (tmp_path / "documents.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+    (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
     asked, waited = list[tuple[str, str, bytes]](), list[float]()
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -108,13 +120,13 @@ def test_a_document_goes_in_with_its_day_and_kind_and_the_map_is_waited_for(
     monkeypatch.setattr(ready.time, "sleep", waited.append)
     monkeypatch.setattr(ready.waves, "served", lambda api, corpus: next(served))
     with httpx.Client(base_url="http://a", transport=httpx.MockTransport(answer)) as api:
-        ready.load(api, "c", documents)
+        ready.load(api, "c", tmp_path)
     created, registered, bound, *posted = [one for one in asked if one[0] in ("PUT", "POST")]
     assert [one["label"] for one in json.loads(created[2])["entity_types"]["entities"]] == DESIGN["entity_types"]
     profile = json.loads(registered[2])
     assert (profile["kind"], profile["name"], registered[1]) == ("analytics", "agent-gate", "/v1/profiles")
     [shipped] = json.loads(files("ig_analytics").joinpath("live.json").read_text("utf-8"))
-    assert profile["config"] == shipped["config"] | DESIGN["analytics"] != shipped["config"]
+    assert profile["config"] == shipped["config"] | values != shipped["config"]  # finer with places
     assert json.loads(bound[2]) == {"title": "C", "profiles": {"growth": "g@1", "analytics": "analytics:gate@2"}}
     assert [one[1] for one in posted] == ["/submissions"] + ["/documents"] * 2 + ["/batches:seal"] * 2
     assert b'{"kind": "letter"}' in posted[1][2] and b"Text 1" in posted[1][2]
@@ -123,11 +135,15 @@ def test_a_document_goes_in_with_its_day_and_kind_and_the_map_is_waited_for(
 
 def test_a_corpus_of_the_repository_is_loaded_by_its_name(monkeypatch: pytest.MonkeyPatch) -> None:
     loaded = list[Any]()
-    monkeypatch.setattr(ready, "load", lambda api, corpus, documents: loaded.extend((corpus, documents)))
+    monkeypatch.setattr(ready, "mapped", lambda *_: None)
+    monkeypatch.setattr(ready.httpx.Client, "put", lambda *_, **__: httpx.Response(409))
+    monkeypatch.setattr(ready.loader, "load", lambda api, *given: loaded.extend(given))
+    monkeypatch.setattr(ready.loader, "jsonl", lambda documents: documents)
+    monkeypatch.setattr(ready.waves, "served", lambda *_: {"epoch": 1})
     monkeypatch.setenv("IG_API_URL", "http://a")
     monkeypatch.setenv("IG_API_TOKEN", "t")
     assert ready.main("load", "c", "dev-cases") == 0
-    assert loaded == ["c", EVALS / "demos" / "agent-cases-dev" / "documents.jsonl"] and loaded[1].exists()
+    assert loaded == ["c", "c", EVALS / "demos" / "agent-cases-dev" / "documents.jsonl"] and loaded[2].exists()
 
 
 def test_the_check_reads_the_database_and_keeps_what_gives_each_sentence(
@@ -173,6 +189,10 @@ def test_the_check_reads_the_database_and_keeps_what_gives_each_sentence(
     documents("one", "two")  # one that did not come through
     assert not ready.check("url", "c", tmp_path, tmp_path / "run")
     documents("one")
+    (tmp_path / "truth.json").write_text(
+        json.dumps(truth | {"papers": {"glass": ["one"], "clay": ["two"]}}), encoding="utf-8"
+    )
+    assert ready.check("url", "c", tmp_path, tmp_path / "run")  # a topic is no sentence, and is not counted as one
     truth["facts"]["f2"] = {"document": "one", "start": 36, "end": 42}  # a sentence that states no name
     (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
     assert ready.check("url", "c", tmp_path, tmp_path / "run")

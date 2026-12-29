@@ -1,0 +1,39 @@
+{
+  "title": "Eight invented trades, version 2",
+  "about": "800 short texts in English and Ukrainian that a program wrote, with invented names and with facts planted among them. A subject that no name tells lies mostly in one topic of the map. The chat can be asked any of the 86 questions of its list, and what a right answer states is known. The texts are the same on every load, and none is a real person's or organization's.",
+  "corpus_id": "invented-trades-2",
+  "documents": 800,
+  "source": {
+    "type": "jsonl",
+    "path": "documents.jsonl"
+  },
+  "entity_types": "entities.json",
+  "profiles": [
+    {
+      "kind": "analytics",
+      "name": "agent-gate",
+      "config": {
+        "lambda_sem": 1,
+        "lambda_ent": 0,
+        "method": "leiden",
+        "hierarchy": "aggregate",
+        "resolution_l1": 4,
+        "resolution_l2": 1.25,
+        "max_share_l2": 0.5,
+        "reference_concepts": 246,
+        "max_factor_l2": 10,
+        "entity_term": {
+          "kernel": "lift",
+          "peers": 25
+        },
+        "warm_start": true,
+        "seed": 42,
+        "lineage": {
+          "theta": 0.5,
+          "containment": 0.5,
+          "size_change": 0.25
+        }
+      }
+    }
+  ]
+}

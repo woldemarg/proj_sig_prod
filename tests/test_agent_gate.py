@@ -772,6 +772,15 @@ def test_what_went_wrong_is_counted(asked: Asked, capsys: pytest.CaptureFixture[
     assert row.endswith("| 1 | 2 | 2 |") and "| 9/10 |" in row  # hand-offs, repairs, marks taken out
 
 
+def test_the_members_that_a_list_names_with_a_caveat_and_those_of_one_sentence_are_counted() -> None:
+    turn = {"answer": None, "steps": [], "error": None}
+    record = {"turn": turn, "calls": [], "usd": 0.0}
+    scores = [{"caveat": 2, "near": [3, 4]}, {"caveat": 0, "near": [1, 5]}, {}]
+    counts = agent_gate.counted({f"roster-{n}": record | {"score": one} for n, one in enumerate(scores, 1)})
+    assert counts["members named under a line that denies alone"] == {"roster-1": 2}
+    assert counts["members that one sentence ties, stated of all"] == [4, 9]
+
+
 def test_what_the_loop_s_lines_led_to_is_counted(asked: Asked) -> None:
     def search(call: int, query: str) -> Json:
         return {"kind": "tool", "tool": "search", "call": call, "input": {"query": query}, "error": None, "refs": []}

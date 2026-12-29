@@ -642,6 +642,7 @@ def counted(records: Records) -> dict[str, Any]:
     answers = {key: one["turn"]["answer"] for key, one in records.items() if one["turn"]["answer"]}
     repaired = [key for key in answers if any(step.get("code") == "repair" for step in records[key]["turn"]["steps"])]
     failed = Counter(one["turn"]["error"]["code"] for one in records.values() if one["turn"]["error"])
+    near = [one["score"]["near"] for one in records.values() if "near" in one["score"]]
     return {
         "turns that failed": dict(failed),
         "marks of the loop": dict(marked(records.values())),
@@ -653,6 +654,10 @@ def counted(records: Records) -> dict[str, Any]:
         "answers with a mark taken out": {key: one["removed"] for key, one in answers.items() if one["removed"]},
         "repaired and then without a citation": [key for key in repaired if not answers[key]["citations"]],
         "two things of one name mixed": [key for key, one in records.items() if one["score"].get("mixed")],
+        "members named under a line that denies alone": {
+            key: count for key, one in records.items() if (count := one["score"].get("caveat"))
+        },
+        "members that one sentence ties, stated of all": [sum(some) for some in zip(*near, strict=True)],
         "calls whose prompt was past 100,000 tokens": sum(
             call["prompt_tokens"] > 100_000 for one in records.values() for call in one["calls"]
         ),
@@ -698,6 +703,7 @@ def summed(records: list[Json]) -> Json:
         if one["score"]["recall"]:
             recalls[one["asked"]["family"]][one["asked"]["language"]].append(float(recall(one)))
     calls, turns = tools(records), [one["turn"] for one in records]
+    marks = [one["score"]["support"] for one in records]
     began, ended = min(one["started_at"] for one in turns), max(one["finished_at"] for one in turns)
     return {
         "turns": len(records),
@@ -705,7 +711,7 @@ def summed(records: list[Json]) -> Json:
         "seconds": round(seconds({"started_at": began, "finished_at": ended})),
         "seconds_a_turn": round(median(map(seconds, turns)), 1),
         "recall": {by: {of: round(fmean(some), 4) for of, some in spoken.items()} for by, spoken in recalls.items()},
-        "support": round(float(pooled(one["score"]["support"] for one in records)), 4),
+        "support": round(float(pooled(marks)), 4) if any(judged for _, judged in marks) else None,
         "tool_calls": dict(Counter(step["tool"] for step in calls)),
         "tool_calls_failed": sum(bool(step["error"]) for step in calls),
         "model_calls": sum(len(one["calls"]) for one in records),
