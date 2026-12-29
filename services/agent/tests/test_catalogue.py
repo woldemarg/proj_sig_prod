@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from itertools import product
@@ -720,6 +721,12 @@ def test_the_brackets_of_a_query_are_not_multiplied_out_without_end() -> None:
     named = [f"n{n}" for n in range(300)]  # as many as a query has room for, and none of them is lost
     assert catalogue.things(f"({' OR '.join(named)}) AND y") == [f"{one} y" for one in named]
     assert catalogue.things("(" * 900 + "a AND b") == ["a b"]
+    row = "(a OR b)" * 9  # which comes to more than is kept, and so does each alternative of the bracket beside it
+    tracemalloc.start()
+    assert catalogue.things(f"{row} AND ({' OR '.join([row] * 20)})")
+    held = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert held < 50_000_000
 
 
 def test_the_passages_of_several_readings_stand_by_document_each_under_its_reference() -> None:

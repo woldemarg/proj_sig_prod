@@ -821,9 +821,12 @@ def test_what_a_repair_is_told_of_is_bounded() -> None:
 # The window (§3.2).
 
 
+@pytest.mark.parametrize("version", prompt.SYSTEM)  # a corpus stays bound to the one it was given
 @pytest.mark.parametrize("name", WINDOWS)
-def test_each_shipped_profile_fits_its_window_with_the_tools_and_the_text_it_sends(name: str) -> None:
-    given = Profile.model_validate(SHIPPED[name])
+def test_each_shipped_profile_fits_its_window_with_the_tools_under_every_version_of_the_text(
+    name: str, version: int
+) -> None:
+    given = Profile.model_validate(SHIPPED[name] | {"prompt": {"version": version}})
     assert given.unfit(WINDOWS[name], MOST, loop.fixed(given)) is None
     assert "footnote" in loop.system(given)  # an answer may hold none, and a note that is opened shows its own
 
@@ -853,12 +856,6 @@ def test_version_3_of_the_text_is_version_2_without_the_plan() -> None:
     of_two, of_three = (" ".join(prompt.system(version, tools).split()) for version in (2, 3))
     clause = " and keep `plan.md` current: what you found and where, where you found nothing, what is left."
     assert of_two.count(f",{clause}") == 1 and of_two.replace(f",{clause}", ".") == of_three and "plan" not in of_three
-
-
-@pytest.mark.parametrize("name", WINDOWS)
-def test_each_shipped_profile_fits_its_window_under_version_3_too(name: str) -> None:
-    given = Profile.model_validate(SHIPPED[name] | {"prompt": {"version": 3}})
-    assert given.unfit(WINDOWS[name], MOST, loop.fixed(given)) is None
 
 
 @pytest.mark.parametrize(

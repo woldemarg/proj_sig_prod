@@ -343,7 +343,7 @@ def conjoined(signs: list[str]) -> list[str]:
         elif sign == "OR":
             opened[-1].append([""])
         elif sign != "AND" and (sign != ")" or len(opened) > 1):
-            more = [*filter(None, chain.from_iterable(opened.pop()))] or [""] if sign == ")" else [sign]
+            more = [*filter(None, chain.from_iterable(opened.pop()))][:WAYS] or [""] if sign == ")" else [sign]
             ways = sorted(product(enumerate(opened[-1][-1]), enumerate(more)), key=lambda way: way[0][0] + way[1][0])
             opened[-1][-1] = [f"{before} {after}".strip() for (_, before), (_, after) in ways[:WAYS]]
     return [thing for turn in zip_longest(*opened[0], fillvalue="") for thing in turn]
