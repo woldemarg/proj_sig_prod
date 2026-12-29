@@ -1,15 +1,34 @@
 """The packing of `navigation.build_layout` (07 §5; PL-60): siblings tight and apart, every circle inside its parent's,
-areas in proportion, and the same rows from the same nodes in any order, on every platform."""
+areas in proportion, and the same rows from the same nodes in any order, on every platform; and the places that a layout
+keeps of the one shown before it (PL-194)."""
 
 import hashlib
 import itertools
 import math
 import random
+import statistics
 import time
 
-from ig_navigation.layout import Node, laid, pack
+from ig_navigation.layout import Circle, Node, laid, pack
 
 EPS = 1e-9
+
+
+def circles(nodes: dict[str | None, list[Node]], before: dict[str, Circle] | None = None) -> dict[str, Circle]:
+    """Each node's circle, checked: inside its parent's, apart from its siblings', areas in proportion."""
+    circle: dict[str | None, Circle] = {None: (0.0, 0.0, 1.0)}
+    circle |= {ref: (x, y, r) for ref, _, _, x, y, r in laid(nodes, before)}
+    for parent, children in nodes.items():
+        px, py, pr = circle[parent]
+        ratios = [circle[node.ref][2] ** 2 / node.area for node in children]
+        assert max(ratios) <= min(ratios) * (1 + EPS), parent  # area follows `memberships`
+        for node in children:
+            x, y, r = circle[node.ref]
+            assert math.dist((x, y), (px, py)) + r <= pr * (1 + EPS), node
+        for a, b in itertools.combinations(children, 2):
+            gap = math.dist(circle[a.ref][:2], circle[b.ref][:2]) - circle[a.ref][2] - circle[b.ref][2]
+            assert gap > -pr * 1e-6, (a, b)
+    return {ref: c for ref, c in circle.items() if ref is not None}
 
 
 def tree(seed: int, tops: int, middles: int, concepts: int) -> dict[str | None, list[Node]]:
@@ -47,18 +66,7 @@ def test_every_circle_lies_in_its_parent_with_its_siblings_apart_and_areas_in_pr
     nodes = tree(7, 3, 9, 120)
     rows = list(laid(nodes))
     assert sorted(row[0] for row in rows) == sorted(node.ref for children in nodes.values() for node in children)
-    circle = {row[0]: row[3:] for row in rows} | {None: (0.0, 0.0, 1.0)}
-    for parent, children in nodes.items():
-        px, py, pr = circle[parent]
-        ratios = []
-        for node in children:
-            x, y, r = circle[node.ref]
-            assert math.dist((x, y), (px, py)) + r <= pr * (1 + EPS), node
-            ratios.append(r * r / node.area)
-        assert max(ratios) <= min(ratios) * (1 + EPS), parent  # area follows `memberships`
-        for a, b in itertools.combinations(children, 2):
-            gap = math.dist(circle[a.ref][:2], circle[b.ref][:2]) - circle[a.ref][2] - circle[b.ref][2]
-            assert gap > -pr * 1e-6, (a, b)
+    circles(nodes)
     assert {(row[0].split(":")[0], row[1], row[2] is None) for row in rows} == {
         ("community", 2, True),
         ("community", 1, False),
@@ -89,3 +97,69 @@ def test_a_thousand_siblings_pack_in_well_under_a_second() -> None:
     started = time.perf_counter()
     pack(radii)
     assert time.perf_counter() - started < 1.0  # the front chain, not a search over every pair (07 §5)
+
+
+def tops(*areas: int) -> dict[str | None, list[Node]]:
+    return {None: [Node(f"community:{i}", i, 2, area) for i, area in enumerate(areas, 1)]}
+
+
+def moved(now: dict[str, Circle], before: dict[str, Circle]) -> list[float]:
+    """How far each circle on both maps travelled, as a share of the map's diameter."""
+    return [math.dist(now[ref][:2], before[ref][:2]) / 2 for ref in sorted(now.keys() & before.keys())]
+
+
+def test_a_community_keeps_its_place_when_the_order_of_sizes_changes_and_a_new_one_comes_beside() -> None:
+    areas = [90, 80, 70, 60, 50, 40, 30, 20]
+    first, turned = circles(tops(*areas)), tops(78, 84, 66, 64, 45, 47, 28, 24, 25)  # three pairs swap, one is new
+    assert max(moved(circles(turned), first)) > 0.2, "premise: packed again, an island jumps"
+    kept = circles(turned, first)
+    assert max(moved(kept, first)) < 0.05
+    assert kept["community:9"][2] > 0
+
+
+def test_places_hold_at_every_level_over_many_runs_and_circles_stay_as_large_as_packed_ones() -> None:
+    rng, nodes = random.Random(4), tree(9, 6, 24, 400)
+    before = circles(nodes)
+    for _ in range(12):  # each run some concepts grow, and the communities with them
+        for parent, children in nodes.items():
+            if parent and children[0].level == 0:
+                nodes[parent] = [node._replace(area=node.area + rng.choice([0, 0, 0, 1, 4])) for node in children]
+        for parent in reversed(list(nodes)):
+            nodes[parent] = [
+                node._replace(area=sum(child.area for child in nodes[node.ref])) if node.level else node
+                for node in nodes[parent]
+            ]
+        now, packed = circles(nodes, before), circles(nodes)
+        assert statistics.median(moved(now, before)) < 0.02
+        assert all(now[node.ref][2] > 0.95 * packed[node.ref][2] for node in nodes[None])
+        before = now
+
+
+def test_a_run_that_shares_no_node_with_the_map_before_it_is_packed_as_a_first_one() -> None:
+    nodes = tree(1, 4, 12, 300)
+    other = {f"{ref}0000": circle for ref, circle in circles(nodes).items()}  # after a regrow every id is new
+    assert list(laid(nodes, other)) == list(laid(nodes, {})) == list(laid(nodes))
+
+
+def test_the_rows_that_keep_places_are_the_same_on_every_platform_and_in_any_order() -> None:
+    nodes, later = tree(1, 4, 12, 300), tree(2, 5, 14, 320)  # the same ids under other parents, some of them new
+    before = circles(nodes)
+    circles(later, before)
+    shuffled = {parent: random.Random(5).sample(children, len(children)) for parent, children in later.items()}
+    assert list(laid(later, before)) == list(laid(shuffled, before))
+    rows = [(ref, level, parent, x.hex(), y.hex(), r.hex()) for ref, level, parent, x, y, r in laid(later, before)]
+    assert hashlib.sha256(repr(rows).encode()).hexdigest()[:16] == "e5aa05d1a457ef89"
+
+
+def test_circles_set_on_one_spot_are_parted() -> None:
+    before = {f"community:{i}": (0.0, 0.0, 0.1) for i in range(1, 7)}
+    circles(tops(9, 8, 7, 6, 5, 4), before)
+
+
+def test_a_thousand_siblings_keep_their_places_in_seconds() -> None:
+    rng = random.Random(2)
+    areas = [rng.randint(1, 50) for _ in range(1000)]
+    before = {ref: (x, y, r) for ref, _, _, x, y, r in laid(tops(*areas))}
+    started = time.perf_counter()
+    list(laid(tops(*(area + rng.randint(0, 5) for area in areas)), before))
+    assert time.perf_counter() - started < 10.0  # a sweep along one axis, not every pair each round

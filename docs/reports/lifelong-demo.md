@@ -203,6 +203,30 @@ that moved 0.05 or less: a changed order is needed for a jump and does not alway
 captures of a fresh page each, so they line up; where an island sits in each is that run's layout. A layout that keeps
 an island's place between runs is a change in the navigation service, outside this work (issue #330).
 
+**Since then the layout keeps places** ([07 §5](../ssd/services/07-navigation-ssd.md#5-data-model-and-persistence),
+PL-194; 2026-12-29). Before the work the bar was set: a median `moved` of 0.02 at most, and over 0.20 in at most 5 % of
+the steps (3 of 62). This run's step files were not at hand, so the rule was measured on a replay: the same set as its
+card loads it, 52 batches, grown, built, published and detected again by the product's own jobs in a database apart,
+one analytics run an epoch. Both rules laid out the same 52 runs. The rule was settled on `wiki-150`, and `lifelong` was
+laid out with it once.
+
+| `moved` | `lifelong`, packed | `lifelong`, places kept | `wiki-150`, packed | `wiki-150`, places kept |
+|---|---:|---:|---:|---:|
+| steps | 51 | 51 | 10 | 10 |
+| median | 0.232 | **0.019** | 0.258 | 0.019 |
+| steps over 0.05 | 35 | 9 | 9 | 2 |
+| steps over 0.10 | 33 | 3 | 7 | 2 |
+| steps over 0.20 | 26 | **0** | 5 | 1 |
+| largest | 0.587 | 0.149 | 0.432 | 0.204 |
+
+- The bar is met on `lifelong`, the median narrowly. The replay's packed median is five times this run's 0.046, so its
+  steps are not this run's; the counts over 0.20 are alike, 26 of 51 and 23 of 62.
+- What still moves is mostly the young map: the steps over 0.10 are epochs 3, 4 and 7 of `lifelong`, with four to six
+  islands. Island by island, 4 of 840 moves are over 0.20, against 452.
+- Circles stay as large as packed ones in the median step; at the least, a radius was 0.905 of the packed one.
+- The level-1 groups move by 0.028 and the concepts by 0.027 in the median step, against 0.229 and 0.251.
+- A layout of 1,400 circles takes 0.3 s at most, against 0.01 s.
+
 ## The run's controls
 
 - Every step's epoch holds exactly one new batch, has its run served with no lag, its step file and its frame.
@@ -241,8 +265,8 @@ few concepts or groups this report quotes between two acts, will be its own.
 
 ## Left for the owner
 
-- **Islands' places.** A layout that keeps places would make the frames an animation without jumps; the numbers above
-  are its measure (issue #330).
+- **Islands' places.** Done since: the layout keeps them ([above](#the-islands-places), issue #330). This run's frames
+  were taken before it.
 - **Late topics share groups.** The grain's reference width, 246 concepts, was set in the scale rehearsal on its
   calibration graphs ([report](scale-rehearsal-experiments.md)); this map is five times as wide, with 60 topics and
   four genres, and holds about 20 domains and 60 groups. Whether a wider corpus should get a finer map is a

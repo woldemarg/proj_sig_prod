@@ -122,7 +122,7 @@ refreshed by a `navigation` job after a new epoch or run. None is defined now.
 |---|---|---|
 | `algorithm` | placement method per level | Intended: a force-directed method or hierarchical radial grouping (proposal §5). [Proposed] The first profile, `packed`, uses nested circle packing computed on the server: each node's children are packed inside its circle; edges are drawn but do not place nodes. It is deterministic and has no parameter to tune; a force-directed profile is the later alternative (N-2; PL-60). |
 | `nesting` | children are placed inside the area of their parent | Proposed, so that zooming in never moves the reader elsewhere |
-| `stability` | how a layout relates to the previous run's | [Proposed] Determinism in place of initial positions: two builds of one run and profile give equal rows, and no build starts from the previous layout, so a node may move between runs (PL-60). Two builds read equal sizes only on one graph state: a concept's size is its member count when the build reads it (PL-79) |
+| `stability` | how a layout relates to the previous run's | [Proposed] A node that the served layout holds keeps its place, and the first layout of a corpus starts from none (below; PL-194). Two builds of one run and profile over one served layout give equal rows. Two builds read equal sizes only on one graph state: a concept's size is its member count when the build reads it (PL-79) |
 | `seed` | random seed | none: the packing has no random step (PL-60) |
 
 [Proposed] The `packed` profile is `{"algorithm": "packed"}`: the rule below is the method's, so a profile names no
@@ -135,6 +135,20 @@ ported; a packing is scaled so that the circle centred on its bounding box that 
 a little slack beside the smallest enclosing circle. An area is at least 1, so a community whose `memberships` is 0 and
 a concept the active growth run no longer holds still have a circle. The method takes square roots and the four
 operations only, and nothing random, so a run and a profile give the same rows on every platform (PL-79).
+
+[Proposed, PL-194] **Places are kept between runs.** A community that lineage continues keeps its identifier
+([05 §7.3](05-analytics-ssd.md#73-lineage-matching)), and a concept has its own, so the served layout, the one on the
+map until this build, tells where each was. Inside a parent that it holds, at every level:
+
+- a node that it holds starts at its place there, as a share of the parent's circle; one that comes from another
+  parent, at the rim on the side it was on; a new one at the rim;
+- the siblings are then parted by as little as it takes, the smaller of two moving more, inside the circle that their
+  packing takes, so that circles stay about as large as packed ones and areas in proportion.
+
+Siblings of which the served layout holds none, or whose parent is new, are packed as above. So a corpus's first run is
+packed whole, and so is the first one after a regrow, whose concepts and communities are all new. The rule belongs to
+the method, so the profile does not name it, and a corpus takes it with its next run. It moves an island only as far as
+the sizes around it ask; where a few islands become more, each has to give way.
 
 Concept positions inside a level-1 community are part of the layout. Chunks and entities have no stored position; the
 web application arranges the few it shows around their concept.
@@ -429,11 +443,12 @@ epoch and a null lag (PL-33).
 ### 7.2 Layout build (`navigation.build_layout`)
 
 1. In one `REPEATABLE READ` transaction read the run's communities of both levels with their parents and
-   `memberships`, and the concepts of each level-1 community with their member counts. [Proposed] Edges place
-   nothing, so the build reads none (PL-60).
+   `memberships`, the concepts of each level-1 community with their member counts, and the circles of the served
+   layout. [Proposed] Edges place nothing, so the build reads none (PL-60).
 2. [Proposed] Pack the circles by the rule of section 5: level-2 circles in the unit circle, level-1 circles inside
-   their parent, concepts inside theirs; areas by `memberships`, siblings by area descending, then by id. Nothing is
-   taken from the previous layout, so two builds of one run and profile give equal rows (PL-60).
+   their parent, concepts inside theirs; areas by `memberships`, siblings by area descending, then by id (PL-60). Nodes
+   that the served layout holds keep their places (PL-194). Two builds of one run and profile over one served layout
+   give equal rows.
 3. In one transaction: write `layout_nodes`, set the layout `ready`, switch `served` to this run and layout unless
    a run of a newer epoch (`runs_v1.based_on_epoch`) is already served, since layout jobs are not ordered, and append
    `navigation.layout.built.v1`. This mirrors the switch of `current_run` in
@@ -974,7 +989,7 @@ of section 6.1. With the stored degrees of PL-164 none was in the readings after
 | Rendering | [Intended] a WebGL graph renderer in the browser (the proposal names two candidates). The choice is a front-end decision and does not affect the API. [Proposed] This version draws on Canvas 2D in plain static files, with no build step and no dependency (N-2; PL-61). A map response is capped and only one module draws, so a WebGL renderer can replace it when a served window holds more circles than a canvas draws smoothly. |
 | Graph extension | [Intended, with the proposal's own caveats] an in-database graph engine for the backbone. Not used: the validated traversals are one and two hops, which indexed joins serve, and the extension keeps a private copy of the compiled graph per connection. A pilot in Stage 9 measures relational expansion; only a miss reopens the question ([ADR 0010](../adr/0010-graph-navigation-and-visualisation.md)). |
 | Risk | the candidate approximation in search (section 7.3) |
-| Risk | layout quality and stability are visual properties with no automatic test; the acceptance is a review on real data. [Proposed] The packing keeps no positions between runs, so a node may move after a run (section 5; PL-60) |
+| Risk | layout quality and stability are visual properties with no automatic test; the acceptance is a review on real data. [Proposed] How far the islands move between runs is measured (`moved` in `tools/compose/lifelong.py`; section 5; PL-194) |
 | Risk | a composed map response for a level with thousands of nodes; `bbox` and `limit` bound it, and the layout's nesting keeps the top level small |
 
 ---
