@@ -1,0 +1,20 @@
+[
+  {"id": "place-1", "language": "en", "rubrics": ["g0-t04"], "sha256": "37f99208d0962d310aea0afbfd9da5981be51aed6c033867b5c989585f9ffbe8"},
+  {"id": "place-2", "language": "uk", "rubrics": ["g0-t11"], "sha256": "a93b7e6943a6e7195b3b55b772d097b258b164b82d49531174ad670b884c3048"},
+  {"id": "place-3", "language": "en", "rubrics": ["g0-t36"], "sha256": "1ad080e56e84a5c00e7e336ef168a522c9f7a07a931af2c7debbd64f8243b950"},
+  {"id": "place-4", "language": "uk", "rubrics": ["g1-t01"], "sha256": "6c2dab5923079c19745d1c91c302b005969fc0d74824209a86399d9bb4846521"},
+  {"id": "place-5", "language": "en", "rubrics": ["g1-t06"], "sha256": "c44fe1ba56616372645dbd2bd0e4d5766c46303b596ac14074c7323ae19b9269"},
+  {"id": "place-6", "language": "uk", "rubrics": ["g1-t07"], "sha256": "e12d9f1e7fc82f913f0a880a6263774505e1474bd54f4f055ad1f6a1953e1c3a"},
+  {"id": "place-7", "language": "en", "rubrics": ["g2-t09"], "sha256": "2b3ac961adc4906b58a43fcf4a9ea5f76ac5a205a75b8fec9e5faf671eadb488"},
+  {"id": "place-8", "language": "uk", "rubrics": ["g2-t11"], "sha256": "f0c5ff43261c171d5e6e14ee77d96b5f9671f24baa8ffba53aeb96cf53725432"},
+  {"id": "place-9", "language": "en", "rubrics": ["g2-t14"], "sha256": "083390686388bacb4a0386015c0c12dfd3951c47532265ba3c8e0e1250518dc8"},
+  {"id": "place-10", "language": "uk", "rubrics": ["g3-t17"], "sha256": "1f1f1a6e843aa95fdc370b6b74bcbeb565448e1282f6d31dea6ee53812a8b12c"},
+  {"id": "place-11", "language": "en", "rubrics": ["g3-t21"], "sha256": "bb4fba8f50a2d33848b86ee3893008f3800405566950dda621011912f52bbf39"},
+  {"id": "place-12", "language": "uk", "rubrics": ["g3-t24"], "sha256": "d57b99f03ea5074296151e20a7428c3382e527242490ba84f3b9ebaf3c8b6a9e"},
+  {"id": "place-13", "language": "en", "rubrics": ["g0-t10", "g3-t18"], "sha256": "5a8ed4c3c2e32afd2592c09fee2f04a8b86734884c84936a84f86daf2c4e6fa0"},
+  {"id": "place-14", "language": "uk", "rubrics": ["g0-t07", "g1-t02"], "sha256": "8ed33df49b0cc4f033256c4809d0aaaddd8dfba3ceac2c48ad766a24db1d4987"},
+  {"id": "place-15", "language": "en", "rubrics": ["g0-t15", "g1-t04", "g3-t20"], "sha256": "229f7ae4c6d7c1f075963911faf87e5e502f4a07a5605fa0ac1a0c8beb22e3b3"},
+  {"id": "place-16", "language": "uk", "rubrics": ["g2-t15", "g3-t23"], "sha256": "ebc3486bc63bffff0316e712b354dd8c3c11943725f7cfbc160be6b9a868dca6"},
+  {"id": "place-17", "language": "en", "rubrics": ["g0-t12", "g1-t03", "g3-t22"], "sha256": "1a8683df0bf74020a05b080d79cd99429b96bb8f9699c34c247b9e4ee8cd7ff7"},
+  {"id": "place-18", "language": "uk", "rubrics": ["g0-t03", "g3-t19"], "sha256": "72188afa579fd34f01b0889b4d99ff2710d21ad2dac06106c08991fddcdd7e8c"}
+]
