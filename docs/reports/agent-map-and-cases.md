@@ -211,8 +211,8 @@ At the median of the 18:
 | S0b, the tools find them: one of the two ways reaches the same two numbers, and is above the five largest on more questions than chance gives, 13 of 18 | **no**: both ways reach the numbers, neither is above the largest often enough | `find_nodes` 0.79, 3.5 times, above on 10 of the 17 that differ; nearest passages 0.73, 3.9 times, above on 10 of 18 |
 
 **What follows by the plan**: no way is chosen as the primer, the communities are not described in advance, the places
-of a question are not shown to a model, and the milestone ends with A5H.3. To ask A5H.4 all the same is the owner's
-decision.
+of a question are not shown to a model, and the milestone ends with A5H.3. The owner decided to
+ask A5H.4 all the same, and against it once version 2 was read ([below](#why-the-places-are-not-shown-to-a-model)).
 
 **Where the rule was missed.** On ten questions both ways are ahead of the five largest, by 0.14 to 0.86. On the other
 eight neither is, and they are of two kinds:
@@ -258,3 +258,246 @@ model starts from less still.
 subject and 0.26 for several genres. For version 1's sweeps that name no thing they held none at the median. The corpora
 differ in three things at once, whether a subject has a place, how its question is worded and what is counted, so this
 says that the ranking can land on a subject, and not what made it (TQ-6).
+
+## Agent cases, version 2 (A5H.3, issue #489)
+
+Version 1 could not say whether the map helps, since a subject that no name tells had no place on it. Version 2 is two
+new corpora beside the old ones, `dev-cases-2` and `test-cases-2`, 800 documents and 86 questions each; the bytes of
+version 1 are as they were, and a test holds both to their hashes.
+
+### What is different
+
+| In version 1 | In version 2 |
+|---|---|
+| a subject of no name is laid over the trades at random | its papers lie in two or three topics of two trades, in the shares read above for one subject of the real corpus: 0.69, 0.11, 0.06, and the rest outside |
+| six sweeps of no name | 16, eight in each language: 12 by subject, of 26 items, and 4 by question, of 7 |
+| 93 of 160 Ukrainian organizations stand under a word that says what they are | every one does, in the case that the sentence asks |
+| a member told of over two sentences counts as one told of in one | the truth marks each, and the scorer counts the two apart |
+| two to eight sentences for a kind of fact | eight or more |
+| a topic of an overview counts by its words | also by a citation of one of its documents |
+| the map under `resolution_l1` 2 | 4: the five largest communities then hold 0.54 and 0.47 of the corpora, where on the real one they hold 0.51. Chosen by the sizes of the communities alone |
+
+### Why two sweeps of version 1 stop short
+
+Two of version 1's six sweeps of no name stop at 6 and 11 of 26 items on both models. Read before version 2 was shaped,
+from the truth and the six recorded passes of each: whether an item is found hangs on the sentence that tells it. A
+subject is told in five sentences, here from the one that was found most often to the one found least.
+
+| Sweep | first | second | third | fourth | fifth |
+|---|---|---|---|---|---|
+| `sweep-5` | 33 of 36 | 4 of 24 | 0 of 24 | 0 of 42 | 0 of 30 |
+| `sweep-6` | 22 of 30 | 25 of 36 | 7 of 36 | 4 of 36 | 0 of 18 |
+| `sweep-7`, for comparison | 12 of 12 | 30 of 30 | 37 of 42 | 25 of 36 | 22 of 36 |
+
+The sentences that are found share a word with the question or with the first ones found; the others say the same thing
+in words of their own. What a turn reads it mostly states, so the loss is in the search, and it is the same on both
+models. That is what makes a subject hard, and version 2 keeps it: a subject there has eight sentences to be told in,
+and a sweep meets six to eight of them.
+
+### The corpus held to its rules
+
+Read by `ready.py check` and `places.py`, no model asked. Three rounds were allowed on `dev-cases-2`, two were used.
+
+| | asked | round 1 | round 2, frozen | `test-cases-2`, printed only |
+|---|---|---|---|---|
+| planted sentences whole in a passage | all | 1,444 of 1,444 | 1,444 of 1,444 | 1,444 of 1,444 |
+| Ukrainian names linked to an entity | 0.80 | **0.70** | 0.86 | 0.88 |
+| questions that the scorer reads right | 86 | 86 | 86 | 86 |
+| a subject's shares: first, second, third community | 0.69, 0.11, 0.06 | 0.77, 0.15, 0.07 | 0.71, 0.12, 0.08 | 0.69, 0.13, 0.08 |
+| S0a: what the best five hold of it, and by how many times their size | 0.50, 2 times | 1.00, **1.6 times** | 1.00, 2.8 times | 0.99, 2.9 times |
+| S0b, `find_nodes` | 0.50, 2 times | **0.38, 0.7 times** | **0.16, 0.8 times** | **0.15, 0.6 times** |
+| S0b, the nearest passages | 0.50, 2 times | 0.85, **1.5 times** | 0.74, **1.7 times** | 0.52, **1.6 times** |
+| room: planted sentences in the five places of `find_nodes`, and found without the map | 0.25 more than without | **0.40, 0.26** | **0.13, 0.27** | **0.21, 0.24** |
+
+**Round 1** showed two faults, neither read from a question. Five communities of so small a map held 0.72 of the corpus,
+so nothing could be twice as dense as they are: hence `resolution_l1` 4. And the names: the extractor finds an invented
+Ukrainian organization less often when it stands in quotation marks. Of the same 147 names, by the word before them,
+0.44 to 0.84 are found in «», and 0.76 to 0.97 without. Version 2 writes them without. **Real Ukrainian texts write them
+with**, so there the entity layer misses more than the English side shows; that is for a task of its own.
+
+**Round 2** has the map of a real corpus: the best five communities hold a subject 2.8 times as densely as chance, which
+is the number of the lifelong corpus. Yet the tools do not find them.
+
+### Why `find_nodes` cannot
+
+Of a subject's 26 planted sentences 18 to 20 lie in one topic, so the place is there. But
+they are 0.09 of that topic's passages at the median: its centre and its words are of the trade's own topic. A ranking
+by a topic's centre sees a subject only where the subject is what the topic is about, as on the lifelong corpus, whose
+questions ask for that. Here it ranks as chance does, and neither another seed nor another grain would change it. So
+the third round was not used.
+
+### Why the places are not shown to a model
+
+By the plan the places of a question are shown to a model only if S0b holds on the lifelong corpus and, with room, on
+`dev-cases-2`. It holds on neither. After A5H.2 the owner decided to ask A5H.4 all the same, by `find_nodes`, since most
+of the questions that missed the rule had no room to win; and once version 2 was read, not to: a way that is blind to a
+subject of 0.09 of its topic would show places at chance, the nearest passages only group what an opening shows
+already, and the comparison would have left 0.40 USD of the cap. So A5H.4 (issue #500) is not asked. What is left open
+is told apart:
+
+- the map does hold places, on both corpora, at nearly three times chance;
+- the five communities that hold the most of the 20 nearest passages hold 0.74 of a subject's sentences on
+  `dev-cases-2`, where 0.27 are found without the map. They miss the rule by the density, 1.7 times for 2, and by being
+  above the five largest on 8 questions of the 15 that differ;
+- to find a small subject on the map is a task without a model, held by the same tool and the same rules (issue #514).
+  A model is asked only after it.
+
+### What the corpus does not tell
+
+Found by the review of this task on the recorded answers, after the corpora were frozen and Haiku had been asked.
+Issue #501 holds what the next draw has to mend. The files stay as they are, for every number below was read on them.
+
+- **Ten members of the lists have their machine beside them after all.** The plain fact that a later question may ask,
+  «the X holds so many litres», was laid in the passage of a member that is told of over two sentences, one in each
+  list. That passage names the machine, and both models are helped by it: Haiku states 10 of the 10 and 4 of the 69
+  others, the open model 6 of 10 and 13 of 69. So a list is read by the members that one sentence ties. Had the ten
+  been found as the others are, its whole recall would be 0.70 for 0.75 on Haiku and 0.73 for 0.76 on the open model.
+- **25 of the 312 items of the sweeps by subject do not say what the question asks**, by a strict reading: a well that
+  ran dry and buckets carried from afar, where work that was held up is asked for. They lie in four sweeps, 10 of 26
+  in `sweep-9`, 6 in `sweep-7`, 6 in `sweep-11`, 3 in `sweep-8`. An answer that weighs them and leaves them out is
+  right and loses them. Without them the recall of such sweeps is 0.27 for 0.26 on Haiku and 0.23 for 0.22 on the open
+  model.
+- **A passage that an answer sets aside counts as cited.** It lifts the recall where the passage was planted, and
+  lowers the support where it was not: of Haiku's 22 marks that hold nothing in these sweeps the review read 20, and
+  each stands by a passage that the answer names in order to leave it out.
+- **One sentence of the filler competes with `sweep-17`**, on who looks after newcomers in each trade: somebody
+  «showed the use of the loom to two newcomers» in 206 of the 800 documents, beside 7 items that were planted.
+
+### The first reading
+
+One pass of the 86 questions of `test-cases-2` on each model, under `window-200k`, with plain retrieval once and twice
+over; the four wide questions by subject under `window-64k`; and the 18 questions over the lifelong corpus, below. The
+build is that of A5H.1, with version 3 of the system text and both of its lines. Every community of the three corpora
+was described beforehand, so that a later comparison can take these passes as they are for its arm without the places.
+It is one pass: what the passes of one build differ by on version 2 is not known yet, and on version 1 it was 0.08 of
+recall in sweeps.
+
+| | `claude-haiku-5-5` | the open model |
+|---|---|---|
+| one fact, and follow-ups, 16 | 1.00 | 1.00 |
+| profiles, 10 | 1.00 | 0.92 |
+| lists, the members that one sentence ties | 158 of 158 | 147 of 158 |
+| lists, every member (its limit is [below](#what-the-corpus-does-not-tell)) | 0.75 | 0.76 |
+| chains, 6 | 0.82 | 0.76 |
+| sweeps by type, 4 | 1.00 | 0.93 |
+| sweeps of no name, by question, 4 | 0.79 | 0.68 |
+| **sweeps of no name, by subject, 12** | **0.26** | **0.22** |
+| overviews, 4 | 0.91 | 0.97 |
+| of the 16 sweeps of no name, below 0.9 | 14 | 15 |
+| differences and variants where no newest value is claimed, by eye, 8 | 8 | 8 |
+| gain over plain retrieval in sweeps, profiles and lists, the better form for each family | 0.310, ahead on 29 of 30 | 0.280, ahead on 34 of 35 |
+| the five rules of the gate | all hold | **four hold, the first is missed** |
+| USD of the pass; of plain retrieval, both forms | 0.98; 0.18 | 1.62; 0.28 |
+
+**The open model misses the first rule by its support.** Its gain and its lead hold. Of its 601 marks in sweeps,
+profiles and lists 540 stand by a passage that was planted for the question, 0.899, where plain retrieval's 0.985 less
+0.05 asks for 0.935. One answer decides it: `sweep-15` goes on from what was asked to every other place where the
+question's word is met, 36 of the 61 marks that hold nothing; without that answer the share is 0.955. Those marks are
+true to their lines, and beside the question. On version 1 the rule held by the middle of three passes, and one of the
+three missed it the same way, at 0.906: a single pass of this model can miss it by one answer. It is reported as missed
+and was not asked again.
+
+**A subject is found by its words or not at all.** The 312 items of the twelve sweeps by subject are told in 93 pairs of
+a question and a sentence. Haiku found 20 of the pairs in every document that holds them, 70 in none and 3 in some; the
+open model 19, 71 and 3. What parts them is whether the sentence shares a word with the question:
+
+| | items | Haiku | the open model |
+|---|---|---|---|
+| the sentence shares a word with the question | 94 | 75 | 61 |
+| it shares none | 218 | 6 | 9 |
+| **planted passages that a tool returned in the turn** | 312 | 89 | 72 |
+| stated in the answer | 312 | 81 | 70 |
+
+So the models state nearly all that they are shown, and a fourth of what is there is ever shown to them. By meaning the
+passage is not found either: the item is one sentence of about eleven, and the others are of the document's trade. Nor
+do the models look for long: 40 and 29 searches over the twelve questions. Of these 18 and 6 held two words or more of
+the model's own, and 9 and 2 of those brought a passage that was not seen before. Two things can mend that, and neither
+is a line of the system text for this kind of question: a search that finds the same said in other words (issue #515),
+and a place on the map (issue #514). A first reading for #515 on `dev-cases-2`, no model asked: of the passages that
+hold such an item the first 20 of a hybrid ranking hold 0.23, and 0.41 where a passage is ranked by the nearest of its
+sentences; of the items that share no word with the question, 0.03 and 0.18.
+
+**The tools used**, calls a turn over the 86: Haiku `search` 3.2, `read` 3.0, `facet` 1.0, `map` 1.0, `find_entities`
+0.8, `notes` 0.3, `neighbors` 0.1, 9.5 in all; the open model `read` 3.0, `search` 2.4, `map` 1.0, `find_entities` 0.6,
+`facet` 0.2, `notes` 0.1, 7.3 in all. `map` is the loop's own opening call. `find_nodes` and `describe` were called
+three times by Haiku and five by the open model, in overviews and one sweep: on a corpus of 800 documents neither goes
+to the map by itself, and over the lifelong corpus both do. No turn failed; one of the open model's ended by its budget.
+
+**The wide questions by subject**, four, each of three sweeps of no name and an overview:
+
+| | `claude-haiku-5-5` | the open model |
+|---|---|---|
+| planted passages of the twelve sweeps that a tool returned, of 236 | 87 | 47 |
+| stated in the answer | **85** | **41** |
+| the same twelve asked one at a time, in the pass above | 73 | 68 |
+| topics named in the overviews, of 20 | 18 | 13 |
+| tool calls a turn; calls of the model | 21.2; 14.5 | 28.0; 30.0 |
+| hand-offs, four turns | 4 | 4 |
+| seconds a turn, the median; USD, all | 133; 0.12 | 499; 0.29 |
+
+Asked for four things at once Haiku loses nothing, and the open model states six tenths of what it does when each is
+asked alone: four questions and one pass, so a direction and not a size. The tools, calls a turn: Haiku `search` 10.2,
+`facet` 4.5, `read` 2.8, `notes` 2.5, `map` 1.0, `find_nodes` 0.2; the open model `search` 12.5, `read` 8.5, `notes`
+3.2, `map` 1.2, `find_nodes` 1.0, `facet` 0.8, `describe` 0.5, `find_entities` 0.2. In one of the four turns the open
+model kept a plan of eight lines, which version 3 of the system text no longer asks for.
+
+**Twenty answers of each model read by eye**, drawn by a seed, against the verdict of the scorer on each item. One
+disagreement: the open model's overview of the corpus tells of «textile production», which is weaving in other words,
+and cites nodes of the map alone, so neither rule gives it the topic. Nothing was changed for it: a rule that took such
+words would take too many. What the scorer flags was read too: where two things of one name are mixed, `profile-4` and
+`profile-9` of Haiku, the answer does lay both under one name, the second telling the trade of each.
+
+### Over the lifelong corpus
+
+The 18 questions of A5H.2, one pass of each model under `window-64k`. Nothing was planted there, so what is read is
+where an answer looked: the documents of the question's subjects that it cites. It does not say whether the answer is
+right.
+
+| | `claude-haiku-5-5` | the open model |
+|---|---|---|
+| answered | 18 of 18 | 18 of 18 |
+| documents of the subject cited, the mean | **17.3** | 7.9 |
+| the same, 12 questions of one subject / 6 of several genres | 18.0 / 15.8 | 8.5 / 6.7 |
+| subjects cited, where a question has several | 14 of 14 | 9 of 14 |
+| marks that lie in the subject, the mean | 0.79 | 0.78, over the 17 answers that mark a passage or a document |
+| answers that say that they are not whole, by eye | **16** | **0** |
+| tool calls a turn; hand-offs, all turns | 19.8; 21 | 14.8; 6 |
+| seconds a turn; USD, all | 96; 0.47 | 164; 0.61 |
+
+**The tools used**, calls a turn: Haiku `search` 6.6, `notes` 4.8, `read` 3.7, `facet` 1.8, `map` 1.4, `find_nodes` 0.8,
+`describe` 0.4, `find_entities` 0.3; the open model `read` 8.7, `search` 2.3, `notes` 1.6, `map` 1.0, `find_nodes` 0.7,
+`describe` 0.4, `facet` 0.1. Over a real corpus both go to the map by themselves: `find_nodes` in 11 and 8 turns of 18,
+`describe` in 5 and 5.
+
+**Twelve answers of each model read by eye** (ten drawn by a seed, and the two where the open model cites nothing of the
+subject). The measure tells a document's label rightly in every one, and has two limits:
+
+- a mark outside the subject is often apt: the labels part what a question joins, so a document on one side of what is
+  asked can stand under another label. The share of marks inside is a lower bound of the aim;
+- it reads documents. The open model answered question 14 from the descriptions of topics and cited topics, which
+  counts as nothing, though they are of the subject. Such an answer has no share of marks inside, so it is left out of
+  that mean and stays in the others.
+
+One zero is a miss: asked what *news* tells, question 11, the open model answered from encyclopaedic articles, and Haiku
+from news. **Asked for a list, Haiku says how far it got and that the list is not whole, in 16 answers of 18; the open
+model never does**, though it cites half as many documents.
+
+### What was met on the way
+
+**Two faults of the product**, neither mended here; each is for a task of its own.
+
+- **A search over a new small corpus beside a large one ends in 503.** After round 2 of `dev-cases-2`, 800 documents,
+  was loaded beside the lifelong corpus, each of nine bridge searches over it failed at the statement's time limit,
+  5.3 seconds, and so they did when they were asked again. PostgreSQL had no statistics of the new corpus's rows in
+  the table that ties passages to entities. After one `ANALYZE` of that table all nine answered in 0.18 to 0.58
+  seconds. Every corpus here was read after it.
+- **Ukrainian organizations in «» are found less often** by the extractor, 0.44 to 0.84 of them by the word before the
+  name, where 0.76 to 0.97 are found without the quotation marks.
+
+**Version 1 read again.** Four rules of the scorer changed: a comparison that opens with another thing's value, a member
+named with a caveat, members that one sentence ties, a topic given by a citation. The twelve recorded passes of version
+1, three of each build on each model, were scored again: no published number moves. What is new is printed beside them.
+
+**What is not read here.** What passes of version 2 differ by, which a gate on it needs first and which costs about 6
+USD; conversations and the ten continuations; the comparison with places shown. About 0.47 USD went into a reading that
+was stopped before its end and is read by nothing: it had begun before the communities were described.

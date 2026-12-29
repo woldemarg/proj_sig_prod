@@ -15,9 +15,9 @@ the route takes the configured one (AG-9). The [follow-up to A5](../plans/agent-
 previews cut around the match and tools that a model of modest size can use, held its gate on such a model.
 [A5G](../plans/agent-plan-and-answers.md) keeps a tool call written as text from being stored as an answer, and found no
 use for a plan that the loop writes; the configured model was asked in it, `claude-sonnet-5-5` is still to be asked.
-[A5H](../plans/agent-map-and-cases.md) is in work: its clean base, without the plan that no model kept, is built and
-read on both models ([report](../reports/agent-map-and-cases.md)); the map of a real corpus is read without a model, and
-one of its two rules fails, so version 2 of the agent's questions is next and the map in the loop waits for the owner.
+[A5H](../plans/agent-map-and-cases.md) took out the plan that no model kept and gave the agent's questions a second
+version, both read on the two models ([report](../reports/agent-map-and-cases.md)); the map of a real corpus holds
+places, and the tools do not find a subject that is a small part of one, so none is shown to a model yet.
 [O1](../plans/traces-in-mlflow.md), the traces of a turn and of a written description in MLflow, is in work too. What is
 left is in the [Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which
 specifies the graph the agent reads and everything that is built, the agent in [13](../ssd/services/13-agent-ssd.md),

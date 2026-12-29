@@ -494,6 +494,21 @@ and the generator to the files. A change of the generator that would write them 
 new name, so that a report stays readable on the corpus that it names. The first two corpora are written again from
 their seeds when they are asked for.
 
+**Version 2** (`dev-cases-2`, `test-cases-2`; issue #489) stands beside version 1 and is frozen the same way. In it:
+
+- **a subject that no name tells has a place on the map**: the documents that hold it lie in two or three topics of two
+  trades, in the shares that one subject of a real corpus was measured to have (0.69, 0.11 and 0.06 of it in its first
+  three communities). There are 16 such questions, eight in each language, where version 1 has six;
+- every Ukrainian organization stands under a word that says what it is, in the case of the sentence;
+- the truth marks a member of a list that is told of over two sentences, and the scorer counts those told of within one
+  apart; a topic of an overview counts by a citation of one of its documents too;
+- eight sentences or more tell a kind of fact, where two to eight did.
+
+A subject is one sentence of a document whose text is otherwise about its trade, some 0.09 of the topic that it lies in.
+So `find_nodes`, which ranks by a topic's centre, does not see it there, and does see a subject that whole documents are
+about ([report](../reports/agent-map-and-cases.md#agent-cases-version-2-a5h3-issue-489)): the two corpora tell of the
+two kinds of question.
+
 ### 7.2 Questions and the baseline
 
 About ten questions per family on the planted corpus, written with the corpus and before any run of the agent. A

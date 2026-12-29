@@ -171,8 +171,9 @@ page that lists no empty plan, and A5G.4 the gate. No migration.
 
 A5H Agent cases v2 and the map in the loop (owner, 2026-12-29) adds no stage either. Its plan:
 [`docs/plans/agent-map-and-cases.md`](../plans/agent-map-and-cases.md). A5H.1 is the clean base and its gate, A5H.2 the
-map of a real corpus read without a model, A5H.3 version 2 of the agent's questions (#489), and A5H.4 the places of a
-question on the map, off against on. No migration.
+map of a real corpus read without a model, and A5H.3 version 2 of the agent's questions (#489), frozen beside version 1
+and read once on both models. A5H.4, the places of a question on the map, off against on, is not asked, by the owner's
+decision after what A5H.3 read without a model ([report](../reports/agent-map-and-cases.md)). No migration.
 
 O1 Traces in MLflow (owner, 2026-12-29) adds no stage either. Its plan:
 [`docs/plans/traces-in-mlflow.md`](../plans/traces-in-mlflow.md). O1.2, built 2026-12-29, is the server in the stack, the module both

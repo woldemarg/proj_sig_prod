@@ -30,12 +30,13 @@ a paid model), how long and how much the last one took, and its last result with
 
 | Suite | Asks | Data | Card |
 |---|---|---|---|
-| The agent's gate | does the agent state more of what was planted than plain retrieval, 76 questions in two languages | `suites/agent-cases` | [below](#the-agents-gate) |
+| The agent's gate | does the agent state more of what was planted than plain retrieval, in two languages: 76 questions in version 1, 86 in version 2 | `suites/agent-cases`, `suites/agent-cases-2` | [below](#the-agents-gate) |
 | Several passes | do two builds of the agent differ, over passes of the same questions | `suites/agent-cases` | [below](#several-passes) |
 | Long research | wide questions of many parts, conversations of 24 questions, and continuations of three | `suites/agent-cases/long.json` | [below](#long-research) |
 | The first run | does the start page's path lead from titles to a map | four made-up titles and a source that stands in for the article source; the entity types of `demos/wiki-150` | [below](#the-first-run) |
 | The lifelong corpus | does a map hold through growth, change of subject and a retirement | `demos/lifelong` | [below](#the-lifelong-corpus) |
-| Places | do a few nodes of the map hold what a question asks for, and can the agent's tools name them | `demos/lifelong` with `suites/lifelong-places`; `suites/agent-cases` | [below](#places) |
+| Places | do a few nodes of the map hold what a question asks for, and can the agent's tools name them | `demos/lifelong` with `suites/lifelong-places`; `suites/agent-cases`; `suites/agent-cases-2` | [below](#places) |
+| The agent over a real corpus | where do its answers look: do they cite the documents of the subject that is asked about | `demos/lifelong` with `suites/lifelong-places` | [below](#the-agent-over-a-real-corpus) |
 
 These stay beside their programs, with data and rules of their own, and get this line in place of a card:
 
@@ -50,13 +51,17 @@ These stay beside their programs, with data and rules of their own, and get this
 
 ### The agent's gate
 
-One pass of the 76 questions of a synthetic corpus, asked of the agent and of plain retrieval, once and twice over.
+One pass of the questions of a synthetic corpus, asked of the agent and of plain retrieval, once and twice over.
 
 - **Data.** `dev-cases` to tune on, `test-cases` to judge on, each 800 documents in English and Ukrainian that a program
   wrote: the documents of the first are the demonstration `agent-cases-dev`, the rest is in `suites/agent-cases/`. Each
   question is in `questions.md`, with how many items its answer has. The two are version 1, held to `SHA256SUMS`: a
   change of the generator that would change their bytes is a new version under a new name. The two corpora of the
   earlier gate are not here: `planted.py dev <directory>` and `planted.py test <directory>` write them again.
+- **Version 2**, `dev-cases-2` (the demonstration `agent-cases-2-dev`) and `test-cases-2` in `suites/agent-cases-2/`, by
+  the same commands. Take it for what version 1 cannot tell: a subject that no name tells lies in two or three topics
+  of its map, as on a real one, and 16 of its 86 questions ask for such a subject, where version 1 has six. Take
+  version 1 to hold a build against the passes that are recorded there. Numbers of the two are not one scale.
 - **Commands.** The corpus loaded, as a demonstration or by the first of these; then where its facts stand; then an arm
   at a time, into a new folder, `evals/runs/<run>`; the folder keeps one set, one model and one set of the corpus's
   profiles:
@@ -87,7 +92,15 @@ One pass of the 76 questions of a synthetic corpus, asked of the agent and of pl
   | `google/gemma-4-26b-a4b-it` | 36 minutes, 1.18 USD | 11 minutes, 0.25 USD |
   | `claude-haiku-5-5` | 12 minutes, 0.94 USD | 5 minutes, 0.15 USD |
 
-- **Last result** (2026-12-29), three passes of each model on the build with version 3 of the system text
+  Version 2, one pass: `google/gemma-4-26b-a4b-it` 40 minutes and 1.62 USD, both baselines 21 minutes and 0.28 USD;
+  `claude-haiku-5-5` 13 minutes and 0.98 USD, both baselines 6 minutes and 0.18 USD.
+
+- **Last result of version 2** (2026-12-29), one pass of each model
+  ([report](../docs/reports/agent-map-and-cases.md#the-first-reading)): on `claude-haiku-5-5` all five rules
+  hold, on `google/gemma-4-26b-a4b-it` four: the first is missed by its support, 0.899 where 0.935 is asked, 36 of the
+  61 marks that hold nothing being in one answer. Recall of one fact, profiles, chains and sweeps by subject: 1.00,
+  1.00, 0.82, 0.26 and 1.00, 0.92, 0.76, 0.22. Lists are read by the members that one sentence ties, 158 and 147 of 158.
+- **Last result of version 1** (2026-12-29), three passes of each model on the build with version 3 of the system text
   ([report](../docs/reports/agent-map-and-cases.md#a-clean-base-a5h1-issue-498)): a gain in recall over the better
   baseline, where one search is not enough, of 0.398 on `claude-haiku-5-5` and of 0.343 on the open model, no loss on a
   focused question, every citation given. All five rules hold on both.
@@ -124,8 +137,8 @@ of each, asked in turn.
 
 Does one turn carry many questions, does a conversation keep what it told, and does it use what it read?
 
-- **Data.** `suites/agent-cases/long.json` names questions of the two corpora above by their ids, and an answer is held
-  against the same truth:
+- **Data.** `suites/agent-cases/long.json` names questions of the two corpora of version 1 by their ids, and
+  `suites/agent-cases-2/long.json` those of version 2; an answer is held against the same truth:
 
   | List | Corpus | Asks |
   |---|---|---|
@@ -134,6 +147,11 @@ Does one turn carry many questions, does a conversation keep what it told, and d
   | `talks` | `test-cases` | two conversations of 18 questions and then six about the conversation itself (`again-1` to `again-10`, `summary-1`, `summary-2`) |
   | `follows` | `dev-cases` | ten conversations of three: a list (`list-<n>`), a question of one fact (`aside-<n>`), then one about a name that a document of the list mentions beside the others (`beside-<n>`), so its answer stands where the first turn looked |
   | `follows-test` | `test-cases` | the same |
+  | `wide-2` | `dev-cases-2` | eight: four of named things, four by subject, which between them ask for 12 of the 16 subjects of no name and the four overviews |
+  | `wide-test-2` | `test-cases-2` | six: two of named things, the same four by subject |
+
+  `long.json` of version 2 also names ten continuations that ask a plain fact of a document of a list; nothing asks them
+  yet.
 
 - **Commands**, with the gate's environment, after its `load` and `check` of the corpus that the list names. Each list
   has a run's folder of its own. The last result of the wide questions is under a window of 64,000 tokens
@@ -236,6 +254,28 @@ by each way that the agent's tools have of finding them, and by about the best t
   times, but are above the five largest communities on 10 questions, where 13 of 18 are asked. On `test-cases` both
   fail: a subject that no name tells has no place there
   ([report](../docs/reports/agent-map-and-cases.md#the-map-of-a-real-corpus-a5h2-issue-499)).
+
+### The agent over a real corpus
+
+Where the agent looks on a corpus in which no sentence was planted: which documents of the subject that is asked about
+its answers cite. It says nothing of whether an answer is right.
+
+- **Data.** The 18 questions of [Places](#places) over the lifelong corpus, their texts beside the ignored set.
+- **Commands**, with the gate's environment, the corpus bound to the profile that is to be read:
+
+  ```text
+  IG_ADMIN_DATABASE_URL=<administrator> \
+      uv run python tools/agent/labelled.py begin <corpus> evals/demos/lifelong/set evals/runs/<run>
+  uv run python tools/agent/labelled.py run evals/demos/lifelong/set <corpus> <model> <spend.csv> evals/runs/<run> <arm>
+  uv run python tools/agent/labelled.py read evals/demos/lifelong/set evals/runs/<run>
+  ```
+
+- **Cost and time**, under `window-64k`: `google/gemma-4-26b-a4b-it` 17 minutes, 0.61 USD;
+  `claude-haiku-5-5` 9 minutes, 0.47 USD.
+- **Last result** (2026-12-29), one pass of each model
+  ([report](../docs/reports/agent-map-and-cases.md#over-the-lifelong-corpus)): an answer of `claude-haiku-5-5`
+  cites 17.3 documents of the subject at the mean and one of `google/gemma-4-26b-a4b-it` 7.9, with 0.79 and 0.78 of
+  their marks inside it.
 
 ## A run's record
 
