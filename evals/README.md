@@ -150,9 +150,10 @@ Does one turn carry many questions, does a conversation keep what it told, and d
 
 - **Last result** on the open model (2026-12-28). Of what was planted for the wide questions, a passage was read for
   0.64 and the answers state 0.54
-  ([report](../docs/reports/agent-service.md#the-wide-questions-of-the-mended-build-rule-3-holds-2026-12-28)). Asked
-  about itself, the English conversation gives back all that it had told, the Ukrainian one half or more of it on three
-  questions of five
+  ([report](../docs/reports/agent-service.md#the-wide-questions-of-the-mended-build-rule-3-holds-2026-12-28); the 0.73
+  read there is by a looser count, [since
+  mended](../docs/reports/agent-service.md#the-numbers-published-before-read-again)). Asked about itself, the English
+  conversation gives back all that it had told, the Ukrainian one half or more of it on three questions of five
   ([report](../docs/reports/agent-service.md#the-second-reading-in-english-it-is-remembered-whole-in-ukrainian-rule-1-misses-by-one-2026-12-28)).
   Both models on one build ([report](../docs/reports/agent-service.md#the-evals-read-on-two-models-2026-12-29)): of what
   was planted for `wide-test`, `claude-haiku-5-5` states 0.74 and the open model 0.39; of the conversations' questions,

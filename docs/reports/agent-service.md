@@ -2102,8 +2102,8 @@ that of the conversations but for a cent. The wide questions do too, by the coun
 was read, 0.54 stated, in 112 calls for 0.30 USD.
 
 That count took a member of a list for read with any sentence that the truth keeps for it, one that names only its
-neighbours too. `long.py` now asks for a sentence that names the thing, as `passes.py` does, and for both sentences of a
-chain, which is told over two. By it 0.64 was read in that run, and the card says so.
+neighbours too. `long.py` now asks for a sentence that names the thing, as `passes.py` does, and for each sentence of
+what is told over several, as the maker of a chain's part is. By it 0.64 was read in that run, and the card says so.
 
 ### What the passes of one build differ by
 
