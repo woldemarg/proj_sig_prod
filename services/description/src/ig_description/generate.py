@@ -45,7 +45,7 @@ from typing import Any
 
 import httpx
 import psycopg
-from ig_common import gateway
+from ig_common import gateway, tracing
 from ig_common.profiles import refused
 from ig_common.worker import JobFailed, envelope
 from psycopg.types.json import Jsonb
@@ -415,15 +415,21 @@ def unfounded(text: str, material: str) -> int:
 def asked(client: httpx.Client, deadline: float, correlation: str | None = None) -> Ask:
     """The gateway's chat completion, streamed when its pieces are wanted, else whole: a retryable failure is sent again
     (a stream's, until text has come) while `deadline` (`time.monotonic`) allows, and every call, a repair's included,
-    ends by it (08 §7). Each carries `correlation` as its correlation id, when given (10 §2)."""
+    ends by it (08 §7). Each carries `correlation` as its correlation id, when given (10 §2), and is a step of the open
+    trace."""
     headers = {"X-Correlation-Id": correlation} if correlation else None
 
     def ask(body: dict[str, Any], piece: Callable[[str], None] | None) -> tuple[str, str, dict[str, int]]:
-        if piece is not None:
-            return gateway.streamed(client, body, piece, deadline, headers)
-        answer = gateway.request(
-            client, "POST", "/v1/chat/completions", body, headers=headers, deadline=deadline, bounded=True
-        )
+        with tracing.chat(body) as call:
+            if piece is None:
+                answer = gateway.request(
+                    client, "POST", "/v1/chat/completions", body, headers=headers, deadline=deadline, bounded=True
+                )
+            else:
+                answer = gateway.turn(
+                    client, body, lambda delta: piece(delta["content"]), deadline, headers, bounded=True
+                )
+            call.answered(answer)
         [choice] = answer["choices"]
         return choice["message"]["content"], choice["finish_reason"], answer["usage"]
 
@@ -449,6 +455,7 @@ def generate(
     profile_id, config = profile
 
     def failed(error: dict[str, Any]) -> str | None:
+        tracing.tag(reason=error["code"], message=error["message"])
         return "failed" if summaries.fail(conn, corpus, node, token, error) else None
 
     if reason := refused("summary", config):  # registered around the coordinator's check
@@ -456,6 +463,8 @@ def generate(
     built = context(conn, corpus, node, profile)
     if built is None or built.sources == []:
         return failed(NO_PASSPORT if built is None else NO_TEXT)
+    basis = {name: built.basis.get(name) for name in ("epoch", "run_id")}
+    tracing.tag(prompt_version=config["prompt"].get("version", 1), **basis)
     body = {"model": config["route"], "messages": built.messages, "max_tokens": config["output"]["max_tokens"]}
     bound, ratio = config["context"]["max_input_tokens"], config["context"].get("chars_per_token", UNRATED)
     used: list[dict[str, int]] = []
@@ -481,6 +490,7 @@ def generate(
             title, text, numbers = answered(built.messages, None if delta is None else streamed, built.script)
         except Invalid as first:  # the repair's request is fitted to the bound as the first one is
             missed = first.check
+            tracing.tag(repaired="true")
             prompt = built.prompt | {"user": built.prompt["user"] + "\n\n{repair}"}
             note = built.prompt["repair"].format(error=first)
             repair = composed(prompt, built.fields | {"repair": note}, built.passages, bound, ratio)

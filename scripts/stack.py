@@ -68,6 +68,7 @@ def up(env_file: Path, args: list[str]) -> int:
     env = variables(env_file)
     model = "" if options.stub else chat(env)
     print(model, end="", flush=True)
+    tracing = not options.stub and traced(env)
     local = set() if options.stub else in_stack(env)
     processor = bool(local) and (options.cpu or not gpu())
     if local:
@@ -75,13 +76,18 @@ def up(env_file: Path, args: list[str]) -> int:
     MODELS.mkdir(exist_ok=True)  # else Docker makes it, and on Linux root owns it
     fetch(local)
     names = ["compose.yaml"] + ["models.yaml"] * (not options.stub) + ["cpu.yaml"] * processor
+    names += ["tracing.yaml"] * tracing
     files = [part for name in names for part in ("-f", str(COMPOSE / name))]
     command = ["docker", "compose", "--env-file", str(env_file), *files, "up", "--wait", "--build", "--remove-orphans"]
     if code := subprocess.call(command):
         print("the stack did not start; the reason is above or in `stack.py logs <service>`", file=sys.stderr)
+        if tracing:
+            print("if it is MLflow, IG_MLFLOW_PORT moves its page and IG_TRACE_DAYS=0 leaves it out", file=sys.stderr)
         return code
     page = f"http://127.0.0.1:{env.get('IG_PROXY_PORT') or 8080}/"
     print(f"{model}ready: {page} (sign in with IG_PROXY_TOKEN_ADMIN of {env_file})")
+    if tracing:
+        print(f"what the model is given and answers: http://127.0.0.1:{env.get('IG_MLFLOW_PORT') or 8090}/")
     return 0
 
 
@@ -119,6 +125,15 @@ def chat(env: dict[str, str]) -> str:
         said += f"IG_AGENT_PROFILE is for a window of {named[1]},000 tokens and IG_AGENT_CONTEXT_TOKENS is {window}: "
         said += "the agent may refuse its turns\n"
     return said
+
+
+def traced(env: dict[str, str]) -> bool:
+    """Whether MLflow is started: with a chat model, unless its traces are kept for 0 days. Days that the services
+    would refuse stop the start."""
+    days = env.get("IG_TRACE_DAYS", "").strip() or "14"
+    if not re.fullmatch("[0-9]+", days) or int(days) > 3650:
+        sys.exit("IG_TRACE_DAYS is no whole number from 0 to 3650: the days a trace is kept, or 0 for no tracing")
+    return bool(env.get("IG_CHAT_PROVIDER")) and int(days) > 0
 
 
 def in_stack(env: dict[str, str]) -> set[str]:

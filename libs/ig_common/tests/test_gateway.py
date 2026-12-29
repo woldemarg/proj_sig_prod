@@ -4,7 +4,7 @@ streams a chat completion."""
 import functools
 import json
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -49,6 +49,13 @@ BODY: dict[str, Any] = {"model": "summary", "messages": []}
 FAILED = 'event: error\ndata: {"error": {"code": "rate_limited", "message": "cut", "retryable": true}}\n\n'
 
 
+def streamed(client: httpx.Client, piece: Callable[[str], None], deadline: float) -> tuple[str, str, dict[str, int]]:
+    """The text of `BODY`'s answer, its pieces passed on, its finish reason and its usage, by `deadline`."""
+    said = gateway.turn(client, BODY, lambda delta: piece(delta["content"]), deadline, bounded=True)
+    [choice] = said["choices"]
+    return choice["message"]["content"], choice["finish_reason"], said["usage"]
+
+
 @pytest.mark.parametrize(
     ("answer", "found"),
     [
@@ -80,7 +87,7 @@ def test_a_streamed_completion_passes_its_text_as_it_comes_and_raises_a_failure_
     pieces: list[str] = []
     client = gateway.client("http://gateway", "secret", "description", httpx.MockTransport(respond))
     try:
-        assert gateway.streamed(client, BODY, pieces.append, time.monotonic() + 0.4) == found  # before a pause
+        assert streamed(client, pieces.append, time.monotonic() + 0.4) == found  # before a pause
         assert "".join(pieces) == found[0]
     except JobFailed as failure:
         assert (failure.code, failure.retryable) == found
@@ -93,7 +100,7 @@ def test_a_streamed_completion_that_cannot_reach_the_gateway_is_dependency_unava
 
     client = gateway.client("http://gateway", "secret", "description", httpx.MockTransport(refuse))
     with pytest.raises(JobFailed) as raised:
-        gateway.streamed(client, BODY, print, time.monotonic() + 0.4)
+        streamed(client, print, time.monotonic() + 0.4)
     assert (raised.value.code, raised.value.retryable) == ("dependency_unavailable", True)
 
 
@@ -102,11 +109,11 @@ def test_a_retryable_failure_before_any_text_is_sent_again_and_one_after_it_is_n
     good = httpx.Response(200, text=chunk("Hel") + chunk("lo.") + chunk(None, "stop", USAGE) + "data: [DONE]\n\n")
     answers = [busy, good]
     client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(lambda _: answers.pop(0)))
-    assert gateway.streamed(client, BODY, [].append, time.monotonic() + 5) == ("Hello.", "stop", USAGE)
+    assert streamed(client, [].append, time.monotonic() + 5) == ("Hello.", "stop", USAGE)
     late = httpx.Response(200, text=chunk("Hel") + FAILED)
     answers[:] = [late, busy]
     with pytest.raises(JobFailed) as raised:
-        gateway.streamed(client, BODY, [].append, time.monotonic() + 5)
+        streamed(client, [].append, time.monotonic() + 5)
     assert (raised.value.code, answers) == ("rate_limited", [busy])  # text had come: one attempt
 
 
@@ -208,12 +215,11 @@ def test_a_bounded_call_and_a_stream_end_by_their_deadline() -> None:
     passed = time.monotonic() - 1
     for call in (
         lambda: gateway.request(client, "POST", "/x", {}, deadline=passed, bounded=True),
-        lambda: gateway.streamed(client, BODY, [].append, passed),
-        lambda: gateway.streamed(
+        lambda: streamed(client, [].append, passed),
+        lambda: streamed(
             gateway.client(
                 "http://gateway", "t", "d", httpx.MockTransport(lambda _: httpx.Response(200, content=slow()))
             ),
-            BODY,
             [].append,
             time.monotonic() + 0.2,
         ),
@@ -242,7 +248,7 @@ def test_a_silent_gateway_is_upstream_timeout_and_one_that_cannot_be_reached_dep
     found = []
     for call in (
         lambda: gateway.request(client, "POST", "/x", {}, deadline=time.monotonic() + 0.1, bounded=True),
-        lambda: gateway.streamed(client, BODY, [].append, time.monotonic() + 0.1),
+        lambda: streamed(client, [].append, time.monotonic() + 0.1),
         lambda: gateway.request(client, "POST", "/x", {}),  # the client's own timeout: connected, and silent
         lambda: gateway.request(gateway.client("http://gateway", "t", "d", httpx.MockTransport(away)), "GET", "/x"),
     ):

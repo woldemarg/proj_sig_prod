@@ -183,3 +183,55 @@ def test_a_provider_that_cannot_answer_stops_the_start_before_anything_runs(
         stack.up(tmp_path / ".env", [])
     assert said in str(refused.value) and "secret" not in str(refused.value)
     assert [command[:2] for command in calls] == [["docker", "info"]]
+
+
+CHAT = URLS | KEYS | {"IG_CHAT_PROVIDER": "openrouter"}
+
+
+@pytest.mark.parametrize(
+    ("args", "env", "started"),
+    [
+        ([], CHAT, True),  # an `.env` older than the variable
+        ([], CHAT | {"IG_TRACE_DAYS": " "}, True),
+        ([], CHAT | {"IG_TRACE_DAYS": "3650", "IG_MLFLOW_PORT": "18090"}, True),
+        ([], CHAT | {"IG_TRACE_DAYS": "0"}, False),
+        ([], URLS | {"IG_TRACE_DAYS": "14"}, False),  # no model, so nothing to trace
+        (["--stub"], CHAT | {"IG_TRACE_DAYS": "two"}, False),
+    ],
+)
+@pytest.mark.parametrize("code", [0, 1])
+def test_up_starts_mlflow_with_a_chat_model_unless_its_days_are_none(
+    args: list[str],
+    env: dict[str, str],
+    started: bool,
+    code: int,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls: list[list[str]] = []
+
+    def call(command: list[str]) -> int:
+        calls.append(command)
+        return code if "compose" in command else 0
+
+    monkeypatch.setattr(stack.subprocess, "call", call)
+    monkeypatch.setattr(stack, "variables", lambda _: env)
+    monkeypatch.setattr(stack, "MODELS", tmp_path / "models")
+    assert stack.up(tmp_path / ".env", args) == code
+    assert [Path(part).name for part in calls[-1]].count("tracing.yaml") == started
+    said = capsys.readouterr()
+    port = env.get("IG_MLFLOW_PORT", "8090")
+    assert (f"http://127.0.0.1:{port}/" in said.out) is (started and not code)
+    for way_out in ("IG_TRACE_DAYS=0", "IG_MLFLOW_PORT"):  # its image is one more to pull, its port one more to be free
+        assert (way_out in said.err) is (started and bool(code))
+
+
+@pytest.mark.parametrize("days", ["-1", "3651", "2.5", "two"])
+def test_days_that_no_trace_can_be_kept_stop_the_start(
+    days: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(stack.subprocess, "call", lambda _: 0)
+    monkeypatch.setattr(stack, "variables", lambda _: CHAT | {"IG_TRACE_DAYS": days})
+    with pytest.raises(SystemExit, match="IG_TRACE_DAYS is no whole number from 0 to 3650"):
+        stack.up(tmp_path / ".env", [])

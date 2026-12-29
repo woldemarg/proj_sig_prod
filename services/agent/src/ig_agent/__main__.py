@@ -15,7 +15,7 @@ import psycopg
 import pydantic
 import uvicorn
 from fastapi import FastAPI
-from ig_common import gateway, http, logs, settings
+from ig_common import gateway, http, logs, settings, tracing
 from ig_common.profiles import register
 
 from ig_agent import api, navigation, turns
@@ -33,7 +33,7 @@ ORDER BY 1, 2
 """
 
 
-class Settings(settings.Settings):
+class Settings(tracing.Settings):
     database_url: settings.Secret
     agent_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0, behind the proxy
     agent_http_port: settings.Port = 8087

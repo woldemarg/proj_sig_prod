@@ -24,7 +24,8 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.15"
 strict = true
-untyped_calls_exclude = ["google.auth", "google.oauth2"]  # the Vertex AI backend's credentials: untyped
+# the Vertex AI backend's credentials and the exporter of the traces: untyped
+untyped_calls_exclude = ["google.auth", "google.oauth2", "mlflow"]
 files = ["libs/ig_common/src", "services/agent/src", "services/analytics/src", "services/coordinator/src", "services/description/src", "services/entity/src", "services/graph/src", "services/ingestion/src", "services/llm_gateway/src", "services/navigation/src", "scripts", "tools"]
 
 [tool.pytest.ini_options]

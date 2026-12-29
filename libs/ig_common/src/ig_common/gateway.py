@@ -155,25 +155,6 @@ def _failure(response: httpx.Response, method: str, path: str) -> JobFailed:
     return JobFailed(code, f"the gateway answered {response.status_code} to {method} {path}", retryable)
 
 
-def streamed(
-    client: httpx.Client,
-    body: dict[str, Any],
-    piece: Callable[[str], None],
-    deadline: float,
-    headers: dict[str, str] | None = None,
-) -> tuple[str, str, dict[str, int]]:
-    """The gateway's chat completion of `body`, a request without tools, streamed as `turn` is: each chunk's text passed
-    to `piece` as it comes; the whole text, the finish reason and the usage."""
-    texts: list[str] = []
-
-    def heard(delta: dict[str, Any]) -> None:
-        texts.append(delta["content"])
-        piece(delta["content"])
-
-    closing = turn(client, body, heard, deadline, headers, bounded=True)
-    return "".join(texts), closing["choices"][0]["finish_reason"], closing["usage"]
-
-
 def turn(
     client: httpx.Client,
     body: dict[str, Any],
