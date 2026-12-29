@@ -12,7 +12,8 @@ are those that the agent's own tools give:
 - **topics**: the topics that `find_nodes` puts first.
 
 Beside a share stands what the nodes hold of the whole corpus: five nodes of a small map hold much of anything. An
-overview has no planted passage, and is no part of it. Prints shares, no name of the corpus's.
+overview has no planted passage and a comparison gives no list of what to find, so neither is a part of it. Prints
+shares, no name of the corpus's.
 """
 
 import json
@@ -20,9 +21,9 @@ import os
 import sys
 import uuid
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from statistics import median
+from statistics import fmean, median
 from typing import Any
 
 import httpx
@@ -106,20 +107,30 @@ def shares(placed: Placed, questions: Iterable[Json], where: dict[str, set[str]]
     return rows
 
 
+def read(rows: dict[Key, list[list[float]]]) -> tuple[list[list[str]], bool]:
+    """The table's lines, each family's and those of two groups in both languages, and whether S0 holds: of the sweeps
+    without a name the better of the first two ways has half of what was planted, at the median."""
+
+    def line(name: str, language: str, some: list[list[float]], of: Callable[[Iterable[float]], float]) -> list[str]:
+        return [name, language, str(len(some)), *(f"{of(one):.2f}" for one in zip(*some, strict=True))]
+
+    unnamed = [row for (family, _), some in rows.items() if family == NAMELESS for row in some]
+    lines = [line(*key, some, median) for key, some in rows.items()]
+    lines += [line(NAMELESS, "", unnamed, median), line("all, the mean", "", sum(rows.values(), []), fmean)]
+    ranked, _, passages, *_ = (median(one) for one in zip(*unnamed, strict=True))
+    return lines, max(ranked, passages) >= HALF
+
+
 def main(of: str, corpus: str, out: str, leading: str = "5") -> int:
     where = {fact: set(refs) for fact, refs in json.loads((Path(out) / "where.json").read_text("utf-8")).items()}
     headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
     with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as client:
         rows = shares(Placed(client, corpus, int(leading)), told(of)["questions"], where)
     print("the median share of what was planted for a question\n")
-    table(
-        ["family", "", "questions", *(f"{way}{more}" for way in WAYS for more in ("", ", of the corpus"))],
-        [[*key, len(some), *(f"{median(one):.2f}" for one in zip(*some, strict=True))] for key, some in rows.items()],
-    )
-    unnamed = [row for (family, _), some in rows.items() if family == NAMELESS for row in some]
-    ranked, _, nearest, *_ = (median(one) for one in zip(*unnamed, strict=True))
-    print(f"of the {len(unnamed)} sweeps of no name, at the median: ranked {ranked:.2f}, passages {nearest:.2f}")
-    return 0 if max(ranked, nearest) >= HALF else 1
+    lines, holds = read(rows)
+    table(["family", "", "questions", *(f"{way}{more}" for way in WAYS for more in ("", ", of the corpus"))], lines)
+    print(f"S0 {'holds' if holds else 'does NOT hold'}: {HALF} is asked of the better of the first two ways")
+    return 0 if holds else 1
 
 
 if __name__ == "__main__":

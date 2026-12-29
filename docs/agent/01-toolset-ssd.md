@@ -563,8 +563,8 @@ top terms hold, those that hold none left out, and the answer says `mode_used: l
 Reads [Existing] `graph_api.concepts_v1`, `analytics_api.community_members_v1`, `analytics_api.communities_v1`,
 `description_api.passports_v1`, `description_api.summaries_v1`; and `graph_api.growth_runs_v1`, of which `navigation`
 is a consumer. ponytail: a scan of the corpus's centroids, about a thousand rows on the measured corpus; an index
-when a corpus holds too many topics for that. Whether a question lands where its answer lies is open for a subject
-without a name (TQ-6).
+when a corpus holds too many topics for that. Whether a question lands where its answer lies is open, most of all for
+a subject without a name (TQ-6).
 
 ---
 
