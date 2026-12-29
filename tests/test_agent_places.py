@@ -5,6 +5,7 @@ import json
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -15,7 +16,8 @@ from places import Asked, Json, Placed, Row, lifelong, planted, printed, rows, r
 
 HOLDS = {"community:1": range(5), "community:2": range(5, 7), "community:3": range(7, 10)}  # of ten passages
 NEAR = (5, 6, 7, 0)  # nearest to whatever is asked
-WORDS = (9,)  # found by its words alone
+WORDS, WORDED = (9,), {"mode": "lexical"}  # found by its words alone
+OVERLAP = (range(6), range(5), range(5, 9))  # the passages of three nodes, the second within the first
 
 
 class Map(Placed):
@@ -29,12 +31,18 @@ class Map(Placed):
             nodes = [{"ref": one} for one in (HOLDS if "parent" in given else ("community:9",))]
             return {"nodes": nodes} | ({"truncated": True} if given == self.cut else {})
         if name == "find_nodes":
-            return {"nodes": [{"ref": "community:3" if given["level"] else "community:2"}][: given["limit"]]}
+            found = ("community:3", "community:2", "community:1") if given["level"] else ("community:2",)
+            return {"nodes": [{"ref": one} for one in found[: given["limit"]]]}
         if name == "search":
             assert given["k"] == places.NEAREST
             return {"results": [{"ref": f"chunk:{one}"} for one in (WORDS if given.get("mode") == "lexical" else NEAR)]}
-        ((node,),) = (one["in"] for one in given["scope"]["all"])
-        held, at = HOLDS[node], int(given.get("cursor", 0))
+        [asked] = (one["in"] for one in given["scope"]["all"])
+        if given["by"] == "community":
+            assert (given["level"], given["order"]) == (1, "chunks")
+            count = {node: sum(f"chunk:{one}" in asked for one in of) for node, of in HOLDS.items()}
+            led = sorted((node for node in count if count[node]), key=lambda node: (-count[node], node))
+            return {"items": [{"ref": node} for node in led[: given["limit"]]]}
+        held, at = HOLDS[asked[0]], int(given.get("cursor", 0))
         page = {"items": [{"ref": f"chunk:{one}"} for one in held[at : at + 2]]}
         return page | ({"next_cursor": str(at + 2)} if at + 2 < len(held) else {})
 
@@ -60,10 +68,35 @@ def test_a_map_that_was_cut_is_not_read_as_a_whole_one(placed: Map, cut: Json) -
         placed.largest()
 
 
-def test_the_nodes_that_hold_the_most_lead_and_of_two_the_larger(placed: Map) -> None:
-    assert placed.holding(chunks(*NEAR), placed.largest()) == ["community:2", "community:1"]
-    placed.held["community:1"] = {"chunk:1"}  # none of them, so there is one node less to lead
-    assert placed.holding(chunks(*NEAR), ["community:1", "community:2"]) == ["community:2"]
+def test_a_passage_that_lies_in_several_nodes_is_counted_in_one(placed: Map) -> None:
+    placed.held = {f"community:{node}": {f"chunk:{one}" for one in of} for node, of in enumerate(OVERLAP)}
+    of = placed.holding(chunks(*range(10)), [*placed.held])
+    assert of == {"community:0": Fraction(3, 5), "community:2": Fraction(3, 10)}  # and not the first and the second
+    placed.most = 9
+    of = placed.holding(chunks(*range(10)), [*placed.held])
+    assert [*of.values()] == [Fraction(3, 5), Fraction(3, 10)]  # the others would add nothing
+    assert placed.holding(chunks(11, 12), [*placed.held]) == {}
+    placed.most = 1
+    assert [*placed.holding(chunks(*range(10)), [*placed.held])] == ["community:0"]
+    placed.held["community:8"] = placed.held["community:2"]
+    assert [*placed.holding(chunks(6), ["community:8", "community:2"])] == ["community:8"]  # the first of a tie
+
+
+@pytest.mark.parametrize("name", ["search", "find_nodes"])
+@pytest.mark.parametrize(
+    ("given", "mode", "read"), [({}, "dense", True), ({}, "lexical", False), (WORDED, "lexical", True)]
+)
+def test_a_question_that_was_not_embedded_is_not_read(
+    name: str, given: Json, mode: str, read: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = SimpleNamespace(error=None, content=json.dumps({"mode_used": mode}))
+    monkeypatch.setattr(places.catalogue, "run", lambda *_: result)
+    placed = Placed(httpx.Client(), "corpus", 2)
+    if read:
+        assert placed.asked(name, **given) == {"mode_used": mode}
+    else:
+        with pytest.raises(SystemExit, match="answered by words alone"):
+            placed.asked(name, **given)
 
 
 def test_a_sentence_is_held_by_any_of_the_references_that_give_it() -> None:
@@ -74,31 +107,32 @@ def test_each_way_is_told_with_what_its_nodes_hold_of_the_corpus(placed: Map) ->
     [row] = rows(placed, [Asked(("k", "en"), True, "What is told?", chunks(0, 7, 8, 9, 99))])
     half, most = Fraction(1, 2), Fraction(4, 5)
     assert row.ways == {
-        "ranked": (Fraction(3, 5), Fraction(3, 10)),
+        "ranked": (Fraction(3, 5), half),
         "passages": (Fraction(1, 5), Fraction(7, 10)),
         "largest": (most, most),
         "topics": (0, Fraction(1, 5)),
         "oracle": (most, most),
     }
     # in the oracle's nodes, there are two of them; outside; and of the five the nearest hold two and the words one
-    assert row.shape == [Fraction(3, 5), Fraction(1, 5), 0, Fraction(1, 5), Fraction(3, 5)]
+    assert row.first == [Fraction(3, 5), Fraction(1, 5), 0]
+    assert (row.outside, row.without) == (Fraction(1, 5), Fraction(3, 5))
     [row] = rows(placed, [Asked(("k", "en"), True, "What is told?", chunks(5, 99))])
-    assert row.ways["oracle"] == (half, Fraction(1, 5)) and row.shape == [half, 0, 0, half, half]
+    assert row.ways["oracle"] == (half, Fraction(1, 5)) and row[1:] == ([half, 0, 0], half, half)
 
 
 def test_what_a_fourth_place_holds_is_not_outside(placed: Map, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(HOLDS, "community:4", range(10, 11))
     placed.most = 4
     [row] = rows(placed, [Asked(("k", "en"), True, "What is told?", chunks(0, 5, 7, 10, 99))])
-    assert row.shape[:4] == [Fraction(1, 5)] * 4
+    assert [*row.first, row.outside] == [Fraction(1, 5)] * 4
 
 
 def row(ranked: Any, passages: Any, largest: Any, oracle: Any = (0.8, 0.2)) -> Row:
     """Of each way what its nodes hold of a question, and of the corpus if it is not a fifth."""
     ways = dict(zip(places.WAYS, (ranked, passages, largest, 1, oracle), strict=True))
     pairs = {way: of if isinstance(of, tuple) else (of, 0.2) for way, of in ways.items()}
-    shape = [Fraction(one, 10) for one in (5, 2, 1, 0, 4)]
-    return Row({way: (Fraction(str(a)), Fraction(str(b))) for way, (a, b) in pairs.items()}, shape)
+    *first, outside, without = (Fraction(one, 10) for one in (5, 2, 1, 0, 4))
+    return Row({way: (Fraction(str(a)), Fraction(str(b))) for way, (a, b) in pairs.items()}, first, outside, without)
 
 
 @pytest.mark.parametrize(
@@ -107,6 +141,11 @@ def row(ranked: Any, passages: Any, largest: Any, oracle: Any = (0.8, 0.2)) -> R
 def test_the_map_has_places_where_the_best_nodes_hold_half_and_twice_their_share(oracle: Any, holds: bool) -> None:
     judged = [row(0, 0, 0, oracle)] * 2 + [row(0, 0, 0, (0, 0.5))]
     assert rules(judged)[0][:2] == ("S0a", holds)
+
+
+def test_it_is_the_median_question_that_holds_twice_its_share_of_the_corpus() -> None:
+    judged = [row(0, 0, 0, of) for of in ((0.5, 0.1), (0.6, 0.4), (0.9, 0.5))]  # 5, 1.5 and 1.8 times; medians: 1.5
+    assert rules(judged)[0] == ("S0a", False, "oracle 0.60, 1.8 times the corpus's")
 
 
 @pytest.mark.parametrize(
@@ -140,6 +179,19 @@ def test_both_rules_are_asked_for_and_of_the_judged_questions_alone(capsys: pyte
     assert not printed([read] * 5, [row(0, 0, 0.1)] * 5)
 
 
+@pytest.mark.parametrize("held", [True, False])
+@pytest.mark.parametrize("of", ["lifelong", "planted"])
+def test_the_program_ends_with_0_where_both_rules_hold(of: str, held: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = [Asked(("one", "en"), True, "A?", chunks(1))] * 5
+    monkeypatch.setattr(places, "current", lambda url, corpus: [("chunk:1", f"{url} {corpus}")])
+    monkeypatch.setattr(places, "lifelong", lambda at, served: asked if served == [("chunk:1", "url c")] else [])
+    monkeypatch.setattr(places, "planted", lambda name, at: asked if name == "planted" else [])
+    monkeypatch.setattr(places, "rows", lambda placed, _: [row(0.6, 0.6, 0.1 if held else 0.6)] * (placed.most - 2))
+    for name in ("IG_API_URL", "IG_API_TOKEN", "IG_ADMIN_DATABASE_URL"):
+        monkeypatch.setenv(name, "url" if "DATABASE" in name else "http://a")
+    assert places.main(of, "c", "folder", "7") == (not held)
+
+
 def test_what_was_planted_for_a_question_bears_on_it(tmp_path: Path) -> None:
     named = {"family": "sweep", "by": "type", "language": "en", "question": "Which?", "items": [{"facts": ["f1"]}]}
     subject = named | {"by": "subject", "language": "uk", "items": [{"facts": ["f1"]}, {"facts": ["f1", "f2"]}]}
@@ -171,8 +223,8 @@ def test_the_chunks_of_the_documents_of_its_rubrics_bear_on_a_question(
         (tmp_path / name).write_text(json.dumps(held), encoding="utf-8")
     served = [("chunk:1", "d0"), ("chunk:2", "d1"), ("chunk:3", "d2"), ("chunk:4", "d3"), ("chunk:5", "d0")]
     assert lifelong(tmp_path, served) == [
-        Asked(("one rubric", "en"), True, "Which?", chunks(1, 4, 5)),
-        Asked(("several rubrics", "uk"), True, "Які?", chunks(1, 4, 5, 2)),
+        Asked(("one rubric", ""), True, "Which?", chunks(1, 4, 5)),
+        Asked(("several rubrics", ""), True, "Які?", chunks(1, 4, 5, 2)),
     ]
     (tmp_path / "questions.json").write_text(json.dumps(texts | {"place-2": "Яка?"}), encoding="utf-8")
     with pytest.raises(SystemExit, match="place-2: the text is not the one"):

@@ -16,16 +16,19 @@ lies in the few nodes of the map that lead for it. No model is asked.
 The nodes are those that the agent's own tools give:
 
 - **ranked**: the communities that `find_nodes` puts first for the question's words, by their best topic;
-- **passages**: the communities that hold the most of the passages nearest to the question, which a turn opens with;
+- **passages**: the communities that hold the most of the passages nearest to the question, which a turn opens with, as
+  `facet` counts them;
 - **largest**: the largest communities, whatever is asked: what the other two have to beat;
 - **topics**: the topics that `find_nodes` puts first;
-- **oracle**: the communities that hold the most of what bears on it: no way of finding them could do better.
+- **oracle**: the communities that hold the most of what bears on it, taken one at a time, each by what those before it
+  do not hold: a passage lies in up to three. About the best that any way of finding them could do.
 
 Beside a share stands what the nodes hold of the whole corpus: five nodes of a small map hold much of anything. The
-second table is the shape of a question by the oracle's nodes, the share in the first, the second and the third and
-that outside all that lead, and what is found **without** the map: by the passages that a turn opens with and as many
+second table is the shape of a question by the oracle's nodes, what the first, the second and the third add and what
+is outside all that lead, and what is found **without** the map: by the passages that a turn opens with and as many
 found by the question's words alone. An overview has no planted passage and a comparison gives no list of what to find,
-so neither is a part of it. Prints shares, no name of the corpus's. It ends with 0 where both rules hold.
+so neither is a part of it. Prints shares, no name of the corpus's. A question that the service could not embed is not
+read. It ends with 0 where both rules hold.
 """
 
 import hashlib
@@ -33,7 +36,6 @@ import json
 import os
 import sys
 import uuid
-from collections import Counter
 from collections.abc import Callable, Iterable
 from fractions import Fraction
 from pathlib import Path
@@ -47,6 +49,7 @@ from ig_agent import catalogue
 from ig_agent.loop import NEAREST
 from ig_agent.navigation import Navigation, Reader
 from planted import EVALS, told
+from ready import CURRENT
 from score import ahead
 
 Json = dict[str, Any]
@@ -56,17 +59,12 @@ UNNAMED = ("subject", "question")  # what a sweep goes by that names no thing
 PRIMERS, WAYS = ("ranked", "passages"), ("ranked", "passages", "largest", "topics", "oracle")
 SHAPE = ("first", "second", "third", "outside", "without the map")
 LIFELONG = EVALS / "suites" / "lifelong-places" / "questions.json"
-CURRENT = """
-SELECT 'chunk:' || c.chunk_id, d.external_id
-FROM ingestion_api.chunks_v1 c JOIN ingestion_api.documents_v1 d USING (document_id)
-WHERE c.corpus_id = %s AND c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL
-"""
 
 
 class Asked(NamedTuple):
     """A question, with what bears on it."""
 
-    group: tuple[str, str]  # a line of the tables: its kind and its language
+    group: tuple[str, str]  # a line of the tables: its kind, and its language where its texts are of one
     judged: bool  # whether the rules read it
     text: str
     facts: Facts
@@ -74,7 +72,9 @@ class Asked(NamedTuple):
 
 class Row(NamedTuple):
     ways: dict[str, tuple[Fraction, Fraction]]  # what the nodes of each way hold of the question, and of the corpus
-    shape: list[Fraction]
+    first: list[Fraction]  # what the oracle's first, second and third node add of the question
+    outside: Fraction  # what lies in none of the oracle's nodes
+    without: Fraction  # what is found without the map
 
 
 class Placed:
@@ -89,6 +89,8 @@ class Placed:
         if result.error:
             raise SystemExit(f"{name}: {result.error['message']}")
         found: Json = json.loads(result.content)
+        if found.get("mode_used") == "lexical" != given.get("mode"):
+            raise SystemExit(f"{name}: answered by words alone, so the question was not embedded")
         return found
 
     def chunks(self, node: str) -> set[str]:
@@ -122,10 +124,23 @@ class Placed:
         found = self.asked("search", query=catalogue.one_thing(query), k=NEAREST, **given)
         return {one["ref"] for one in found["results"]}
 
-    def holding(self, facts: Facts, among: list[str]) -> list[str]:
-        """Of some nodes, those that hold the most of the `facts`; the one that stands first where two tie."""
-        counts = Counter({node: sum(bool(refs & self.chunks(node)) for refs in facts) for node in among})
-        return [node for node, count in counts.most_common(self.most) if count]
+    def leading(self, refs: set[str]) -> list[str]:
+        """The communities that hold the most of some passages, by the call that a turn would make."""
+        scope = {"all": [{"in": sorted(refs)}]}
+        found = self.asked("facet", by="community", level=1, scope=scope, order="chunks", limit=self.most)
+        return [one["ref"] for one in found["items"]]
+
+    def holding(self, facts: Facts, among: list[str]) -> dict[str, Fraction]:
+        """Of some nodes, those that together hold the most of the `facts`, each with the share that it adds to those
+        before it; the one that stands first where two tie."""
+        found, left = dict[str, Fraction](), facts
+        while len(found) < self.most:
+            rests = {node: [refs for refs in left if not refs & self.chunks(node)] for node in among}
+            node = min(among, key=lambda one: len(rests[one]))
+            if len(rests[node]) == len(left):
+                break
+            found[node], left = Fraction(len(left) - len(rests[node]), len(facts)), rests[node]
+        return found
 
 
 def share(facts: Facts, chunks: set[str]) -> Fraction:
@@ -143,19 +158,18 @@ def rows(placed: Placed, questions: Iterable[Asked]) -> list[Row]:
 
     found = list[Row]()
     for one in questions:
-        near = placed.near(one.text)
+        near, best = placed.near(one.text), placed.holding(one.facts, among)
         nodes = {
             "ranked": placed.ranked(one.text, 1),
-            "passages": placed.holding([{ref} for ref in near], among),
+            "passages": placed.leading(near),
             "largest": among[: placed.most],
             "topics": placed.ranked(one.text, 0),
-            "oracle": placed.holding(one.facts, among),
+            "oracle": [*best],
         }
         ways = {way: held(one.facts, nodes[way]) for way in WAYS}
-        first = [share(one.facts, placed.chunks(node)) for node in nodes["oracle"][:3]]
-        first += [Fraction(0)] * (3 - len(first))
+        first = [*best.values(), *[Fraction(0)] * 3][:3]
         without = share(one.facts, near | placed.near(one.text, mode="lexical"))
-        found.append(Row(ways, [*first, 1 - ways["oracle"][0], without]))
+        found.append(Row(ways, first, 1 - ways["oracle"][0], without))
     return found
 
 
@@ -175,7 +189,8 @@ def rules(judged: list[Row]) -> list[tuple[str, bool, str]]:
     for way in PRIMERS:
         wins, differ, chance = ahead([(row.ways[way][0], row.ways["largest"][0]) for row in judged])
         said.append((found[way][0] and chance < CHANCE, f"{found[way][1]}, above the largest on {wins} of {differ}"))
-        holding += [way] * said[-1][0]
+        if said[-1][0]:
+            holding.append(way)
     primer = max(holding, key=lambda way: median(row.ways[way][0] for row in judged), default="none")
     told_of = "; ".join(words for _, words in said[1:])
     return [("S0a", *said[0]), ("S0b", bool(holding), f"{told_of}; the primer: {primer}")]
@@ -204,7 +219,7 @@ def printed(questions: list[Asked], found: list[Row]) -> bool:
         lambda row: [value for way in WAYS for value in row.ways[way]],
     )
     print("its share in the communities that hold the most of it, outside all that lead, and found without the map\n")
-    told_in([*SHAPE], lambda row: row.shape)
+    told_in([*SHAPE], lambda row: [*row.first, row.outside, row.without])
     read = rules(judged)
     table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in read])
     return all(holds for _, holds, _ in read)
@@ -237,14 +252,14 @@ def lifelong(folder: Path, chunks: Iterable[tuple[str, str]]) -> list[Asked]:
             raise SystemExit(f"{one['id']}: the text is not the one that the suite names")
         kind = "one rubric" if len(one["rubrics"]) == 1 else "several rubrics"
         facts = [fact for code in one["rubrics"] for fact in held[code]]
-        found.append(Asked((kind, one["language"]), True, text, facts))
+        found.append(Asked((kind, ""), True, text, facts))
     return found
 
 
 def current(url: str, corpus: str) -> list[tuple[str, str]]:
     """The current chunks of a corpus, each with its document's id."""
     with psycopg.connect(url) as conn:
-        return conn.execute(CURRENT, (corpus,)).fetchall()
+        return [(f"chunk:{chunk}", paper) for paper, _, chunk, *_ in conn.execute(CURRENT, {"corpus": corpus})]
 
 
 def main(of: str, corpus: str, folder: str, most: str = "5") -> int:

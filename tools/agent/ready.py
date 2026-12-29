@@ -44,7 +44,7 @@ Rows = list[tuple[Any, ...]]
 CURRENT = """
 SELECT d.external_id, d.document_id, c.chunk_id, c.char_start, c.char_end FROM ingestion_api.chunks_v1 c
 JOIN ingestion_api.documents_v1 d USING (corpus_id, document_id)
-WHERE corpus_id = %(corpus)s AND c.retired_batch_seq IS NULL
+WHERE corpus_id = %(corpus)s AND c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL
 """
 LINKED = """
 SELECT DISTINCT x.chunk_id, e.canonical_form FROM graph_api.chunk_entities_v1 x
