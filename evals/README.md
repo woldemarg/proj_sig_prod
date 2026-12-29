@@ -35,6 +35,7 @@ a paid model), how long and how much the last one took, and its last result with
 | Long research | wide questions of many parts, conversations of 24 questions, and continuations of three | `suites/agent-cases/long.json` | [below](#long-research) |
 | The first run | does the start page's path lead from titles to a map | four made-up titles and a source that stands in for the article source; the entity types of `demos/wiki-150` | [below](#the-first-run) |
 | The lifelong corpus | does a map hold through growth, change of subject and a retirement | `demos/lifelong` | [below](#the-lifelong-corpus) |
+| Places | do a few nodes of the map hold what a question asks for, and can the agent's tools name them | `demos/lifelong` with `suites/lifelong-places`; `suites/agent-cases` | [below](#places) |
 
 These stay beside their programs, with data and rules of their own, and get this line in place of a card:
 
@@ -189,8 +190,8 @@ restart?
 
 - **Data.** 3,219 saved texts of four genres in three languages, 48,846 chunks, in `demos/lifelong/set/`. They are not
   distributed: a set is built from one's own saved texts, whose names follow the pattern that `lifelong.py` gives, by
-  the scenario there or another; the number and the words of its card are the recorded set's. No questions: each epoch
-  of the map is measured against the texts' own genre, topic and language.
+  the scenario there or another; the number and the words of its card are the recorded set's. Each epoch of the map is
+  measured against the texts' own genre, topic and language. The questions over it are those of [Places](#places).
 - **Commands**, on a stack with the models:
 
   ```text
@@ -208,6 +209,33 @@ restart?
 - **Last result.** Recorded, 2026-12-20: a map was served at every epoch, and one document of 3,219 failed
   ([report](../docs/reports/lifelong-demo.md)). From its card, 2026-12-28: 52 batches, 8 maps on the way, one document
   failed and 170 retired ([report](../docs/reports/evals-and-demonstrations.md#the-three-cards)).
+
+### Places
+
+Whether the map can place a question: the share of what bears on it that lies in the five communities which lead for it,
+by each way that the agent's tools have of finding them, and by about the best that any way could. No model is asked.
+
+- **Data.** Over the lifelong corpus 18 questions in English and Ukrainian, 12 of one topic of its texts and 6 of topics
+  of two or three genres. A question is written from the documents that carry the codes, so its words are the corpus's:
+  its text stands in `questions.json` of the ignored set, and `suites/lifelong-places/questions.json` keeps the codes
+  and the text's hash. What bears on it is every current passage of the documents of its topics. Over a corpus of
+  `agent-cases` the questions are the suite's, and what bears on one are the sentences planted for it.
+- **Commands**, on a corpus that is served:
+
+  ```text
+  IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> IG_ADMIN_DATABASE_URL=<administrator> \
+      uv run python tools/agent/places.py lifelong <corpus> evals/demos/lifelong/set
+  IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> \
+      uv run python tools/agent/places.py test-cases <corpus> <the folder in which `ready.py check` left where.json>
+  ```
+
+- **Cost and time.** No model is asked. Under a minute over the lifelong corpus once it is loaded and settled, which takes 47
+  minutes.
+- **Last result** (2026-12-29). Over the lifelong corpus the best five communities hold 0.93 of a question, 2.8 times
+  their share of the corpus, so S0a holds. S0b fails: the two ways that the tools have reach 0.79 and 0.73, 3.5 and 3.9
+  times, but are above the five largest communities on 10 questions, where 13 of 18 are asked. On `test-cases` both
+  fail: a subject that no name tells has no place there
+  ([report](../docs/reports/agent-map-and-cases.md#the-map-of-a-real-corpus-a5h2-issue-499)).
 
 ## A run's record
 

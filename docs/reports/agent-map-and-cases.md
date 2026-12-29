@@ -161,3 +161,98 @@ model writes 12 where it wrote 32, and is otherwise as it was: it hardly counts,
 first level. An answer costs 0.011 USD and takes 26 seconds at the median on Haiku (0.012 and 25 before), 0.019 USD and
 68 seconds on the open model (0.021 and 66). The passes of one build are 1.17 times apart in price on Haiku and 1.31
 times on the open model.
+
+## The map of a real corpus (A5H.2, issue #499)
+
+Whether the map can place a question at all, read before the places of a question are shown to a model. No model is
+asked: the paths are those of the agent's own tools, called by `tools/agent/places.py`.
+
+### What was read
+
+The lifelong corpus, loaded from its card under the shipped profiles, whose growth centres by script: 3,048 documents in
+force, 44,066 passages, 1,222 topics, 62 communities, 25 domains; 47 minutes from the load's start to a settled map.
+Eighteen questions were written from its documents, nine in English and nine in Ukrainian: 12 ask about one subject of
+the corpus, six about subjects of two or three genres. What bears on a question is every passage of the documents of its
+subjects, 391 to 2,801 of them. Read twice, the numbers are the same to the digit.
+
+For each question, the share of those passages that five communities hold, and in brackets what the same five hold of the
+whole corpus. «Best» takes, one at a time, the community that adds the most, which is about the best that any way of
+finding them could do; `find_nodes` takes those whose topics are nearest to the question; «nearest passages» those that
+hold the most of the 20 passages nearest to it; «largest» the five largest, whatever is asked, 0.51 of the corpus.
+
+| # | language | subjects | passages | best | `find_nodes` | nearest passages | largest |
+|---|---|---|---|---|---|---|---|
+| 1 | en | 1 | 822 | 0.99 (0.31) | 0.98 (0.36) | 0.89 (0.13) | 0.98 |
+| 2 | uk | 1 | 699 | 0.82 (0.15) | 0.70 (0.06) | 0.71 (0.08) | 0.14 |
+| 3 | en | 1 | 391 | 0.92 (0.20) | 0.82 (0.25) | 0.84 (0.16) | 0.12 |
+| 4 | uk | 1 | 423 | 0.99 (0.19) | 0.95 (0.16) | 0.95 (0.16) | 0.09 |
+| 5 | en | 1 | 413 | 0.67 (0.15) | 0.42 (0.17) | 0.55 (0.10) | 0.12 |
+| 6 | uk | 1 | 565 | 0.81 (0.20) | 0.69 (0.29) | 0.67 (0.13) | 0.34 |
+| 7 | en | 1 | 1,053 | 0.99 (0.43) | 0.86 (0.27) | 0.97 (0.25) | 0.98 |
+| 8 | uk | 1 | 1,029 | 0.97 (0.31) | 0.94 (0.33) | 0.92 (0.16) | 0.94 |
+| 9 | en | 1 | 1,022 | 0.98 (0.37) | 0.96 (0.27) | 0.94 (0.13) | 0.96 |
+| 10 | uk | 1 | 1,003 | 0.97 (0.43) | 0.92 (0.26) | 0.75 (0.19) | 0.94 |
+| 11 | en | 1 | 950 | 0.64 (0.33) | 0.39 (0.16) | 0.20 (0.07) | 0.52 |
+| 12 | uk | 1 | 964 | 0.95 (0.32) | 0.67 (0.16) | 0.66 (0.23) | 0.79 |
+| 13 | en | 2 | 1,815 | 0.91 (0.37) | 0.89 (0.20) | 0.72 (0.28) | 0.35 |
+| 14 | uk | 2 | 1,492 | 0.71 (0.08) | 0.55 (0.05) | 0.57 (0.20) | 0.12 |
+| 15 | en | 3 | 2,801 | 0.68 (0.30) | 0.46 (0.11) | 0.55 (0.23) | 0.32 |
+| 16 | uk | 2 | 1,978 | 0.94 (0.43) | 0.82 (0.35) | 0.82 (0.46) | 0.89 |
+| 17 | en | 3 | 1,879 | 0.76 (0.27) | 0.61 (0.15) | 0.61 (0.15) | 0.41 |
+| 18 | uk | 2 | 1,970 | 0.96 (0.40) | 0.76 (0.27) | 0.79 (0.25) | 0.59 |
+
+### S0a and S0b
+
+At the median of the 18:
+
+| Rule | Holds | Read |
+|---|---|---|
+| S0a, the map has places: the best five hold half of a question and twice their share of the corpus | **yes** | 0.93, 2.8 times |
+| S0b, the tools find them: one of the two ways reaches the same two numbers, and is above the five largest on more questions than chance gives, 13 of 18 | **no**: both ways reach the numbers, neither is above the largest often enough | `find_nodes` 0.79, 3.5 times, above on 10 of the 17 that differ; nearest passages 0.73, 3.9 times, above on 10 of 18 |
+
+**What follows by the plan**: no way is chosen as the primer, the communities are not described in advance, the places
+of a question are not shown to a model, and the milestone ends with A5H.3. To ask A5H.4 all the same is the owner's
+decision.
+
+**Where the rule was missed.** On ten questions both ways are ahead of the five largest, by 0.14 to 0.86. On the other
+eight neither is, and they are of two kinds:
+
+- **six had no room to be ahead** (1, 7 to 10 and 16): the five largest hold 0.89 to 0.98 of the subject, 0.01 to 0.05
+  short of the best. `find_nodes` is 0 to 0.12 below them, in 0.26 to 0.36 of the corpus where they take 0.51;
+- **two are misses of the tools** (11 and 12): the best hold 0.12 and 0.16 more than the largest, and `find_nodes`
+  holds 0.25 and 0.28 less than the best, the nearest passages 0.44 and 0.29 less.
+
+The eight are question 1 and every question that asks about two of the four genres alone. The rule compares shares
+without their size, and this was seen only after it was read: it says where the rule was missed and does not mend it.
+`find_nodes` is under a half on question 11 and on two of the ten as well, 5 and 15.
+
+**Against version 1.** Read by the same tool, the six sweeps of `test-cases` that name no thing have no place: the best
+five communities hold 0.92 of the sentences planted for them, 1.3 times their share of that corpus, `find_nodes` 1.0
+times and the nearest passages 1.1 times. Questions about a named thing do have one there; those a search by the name
+answers without the map. What bears on a question is counted otherwise on the two corpora, planted sentences there and
+every passage of its documents here, so the two are not one scale.
+
+### The shape of a subject
+
+The share that the first community holds, what the second and the third add to it, since a passage may lie in up to three,
+and what the best five leave out, each at the median:
+
+| | first | second adds | third adds | outside the best five |
+|---|---|---|---|---|
+| one subject, 12 questions | 0.69 | 0.11 | 0.06 | 0.04 |
+| subjects of several genres, 6 | 0.36 | 0.18 | 0.13 | 0.17 |
+
+Version 2 of the questions takes over the first row; the 0.10 that it does not sum to is the fourth and the fifth
+community, and the medians. So at the median a subject has one place and some rest. Subjects differ, though: what lies
+outside the best five is 0.05 or less for seven of the 12, and 0.18, 0.19, 0.33 and 0.36 for four. A corpus shaped by the
+median is easier than the real one for a third of its subjects.
+
+**Without the map.** The 20 passages nearest to a question and 20 found by its own words hold 0.02 of what bears on it at
+the median, for that is hundreds of passages: nobody reads such a subject whole, and an answer can only choose well.
+Under `window-64k`, by which A5H.3 asks these questions, a turn opens with none of the nearest passages, so there the
+model starts from less still.
+
+**Topics.** The five topics that `find_nodes` puts first hold 0.40 of a question in 0.03 of the corpus, 0.48 for one
+subject and 0.26 for several genres. For version 1's sweeps that name no thing they held none at the median. The corpora
+differ in three things at once, whether a subject has a place, how its question is worded and what is counted, so this
+says that the ranking can land on a subject, and not what made it (TQ-6).

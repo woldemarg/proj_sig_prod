@@ -175,6 +175,8 @@ def test_both_rules_are_asked_for_and_of_the_judged_questions_alone(capsys: pyte
     assert "| one | en | 5 | 0.60 | 0.20 |" in told and "| two | uk | 9 | 0.00 |" in told
     assert "| those that the rules read |  | 5 | 0.60 |" in told and "| all, the mean |  | 14 | 0.21 |" in told
     assert "| one | en | 5 | 0.50 | 0.20 | 0.10 | 0.00 | 0.40 |" in told and "A?" not in told
+    each = "| 1 | 0.60 (0.20) | 0.60 (0.20) | 0.10 (0.20) | 1.00 (0.20) | 0.80 (0.20) |"
+    assert each in told and "| 5 | 0.60 (0.20)" in told and "| 6 | " not in told  # each that the rules read, by turns
     assert not printed([read] * 5, [row(0.6, 0.6, 0.1, (0.4, 0.2))] * 5)  # the map has none, and yet they are found
     assert not printed([read] * 5, [row(0, 0, 0.1)] * 5)
 

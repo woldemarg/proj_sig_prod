@@ -146,7 +146,7 @@ What waits are the decisions of section 4.
 
 | | |
 |---|---|
-| **State** | In work since 2026-12-29 ([plan](../plans/agent-map-and-cases.md)), epic #496. A5H.1, the clean base, is built and its gate read ([report](../reports/agent-map-and-cases.md#a-clean-base-a5h1-issue-498)) |
+| **State** | In work since 2026-12-29 ([plan](../plans/agent-map-and-cases.md)), epic #496. A5H.1, the clean base, is built and its gate read ([report](../reports/agent-map-and-cases.md#a-clean-base-a5h1-issue-498)). A5H.2, the map of a real corpus, is read ([report](../reports/agent-map-and-cases.md#the-map-of-a-real-corpus-a5h2-issue-499)): S0a holds, the map has places; S0b fails, for the tools' two ways are above its five largest communities on 10 questions where 13 of 18 are asked. By the plan the places of a question are then not shown to a model, and A5H ends with version 2 of the questions; to show them all the same is the owner's decision (section 4) |
 | **Why** | [Measured] in A5G: the plan that stands empty in every opening was kept in 3 long turns of 189; the open model writes `AND` and brackets that `search` does not read, and takes the line that sends a draft on for a refusal; and on version 1 of the agent's questions the map could not be judged, since a subject of no name has no place on it |
 | **Builds** | version 3 of the system text, without the plan; a search that reads `AND`, brackets and a phrase in quotes; two lines of the loop said otherwise; a second version of the suite, in which a subject lies on the map as it does on a real corpus (#489). The places of a question (`context.places`) only if they are shown to help |
 | **Gate** | the clean base against the three passes of each model that A5G left; the map of a real corpus read without a model; the places shown against not shown, on version 2 and on that corpus |
@@ -190,6 +190,7 @@ waits for an outside agent. What waits:
 | Before | Decision | Whose |
 |---|---|---|
 | loading a corpus that will be asked for lists and comparisons | its entity types, chosen from the kinds its questions list ([03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-134); what its loader writes as a document's `date` and `kind`, and what it turns a source of rows into ([Overview §9](00-agent-overview.md#9-constraints-and-assumptions), AS-4 and AS-5) | the owner |
+| A5H.3's first paid reading | whether A5H.4, the places of a question shown against not shown, is asked although S0b failed: if it is, the communities are described before that reading, so that both arms read one state ([report](../reports/agent-map-and-cases.md#s0a-and-s0b)) | the owner's |
 
 ---
 

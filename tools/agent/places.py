@@ -27,7 +27,8 @@ Beside a share stands what the nodes hold of the whole corpus: five nodes of a s
 second table is the shape of a question by the oracle's nodes, what the first, the second and the third add and what
 is outside all that lead, and what is found **without** the map: by the passages that a turn opens with and as many
 found by the question's words alone. An overview has no planted passage and a comparison gives no list of what to find,
-so neither is a part of it. Prints shares, no name of the corpus's. A question that the service could not embed is not
+so neither is a part of it. The third has a line for each question that the rules read, in the set's order. Prints
+shares, no name of the corpus's. A question that the service could not embed is not
 read. It ends with 0 where both rules hold.
 """
 
@@ -197,7 +198,7 @@ def rules(judged: list[Row]) -> list[tuple[str, bool, str]]:
 
 
 def printed(questions: list[Asked], found: list[Row]) -> bool:
-    """Prints the two tables and the rules: whether both hold."""
+    """Prints the three tables and the rules: whether both hold."""
     lines: dict[tuple[str, str], list[Row]] = {}
     for one, row in zip(questions, found, strict=True):
         lines.setdefault(one.group, []).append(row)
@@ -220,6 +221,9 @@ def printed(questions: list[Asked], found: list[Row]) -> bool:
     )
     print("its share in the communities that hold the most of it, outside all that lead, and found without the map\n")
     told_in([*SHAPE], lambda row: [*row.first, row.outside, row.without])
+    print("each question that the rules read, by turns: its share by way, and in brackets of the corpus\n")
+    each = [[f"{float(mine):.2f} ({float(of):.2f})" for mine, of in (row.ways[way] for way in WAYS)] for row in judged]
+    table(["question", *WAYS], [[str(n), *line] for n, line in enumerate(each, 1)])
     read = rules(judged)
     table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in read])
     return all(holds for _, holds, _ in read)
