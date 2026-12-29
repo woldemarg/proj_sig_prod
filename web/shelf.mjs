@@ -57,7 +57,7 @@ export function shelf({ sessions, notes }, { go, failed, sure }) {
   };
 
   // The plan is there from the first question, a heading for each of its parts: it is shown once a line stands under one.
-  const said = ({ type, body }) => type !== "plan" || /^(?!#).*\S/m.test(body);
+  const said = ({ type, body }) => type !== "plan" || /^(?!#{1,6}\s).*\S/m.test(body);
   const read = ({ notes: every }, held = every.filter(said)) =>
     held.length ? held.map((note) => noted(note, go)) : [meta("No notes yet: the agent writes them while it works on a longer question.")];
   return {

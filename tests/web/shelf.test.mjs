@@ -109,7 +109,9 @@ test("a plan that holds no line yet is not among the notes", async () => {
   };
   assert.deepEqual(await shown(plan(bare), note("findings/a.md", "A list")), ["A list"]);
   assert.match((await shown(plan(bare)))[0], /^No notes yet/);
-  assert.deepEqual(await shown(plan(bare.replace("nothing\n", "nothing\n\n- `search` gave none\n"))), ["The plan"]);
+  for (const line of ["- `search` gave none", "Some.", "#5 is read"]) {
+    assert.deepEqual(await shown(plan(bare.replace("nothing\n", `nothing\n\n${line}\n`))), ["The plan"], line);
+  }
   assert.deepEqual(await shown({ ...note("findings/b.md", "Begun"), body: "## Found" }), ["Begun"]); // of the plan alone
 });
 

@@ -568,7 +568,8 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   they stand. A deprecated note is left out. The mark of a note that is not there or is the plan, or that has nothing
   left to stand for, fails as a source's does. A mark that shares its line is given one of its own where the line says
   nothing else, but for a list's sign, emphasis, punctuation and sources, which go to the next line. Beside words, or in
-  a table's cell, it names the note and includes nothing: it is left as its path, which the page's list of notes has.
+  a table's cell, it names the note and includes nothing: it is left as its path, which the page's list of notes has, but
+  for a plan without a line.
 - **An earlier answer is a note to read alone**, `answers/<n>.md`, by the number of its question in the session. A turn
   makes them from the stored turns as it begins, the notes that one included in their places. `view`, `search`, after
   the notes, and the whole index have them; an opened one is among the notes that a new context and the writing of an
