@@ -353,7 +353,8 @@ both passes before P5 is dropped.
 holds by reference and not, by its letter, written out; S5 fails for the places, 4 and 3 of 10 at the most where 7 were
 asked, so S6 was not asked; S3 fails for the record, 1 and 0 of 10 where 7 were asked, mostly because the record does
 not tell what the ten continuations ask. So of A5G.2 the page alone is built, and A5G.4 has no arm «on»: of its rules
-the first is read, over the turns of the first reading. What is written below of the two keys stands as it was planned.
+the first is read, over the turns of the first reading and of two more passes of the 76. What is written below of the
+two keys stands as it was planned.
 
 ### A5G.2. The plan as the study decides (#477)
 
