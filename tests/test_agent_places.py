@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import places
 import pytest
+from navigationtest import written
 from places import Asked, Json, Placed, Row, lifelong, planted, printed, rows, rules, share
 
 HOLDS = {"community:1": range(5), "community:2": range(5, 7), "community:3": range(7, 10)}  # of ten passages
@@ -28,7 +29,7 @@ class Map(Placed):
             nodes = [{"ref": one} for one in (HOLDS if "parent" in given else ("community:9",))]
             return {"nodes": nodes} | ({"truncated": True} if given == self.cut else {})
         if name == "find_nodes":
-            return {"nodes": [{"ref": "community:3"}][: given["limit"]]}
+            return {"nodes": [{"ref": "community:3" if given["level"] else "community:2"}][: given["limit"]]}
         if name == "search":
             assert given["k"] == places.NEAREST
             return {"results": [{"ref": f"chunk:{one}"} for one in (WORDS if given.get("mode") == "lexical" else NEAR)]}
@@ -76,7 +77,7 @@ def test_each_way_is_told_with_what_its_nodes_hold_of_the_corpus(placed: Map) ->
         "ranked": (Fraction(3, 5), Fraction(3, 10)),
         "passages": (Fraction(1, 5), Fraction(7, 10)),
         "largest": (most, most),
-        "topics": (Fraction(3, 5), Fraction(3, 10)),
+        "topics": (0, Fraction(1, 5)),
         "oracle": (most, most),
     }
     # in the oracle's nodes, there are two of them; outside; and of the five the nearest hold two and the words one
@@ -85,11 +86,19 @@ def test_each_way_is_told_with_what_its_nodes_hold_of_the_corpus(placed: Map) ->
     assert row.ways["oracle"] == (half, Fraction(1, 5)) and row.shape == [half, 0, 0, half, half]
 
 
+def test_what_a_fourth_place_holds_is_not_outside(placed: Map, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(HOLDS, "community:4", range(10, 11))
+    placed.most = 4
+    [row] = rows(placed, [Asked(("k", "en"), True, "What is told?", chunks(0, 5, 7, 10, 99))])
+    assert row.shape[:4] == [Fraction(1, 5)] * 4
+
+
 def row(ranked: Any, passages: Any, largest: Any, oracle: Any = (0.8, 0.2)) -> Row:
     """Of each way what its nodes hold of a question, and of the corpus if it is not a fifth."""
     ways = dict(zip(places.WAYS, (ranked, passages, largest, 1, oracle), strict=True))
     pairs = {way: of if isinstance(of, tuple) else (of, 0.2) for way, of in ways.items()}
-    return Row({way: (Fraction(str(a)), Fraction(str(b))) for way, (a, b) in pairs.items()}, [Fraction(0)] * 5)
+    shape = [Fraction(one, 10) for one in (5, 2, 1, 0, 4)]
+    return Row({way: (Fraction(str(a)), Fraction(str(b))) for way, (a, b) in pairs.items()}, shape)
 
 
 @pytest.mark.parametrize(
@@ -126,7 +135,7 @@ def test_both_rules_are_asked_for_and_of_the_judged_questions_alone(capsys: pyte
     told = capsys.readouterr().out
     assert "| one | en | 5 | 0.60 | 0.20 |" in told and "| two | uk | 9 | 0.00 |" in told
     assert "| those that the rules read |  | 5 | 0.60 |" in told and "| all, the mean |  | 14 | 0.21 |" in told
-    assert "A?" not in told
+    assert "| one | en | 5 | 0.50 | 0.20 | 0.10 | 0.00 | 0.40 |" in told and "A?" not in told
     assert not printed([read] * 5, [row(0.6, 0.6, 0.1, (0.4, 0.2))] * 5)  # the map has none, and yet they are found
     assert not printed([read] * 5, [row(0, 0, 0.1)] * 5)
 
@@ -168,6 +177,12 @@ def test_the_chunks_of_the_documents_of_its_rubrics_bear_on_a_question(
     (tmp_path / "questions.json").write_text(json.dumps(texts | {"place-2": "Яка?"}), encoding="utf-8")
     with pytest.raises(SystemExit, match="place-2: the text is not the one"):
         lifelong(tmp_path, served)
+
+
+def test_a_chunk_that_was_retired_or_is_not_sealed_bears_on_nothing(url: str) -> None:
+    g = written(url)  # `b1` is retired
+    of = {g.a0: "a", g.a1: "a", g.a2: "a", g.b0: "b"}
+    assert dict(places.current(url, "c")) == {f"chunk:{one}": name for one, name in of.items()}
 
 
 def test_the_suite_over_the_lifelong_corpus_holds_codes_and_no_text() -> None:
