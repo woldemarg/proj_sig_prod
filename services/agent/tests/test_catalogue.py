@@ -662,6 +662,42 @@ def test_a_search_for_many_things_says_which_it_left() -> None:
     assert found(result)["not_looked_for"] == names[-2:]
 
 
+@pytest.mark.parametrize(
+    ("query", "sought"),
+    [
+        ("a AND b c", ["a b c"]),
+        ("a OR b OR c AND (x OR y)", ["a", "b", "c x", "c y"]),
+        ("a AND b OR c", ["a b", "c"]),
+        ('"p q" AND (x OR "y z") AND r', ['"p q" x r', '"p q" "y z" r']),
+        ('a AND "b OR (c"', ['a "b OR (c"']),  # a phrase is one word, whatever stands in it
+        ("w (a OR b) AND c", ["w a c", "w b c"]),
+        ("(a OR b) w AND c", ["a w c", "b w c"]),
+        ("(a OR (b AND (c OR d))) AND (e OR a)", ["a e", "a a", "b c e", "b c a", "b d e", "b d a"]),
+        ("a AND (b OR c", ["a b", "a c"]),  # a bracket without its pair stands in no thing
+        ("a) x AND b)", ["a x b"]),
+        ("a AND a OR a AND OR", ["a a", "a"]),
+        ("AND", ["AND"]),
+        ("a (b OR c) and SAND", ["a (b", "c) and SAND"]),  # without one, a query is read as it was
+        ('"a AND b" OR c', ['"a AND b"', "c"]),
+    ],
+)
+def test_a_query_with_an_and_is_read_by_brackets_then_and_then_or(query: str, sought: list[str]) -> None:
+    assert catalogue.things(query) == sought
+
+
+def test_past_the_most_of_a_search_each_alternative_of_a_query_has_things_looked_for() -> None:
+    first, second = [" OR ".join(f"{one}{n}" for n in range(8)) for one in "ab"]
+    result, sent = asked(hits(1), "search", {"query": f"x AND ({first}) OR y AND ({second}) AND z"})
+    queries = [json.loads(request.content)["query"] for request in sent]
+    assert queries == [thing for n in range(6) for thing in (f"x a{n}", f"y b{n} z")]
+    assert found(result)["not_looked_for"] == ["x a6", "y b6 z", "x a7", "y b7 z"]
+
+
+def test_the_brackets_of_a_query_are_not_multiplied_out_without_end() -> None:
+    assert len(catalogue.things(" AND ".join(["(a OR b)", "(c OR d)"] * 60))) <= catalogue.WAYS
+    assert catalogue.things("(" * 900 + "a AND b") == ["a b"]
+
+
 def test_the_passages_of_several_readings_stand_by_document_each_under_its_reference() -> None:
     other = {"ref": f"document:{uuid.UUID(int=8)}", "title": "B", "date": None, "kind": "letter"}
 

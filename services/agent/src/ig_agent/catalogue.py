@@ -13,7 +13,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import partial
-from itertools import batched, product, zip_longest
+from itertools import batched, chain, islice, product, zip_longest
 from math import prod
 from types import MappingProxyType
 from typing import Annotated, Any, Literal
@@ -94,7 +94,10 @@ DATED = (
 FAR = 4  # times what a reading gives that has its step to itself: a scope with more is not read to its end
 BESIDE = ("link", "within")  # what a clause says beside the list it is known by
 SEVERAL = re.compile(r"(?:^|\s)OR(?=\s|$)")  # what stands between the things that one query looks for
+JOINS = re.compile(r'(?<![^\s()"])(?:AND|OR)(?![^\s()"])')  # the words that a model joins them with
 SOUGHT = 12  # of them, how many a search looks for
+SIGNS = re.compile(r'"[^"]*"|[()]|[^\s()"]+')  # of a query with an `AND`: a phrase, a bracket, a word
+WAYS = 48  # things at most that one alternative of such a query is multiplied out to
 TOKEN = re.compile(r"\w(?:[\w./'’-]*\w)?")  # a word, or a designation with its signs
 PHRASE = 4  # words of a name: a text with more is a sentence, and no thing to look for
 SUCH = '{"all": [{"mentions": ["entity:5512"]}]}'  # a scope, for a tool that is not told the grammar of one
@@ -321,13 +324,33 @@ class Facet(Strict):
 
 
 def things(query: str) -> list[str]:
-    """What a query looks for: the things that an `OR` stands between, or the whole of it."""
-    return [*dict.fromkeys(filter(None, map(str.strip, SEVERAL.split(query))))] or [query]
+    """What a query looks for: the things that an `OR` stands between, or the whole of it; brackets are read only
+    beside an `AND`."""
+    signs = SIGNS.findall(query)
+    named_in = conjoined(signs) if "AND" in signs else map(str.strip, SEVERAL.split(query))
+    return [*dict.fromkeys(filter(None, named_in))] or [query]
+
+
+def conjoined(signs: list[str]) -> list[str]:
+    """The things of a query that holds an `AND`, in turn from each of its alternatives: brackets are read first, then
+    `AND`, which stands also between what is merely side by side, then `OR`. The words that it joins are one thing. A
+    bracket that is not closed ends with the query, and one that closes none is passed over."""
+    opened = [[[""]]]  # of the query and of each bracket that is open: its alternatives, each the things it comes to
+    for sign in signs + [")"] * signs.count("("):
+        if sign == "(":
+            opened.append([[""]])
+        elif sign == "OR":
+            opened[-1].append([""])
+        elif sign != "AND" and (sign != ")" or len(opened) > 1):
+            more = chain.from_iterable(opened.pop()) if sign == ")" else [sign]
+            ways = product(opened[-1][-1], more)
+            opened[-1][-1] = [f"{before} {after}".strip() for before, after in islice(ways, WAYS)]
+    return [thing for turn in zip_longest(*opened[0], fillvalue="") for thing in turn]
 
 
 def one_thing(query: str) -> str:
-    """A reader's words as one thing to look for: the `OR` that stands between several is the model's way to say so."""
-    return SEVERAL.sub(" or", query)
+    """A reader's words as one thing to look for: what a model joins several with is a word there."""
+    return JOINS.sub(lambda word: word[0].lower(), query)
 
 
 def way_on(by: str, items: list[dict[str, Any]]) -> str:
