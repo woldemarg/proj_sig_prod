@@ -32,7 +32,7 @@ import random
 import re
 import sys
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -67,19 +67,14 @@ SAID = {language: joined(CASED[language], VARIED[language]) for language in WORD
 
 
 class Cased(str):
-    """A name each word of which takes the ending that a template asks for."""
+    """A name each word of which takes the ending that a template asks for, or a noun of its kind before it does."""
+
+    kind: Sequence[str] = ()
 
     def __format__(self, ending: str) -> str:
+        if self.kind:
+            return f"{self.kind[ENDINGS.index(ending)]} «{self!s}»"
         return " ".join(word + ending for word in self.split())
-
-
-class Kinded(str):
-    """A name after a noun of its kind, which takes the case in its place."""
-
-    kind: list[str]
-
-    def __format__(self, ending: str) -> str:
-        return f"{self.kind[ENDINGS.index(ending)]} «{self!s}»"
 
 
 class Fact(NamedTuple):
@@ -179,11 +174,9 @@ class World:
         named = self.names[key]
         if language != "uk" or "other" not in named:
             return str(named["form"])
-        if "kind" not in named:
-            return Cased(named["other"])
-        kinded = Kinded(named["other"])
-        kinded.kind = named["kind"]
-        return kinded
+        cased = Cased(named["other"])
+        cased.kind = named.get("kind", ())
+        return cased
 
     def fact(self, language: str, template: str, **of: str) -> Fact:
         """A sentence of `template`; what `of` gives by the key of a name is written as `language` spells it."""

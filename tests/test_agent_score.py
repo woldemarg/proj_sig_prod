@@ -188,19 +188,31 @@ def test_a_roster_is_judged_by_its_rows(text: str, held: list[int]) -> None:
 @pytest.mark.parametrize(
     ("text", "recall", "caveat"),
     [
-        ("- Orvel Works\n\nNot confirmed:\n- Tasdin Merok", 1, 1),
-        ("- Orvel Works\n\n### Не підтверджено\n- Tasdin Merok", 1, 1),
+        ("- Orvel Works\n\nNot confirmed:\n- Tasdin Merok", 2, 1),
+        ("- Orvel Works\n\n### Не підтверджено\n- Tasdin Merok", 2, 1),
         ("- Orvel Works\n- Tasdin Merok\n\nNot confirmed:\n- Tasdin Merok", 2, 0),  # it stands plainly as well
-        ("Without a day:\n- Orvel Works\n- Tasdin Merok", 2, 0),  # the line is said of all, and sets none apart
+        ("Without a day:\n- Orvel Works\n- Tasdin Merok", 2, 2),  # said of all, and to be read by a person
+        ("Not confirmed:\n- Orvel Works", 1, 1),  # one that is not named is named with no caveat
         ("- Orvel Works, not a buyer\n- Tasdin Merok", 2, 0),  # what an item says of its own
         ("- Orvel Works\n\nNotable:\n- Tasdin Merok", 2, 0),  # a word that begins with one that denies
     ],
 )
-def test_a_member_set_apart_under_a_line_that_denies_is_named_with_a_caveat(
+def test_a_member_that_stands_only_under_a_line_that_denies_is_named_with_a_caveat(
     text: str, recall: int, caveat: int
 ) -> None:
     measured = told(text, state="a b", family="roster", bystanders=["c"])
     assert (measured["recall"], measured["caveat"], sum(measured["held"])) == ([recall, 2], caveat, recall)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Not checked", "No tie found", "Without a source", "Excluded", "Rejected", "Unconfirmed", "Unverified", "Unclear"]
+    + ["Cannot be confirmed", "Couldn't be tied", "Couldn’t be tied", "Не перевірено", "Ні тут, ні там", "Без джерела"]
+    + ["Виключені", "Відкинуто", "Непідтверджені", "Неперевірені", "Немає зв'язку", "Під сумнівом"],
+)
+def test_the_words_that_deny_are_known_in_both_languages(line: str) -> None:
+    text = f"- Orvel Works\n\n{line}:\n- Tasdin Merok"
+    assert told(text, state="a b", family="roster", bystanders=["c"])["caveat"] == 1
 
 
 def test_a_line_that_denies_holds_for_what_is_listed_under_it_alone() -> None:
@@ -293,7 +305,12 @@ def test_an_answer_is_led_by_the_newest_value_with_its_day(text: str, leads: boo
         ("The other press holds 738 litres. This one holds 562 as of 4 May 2023.", False),
         ("The other press holds 738 litres.\n\nThis one holds 562 as of 4 May 2023.", False),
         ("By `Glassmaking, 738` it holds 562 litres as of 4 May 2023.", True),  # the number of a title
-        ("За документом «Склярство, 738» він вміщує 562 літри на 4 травня 2023.", True),
+        ("За документом «Склоробство, 738» він вміщує 562 літри на 4 травня 2023.", True),
+        ("By Glassmaking 738 it holds 562 litres as of 4 May 2023.", True),
+        ("By “Glassmaking”, 738, it holds 562 litres as of 4 May 2023.", True),
+        ("In the newest report, 562 litres as of 4 May 2023; another press has 738.", True),  # no title's number
+        ("The other press, 738 litres, is not this one, which has 562 as of 4 May 2023.", False),
+        ("Papers on glassmaking. 738 litres are another's, and 562 as of 4 May 2023 is this one's.", False),
         ("It holds 562 litres as of 4 May 2023.\n\nThe other press holds 738.", True),
     ],
 )

@@ -2,7 +2,8 @@
 A5H.3). No sentence was planted there, so nothing tells whether an answer is right.
 
     IG_ADMIN_DATABASE_URL=<administrator> python labelled.py begin <corpus> <set> <out>
-    <the environment of agent_gate.py> python agent_gate.py run <set> <corpus> <model> <spend.csv> <out> <arm>
+    <the environment of agent_gate.py> python labelled.py run <set> <corpus> <model> <spend.csv> <out> <arm> \\
+        [<question> …]
     python labelled.py read <set> <out>
 
 `<set>` is the folder of the lifelong set, which git ignores, with the texts of the suite's questions beside its

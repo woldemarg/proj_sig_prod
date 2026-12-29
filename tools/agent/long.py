@@ -136,7 +136,10 @@ def held(own: Records, names: Json, spoken: dict[str, str], where: Where, record
     for one in records.values():
         answer, asked = said(one), one["asked"]
         before = talk[asked["language"]]
-        scores = [score(own[part], names, where, answer) for part in asked["parts"]]
+        parts = [own[part] for part in asked["parts"]]
+        if len(parts) > 1:  # a mark may stand for any of them, so a topic is stated by its words alone
+            parts = [one | {"items": [item | {"papers": ""} for item in one["items"]]} for one in parts]
+        scores = [score(one, names, where, answer) for one in parts]
         states = each = [of["held"] for of in scores]
         recalls = [of["recall"] for of in scores if of["recall"]]  # a comparison has none, as in the gate
         if asked["family"] in ("again", "summary"):

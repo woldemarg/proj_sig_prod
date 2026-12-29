@@ -12,7 +12,7 @@ import agent_gate
 import httpx
 import long
 import pytest
-from agent_gate import Refused, Run
+from agent_gate import Refused, Run, sentences
 from gatetest import DOCUMENT, HAIKU, SIZE, TOOK
 from planted import DESIGN, dataset, stored, told
 from score import folded, refs, stated, truthful
@@ -258,6 +258,19 @@ def test_an_answer_that_mixes_two_things_of_one_name_is_told_of(tmp_path: Path, 
     other = kept.names[kept.own[part]["mixed"][0]]["form"]
     kept.states(key, f"{kept.true(*kept.asked[key]['parts'])}\n- {other}")
     assert mixed() == [key]
+
+
+def test_a_topic_of_a_wide_question_is_told_by_its_words_and_not_by_the_marks_of_the_other_parts(wide: Kept) -> None:
+    asked = wide.asked["subject-1"]
+    *sweeps, overview = asked["parts"]
+    wide.states("subject-1", wide.true(*sweeps))
+    held = [one | {"papers": "p"} for one in wide.own[overview]["items"]]
+    own = wide.own | {overview: wide.own[overview] | {"items": held}}
+    where = wide.where | {"p": set[str]().union(*wide.where.values())}  # each mark is of a paper of every topic
+    records = {"subject-1": json.loads((wide.arm / "subject-1.json").read_text("utf-8")) | {"asked": asked}}
+    long.held(own, wide.names, sentences("dev-cases"), where, records)
+    assert [all(part) for part in records["subject-1"]["score"]["each"]] == [True] * len(sweeps) + [False]
+    assert not any(records["subject-1"]["score"]["each"][-1])
 
 
 def test_what_a_name_has_to_do_with_a_thing_is_held_to_its_source(tmp_path: Path) -> None:

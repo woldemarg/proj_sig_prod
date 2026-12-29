@@ -18,9 +18,9 @@ are documents, which no words state, every mark is judged; a topic has no source
 
 **The rows of a roster** are its table's rows, less the heading, and its list's items. An item under one that states a
 name is a part of it; one that states none and has items under it is their heading; one that is a mark alone is no row.
-A row that states a member, and not the bystander, is a member's; any other counts against. Where other members stand
-under no such line, one that stands only under a line that denies, as `Not confirmed:` does, is named with a caveat: it
-is counted by itself, and is not stated.
+A row that states a member, and not the bystander, is a member's; any other counts against. A member that stands only
+under a line that denies, as `Not confirmed:` does, is stated, and is told apart as named with a caveat. What such a
+line denies no rule of words can say, so that is for a person to read, and decides nothing.
 
 **An answer is led** by the newest of values with a date each where its opening gives that value with its day, and no
 older value before it. One whose opening gives a value of another thing before any of the thing that is asked about,
@@ -36,6 +36,8 @@ from functools import cache
 from math import comb
 from typing import Any, NamedTuple
 
+from planted import WORDS
+
 Json = dict[str, Any]
 Where = dict[str, set[str]]  # of each fact, the references that give it: its document and the chunks that hold it whole
 
@@ -47,10 +49,11 @@ BOLD = r"(\*\*|__)[^*_]+\1:?"
 TITLE = r"(\*\*|__)[^*_]*[^*_.!?…]\1:?"  # in bold, and no sentence
 LEAD = re.compile(rf"{BOLD}|.*:")
 DENIES = re.compile(
-    r"\b(?:not|no|without|excluded|rejected|unconfirmed|unverified"
-    r"|не|ні|без|виключен\w*|відкинут\w*|непідтверджен\w*|неперевірен\w*)\b"
+    r"\b(?:not|no|without|cannot|\w+n['’]t|excluded|rejected|unclear|unconfirmed|unverified"
+    r"|не|ні|без|немає|сумнів\w*|виключен\w*|відкинут\w*|непідтверджен\w*|неперевірен\w*)\b"
 )
-TITLED = re.compile(r"(?<=[^\W\d_]), \d+")  # the number of a document's title, `Glassmaking, 417`
+TRADES = [str(trade["title"]).casefold() for words in WORDS.values() for trade in words["groups"].values()]
+TITLED = re.compile(rf"\b(?:{'|'.join(TRADES)})[^\w.]{{1,4}}\d+")  # a document's title, `Glassmaking, 417`
 RULED = re.compile(r"\s*\|?[\s:|-]*-[\s:|-]*\|?\s*")  # the line between a table's heading and its rows
 MONTHS = [
     ("january", "січня"), ("february", "лютого"), ("march", "березня"), ("april", "квітня"), ("may", "травня"),
@@ -250,9 +253,10 @@ def rows(found: list[Unit], names: list[Json]) -> list[Unit]:
 def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
     """The measures of an answer: `recall` as the items stated of those planted, `support` as the marks that hold of
     those judged, each a pair of counts; `held`, whether each item is stated; of a roster `rows`, the members' of all,
-    `caveat`, how many members are named with one, and `near`, the recall of those whom the sentence that names them
-    ties to the thing, where the truth tells them; of two things of one name `mixed`; of a comparison `cited`, both
-    sources, `told`, the dates of a difference or the newest value of a state, and `led` where one value is the newest.
+    `caveat`, how many of the stated are named with one alone, and `near`, the recall of those whom the sentence that
+    names them ties to the thing, where the truth tells them; of two things of one name `mixed`; of a comparison
+    `cited`, both sources, `told`, the dates of a difference or the newest value of a state, and `led` where one value
+    is the newest.
     """
     text = folded(whole(answer))
     found, given = units(text), set(refs(text))
@@ -267,14 +271,11 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
         return all(stated(names[key], unit.text) for key in item["state"])
 
     def held_by(item: Json) -> bool:
-        told = where[item["papers"]] if "papers" in item else set() if item["state"] else bear(item)
-        return bool(told & given) or bool(item["state"]) and any(states(item, unit) for unit in found)
+        if not item["state"]:
+            return bool(bear(item) & given)
+        return bool(where.get(item.get("papers", ""), set()) & given) or any(states(item, unit) for unit in found)
 
     held = [held_by(one) for one in items]
-    listed = question["family"] == "roster"
-    plain = [any(states(one, unit) and not unit.denied for unit in found) for one in items] if listed else []
-    caveats = sum(held) - sum(plain) if any(plain) else 0
-    held = plain if any(plain) else held
     judged = supported = 0
     for unit in found:
         cited = [ref for ref in unit.refs if ref.startswith(("chunk:", "document:"))]
@@ -283,8 +284,9 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
             judged, supported = judged + len(cited), supported + sum(ref in holding for ref in cited)
     result: Json = {"recall": [sum(held), len(held)] if question["items"] else None, "support": [supported, judged]}
     result["held"] = held
-    if listed:
-        result["caveat"] = caveats
+    if question["family"] == "roster":
+        named = [[unit.denied for unit in found if states(one, unit)] for one in items]
+        result["caveat"] = sum(bool(under) and all(under) for under in named)
         members = [names[one["state"][0]] for one in question["items"]]
         others = [names[key] for key in question["bystanders"]]
         table = rows(found, members + others)
