@@ -86,12 +86,10 @@ One pass of the 76 questions of a synthetic corpus, asked of the agent and of pl
   | `google/gemma-4-26b-a4b-it` | 36 minutes, 1.18 USD | 11 minutes, 0.25 USD |
   | `claude-haiku-5-5` | 12 minutes, 0.94 USD | 5 minutes, 0.15 USD |
 
-- **Last result.** The open model over three passes (2026-12-27, the card below): a gain of 0.205 in recall over the
-  better baseline where one search is not enough, no loss on a focused question, every citation given
-  ([report](../docs/reports/agent-service.md#results-2026-12-27)). One pass of each model on one build
-  ([report](../docs/reports/agent-service.md#the-evals-read-on-two-models-2026-12-29)): a gain of 0.299 on the open
-  model and 0.396 on `claude-haiku-5-5`, no loss on a focused question; the paid model's citations miss the first rule
-  by 0.002, over one answer.
+- **Last result** (2026-12-29), three passes of each model on one build
+  ([report](../docs/reports/agent-service.md#the-gate-of-stored-answers-three-passes-on-two-models-2026-12-29)): a gain
+  in recall over the better baseline, where one search is not enough, of 0.430 on `claude-haiku-5-5` and of 0.289 on
+  the open model, no loss on a focused question, every citation given. All five rules hold on both.
 
 ### Several passes
 
@@ -103,14 +101,20 @@ of each, asked in turn.
 - **Commands.** The gate's, each build's from its own checkout, with an arm `agent-1`, `agent-2`, `agent-3` in a run's
   folder for each build, the baselines in the later one's; then
   `uv run python tools/agent/passes.py test-cases evals/runs/<later> [evals/runs/<earlier>]`, which completes the record
-  of each and keeps the rules in the later one's.
+  of each and keeps the rules in the later one's. Of one build alone it reads the rules that hold no two together.
   It prints too what the passes of one build differ by, in recall and in USD. A difference between two builds that
   lies inside it says nothing.
-- **Cost and time**, on the open model: 2 h 27 min and 8.5 USD for three passes of two builds and the baselines. The
-  paid model was not asked three times.
-- **Last result** (2026-12-27): all five rules hold; the later build's recall on wide questions is 0.507 above the
-  earlier one's ([report](../docs/reports/agent-service.md#results-2026-12-27)). The later build's three passes differ by
-  0.07 in the recall of profiles, lists and chains together, by 0.19 in that of sweeps, and 1.25 times in USD.
+- **Cost and time**, on the open model: 2 h 27 min and 8.5 USD for three passes of two builds and the baselines. Three
+  passes of one build with the baselines: 2 h 44 min and 5.06 USD on it, 41 minutes and 2.96 USD on `claude-haiku-5-5`.
+- **Last result of two builds** (2026-12-27, the open model): all five rules hold; the later build's recall on wide
+  questions is 0.507 above the earlier one's ([report](../docs/reports/agent-service.md#results-2026-12-27)).
+- **Last result of one build** (2026-12-29, both models): the first gate's five rules hold on both. Of the two on
+  differences the open model holds both, and `claude-haiku-5-5` misses the first: the newest value stands in the opening
+  paragraph in 6 of 8, where 7 are asked
+  ([report](../docs/reports/agent-service.md#the-first-gates-rules-on-three-passes)).
+- **What three passes of one build differ by** ([report](../docs/reports/agent-service.md#what-the-passes-differ-by)),
+  in the recall of profiles, lists and chains together and in USD: 0.07 and 1.25 times on the open model's build of
+  2026-12-27, 0.02 and 1.72 times on that of 2026-12-29; 0.02 and 1.18 times on `claude-haiku-5-5`.
 
 ### Long research
 
