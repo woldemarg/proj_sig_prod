@@ -66,6 +66,7 @@ flowchart LR
 | **A5 follow-up** (after A5; owner, 2026-12-26) | no roadmap stage: the two weaknesses that A5's gate showed ([plan](../plans/agent-followup.md)): a preview of a passage cut around what it was found by, and an answer that opens with the newest of several dated values; both proven in Ukrainian, on names that change by case | five rules read on a new synthetic corpus, three passes of each build, with thresholds of their own for Ukrainian | — |
 | **E1 Evals and demonstrations** (after the A5 follow-up; owner, 2026-12-28) | no roadmap stage: the data and the lists of the evals in one folder ([plan](../plans/evals-and-demonstrations.md)); a switch of the chat provider, with which a new corpus has descriptions and the agent; three demonstrations on the start page, presets over one loader | each demonstration reaches a served map from its card, and each corpus's chat gives an answer with a source | — |
 | **A5G Plan and stored answers** (after E1; owner, 2026-12-28) | no roadmap stage: increment A5G of the [agent's roadmap](../agent/06-roadmap.md) ([plan](../plans/agent-plan-and-answers.md)): a tool call written as text is not stored as an answer; a study whether the plan of a session helps, after a turn and inside it, by which neither form of it was built; the agent's evals checked after their move and read on two models | in the turns of both models no written call is stored; the study's rules read on each; three passes of each model over one build, for later changes to be held against | — |
+| **A5H Agent cases v2 and the map in the loop** (after A5G; owner, 2026-12-29) | no roadmap stage: increment A5H of the [agent's roadmap](../agent/06-roadmap.md) ([plan](../plans/agent-map-and-cases.md)): the empty plan out of what the model reads, and three faults of the loop mended; a second version of the agent's questions, in which a subject without a name lies on the map as it does on a real corpus; the places of a question shown to the model, only if they are measured to help | the clean base loses nothing against A5G's passes on either model; version 2 is frozen beside version 1 and read on both; the places are read by the rules that the plan fixed before the first run, or stopped where it says | — |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
@@ -166,6 +167,11 @@ A5G Plan and stored answers (owner, 2026-12-28) adds no stage either. Its plan:
 [`docs/plans/agent-plan-and-answers.md`](../plans/agent-plan-and-answers.md). A5G.1 is the rule by which a call written
 as text is no answer, A5G.3 the agent's evals checked and read on two models, A5G.5 the study of the plan, A5G.2 the
 page that lists no empty plan, and A5G.4 the gate. No migration.
+
+A5H Agent cases v2 and the map in the loop (owner, 2026-12-29) adds no stage either. Its plan:
+[`docs/plans/agent-map-and-cases.md`](../plans/agent-map-and-cases.md). A5H.1 is the clean base and its gate, A5H.2 the
+map of a real corpus read without a model, A5H.3 version 2 of the agent's questions (#489), and A5H.4 the places of a
+question on the map, off against on. No migration.
 
 **Status on 2026-12-29.**
 
