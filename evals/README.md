@@ -36,6 +36,7 @@ a paid model), how long and how much the last one took, and its last result with
 | The first run | does the start page's path lead from titles to a map | four made-up titles and a source that stands in for the article source; the entity types of `demos/wiki-150` | [below](#the-first-run) |
 | The lifelong corpus | does a map hold through growth, change of subject and a retirement | `demos/lifelong` | [below](#the-lifelong-corpus) |
 | Places | do a few nodes of the map hold what a question asks for, and can the agent's tools name them | `demos/lifelong` with `suites/lifelong-places`; `suites/agent-cases`; `suites/agent-cases-2` | [below](#places) |
+| Narrow subjects | does a way of search find what is told in other words, and lead to its places on the map | `suites/agent-cases-2`; `demos/lifelong` with `suites/lifelong-places` | [below](#narrow-subjects) |
 | The agent over a real corpus | where do its answers look: do they cite the documents of the subject that is asked about | `demos/lifelong` with `suites/lifelong-places` | [below](#the-agent-over-a-real-corpus) |
 
 These stay beside their programs, with data and rules of their own, and get this line in place of a card:
@@ -227,8 +228,8 @@ restart?
 
 - **Cost and time.** On a stack without a chat provider, as the recorded run's was, no paid model: 2 h 58 min for 63
   epochs, 23 minutes of them a stop. With a provider the domains of every epoch are described too, which is paid for and
-  does not enter the run's record. From its card, without a record of each epoch: 11 minutes to the first map and 51 to a
-  settled corpus, and with a provider about a cent for the descriptions, written once.
+  does not enter the run's record. From its card, without a record of each epoch: 11 minutes to the first map and 51 to
+  a settled corpus, and with a provider about a cent for the descriptions, written once.
 - **Last result.** Recorded, 2026-12-20: a map was served at every epoch, and one document of 3,219 failed
   ([report](../docs/reports/lifelong-demo.md)). From its card, 2026-12-28: 52 batches, 8 maps on the way, one document
   failed and 170 retired ([report](../docs/reports/evals-and-demonstrations.md#the-three-cards)).
@@ -255,8 +256,8 @@ by each way that the agent's tools have of finding them, and by about the best t
 
   It ends with 0 where both rules hold, and on a corpus of version 2 where all that such a corpus is accepted by does.
 
-- **Cost and time.** No model is asked. Under a minute over the lifelong corpus once it is loaded and settled, which takes 47
-  minutes.
+- **Cost and time.** No model is asked. Under a minute over the lifelong corpus once it is loaded and settled, which
+  takes 47 minutes.
 - **Last result** (2026-12-29). Over the lifelong corpus the best five communities hold 0.93 of a question, 2.8 times
   their share of the corpus, so S0a holds. S0b fails: the two ways that the tools have reach 0.79 and 0.73, 3.5 and 3.9
   times, but are above the five largest communities on 10 questions, where 13 of 18 are asked. On `test-cases` both
@@ -264,6 +265,34 @@ by each way that the agent's tools have of finding them, and by about the best t
   ([report](../docs/reports/agent-map-and-cases.md#the-map-of-a-real-corpus-a5h2-issue-499)). On `dev-cases-2` and
   `test-cases-2` S0a holds and S0b fails
   ([report](../docs/reports/agent-map-and-cases.md#the-corpus-held-to-its-rules)).
+
+### Narrow subjects
+
+Of what bears on a question, the share that a way of ranking passages puts first, and how much of it lies in the
+communities that its best passages lie in. No model is asked but the embedding one.
+
+- **Data.** Every sentence planted in a corpus of version 2 for a question that names a thing or tells of a subject;
+  over the lifelong corpus the questions of [Places](#places). `suites/agent-cases-2/dev/wordings.json` holds two more
+  wordings of each question without a name, written by a reader who saw the questions alone.
+- **Commands**, on a corpus that is served; the ways are written as the tool's own help says:
+
+  ```text
+  IG_ADMIN_DATABASE_URL=<administrator> IG_LLM_GATEWAY_URL=<gateway> IG_SERVICE_TOKEN=<navigation's> \
+      uv run python tools/agent/narrow.py vectors <corpus> <cache> 1.1
+  <the same> IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> \
+      uv run python tools/agent/narrow.py search dev-cases-2 <corpus> <cache> <the folder of where.json> bridge \
+      passage:0.1 max:0@1.1
+  <the same> uv run python tools/agent/narrow.py nodes dev-cases-2 <corpus> <cache> <the folder> passage:0.1 passage:0.3
+  <the same> uv run python tools/agent/narrow.py served dev-cases-2 <corpus> <cache> <the folder>
+  ```
+
+- **Cost and time.** Nothing is paid. The windows of `dev-cases-2` are embedded in 20 seconds, those of the lifelong
+  corpus in 7 minutes; a reading takes under a minute.
+- **Last result** (2026-12-30). By the vectors of single sentences the first 20 passages hold 0.41 of the subjects'
+  sentences where they held 0.15, and the first 50 hold 0.33 of those that share no word with the question where they
+  held 0.10; the questions that name a thing lose nothing. The nodes that the best 50 passages lie in hold 0.80 of the
+  sentences, 0.85 with windows, where `find_nodes` holds 0.13; S0b they miss, with windows by one question. Over the
+  lifelong corpus both are level with today's ([report](../docs/reports/narrow-subjects.md)).
 
 ### The agent over a real corpus
 

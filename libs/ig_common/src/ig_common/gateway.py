@@ -74,6 +74,26 @@ def vectors(call: Call, profile: Embedding, texts: list[str], input_type: str = 
     return found
 
 
+def vectors_or_none(call: Call, profile: Embedding, texts: list[str]) -> list[list[float] | None]:
+    """The vectors of passages, None for one that the provider refuses by itself (a firewall before the model server
+    reads the bodies): a request that is refused is halved down to it. A provider that refuses each of several, as it
+    does with a wrong key, refuses more than a text, and that is raised."""
+
+    def halved(some: list[str]) -> list[list[float] | None]:
+        try:
+            return [*vectors(call, profile, some)]
+        except JobFailed as failure:
+            if failure.code != "upstream_error" or failure.retryable:
+                raise
+        half = len(some) // 2
+        return halved(some[:half]) + halved(some[half:]) if half else [None]
+
+    found = halved(texts)
+    if len(texts) > 1 and not any(found):
+        raise JobFailed("upstream_error", f"the provider refuses each of {len(texts)} texts", retryable=False)
+    return found
+
+
 def request(
     client: httpx.Client,
     method: str,

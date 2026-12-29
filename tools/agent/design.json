@@ -19,7 +19,12 @@
     "dev-cases-2": {"version": 2, "documents": "demos/agent-cases-2-dev", "truth": "suites/agent-cases-2/dev"},
     "test-cases-2": {"version": 2, "documents": "suites/agent-cases-2/test", "truth": "suites/agent-cases-2/test"}
   },
-  "places": {"primer": "ranked", "outside": 0.04, "outside_by": 0.1, "analytics": {"resolution_l1": 4}},
+  "places": {"primer": "ranked", "outside": 0.04, "outside_by": 0.1, "without": 0.65, "analytics": {"resolution_l1": 4}},
+  "narrow": {
+    "least": 40, "most": 400, "candidates": 200,
+    "subjects": 0.12, "no_word": 0.22, "named": 0.02, "family": 0.05,
+    "asking": "what does corpus which documents where that have with from this were been there their them they about each some place places tell розповідають"
+  },
   "documents": 800,
   "analytics": {"resolution_l2": 1.25},
   "entity_types": ["organization", "person", "location", "device", "vessel", "festival", "award", "publication"],

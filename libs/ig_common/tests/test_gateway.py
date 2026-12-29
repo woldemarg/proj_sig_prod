@@ -32,6 +32,42 @@ def test_a_caller_names_itself_and_asks_for_query_vectors() -> None:
     assert [json.loads(r.content)["input_type"] for r in heard] == ["query", "passage"]
 
 
+def test_a_text_that_is_refused_costs_no_other_its_vector() -> None:
+    asked: list[list[str]] = []
+
+    def call(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        texts = (body or {})["input"]
+        asked.append(texts)
+        if "odd" in texts:
+            raise JobFailed("upstream_error", "403", retryable=False)
+        return {"data": [{"index": at, "embedding": [float(text), 0.0]} for at, text in enumerate(texts)]}
+
+    found = gateway.vectors_or_none(call, PROFILE, ["1", "2", "odd", "4", "5"])
+    assert found == [[1.0, 0.0], [2.0, 0.0], None, [4.0, 0.0], [5.0, 0.0]]
+    assert asked == [["1", "2", "odd", "4", "5"], ["1", "2"], ["odd", "4", "5"], ["odd"], ["4", "5"]]
+
+
+def refusing(code: str, retryable: bool) -> gateway.Call:
+    def call(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        raise JobFailed(code, "", retryable=retryable)
+
+    return call
+
+
+@pytest.mark.parametrize(
+    ("code", "retryable"),
+    [("upstream_error", True), ("dependency_unavailable", False), ("upstream_error", False)],  # the last: a wrong key
+)
+def test_a_failure_that_is_not_the_text_s_is_raised(code: str, retryable: bool) -> None:
+    with pytest.raises(JobFailed) as raised:
+        gateway.vectors_or_none(refusing(code, retryable), PROFILE, ["1", "2"])
+    assert (raised.value.code, raised.value.retryable) == (code, retryable)
+
+
+def test_a_text_asked_for_alone_may_be_refused() -> None:
+    assert gateway.vectors_or_none(refusing("upstream_error", False), PROFILE, ["odd"]) == [None]
+
+
 def test_a_caller_bounds_how_long_a_request_may_take() -> None:
     assert gateway.client("http://gateway", "t", "ingestion").timeout == httpx.Timeout(90, connect=5)
     assert gateway.client("http://gateway", "t", "navigation", timeout=0.5).timeout == httpx.Timeout(0.5)

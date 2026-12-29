@@ -32,7 +32,9 @@ shares, no name of the corpus's. A question that the service could not embed is 
 read. It ends with 0 where both rules hold.
 
 A planted corpus with `places` (`planted.py`) is read twice, by its sentences and by every current chunk of the papers
-that hold them, as the lifelong one is, and ends with 0 where it is `accepted`.
+that hold them, as the lifelong one is, and ends with 0 where it is `accepted`. The room that is left to the map on the
+build that ships (docs/plans/narrow-subjects.md, D6) is printed after it and decides no exit code: a better search finds
+more without the map, for which the corpus was not frozen.
 """
 
 import hashlib
@@ -60,6 +62,7 @@ Json = dict[str, Any]
 Facts = list[set[str]]  # what bears on a question, each by the references that give it
 ROOM = 1_000_000  # characters of a result, so that none is cut
 HALF, TWICE, CHANCE, QUARTER = 0.5, 2, 0.05, Fraction(1, 4)  # what S0 asks for, and a corpus that leaves the map room
+CEILING = Fraction(1, 20)  # by which the largest nodes hold less than the best, where a way can be above them
 UNNAMED = ("subject", "question")  # what a sweep goes by that names no thing
 PRIMERS, WAYS = ("ranked", "passages"), ("ranked", "passages", "largest", "topics", "oracle")
 SHAPE = ("first", "second", "third", "outside", "without the map")
@@ -153,14 +156,15 @@ def share(facts: Facts, chunks: set[str]) -> Fraction:
     return Fraction(sum(bool(refs & chunks) for refs in facts), len(facts))
 
 
+def held(placed: Placed, facts: Facts, nodes: list[str], whole: set[str]) -> tuple[Fraction, Fraction]:
+    """What some nodes hold of what bears on a question, and of the passages of the map, the `whole`."""
+    chunks = set[str]().union(*map(placed.chunks, nodes))
+    return share(facts, chunks), Fraction(len(chunks & whole), len(whole))
+
+
 def rows(placed: Placed, questions: Iterable[Asked]) -> list[Row]:
     among = placed.largest()
     whole = set[str]().union(*map(placed.chunks, among))
-
-    def held(facts: Facts, nodes: list[str]) -> tuple[Fraction, Fraction]:
-        chunks = set[str]().union(*map(placed.chunks, nodes))
-        return share(facts, chunks), Fraction(len(chunks & whole), len(whole))
-
     found = list[Row]()
     for one in questions:
         near, best = placed.near(one.text), placed.holding(one.facts, among)
@@ -171,7 +175,7 @@ def rows(placed: Placed, questions: Iterable[Asked]) -> list[Row]:
             "topics": placed.ranked(one.text, 0),
             "oracle": [*best],
         }
-        ways = {way: held(one.facts, nodes[way]) for way in WAYS}
+        ways = {way: held(placed, one.facts, nodes[way], whole) for way in WAYS}
         first = [*best.values(), *[Fraction(0)] * 3][:3]
         without = share(one.facts, near | placed.near(one.text, mode="lexical"))
         found.append(Row(ways, first, 1 - ways["oracle"][0], without))
@@ -207,6 +211,19 @@ def rules(judged: list[Row], primers: Iterable[str] = PRIMERS) -> list[tuple[str
     return [("S0a", *said[0]), ("S0b", bool(holding), f"{told_of}; the primer: {primer}")]
 
 
+def off_the_ceiling(judged: list[Row]) -> list[Row]:
+    """The questions on which a way could be above the largest nodes: these hold less than the oracle's by over
+    `CEILING`."""
+    return [row for row in judged if row.ways["oracle"][0] - row.ways["largest"][0] > CEILING]
+
+
+def room(sentences: list[Row], way: str, most: Fraction) -> tuple[str, bool, str]:
+    """Whether a way leaves the map something to give: its nodes hold a quarter more of what was planted than a turn
+    finds without them, and that is no more than `most`; both at the median."""
+    held, without = median(row.ways[way][0] for row in sentences), median(row.without for row in sentences)
+    return "room", without <= most and held >= without + QUARTER, f"{float(held):.2f}, without {float(without):.2f}"
+
+
 def printed(questions: list[Asked], found: list[Row]) -> bool:
     """Prints the three tables and the rules: whether both hold."""
     lines: dict[tuple[str, str], list[Row]] = {}
@@ -238,6 +255,12 @@ def printed(questions: list[Asked], found: list[Row]) -> bool:
     table(["question", *WAYS], [[str(n), *line] for n, line in enumerate(each, 1)])
     read = rules(judged)
     table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in read])
+    below, told = off_the_ceiling(judged), list[str]()
+    for way in PRIMERS:
+        wins, differ, chance = ahead([(row.ways[way][0], row.ways["largest"][0]) for row in below])
+        told.append(f"{way} is above them on {wins} of the {differ} below it that differ (p {chance:.3f})")
+    at = f"{len(judged) - len(below)} of the {len(judged)} questions stand at the ceiling"
+    print(f"{at}, where the largest nodes hold as much as the best do; {'; '.join(told)}\n")
     return all(holds for _, holds, _ in read)
 
 
@@ -247,14 +270,13 @@ def accepted(papers: list[Row], sentences: list[Row]) -> list[tuple[str, bool, s
     of a subject lies outside the nodes that lead as on the corpus that its shares were measured on; and room, that the
     nodes hold a quarter more of what was planted than a turn finds without them, and that this is no more than half."""
     of = DESIGN["places"]
-    outside, without = median(row.outside for row in papers), median(row.without for row in sentences)
-    held = median(row.ways[of["primer"]][0] for row in sentences)
+    outside = median(row.outside for row in papers)
     _, shaped, shape = rules(papers, [of["primer"]])[1]
     near = abs(outside - number("outside", "places")) <= number("outside_by", "places")
     return [
         ("S0b, of its papers' chunks", shaped and near, f"{shape}; outside {float(outside):.2f} for {of['outside']}"),
         ("its sentences", *places(sentences, of["primer"])),
-        ("room", without <= HALF and held >= without + QUARTER, f"{float(held):.2f}, without {float(without):.2f}"),
+        room(sentences, of["primer"], Fraction(HALF)),
     ]
 
 
@@ -332,8 +354,11 @@ def main(of: str, corpus: str, folder: str, most: str = "5") -> int:
         beside = rows(placed, papers)
     printed(papers, beside)
     printed(questions, found)
-    read = accepted(beside, [row for one, row in zip(questions, found, strict=True) if one.judged])
+    sentences = [row for one, row in zip(questions, found, strict=True) if one.judged]
+    read = accepted(beside, sentences)
     table(["accepted by", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in read])
+    _, holds, said = room(sentences, DESIGN["places"]["primer"], number("without", "places"))
+    print(f"on the build that ships, by D6 of the plan: room, {'yes' if holds else 'NO'} ({said})")
     return 0 if all(holds for _, holds, _ in read) else 1
 
 

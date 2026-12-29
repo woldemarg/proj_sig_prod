@@ -12,7 +12,22 @@ import httpx
 import places
 import pytest
 from navigationtest import written
-from places import Asked, Json, Placed, Row, accepted, lifelong, of_papers, planted, printed, rows, rules, share
+from places import (
+    Asked,
+    Json,
+    Placed,
+    Row,
+    accepted,
+    lifelong,
+    of_papers,
+    off_the_ceiling,
+    planted,
+    printed,
+    room,
+    rows,
+    rules,
+    share,
+)
 
 HOLDS = {"community:1": range(5), "community:2": range(5, 7), "community:3": range(7, 10)}  # of ten passages
 NEAR = (5, 6, 7, 0)  # nearest to whatever is asked
@@ -181,6 +196,38 @@ def test_both_rules_are_asked_for_and_of_the_judged_questions_alone(capsys: pyte
     assert not printed([read] * 5, [row(0, 0, 0.1)] * 5)
 
 
+def test_a_question_that_the_largest_nodes_hold_as_the_best_do_is_at_the_ceiling() -> None:
+    low, high = row(0.6, 0.6, 0.1), row(0.6, 0.6, 0.75)  # the best nodes hold 0.8 of each
+    near = row(0.6, 0.6, 0.74)
+    assert off_the_ceiling([low, high, near, high]) == [low, near]
+
+
+def test_the_ceiling_is_told_with_the_way_that_beats_the_largest_nodes_below_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    asked = Asked(("one", "en"), True, "A?", chunks(1))
+    printed([asked] * 6, [row(0.6, 0.6, 0.8)] * 2 + [row(0.6, 0.1, 0.2)] * 4)
+    told = capsys.readouterr().out
+    assert "2 of the 6 questions stand at the ceiling" in told
+    assert "ranked is above them on 4 of the 4 below it that differ (p 0.062)" in told
+    assert "passages is above them on 0 of the 4 below it that differ (p 1.000)" in told
+
+
+@pytest.mark.parametrize(
+    ("held", "without", "most", "leaves"),
+    [
+        (0.7, 0.45, 0.5, True),
+        (0.69, 0.45, 0.5, False),
+        (0.8, 0.51, 0.5, False),
+        (0.8, 0.51, 0.65, True),
+        (0.8, 0.5, 0.5, True),
+    ],
+)
+def test_the_map_has_room_by_what_is_found_without_it(held: float, without: float, most: float, leaves: bool) -> None:
+    some = [shaped(held, 0.1, 0, without)] * 3
+    assert room(some, "passages", most) == ("room", leaves, f"{held:.2f}, without {without:.2f}")
+
+
 @pytest.mark.parametrize("held", [True, False])
 @pytest.mark.parametrize("of", ["lifelong", "planted"])
 def test_the_program_ends_with_0_where_both_rules_hold(of: str, held: bool, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -232,26 +279,28 @@ def test_a_corpus_is_accepted_by_the_way_that_was_chosen_on_the_real_one(monkeyp
     assert [holds for _, holds, _ in accepted([chunks] * 5, [sentences] * 5)] == [False, False, True]
 
 
-@pytest.mark.parametrize("room", [True, False])
+@pytest.mark.parametrize("left", [True, False])
 def test_a_corpus_with_places_is_read_by_its_papers_and_by_its_sentences(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], room: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], left: bool
 ) -> None:
     sweep = {"family": "sweep", "by": "subject", "language": "en", "question": "A?", "items": [{"facts": ["f1"]}]}
     truth = {"questions": [sweep] * 5, "facts": {"f1": {"document": "d1"}}, "papers": {}}
     (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
     (tmp_path / "where.json").write_text('{"f1": ["chunk:5"]}', encoding="utf-8")
-    monkeypatch.setitem(places.DESIGN, "places", {"primer": "passages", "outside": 0.3, "outside_by": 0.1})
+    design = {"primer": "passages", "outside": 0.3, "outside_by": 0.1, "without": 0.65}
+    monkeypatch.setitem(places.DESIGN, "places", design)
     for name, value in (("IG_ADMIN_DATABASE_URL", "u"), ("IG_API_URL", "http://a"), ("IG_API_TOKEN", "t")):
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(places, "current", lambda url, corpus: [("chunk:1", "d1"), ("chunk:2", "d1")])
-    chunks, sentences = shaped(0.6, 0.1, 0.25, 0), shaped(0.7, 0.1, 0, 0.45 if room else 0.46)
+    chunks, sentences = shaped(0.6, 0.1, 0.25, 0), shaped(0.7, 0.1, 0, 0.45 if left else 0.46)
     monkeypatch.setattr(
         places, "rows", lambda _, asked: [chunks if len(one.facts) == 2 else sentences for one in asked]
     )
-    assert places.main(str(tmp_path), "c", str(tmp_path)) == (0 if room else 1)
+    assert places.main(str(tmp_path), "c", str(tmp_path)) == (0 if left else 1)
     told = capsys.readouterr().out
     assert "| its papers' chunks | en | 5 |" in told and "| sweep of no name | en | 5 |" in told
-    assert f"| room | {'yes' if room else 'NO'} |" in told
+    assert f"| room | {'yes' if left else 'NO'} |" in told
+    assert f"by D6 of the plan: room, {'yes (0.70, without 0.45' if left else 'NO (0.70, without 0.46'})" in told
 
 
 def test_the_chunks_of_the_papers_of_a_subject_bear_on_it() -> None:

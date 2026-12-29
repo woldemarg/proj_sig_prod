@@ -30,6 +30,7 @@ list or table; a heading before it is no part of it, nor is a line all in bold t
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from fractions import Fraction
 from functools import cache
@@ -326,6 +327,21 @@ def ahead(pairs: list[tuple[Fraction, Fraction]]) -> tuple[int, int, float]:
     apart = [first > second for first, second in pairs if first != second]
     wins, n = sum(apart), len(apart)
     return wins, n, sum(comb(n, k) for k in range(wins, n + 1)) / 2**n
+
+
+def gained(pairs: list[tuple[Fraction, Fraction]]) -> tuple[Fraction, float]:
+    """The exact paired test of the mean: by how much the first recalls are the greater, and how likely as much or more
+    is by chance, were each pair's two as likely to have stood the other way round (one-sided, over every way)."""
+    apart = [first - second for first, second in pairs]
+    sums = Counter({Fraction(0): 1})
+    for one in apart:
+        turned = Counter[Fraction]()
+        for total, ways in sums.items():
+            turned[total + one] += ways
+            turned[total - one] += ways
+        sums = turned
+    as_much = sum(ways for total, ways in sums.items() if total >= sum(apart))
+    return sum(apart, Fraction(0)) / len(apart), as_much / 2 ** len(apart)
 
 
 def truthful(question: Json, names: Json, where: Where) -> Json:
