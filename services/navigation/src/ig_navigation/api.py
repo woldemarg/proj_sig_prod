@@ -799,12 +799,14 @@ def create(
     from ig_navigation import scoped, summary  # they read this module's types
 
     milliseconds = max(1, round(statement_timeout * 1000))
-    # A statement is planned for each request's parameters. The plan that a connection may keep for any of them, once it
-    # has run the statement ten times, took over twenty seconds for an entity facet that takes one. Nor is it compiled:
-    # over a scope of one chunk a facet by community took 1.3 s, all but 0.1 s of it the compiler's.
-    ours = f"-c statement_timeout={milliseconds} -c plan_cache_mode=force_custom_plan -c jit=off"
+    # A statement is planned at each request, and without its parameters' values. Told the corpus, the planner looks it
+    # up in the statistics of tables that all corpora share. Until those are taken anew they do not hold a corpus just
+    # loaded, and it expects one row of it: a bridge that takes 0.1 s was not done in 45. A plan that the connection
+    # keeps, made before a corpus grew, loops as well. Nor is a statement compiled: over a scope of one chunk a facet by
+    # community took 1.3 s, all but 0.1 s of it the compiler's.
+    ours = f"-c statement_timeout={milliseconds} -c plan_cache_mode=force_generic_plan -c jit=off"
     options = f"{conninfo_to_dict(url).get('options') or ''} {ours}"  # beside the URL's
-    pool = http.pool(make_conninfo(url, options=options.strip()), POOL_SIZE, POOL_WAIT)
+    pool = http.pool(make_conninfo(url, options=options.strip()), POOL_SIZE, POOL_WAIT, prepare_threshold=None)
     logged: list[str] = []
 
     def ready() -> bool:

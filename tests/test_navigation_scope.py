@@ -20,7 +20,7 @@ from navigationtest import C, client, continued, planned
 from pgtest import connect, needs_database
 from psycopg.rows import dict_row
 from pydantic import ValidationError
-from scopetest import WORDS, grown, holding
+from scopetest import WORDS, grown, holding, outdated
 
 CHUNK, ENTITY = "chunk:1", "entity:1"
 CONTRACT = Path(__file__).parents[1] / "docs" / "ssd" / "contracts" / "navigation.openapi.yaml"
@@ -297,30 +297,38 @@ def test_every_fragment_reads_by_an_index_on_tables_with_and_without_statistics(
 
 
 @needs_database
-def test_no_clause_loops_over_the_corpus_on_tables_without_statistics(url: str) -> None:
-    """Broad clauses over 30,000 chunks, each inside two seconds: a loop over the clause's list for each chunk, which
-    the planner takes for a few rows until the tables are analysed, takes many more."""
+def test_no_clause_loops_over_the_corpus_whatever_the_statistics(url: str) -> None:
+    """Broad clauses over 30,000 chunks, each inside two seconds: right after the corpus grew from ten, on connections
+    that ran the same statements before; on tables without statistics; and with statistics from before the corpus came.
+    A loop over the clause's list for each chunk, which the planner then takes for a few rows, takes many more."""
     m = holding(url)
-    with connect(url) as admin:
-        grown(admin, 6000)
-        admin.execute(
-            "INSERT INTO graph.chunk_concepts (corpus_id, chunk_id, concept_id, activation, weight, assigned_batch_seq)"
-            " SELECT 'c', chunk_id, %s, 1, 0.5, 1 FROM ingestion.chunks WHERE text = 'common text'",
-            (m.k2,),
-        )
     text, topic = {"text": ["common"]}, {"in": [f"community:{m.t1}"]}
     clauses = [text, text | {"within": "document"}, {"any": [text, topic]}, {"kind": ["k1"]}, {"dated": {}}]
     clauses += [{"not": text}, {"not": topic}, {"not": text | {"within": "document"}}]
-    with connect(url, "navigation_reader") as conn:
-        conn.row_factory = dict_row  # type: ignore[assignment]
-        conn.execute("SET statement_timeout = '2s'")
-        sizes = []
-        for clause in clauses:
-            asked = scope.Scope.model_validate({"all": [clause]})
-            found = scope.compiled(conn, "c", m.r1, asked)  # type: ignore[arg-type]
-            [size] = conn.execute(f"WITH {found.ctes} SELECT chunks FROM scope_size", found.params).fetchall()
-            sizes.append(size["chunks"])  # type: ignore[call-overload]
-    assert sizes == [30_000, 30_000, 30_010, 1_500, 30_004, 10, 0, 10]
+    with client(url, timeout=2.0) as c:
+
+        def sizes() -> list[int]:
+            found = []
+            for clause in clauses:
+                body = {"by": "document", "limit": 1, "scope": {"all": [clause]}}
+                answer = c.post(f"{C}/chunks:facet", headers=READER, json=body)
+                assert answer.status_code == 200, (clause, answer.text)
+                found.append(answer.json()["scope_size"]["chunks"])
+            return found
+
+        for _ in range(11):  # after five uses a statement is prepared, after five more its plan may be kept
+            sizes()
+        with connect(url) as admin:
+            grown(admin, 6000)
+            admin.execute(
+                "INSERT INTO graph.chunk_concepts (corpus_id, chunk_id, concept_id, activation, weight,"
+                " assigned_batch_seq) SELECT 'c', chunk_id, %s, 1, 0.5, 1 FROM ingestion.chunks"
+                " WHERE text = 'common text'",
+                (m.k2,),
+            )
+        assert sizes() == [30_000, 30_000, 30_010, 1_500, 30_004, 10, 0, 10]
+        outdated(url)
+        assert sizes() == [30_000, 30_000, 30_010, 1_500, 30_004, 10, 0, 10]
 
 
 # The corpus's document facts.
