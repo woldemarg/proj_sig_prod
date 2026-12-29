@@ -155,7 +155,7 @@ What waits are the decisions of section 4.
 
 | | |
 |---|---|
-| **State** | In work since 2026-12-29 ([plan](../plans/traces-in-mlflow.md)), epic #505 |
+| **State** | In work since 2026-12-29 ([plan](../plans/traces-in-mlflow.md)), epic #505; the server and the project of the descriptions are built |
 | **Why** | A turn or a written description can be followed only by log lines, stored rows and a debug switch that writes files for named corpora. The loop rebuilds its context between steps, and nobody can open one turn and see what the model was given |
 | **Builds** | an MLflow server that comes up with a chat provider, and two projects in it: a turn as one trace, with the steps of the graph, the model calls and the tool calls; a written description as one trace, with its model calls. It decides RQ-9 |
 | **Gate** | a live walk: from MLflow's page alone one turn is told step by step; as many descriptions are traced as are written; with MLflow stopped in the middle of a turn the turn answers |

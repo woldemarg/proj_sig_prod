@@ -97,7 +97,8 @@ and no container).
    | `root(name, given, session, **tags)` | the trace, as a context manager: **always a root**, whatever span is active on the thread |
    | `span(name, kind, given)` | a step inside it; **does nothing when no trace is open**, so a turn that began before the set-up leaves no fragments |
    | `tag(**tags)` | tags of the open trace, for what is known only later |
-   | `Span.gave`, `.failed`, `.used`, `.noted` | the output, an error, tokens, attributes |
+   | `chat(request)`, `Span.answered(answer)` | a model call: the gateway's request and its answer, with the tokens, for both services |
+   | `Span.gave`, `.failed` | the output, an error |
 
    **MLflow's own settings**, set by the module before the import, so that they hold in a container, a local run and a
    test alike:
@@ -128,7 +129,7 @@ and no container).
    |---|---|
    | both | `corpus_id`, `profile`, `prompt_version`, `model` (as the gateway's answer names it), `state`, `correlation_id`, `epoch` and `run_id` of the graph's state that was read |
    | a turn | `turn_id`; its chat session is MLflow's session, so a conversation reads as one |
-   | a description | `node_ref`, `kind`, `origin`, `repaired`; `level` where the generation has already read it (no query is added for a tag) |
+   | a description | `node_ref`, `kind`, `origin`, `repaired`, the `reason` and `message` of a failure |
 
    Tokens need no tag: MLflow shows a trace's sums itself. The descriptions a turn caused are found by its
    `correlation_id`; the parts written for a node carry that node's request's id.
@@ -296,7 +297,7 @@ hardening and probe anchors of `compose.yaml`, `Turns.begin`'s `ask`, `Generator
 | The server does not run without root rights or with a read-only disk | the probe comes first; what it needs is granted by name and written down |
 | Python 3.15 breaks the package | the probe comes first; the fallback is the OpenTelemetry SDK sent to MLflow's OTLP endpoint, the same four doors |
 | A burst of pre-warmed traces or of an eval's turns meets SQLite's single writer | two sending threads a service, deletion 100 at a call; the write-ahead log; the probe's burst; O1.4 counts traces against descriptions written |
-| The exit step and the empty context reach into MLflow beyond its documented calls | one place each, the version pinned, and a test of each that fails when a new version moves them |
+| The exit step, the exporter and the tags of an open trace reach into MLflow beyond its documented calls | one place each, the version pinned, and a test of each that fails when a new version moves them |
 | A5H changes the same files | O1.3 waits for A5H.1 and adds at most 5 lines to `loop.py`; its stand does not take `tracing.yaml`, so its gate measures the same agent |
 
 ## Left out on purpose

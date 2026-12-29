@@ -17,7 +17,7 @@ import httpx
 import psycopg
 import uvicorn
 from fastapi import FastAPI
-from ig_common import gateway, http, logs, settings
+from ig_common import gateway, http, logs, settings, tracing
 from ig_common.profiles import register
 from ig_common.worker import Worker, serving
 from psycopg_pool import ConnectionPool
@@ -50,7 +50,7 @@ ORDER BY 2, 1
 HANDLERS = {concepts.JOB: concepts.refresh_concepts, communities.JOB: communities.refresh_communities}
 
 
-class Settings(settings.Settings):
+class Settings(tracing.Settings):
     database_url: settings.Secret
     description_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published
     description_http_port: settings.Port = 8086
@@ -96,6 +96,7 @@ def create(url: str, generator: Generator | None = None) -> FastAPI:
 def main() -> None:
     config = settings.load(Settings)
     logs.configure("description")
+    tracing.start(config.mlflow_url, "node-descriptions", config.trace_days)
     generator = Generator(
         config.database_url,
         gateway.client(config.llm_gateway_url, config.service_token, "description"),

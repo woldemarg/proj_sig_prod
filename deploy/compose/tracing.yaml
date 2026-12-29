@@ -1,0 +1,45 @@
+# What the chat model was given and what it answered (11 §7): MLflow, over the base file, with a project for the
+# descriptions, `node-descriptions`; the agent's own comes with O1.3. `scripts/stack.py up` takes this file with a chat
+# provider, unless IG_TRACE_DAYS is 0. No service waits for the server or stops without it.
+#
+# The texts of the corpus are in the traces, and MLflow asks nobody to sign in: whoever reaches this host's loopback
+# reads them. A trace is deleted at the age of IG_TRACE_DAYS; `down -v` erases the volume with the stack's others.
+services:
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.19.0  # the version of `mlflow-tracing` in ig-common
+    read_only: true  # the base file's hardening (11 §2.1): an anchor does not reach across files
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # the write-ahead log first, or whoever reads a long trace holds up its writers past their time-out
+    command:
+      - sh
+      - -c
+      - >-
+        python -c "import sqlite3; sqlite3.connect('/mlflow/mlflow.db').execute('PRAGMA journal_mode=WAL')" &&
+        exec mlflow server --host 0.0.0.0 --port 5000 --workers 1
+        --backend-store-uri sqlite:////mlflow/mlflow.db --artifacts-destination /mlflow/artifacts
+    environment:
+      MLFLOW_DISABLE_TELEMETRY: "true"
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+      # the names it answers to: the services', the page's and its probe's
+      MLFLOW_SERVER_ALLOWED_HOSTS: "mlflow:5000,127.0.0.1:${IG_MLFLOW_PORT:-8090},localhost:${IG_MLFLOW_PORT:-8090},127.0.0.1:5000"
+    ports: ["127.0.0.1:${IG_MLFLOW_PORT:-8090}:5000"]
+    volumes: ["mlflow:/mlflow"]
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    healthcheck:
+      interval: 2s
+      timeout: 3s
+      retries: 60
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health')"]
+
+  agent:
+    environment: &traced
+      IG_MLFLOW_URL: http://mlflow:5000
+      IG_TRACE_DAYS: ${IG_TRACE_DAYS:-14}
+
+  description:
+    environment: *traced
+
+volumes:
+  mlflow:

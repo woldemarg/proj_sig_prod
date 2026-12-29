@@ -175,7 +175,7 @@ map of a real corpus read without a model, A5H.3 version 2 of the agent's questi
 question on the map, off against on. No migration.
 
 O1 Traces in MLflow (owner, 2026-12-29) adds no stage either. Its plan:
-[`docs/plans/traces-in-mlflow.md`](../plans/traces-in-mlflow.md). O1.2 is the server in the stack, the module both
+[`docs/plans/traces-in-mlflow.md`](../plans/traces-in-mlflow.md). O1.2, built 2026-12-29, is the server in the stack, the module both
 services trace with and the project of the descriptions, O1.3 the agent's project, and O1.4 the live walk. No migration.
 
 **Status on 2026-12-29.**

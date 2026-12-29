@@ -93,7 +93,8 @@ def load(name: str) -> dict[str, Any]:
 def test_every_service_with_a_health_probe_comes_back_after_a_host_restart() -> None:
     for places in itertools.product(PLACES, PLACES):
         merged: dict[str, dict[str, object]] = {}  # the base file, then the model override and its models' files
-        names = ("compose.yaml", "models.yaml", f"embedder{places[0]}.yaml", f"extractor{places[1]}.yaml")
+        models = ("models.yaml", f"embedder{places[0]}.yaml", f"extractor{places[1]}.yaml")
+        names = ("compose.yaml", *models, "tracing.yaml")
         for name in names:
             for service, keys in load(name)["services"].items():
                 merged[service] = merged.get(service, {}) | keys

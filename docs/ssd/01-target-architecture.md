@@ -545,6 +545,7 @@ layer is regrown in a shadow growth run by deterministic replay and switched ato
 | **Model endpoints** behind the gateway | embeddings and chat | models are a replaceable dependency | — |
 | **Reverse proxy** | TLS, authentication, routing to the three public APIs | one entry point | — |
 | **Telemetry collector and backends** | logs, metrics, traces | operations | — |
+| **MLflow**, with a chat provider [Proposed, PL-195] | what a chat model was given and what it answered, call by call | the prompts are rebuilt between calls and kept nowhere else; why a text came out as it did is not told by its row | log lines may not hold text, and nobody reads a prompt of 100,000 characters in one |
 
 Not introduced, with the condition that would change the decision:
 
