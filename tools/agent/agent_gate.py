@@ -574,7 +574,7 @@ HEADS = "family|arm|answered|recall|support|tool calls|model calls|seconds|promp
 
 
 def measured(arm: str, family: str, records: list[Json]) -> list[Any]:
-    """An arm's row of the table of a family."""
+    """An arm's row of the table of a family, its recall and its support blank where nothing of it is judged."""
     turns, scores = [one["turn"] for one in records], [one["score"] for one in records]
     recalls = [float(share(one["recall"])) for one in scores if one["recall"]]
     prompts, cached = (sum(one["usage"][key] for one in turns) for key in ("prompt_tokens", "cached_prompt_tokens"))
@@ -582,7 +582,7 @@ def measured(arm: str, family: str, records: list[Json]) -> list[Any]:
     return [
         family, arm, f"{sum(one['state'] == 'answered' for one in turns)}/{len(turns)}",
         f"{fmean(recalls):.2f}" if recalls else "",
-        f"{float(pooled(one['support'] for one in scores)):.2f}",
+        f"{float(pooled(one['support'] for one in scores)):.2f}" if any(one["support"][1] for one in scores) else "",
         f"{fmean(len(tools([one])) for one in records):.1f}", f"{fmean(len(one['calls']) for one in records):.1f}",
         f"{median(map(seconds, turns)):.0f}", f"{prompts / len(turns) / 1000:.0f}k", f"{cached / max(prompts, 1):.0%}",
         f"{sum(one['usage']['completion_tokens'] for one in turns) / len(turns):.0f}",

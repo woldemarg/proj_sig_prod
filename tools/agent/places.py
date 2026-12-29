@@ -58,21 +58,28 @@ class Placed:
     def chunks(self, node: str) -> set[str]:
         """The passages that lie in a node."""
         if node not in self.held:
-            refs, more = set[str](), dict[str, str]()
+            refs = set[str]()
+            more: dict[str, str] | None = {}
             while more is not None:
                 page = self.asked("facet", by="chunk", scope={"all": [{"in": [node]}]}, limit=100, **more)
                 refs |= {one["ref"] for one in page["items"]}
-                more = {"cursor": page["next_cursor"]} if page.get("next_cursor") else None  # type: ignore[assignment]
+                more = {"cursor": page["next_cursor"]} if page.get("next_cursor") else None
             self.held[node] = refs
         return self.held[node]
 
     def ranked(self, query: str, level: int) -> list[str]:
         return [one["ref"] for one in self.asked("find_nodes", query=query, level=level, limit=self.leading)["nodes"]]
 
+    def level(self, **given: str) -> list[str]:
+        """The nodes of a level of the map: all of them, or none is read."""
+        found = self.asked("map", **given)
+        if found.get("truncated"):
+            raise SystemExit("map: a level was cut; raise IG_NAVIGATION_MAX_NODES and IG_NAVIGATION_MAX_EDGES")
+        return [one["ref"] for one in found["nodes"]]
+
     def largest(self) -> list[str]:
-        domains = [one["ref"] for one in self.asked("map")["nodes"]]
-        under = [one for domain in domains for one in self.asked("map", parent=domain)["nodes"]]
-        return [one["ref"] for one in sorted(under, key=lambda one: -len(self.chunks(one["ref"])))]
+        under = [node for domain in self.level() for node in self.level(parent=domain)]
+        return sorted(under, key=lambda node: -len(self.chunks(node)))
 
     def nearest(self, query: str, among: list[str]) -> list[str]:
         """Of some nodes, those with the most of the passages nearest to a question; the larger one where two tie."""
