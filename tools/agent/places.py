@@ -1,58 +1,97 @@
-"""Whether the map can place a question (docs/plans/agent-plan-and-answers.md, S0): of what was planted for it, the
-share that lies in the few nodes of the map that lead for it. No model is asked.
+"""Whether the map can place a question (docs/plans/agent-map-and-cases.md, S0): of what bears on it, the share that
+lies in the few nodes of the map that lead for it. No model is asked.
 
-    IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> python places.py <set> <corpus> <run> [<nodes>]
+    IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> [IG_ADMIN_DATABASE_URL=<administrator>] \\
+        python places.py <set> <corpus> <folder> [<nodes>]
 
-`<run>` is a folder that `ready.py check` left `where.json` in, and `<nodes>` how many lead, five if left out. The nodes
-are those that the agent's own tools give:
+`<nodes>` is how many lead, five if left out. What bears on a question is told by the set:
+
+- **a planted corpus**, by its name or its directory: the sentences that were planted for it, by the `where.json` that
+  `ready.py check` left in `<folder>`. The rules read its sweeps that name no thing;
+- **`lifelong`**: every current chunk of the documents of its rubrics, by the manifest in `<folder>`, the set that git
+  ignores. A question over that corpus was written from the documents of some rubrics, whose codes are in
+  `evals/suites/lifelong-places`; its text holds the corpus's words, so it stands in `<folder>/questions.json`, and the
+  suite keeps its hash. The rules read them all.
+
+The nodes are those that the agent's own tools give:
 
 - **ranked**: the communities that `find_nodes` puts first for the question's words, by their best topic;
-- **passages**: the communities that hold the most of the passages nearest to the question, which a turn opens with;
+- **passages**: the communities that hold the most of the passages nearest to the question, which a turn opens with, as
+  `facet` counts them;
 - **largest**: the largest communities, whatever is asked: what the other two have to beat;
-- **topics**: the topics that `find_nodes` puts first.
+- **topics**: the topics that `find_nodes` puts first;
+- **oracle**: the communities that hold the most of what bears on it, taken one at a time, each by what those before it
+  do not hold: a passage lies in up to three. About the best that any way of finding them could do.
 
-Beside a share stands what the nodes hold of the whole corpus: five nodes of a small map hold much of anything. An
-overview has no planted passage and a comparison gives no list of what to find, so neither is a part of it. Prints
-shares, no name of the corpus's.
+Beside a share stands what the nodes hold of the whole corpus: five nodes of a small map hold much of anything. The
+second table is the shape of a question by the oracle's nodes, what the first, the second and the third add and what
+is outside all that lead, and what is found **without** the map: by the passages that a turn opens with and as many
+found by the question's words alone. An overview has no planted passage and a comparison gives no list of what to find,
+so neither is a part of it. The third has a line for each question that the rules read, in the set's order. Prints
+shares, no name of the corpus's. A question that the service could not embed is not
+read. It ends with 0 where both rules hold.
 """
 
+import hashlib
 import json
 import os
 import sys
 import uuid
-from collections import Counter
 from collections.abc import Callable, Iterable
+from fractions import Fraction
 from pathlib import Path
 from statistics import fmean, median
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
+import psycopg
 from agent_gate import table
 from ig_agent import catalogue
 from ig_agent.loop import NEAREST
 from ig_agent.navigation import Navigation, Reader
-from planted import told
+from planted import EVALS, told
+from ready import CURRENT
+from score import ahead
 
 Json = dict[str, Any]
-ROOM, HALF = 1_000_000, 0.5  # characters of a result, so that none is cut; the share that S0 asks for
+Facts = list[set[str]]  # what bears on a question, each by the references that give it
+ROOM, HALF, TWICE, CHANCE = 1_000_000, 0.5, 2, 0.05  # characters of a result, so that none is cut; what S0 asks for
 UNNAMED = ("subject", "question")  # what a sweep goes by that names no thing
-NAMELESS = "sweep of no name"
-WAYS = ("ranked", "passages", "largest", "topics")
-Key = tuple[str, str]
+PRIMERS, WAYS = ("ranked", "passages"), ("ranked", "passages", "largest", "topics", "oracle")
+SHAPE = ("first", "second", "third", "outside", "without the map")
+LIFELONG = EVALS / "suites" / "lifelong-places" / "questions.json"
+
+
+class Asked(NamedTuple):
+    """A question, with what bears on it."""
+
+    group: tuple[str, str]  # a line of the tables: its kind, and its language where its texts are of one
+    judged: bool  # whether the rules read it
+    text: str
+    facts: Facts
+
+
+class Row(NamedTuple):
+    ways: dict[str, tuple[Fraction, Fraction]]  # what the nodes of each way hold of the question, and of the corpus
+    first: list[Fraction]  # what the oracle's first, second and third node add of the question
+    outside: Fraction  # what lies in none of the oracle's nodes
+    without: Fraction  # what is found without the map
 
 
 class Placed:
     """A served corpus, by the agent's tools."""
 
-    def __init__(self, client: httpx.Client, corpus: str, leading: int) -> None:
+    def __init__(self, client: httpx.Client, corpus: str, most: int) -> None:
         self.navigation, self.corpus, self.reader = Navigation(client), corpus, Reader("", "", str(uuid.uuid4()))
-        self.leading, self.held = leading, dict[str, set[str]]()
+        self.most, self.held = most, dict[str, set[str]]()
 
     def asked(self, name: str, **given: Any) -> Json:
         result = catalogue.run(self.navigation, name, given, self.corpus, self.reader, ROOM)
         if result.error:
             raise SystemExit(f"{name}: {result.error['message']}")
         found: Json = json.loads(result.content)
+        if found.get("mode_used") == "lexical" != given.get("mode"):
+            raise SystemExit(f"{name}: answered by words alone, so the question was not embedded")
         return found
 
     def chunks(self, node: str) -> set[str]:
@@ -68,7 +107,7 @@ class Placed:
         return self.held[node]
 
     def ranked(self, query: str, level: int) -> list[str]:
-        return [one["ref"] for one in self.asked("find_nodes", query=query, level=level, limit=self.leading)["nodes"]]
+        return [one["ref"] for one in self.asked("find_nodes", query=query, level=level, limit=self.most)["nodes"]]
 
     def level(self, **given: str) -> list[str]:
         """The nodes of a level of the map: all of them, or none is read."""
@@ -81,63 +120,168 @@ class Placed:
         under = [node for domain in self.level() for node in self.level(parent=domain)]
         return sorted(under, key=lambda node: -len(self.chunks(node)))
 
-    def nearest(self, query: str, among: list[str]) -> list[str]:
-        """Of some nodes, those with the most of the passages nearest to a question; the larger one where two tie."""
-        near = {one["ref"] for one in self.asked("search", query=catalogue.one_thing(query), k=NEAREST)["results"]}
-        counts = Counter({node: len(self.chunks(node) & near) for node in among})
-        return [node for node, count in counts.most_common(self.leading) if count]
+    def near(self, query: str, **given: str) -> set[str]:
+        """The passages that a turn opens with; by the words of the question alone in `lexical` mode."""
+        found = self.asked("search", query=catalogue.one_thing(query), k=NEAREST, **given)
+        return {one["ref"] for one in found["results"]}
+
+    def leading(self, refs: set[str]) -> list[str]:
+        """The communities that hold the most of some passages, by the call that a turn would make."""
+        scope = {"all": [{"in": sorted(refs)}]}
+        found = self.asked("facet", by="community", level=1, scope=scope, order="chunks", limit=self.most)
+        return [one["ref"] for one in found["items"]]
+
+    def holding(self, facts: Facts, among: list[str]) -> dict[str, Fraction]:
+        """Of some nodes, those that together hold the most of the `facts`, each with the share that it adds to those
+        before it; the one that stands first where two tie."""
+        found, left = dict[str, Fraction](), facts
+        while len(found) < self.most:
+            rests = {node: [refs for refs in left if not refs & self.chunks(node)] for node in among}
+            node = min(among, key=lambda one: len(rests[one]))
+            if len(rests[node]) == len(left):
+                break
+            found[node], left = Fraction(len(left) - len(rests[node]), len(facts)), rests[node]
+        return found
 
 
-def share(facts: Iterable[set[str]], chunks: set[str]) -> float:
-    """Of some planted sentences, each by the references that give it, those that stand in one of the `chunks`."""
-    given = [bool(refs & chunks) for refs in facts]
-    return sum(given) / len(given)
+def share(facts: Facts, chunks: set[str]) -> Fraction:
+    """Of what bears on a question, that which one of the `chunks` gives."""
+    return Fraction(sum(bool(refs & chunks) for refs in facts), len(facts))
 
 
-def shares(placed: Placed, questions: Iterable[Json], where: dict[str, set[str]]) -> dict[Key, list[list[float]]]:
-    """By family and language, for each question that something was planted for: of each of `WAYS`, the share of it that
-    the nodes hold, and that of the corpus."""
+def rows(placed: Placed, questions: Iterable[Asked]) -> list[Row]:
     among = placed.largest()
     whole = set[str]().union(*map(placed.chunks, among))
-    rows = dict[Key, list[list[float]]]()
+
+    def held(facts: Facts, nodes: list[str]) -> tuple[Fraction, Fraction]:
+        chunks = set[str]().union(*map(placed.chunks, nodes))
+        return share(facts, chunks), Fraction(len(chunks & whole), len(whole))
+
+    found = list[Row]()
     for one in questions:
-        facts = {fact: where[fact] for item in one.get("items", []) for fact in item["facts"]}
-        if not facts:
-            continue
-        query, row = one["question"], list[float]()
-        near, most = placed.nearest(query, among), among[: placed.leading]
-        for nodes in (placed.ranked(query, 1), near, most, placed.ranked(query, 0)):
-            chunks = set[str]().union(*map(placed.chunks, nodes))
-            row += [share(facts.values(), chunks), len(chunks & whole) / len(whole)]
+        near, best = placed.near(one.text), placed.holding(one.facts, among)
+        nodes = {
+            "ranked": placed.ranked(one.text, 1),
+            "passages": placed.leading(near),
+            "largest": among[: placed.most],
+            "topics": placed.ranked(one.text, 0),
+            "oracle": [*best],
+        }
+        ways = {way: held(one.facts, nodes[way]) for way in WAYS}
+        first = [*best.values(), *[Fraction(0)] * 3][:3]
+        without = share(one.facts, near | placed.near(one.text, mode="lexical"))
+        found.append(Row(ways, first, 1 - ways["oracle"][0], without))
+    return found
+
+
+def times(held: tuple[Fraction, Fraction]) -> Fraction:
+    """How many times what nodes hold of the corpus they hold of a question."""
+    mine, all_of = held
+    return mine / all_of if all_of else Fraction(0)
+
+
+def places(some: list[Row], way: str) -> tuple[bool, str]:
+    """Whether the nodes of a way hold, at the median, half of what bears on a question and twice what they hold of the
+    corpus."""
+    held = median(row.ways[way][0] for row in some)
+    lift = median(times(row.ways[way]) for row in some)
+    return held >= HALF and lift >= TWICE, f"{way} {float(held):.2f}, {float(lift):.1f} times the corpus's"
+
+
+def rules(judged: list[Row]) -> list[tuple[str, bool, str]]:
+    """S0a: the map has places. S0b: one of the two ways that a turn has finds them, and is above the largest nodes on
+    more questions than chance gives; of two that hold, the one with the greater share at the median is the primer."""
+    found = {way: places(judged, way) for way in ("oracle", *PRIMERS)}
+    said, holding = [found["oracle"]], list[str]()
+    for way in PRIMERS:
+        wins, differ, chance = ahead([(row.ways[way][0], row.ways["largest"][0]) for row in judged])
+        said.append((found[way][0] and chance < CHANCE, f"{found[way][1]}, above the largest on {wins} of {differ}"))
+        if said[-1][0]:
+            holding.append(way)
+    primer = max(holding, key=lambda way: median(row.ways[way][0] for row in judged), default="none")
+    told_of = "; ".join(words for _, words in said[1:])
+    return [("S0a", *said[0]), ("S0b", bool(holding), f"{told_of}; the primer: {primer}")]
+
+
+def printed(questions: list[Asked], found: list[Row]) -> bool:
+    """Prints the three tables and the rules: whether both hold."""
+    lines: dict[tuple[str, str], list[Row]] = {}
+    for one, row in zip(questions, found, strict=True):
+        lines.setdefault(one.group, []).append(row)
+    judged = [row for one, row in zip(questions, found, strict=True) if one.judged]
+    of: list[tuple[str, str, list[Row], Callable[[Iterable[Fraction]], Any]]]
+    of = [(*group, some, median) for group, some in lines.items()]
+    of += [("those that the rules read", "", judged, median), ("all, the mean", "", found, fmean)]
+
+    def told_in(head: list[str], values: Callable[[Row], Iterable[Fraction]]) -> None:
+        told = [
+            [name, language, len(some), *(f"{float(middle(one)):.2f}" for one in zip(*map(values, some), strict=True))]
+            for name, language, some, middle in of
+        ]
+        table(["questions", "", "n", *head], [[*map(str, line)] for line in told])
+
+    print("the median share of what bears on a question, and of the corpus, by way\n")
+    told_in(
+        [f"{way}{more}" for way in WAYS for more in ("", ", of the corpus")],
+        lambda row: [value for way in WAYS for value in row.ways[way]],
+    )
+    print("its share in the communities that hold the most of it, outside all that lead, and found without the map\n")
+    told_in([*SHAPE], lambda row: [*row.first, row.outside, row.without])
+    print("each question that the rules read, by turns: its share by way (that of the corpus, how many times it)\n")
+    each = [
+        ["{:.2f} ({:.2f}, {:.1f})".format(*map(float, (*of, times(of)))) for of in one.ways.values()] for one in judged
+    ]
+    table(["question", *WAYS], [[str(n), *line] for n, line in enumerate(each, 1)])
+    read = rules(judged)
+    table(["rule", "holds", "read"], [[name, "yes" if holds else "NO", said] for name, holds, said in read])
+    return all(holds for _, holds, _ in read)
+
+
+def planted(of: str, folder: Path) -> list[Asked]:
+    """The questions that something was planted for, each with its sentences."""
+    where = {fact: set(refs) for fact, refs in json.loads((folder / "where.json").read_text("utf-8")).items()}
+    found = list[Asked]()
+    for one in told(of)["questions"]:
+        facts = dict.fromkeys(fact for item in one.get("items", []) for fact in item["facts"])
         nameless = one["family"] == "sweep" and one["by"] in UNNAMED
-        rows.setdefault((NAMELESS if nameless else one["family"], one["language"]), []).append(row)
-    return rows
+        kind = "sweep of no name" if nameless else one["family"]
+        if facts:
+            found.append(Asked((kind, one["language"]), nameless, one["question"], [where[fact] for fact in facts]))
+    return found
 
 
-def read(rows: dict[Key, list[list[float]]]) -> tuple[list[list[str]], bool]:
-    """The table's lines, each family's and those of two groups in both languages, and whether S0 holds: of the sweeps
-    without a name the better of the first two ways has half of what was planted, at the median."""
+def lifelong(folder: Path, chunks: Iterable[tuple[str, str]]) -> list[Asked]:
+    """The questions over the lifelong corpus, each with those of the `chunks`, told with their documents' ids, that its
+    rubrics hold."""
+    rubric = {one["id"]: one["topic"] for one in json.loads((folder / "manifest.json").read_text("utf-8"))["documents"]}
+    texts, held = json.loads((folder / "questions.json").read_text("utf-8")), dict[str, Facts]()
+    for ref, document in chunks:
+        held.setdefault(rubric[document], []).append({ref})
+    found = list[Asked]()
+    for one in json.loads(LIFELONG.read_text("utf-8")):
+        text = texts[one["id"]]
+        if hashlib.sha256(text.encode()).hexdigest() != one["sha256"]:
+            raise SystemExit(f"{one['id']}: the text is not the one that the suite names")
+        kind = "one rubric" if len(one["rubrics"]) == 1 else "several rubrics"
+        facts = [fact for code in one["rubrics"] for fact in held[code]]
+        found.append(Asked((kind, ""), True, text, facts))
+    return found
 
-    def line(name: str, language: str, some: list[list[float]], of: Callable[[Iterable[float]], float]) -> list[str]:
-        return [name, language, str(len(some)), *(f"{of(one):.2f}" for one in zip(*some, strict=True))]
 
-    unnamed = [row for (family, _), some in rows.items() if family == NAMELESS for row in some]
-    lines = [line(*key, some, median) for key, some in rows.items()]
-    lines += [line(NAMELESS, "", unnamed, median), line("all, the mean", "", sum(rows.values(), []), fmean)]
-    ranked, _, passages, *_ = (median(one) for one in zip(*unnamed, strict=True))
-    return lines, max(ranked, passages) >= HALF
+def current(url: str, corpus: str) -> list[tuple[str, str]]:
+    """The current chunks of a corpus, each with its document's id."""
+    with psycopg.connect(url) as conn:
+        return [(f"chunk:{chunk}", paper) for paper, _, chunk, *_ in conn.execute(CURRENT, {"corpus": corpus})]
 
 
-def main(of: str, corpus: str, out: str, leading: str = "5") -> int:
-    where = {fact: set(refs) for fact, refs in json.loads((Path(out) / "where.json").read_text("utf-8")).items()}
+def main(of: str, corpus: str, folder: str, most: str = "5") -> int:
+    at = Path(folder)
+    lasting = of == "lifelong"
+    questions = lifelong(at, current(os.environ["IG_ADMIN_DATABASE_URL"], corpus)) if lasting else planted(of, at)
     headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
     with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as client:
-        rows = shares(Placed(client, corpus, int(leading)), told(of)["questions"], where)
-    print("the median share of what was planted for a question\n")
-    lines, holds = read(rows)
-    table(["family", "", "questions", *(f"{way}{more}" for way in WAYS for more in ("", ", of the corpus"))], lines)
-    print(f"S0 {'holds' if holds else 'does NOT hold'}: {HALF} is asked of the better of the first two ways")
-    return 0 if holds else 1
+        found = rows(Placed(client, corpus, int(most)), questions)
+    return 0 if printed(questions, found) else 1
 
 
 if __name__ == "__main__":
