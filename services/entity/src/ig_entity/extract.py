@@ -54,6 +54,7 @@ Labels = list[str] | dict[str, str]  # the labels, or each with the text the mod
 Predict = Callable[[list[str], Labels, float], list[list[Entity]]]  # texts, labels, threshold -> spans per text
 Models = dict[str, Predict]  # by the `key` of the profile configuration they serve
 CAPITALISED = re.compile(r"\b[A-Z]\w*(?:[ \t]+[A-Z]\w*)*")
+OPENS = re.compile(r'[«„]|["“](?=[«»„“”"]*\w)')  # " and “ close as well: they open where a word begins right after
 TOKEN = re.compile(r"\w+(?:[-_]\w+)*|\S")  # the model library's word splitter: what `max_tokens` counts
 
 CONFIG = "SELECT config FROM pipeline_api.profiles_v1 WHERE profile_id = %s"
@@ -119,12 +120,22 @@ def entities(predict: Predict, texts: list[str], config: dict[str, Any]) -> list
 
 
 def _written(text: str, entity: Entity) -> Entity:
-    """A span found in the text as `shown`, as the text has it: with the mark right after it when one inside is open,
-    since a model that reads a space there ends the span before it."""
+    """A span found in the text as `shown`, as the text has it: with the marks right beside it that make pairs with
+    those inside, since a model that reads a space there leaves them out."""
     start, end = entity["start"], entity["end"]
-    if len(QUOTES.findall(text, start, end)) % 2 and QUOTES.match(text, end):
-        end += 1
-    return entity | {"text": text[start:end], "end": end}
+    before = after = 0  # the marks inside whose pair is before the span, and after it
+    for mark in QUOTES.finditer(text, start, end):
+        if OPENS.match(text, mark.start()):
+            after += 1
+        elif after:
+            after -= 1
+        else:
+            before += 1
+    while before and QUOTES.match(text[start - 1 : start]):
+        start, before = start - 1, before - 1
+    while after and QUOTES.match(text, end):
+        end, after = end + 1, after - 1
+    return entity | {"text": text[start:end], "start": start, "end": end}
 
 
 def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:

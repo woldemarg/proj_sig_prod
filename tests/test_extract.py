@@ -310,6 +310,38 @@ def test_quotation_marks_are_read_as_spaces_where_the_profile_says_so_and_the_sp
     assert others == [["Fund Ab Cd", "Kl"], ["Fund", "Ab Cd"], []]
 
 
+@pytest.mark.parametrize(
+    ("text", "surface"),
+    [
+        ("Fund «Ab «Cd»» та", "Fund «Ab «Cd»»"),
+        ("Fund «Ab «Cd» та", "Fund «Ab «Cd»"),  # closed once, as the text has it
+        ("Fund «Ab „Cd“» та", "Fund «Ab „Cd“»"),
+        ('Fund «Ab "Cd"» та', 'Fund «Ab "Cd"»'),
+        ('Fund "Ab "Cd"" та', 'Fund "Ab "Cd""'),
+        ("Fund “Ab Cd” та", "Fund “Ab Cd”"),
+        ('Fund "«Ab» Cd" та', 'Fund "«Ab» Cd"'),
+        ("та «Fund» Ab", "«Fund» Ab"),
+        ('та "Fund" Ab', '"Fund" Ab'),
+        ("та „Fund“ Ab", "„Fund“ Ab"),
+        ("«Fund» Ab «Cd» та", "«Fund» Ab «Cd»"),
+        ("та ««Ab» Fund» Cd", "««Ab» Fund» Cd"),
+        ("та Fund» Ab", "Fund» Ab"),  # what has no pair beside the span stays so
+        ("«Fund «Ab» Cd» та", "Fund «Ab» Cd"),  # and a pair around the span is not of it
+        ("«Fund «Ab»» та", "Fund «Ab»"),
+        ("та ««Fund» Ab»", "«Fund» Ab"),
+    ],
+)
+def test_a_span_has_the_marks_beside_it_that_make_pairs_with_those_inside(text: str, surface: str) -> None:
+    [first, *_], *_ = extract.entities(extract.stub, [text], CONFIGS["stub"] | {"mask_quotes": True})
+    assert (first["text"], text[first["start"] : first["end"]]) == (surface, surface)
+
+
+def test_a_span_of_a_text_that_is_read_as_it_is_stays_the_model_s() -> None:
+    given = {"text": 'Fund "Ab', "label": "x", "score": 1.0, "start": 0, "end": 8}
+    config = CONFIGS["stub"] | {"mask_quotes": True}
+    assert extract.entities(lambda *_: [[given]], ['Fund "Ab" met Cd.'], config) == [[given]]  # no Cyrillic letter
+
+
 def test_a_profile_s_descriptions_reach_the_model_and_its_mentions_keep_the_labels(url: str) -> None:
     seen: list[Any] = []
     config = CONFIGS["stub"] | {"labels": ["code", "place"], "descriptions": {"code": "a serial number"}}
