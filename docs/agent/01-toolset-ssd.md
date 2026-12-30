@@ -337,7 +337,9 @@ it:
    needed. The scores stay those of the unscoped search, with the corpus's statistics; a score's share, which the fusion
    adds, is of the scope's best. No list of chunks is sent to a function: the scope is a condition of the same
    statement, in the same database. ponytail: every hit of the corpus is scored and the scope kept after; a function
-   that takes the scope's condition when a common word in a large corpus makes that slow.
+   that takes the scope's condition when a common word in a large corpus makes that slow. [Proposed, PL-202] Where the
+   corpus has windows, the scope's give a third ranking, and a chunk that has any takes no lexical share
+   ([07 §7.3](../ssd/services/07-navigation-ssd.md#73-search)).
 3. In `bridge` mode the seeds are the scope's top two, not the corpus's. With `reach: scope` a bridge is kept when it is
    in the scope. With `reach: corpus` a bridge may lie anywhere, and each result says whether it is `in_scope`: a search
    that starts inside one domain then finds what its names lead to in another, which is what a bridge is for.

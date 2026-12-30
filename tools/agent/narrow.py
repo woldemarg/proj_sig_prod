@@ -17,7 +17,8 @@ profile as passages are.
 **A way** is written `<fusion>:<weight>[@<unit>[+<feedback>]][/<dimensions>][*]`, of a passage's cosine `p`, its share
 `w` of the best lexical score, and its best window's cosine `s`:
 
-- `passage`: `p` + weight · `w`, as `POST /search` ranks today, `passage:0.1` in `bridge` and `passage:0.3` in `hybrid`;
+- `passage`: `p` + weight · `w`, as `POST /search` ranks a corpus without windows, `passage:0.1` in `bridge` and
+  `passage:0.3` in `hybrid`;
 - `window`: `s` + weight · `w`; `max`: the greater of `p` and `s`, + weight · `w`;
 - `kept`: the greater of `p` + 0.3 · `w` and weight · `s`, so that a window without the question's
   words loses nothing by it;

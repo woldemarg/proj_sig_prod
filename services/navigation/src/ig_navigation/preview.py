@@ -24,6 +24,7 @@ from ig_navigation.scope import Compiled, leaves
 LENGTH, CUT = 200, "…"  # characters of a preview; what stands at an end that was cut
 ROOM = LENGTH - 2 * len(CUT)
 SHARED, ENDING = 5, 4  # letters that two forms of a word begin with alike, at least; what each may end with, at most
+TOLD = (" (", " )")  # no words: where what a passage was found by, told in other words, begins and ends
 SHORT = 4  # letters of a word that names nothing where the text that asks has a longer one, at most
 
 NAMES = """
@@ -101,33 +102,41 @@ def window(text: str, spans: list[tuple[int, int]], first: int, last: int) -> st
     return f"{CUT if start else ''}{text[start:end]}{CUT if end < len(text) else ''}"
 
 
-def previews[K](texts: Mapping[K, str], asked: Asked, own: Mapping[K, Asked] | None = None) -> dict[K, str]:
+def previews[K](
+    texts: Mapping[K, str],
+    asked: Asked,
+    own: Mapping[K, Asked] | None = None,
+    told: Mapping[K, tuple[int, int]] | None = None,
+) -> dict[K, str]:
     """The preview of each of the passages `texts` that were listed together, asked by `asked` and each by its `own`
     besides. A passage that holds a chief word of what was asked is searched for those alone: the others are the rare
     ones where a name found the passages, and one would choose the place over the name. A word met in few places weighs
     more than one met in many; of equal places the first is shown, and of a passage that holds nothing asked the
-    beginning."""
-    own = own or {}
-    if not asked and not own:
+    beginning. What a passage was found by where it is `told` in other words, from one character to another, weighs as
+    much as a word that it alone holds."""
+    own, told = own or {}, told or {}
+    if not asked and not own and not told:
         return {key: text[:LENGTH] for key, text in texts.items()}
     known: dict[str, set[str]] = {}
     spans = {key: [match.span() for match in re.finditer(r"\S+", text)] for key, text in texts.items()}
     held: dict[K, list[tuple[int, set[str]]]] = {}
     for key, text in texts.items():
-        also, held[key] = own.get(key), []
+        also, held[key], (begins, ends) = own.get(key), [], told.get(key, (-1, -1))
         for n, (start, end) in enumerate(spans[key]):
             token = text[start:end]
             if token not in known:
                 known[token] = asked.met(token)
-            if found := known[token] | (also.met(token) if also else set()):
+            ours = {mark for mark, at in zip(TOLD, (begins + 1, ends), strict=True) if start < at <= end}
+            if found := known[token] | (also.met(token) if also else set()) | ours:
                 held[key].append((n, found))
-    often = Counter(word for of in held.values() for _, found in of for word in found)
+    often = {**Counter(word for of in held.values() for _, found in of for word in found)}
+    often |= dict.fromkeys(TOLD, 4)  # the two together as a word that one passage holds, so that both are shown
 
     def preview(key: K) -> str:
         text, at = texts[key], spans[key]
         if not held[key] or len(text) <= LENGTH:
             return text[:LENGTH]
-        chief = asked.chief | own[key].chief if key in own else asked.chief
+        chief = asked.chief | {*TOLD} | (own[key].chief if key in own else set())
         places = [(n, found & chief) for n, found in held[key] if found & chief] or held[key]
         ends = [at[n][1] for n, _ in places]
         best, place = 0.0, (0, 0)
@@ -149,12 +158,13 @@ def shown[K](
     compiled: Compiled | None,
     question: str = "",
     via: Mapping[K, list[int]] | None = None,
+    told: Mapping[K, tuple[int, int]] | None = None,
 ) -> dict[K, str]:
     """The previews of the passages that a `question`, or a `scope` as it was `compiled`, listed; one that came `via`
-    entities is asked by their names too."""
+    entities is asked by their names too, and one that was found by a window by where it is `told`."""
     bridges = via or {}
     mentioned = [int(key) for key in compiled.named.get("entity", [])] if compiled else []
     entities = [*{*mentioned, *(one for of in bridges.values() for one in of)}]
     names = {row["entity_id"]: row["name"] for row in conn.execute(NAMES, {"corpus": corpus, "entities": entities})}
     asked = Asked([question, *(names[one] for one in mentioned)], items(scope) if scope else ())
-    return previews(texts, asked, {key: Asked(names[one] for one in of) for key, of in bridges.items()})
+    return previews(texts, asked, {key: Asked(names[one] for one in of) for key, of in bridges.items()}, told)

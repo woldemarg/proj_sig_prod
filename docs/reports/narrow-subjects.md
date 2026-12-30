@@ -213,3 +213,78 @@ three over HTTP with the question's embedding.
   and a `POST /search` over 44,066 passages takes 1.2 seconds, about as much of it for the scan of the passages' own
   vectors as for the search by words. By the plan one call with several vectors is put to the owner as an issue, and not
   built here.
+
+## Search over the windows (N1.3, issue #515)
+
+`POST /search` ranks a passage by the greater of its own cosine and its best window's where its corpus binds windows.
+Everything below is asked of the running service, over the same corpus of today's build and of the new one.
+
+### What it finds
+
+On `dev-cases-2`, in `bridge`, the agent's mode; the planted sentences whose passage is in the first 20 or 50:
+
+| | n | today, 20 | with windows, 20 | today, 50 | with windows, 50 | #515 asks |
+|---|---|---|---|---|---|---|
+| subjects | 312 | 48 (0.154) | **125 (0.401)** | 79 (0.253) | 163 (0.522) | 0.274 in 20 |
+| of them, share no word with the question | 220 | 11 (0.050) | 41 (0.186) | 23 (0.105) | **72 (0.327)** | 0.325 in 50 |
+| of them, share a word | 92 | 37 (0.402) | 84 (0.913) | 56 (0.609) | 91 (0.989) | |
+| how the trades differ | 32 | 7 | 14 | 12 | 19 | |
+| questions that name a thing | 755 | 245 (0.325) | 259 (0.343) | 340 (0.450) | 407 (0.539) | no more than 0.02 lost in 20 |
+
+Both bars hold, the second by nothing to spare: 72 sentences where 72 are asked. Of the issue's targets, 0.40 and 0.35,
+the first is reached and the second is not. No kind of question that names a thing loses a sentence in the first 20. The
+nearest are the rosters, level at 142 of 247; the chains go from 0 to 9 of 180.
+
+**`test-cases-2` was read once**, after the way was frozen, in `bridge`:
+
+| | n | today, 20 | with windows, 20 | today, 50 | with windows, 50 |
+|---|---|---|---|---|---|
+| subjects | 312 | 35 (0.112) | **121 (0.388)** | 55 (0.176) | 154 (0.494) |
+| of them, share no word with the question | 223 | 2 (0.009) | 38 (0.170) | 6 (0.027) | **67 (0.300)** |
+| of them, share a word | 89 | 33 (0.371) | 83 (0.933) | 49 (0.551) | 87 (0.978) |
+| how the trades differ | 32 | 10 | 14 | 13 | 18 |
+| questions that name a thing | 755 | 259 (0.343) | 264 (0.350) | 372 (0.493) | 405 (0.536) |
+
+The gains, +0.276 and +0.273, are above the +0.12 and +0.22 that the plan asked of the way, from a lower start than on
+`dev-cases-2`. Of the questions that name a thing one kind loses in the first 20: the chains, 13 to 9 of 180, a loss of
+0.02 where 0.05 is allowed.
+
+### What it shows
+
+A result's preview is 200 characters of its passage. It showed the words of the question; where a window is nearer than
+the passage it now shows that window, with the words where both have room. Over the first 20 results in `bridge`:
+
+| | today | with windows |
+|---|---|---|
+| the planted sentence of a subject is in the preview | 34 of 48 | 123 of 125 |
+| the same, of a question that names a thing | 145 of 245 | 193 of 259 |
+| the name asked for is in the preview, where the passage holds it | 253 of 278 | 286 of 294 |
+| a bridge's preview holds a name that it came by | 505 of 524 | 309 of 381 |
+
+The last row is the price. A bridge that a window found too shows the window and not always the name, which the answer
+gives beside it, in `via`. Without that the first row would be 104 of 125 and the third 258 of 294.
+
+### What it costs
+
+The lifelong corpus, 44,066 passages with 217,668 windows, on the defaults of Compose. The rows of today are those of
+N1.2:
+
+| seconds, the median / of 95 in 100 | 1 at once | 4 | 8 |
+|---|---|---|---|
+| `POST /search`, today | 1.23 / 1.42 | 1.52 / 1.70 | 2.75 / 3.39 |
+| `POST /search`, with windows | 1.74 / 1.96 | 2.13 / 2.46 | 3.64 / 5.45 |
+| the agent's `search` for 12 things, today | 14.7 / 15.0 | 18.1 / 18.7 | 41.2 / 42.4 |
+| the same, with windows | 19.3 / 21.0 | 23.2 / 24.8 | 36.2 / 37.2 |
+
+Windows add half a second to a search asked alone. No statement was ended by the service's limit of 5 seconds, which
+holds for one statement and not for the search; the slowest search took 5.6 seconds. The search for 12 things was over
+the plan's 5 seconds before and is so now. Its two readings at eight at once, 41 seconds and 36, are of eight calls each
+and tell of no gain. A scope that holds the whole corpus takes 2.4 seconds where it took 1.7, and with eight at once 4.1
+where it took 3.2.
+
+### Without windows
+
+480 searches over two corpora that bind none, in each mode, whole and inside a scope, asked of both builds: 470 give the
+same passages, roles, previews and parts. The same build asked twice gives 469: the model server's vectors of one
+question differ in the fourth place, and near ties change places. The rest is held by the tests, whose vectors are
+fixed.

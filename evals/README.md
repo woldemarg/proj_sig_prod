@@ -293,7 +293,9 @@ communities that its best passages lie in. No model is asked but the embedding o
   sentences where they held 0.15, and the first 50 hold 0.33 of those that share no word with the question where they
   held 0.10; the questions that name a thing lose nothing. The nodes that the best 50 passages lie in hold 0.80 of the
   sentences, 0.85 with windows, where `find_nodes` holds 0.13; S0b they miss, with windows by one question. Over the
-  lifelong corpus both are level with today's ([report](../docs/reports/narrow-subjects.md)).
+  lifelong corpus both are level with today's. The running service with windows gives the same shares, and on
+  `test-cases-2`, read once, 0.39 where it gave 0.11, and 0.30 of 223 where it gave 0.03
+  ([report](../docs/reports/narrow-subjects.md)).
 
 ### The agent over a real corpus
 

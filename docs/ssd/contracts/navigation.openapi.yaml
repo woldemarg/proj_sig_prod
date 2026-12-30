@@ -351,10 +351,11 @@ paths:
       operationId: search
       description: >
         (`reader`) The chunks that answer the query (07 §7.3). `hybrid` fuses dense and lexical scores; `bridge` adds
-        the chunks that share a bridging name with the two best; `lexical` uses the lexical score alone. When the
+        the chunks that share a bridging name with the two best; `lexical` uses the lexical score alone. In the first
+        two a chunk that has windows is scored by its cosine or its best window's instead. When the
         gateway cannot embed the query in time, or the corpus's embedding profile does not allow dense search, the
         answer is lexical and says so in `mode_used`. With a `scope` (docs/agent/01-toolset-ssd.md §4, §5.3) every list
-        is the scope's: the candidates of both scores, the two best a bridge starts from and, by default, the bridges.
+        is the scope's: the candidates of each score, the two best a bridge starts from and, by default, the bridges.
         With `reach: corpus` a bridge may lie anywhere, and `in_scope` tells. `invalid_request`: a key the request does
         not know, `scope` misspelt among them; `reach` without a scope or in another mode.
       security:
@@ -1140,12 +1141,14 @@ components:
       type: object
       description: >
         The parts of a result's score, with `explain` (07 §6.1): the cosine; the score of `lexical_search_v1`, null
-        outside its list; what the bridge adds, null for a chunk it does not rank.
+        outside its list; what the bridge adds, null for a chunk it does not rank; and the cosine of the chunk's best
+        window, left out where the corpus or the chunk has none (02 §3.3).
       required: [dense, lexical, bonus]
       properties:
         dense: { type: [number, 'null'] }
         lexical: { type: [number, 'null'] }
         bonus: { type: [number, 'null'] }
+        window: { type: number }
     SearchResult:
       type: object
       required: [chunk_id, score, rank, role, snippet, document]
@@ -1588,8 +1591,8 @@ components:
         The preview of a passage: the part of the chunk's text, at most 200 characters, that holds most of what it was
         asked by, cut between words, with `…` at an end that was cut; a word that is longer is cut inside. It is asked by
         the words of `query`, the items of the scope's `text` clauses, the names of the entities that its `mentions`
-        clauses name, and for a bridge those of `via`; what stands under `not` asks nothing. Where the text holds none of
-        them, its first 200 characters.
+        clauses name, and for a bridge those of `via`; what stands under `not` asks nothing. A chunk that a search found
+        by a window shows that too, or in their place. Where the text holds none of them, its first 200 characters.
     DocumentBrief:
       type: object
       required: [ref, title, date, kind]

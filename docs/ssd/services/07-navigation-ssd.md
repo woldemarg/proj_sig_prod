@@ -335,7 +335,9 @@ names it shares with a seed. With `explain`, `scores` gives the parts of a resul
 `dense`, the cosine; `lexical`, the score of `lexical_search_v1`, null outside its list; `bonus`, what the bridge adds,
 1.2 for a seed and 0.2 times the best residual cosine for a bridge, null otherwise. A `hybrid` or `bridge` score is
 `dense` plus the mode's lexical weight times `lexical` divided by the question's best lexical score (inside a scope, the
-scope's best), plus `bonus`; a `lexical` score is `lexical` (PL-45).
+scope's best), plus `bonus`; a `lexical` score is `lexical` (PL-45). [Proposed, PL-202] Of a passage that has windows
+(section 7.3), `window` is the cosine of the best one, and a `hybrid` or `bridge` score is the greater of `dense` and
+`window`, plus `bonus`. The field is left out where there is none.
 
 Previews. [Proposed, PL-179] The preview of a passage, in an answer of search or of a facet by chunk, is the part of its
 text that holds most of what it was asked by, at most 200 characters (`ig_navigation.preview`). It shows and does no
@@ -357,6 +359,10 @@ more: no result, count or order depends on it.
   square root), so that a common word does not choose the place; a word met twice in one place counts once. The
   heaviest 200 characters are shown, the first of equals, cut between words, with `…` at an end that was cut. A passage
   of up to 200 characters is shown whole.
+- **Told in other words.** [Proposed, PL-202] A passage whose best window is nearer to the question than the whole of it
+  is (section 7.3) may hold no word asked, or a common one far from what it was found by. The window's beginning and end
+  then count as met, the two together as much as a word met once in all the passages. So a bridge that a window found
+  too may show that and not the name in its `via`; one from outside the candidates came by the name alone and shows it.
 - **Nothing met**: the first 200 characters. So it is where a scope names a topic or a document and nothing else.
 
 Reference resolution. A request for a node whose status is `merged` or `split` returns `200` with `status` and
@@ -539,16 +545,29 @@ question; `n` is 200 (`IG_NAVIGATION_SEARCH_CANDIDATES`) until the gate's develo
 dense and bridge search are refused for the corpus's embedding profile (section 8); the response then has
 `mode_used = lexical`.
 
+[Proposed, PL-202] **A corpus that has windows** ([02 §3.3](02-ingestion-ssd.md#33-windows-profile)) is searched by them
+too, in `hybrid` and in `bridge`. `ingestion_api.window_search_v1` gives a third list, the top `n` by their best window,
+and every candidate gets its own best window by a keyed read. The base of a candidate that has one is then the greater
+of its cosine and its best window's, with no lexical part: the words bring candidates in and rank none, since a sentence
+that tells of the thing in other words would stand below each passage that repeats one of the question's. The question's
+vector is the one of step 1, in half precision and of unit length, as the windows are. The residual queries and the
+bonus of a bridge stay a matter of the passages' vectors, and a bridge from outside the candidates has its best window
+read as well. This was chosen by a bench without a model ([report](../../reports/narrow-subjects.md)), for the vectors
+of the `qwen3` profile. The evaluation of section 10, criterion 2, has no windows; a corpus that binds none, or for
+which none is written yet, is searched as before. So is a single passage that has none yet, of a load after which the
+command was not run: its score keeps the lexical part, and stands beside scores without one until the command has run.
+
 [Proposed, PL-153] **Inside a scope** (section 7.5) the ranking is the same, over the scope's chunks as if they were the
-corpus. Its candidates come from one statement: the exact cosine to each of its vectors, the best `n`; and the corpus's
-lexical ranking, every hit of it and not its best `n`, of which the scope's best `n` are kept, since the corpus's best
-for a common word mostly lie outside a narrow scope. A lexical score is the one the corpus gives, counted over the
-corpus's statistics, and its share is of the scope's best. The seeds are the scope's best two. A bridge lies in the
-scope; with `reach: corpus` it may lie anywhere, and `in_scope` says whether it does, so that a search which starts
-inside one domain finds what its names lead to in another. `reach` without a scope, or in another mode, is
-`invalid_request`. Since then the request is refused for a key it does not know: `scope` misspelt would search the
-corpus. ponytail: each scoped search scores every hit of the corpus and reads the scope's vectors one by one; a lexical
-function that takes the scope's condition, and a vector index, when that is too slow.
+corpus. Its candidates come from one statement: the exact cosine to each of its vectors, the best `n`; to each of its
+windows, where the corpus has them, the best `n` passages; and the corpus's lexical ranking, every hit of it and not its
+best `n`, of which the scope's best `n` are kept, since the corpus's best for a common word mostly lie outside a narrow
+scope. A lexical score is the one the corpus gives, counted over the corpus's statistics, and its share is of the
+scope's best. The seeds are the scope's best two. A bridge lies in the scope; with `reach: corpus` it may lie anywhere,
+and `in_scope` says whether it does, so that a search which starts inside one domain finds what its names lead to in
+another. `reach` without a scope, or in another mode, is `invalid_request`. Since then the request is refused for a key
+it does not know: `scope` misspelt would search the corpus. ponytail: each scoped search scores every hit of the corpus
+and reads the scope's vectors one by one; a lexical function that takes the scope's condition, and a vector index, when
+that is too slow.
 
 ### 7.4 Bounded expansion
 
@@ -777,7 +796,7 @@ Sequence: the last steps of
 | Runtime | CPU container, stateless | CPU container | static files (`web/`) served by the reverse proxy |
 | Replicas | two or more where availability is required | one | — |
 | Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_MAX_CHARS`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL`; from Stage 8 `IG_DESCRIPTION_API_URL` (PL-63) | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT`. [Proposed] Not in this version: the worker shares the API's container, whose limit is the service's; `IG_NAVIGATION_POLL_SECONDS`, 1 second by default (PL-79) | none: the page calls the API on its own origin (PL-61) |
-| Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] The role is `navigation_reader` (migration 0031; PL-59, PL-78), at `IG_DATABASE_URL`: `SELECT` on the contracts navigation reads, on its own schema and on the migration ledger, the lexical functions (`EXECUTE` on `lexical_search_v1` and `lexical_match_v1`; `dense_search_v1` runs with its caller's rights, over the contracts it reads), and default privileges for later contract objects and navigation tables, per migration role | database credential (role `navigation`, the writer of its schema); [Proposed] at `IG_NAVIGATION_LAYOUT_DATABASE_URL` (PL-78) | none; the reader's token is typed into the page (below) |
+| Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] The role is `navigation_reader` (migration 0031; PL-59, PL-78), at `IG_DATABASE_URL`: `SELECT` on the contracts navigation reads, on its own schema and on the migration ledger, the lexical functions (`EXECUTE` on `lexical_search_v1` and `lexical_match_v1`; `dense_search_v1` and `window_search_v1` run with their caller's rights, over the contracts they read), and default privileges for later contract objects and navigation tables, per migration role | database credential (role `navigation`, the writer of its schema); [Proposed] at `IG_NAVIGATION_LAYOUT_DATABASE_URL` (PL-78) | none; the reader's token is typed into the page (below) |
 | External dependencies | PostgreSQL; `llm-gateway`; `description-api` | PostgreSQL | `navigation-api` |
 | Health | `/ready` when the database is reachable and the contract check passed. [Proposed] The check covers only the views that the release reads (PL-34) | `/ready` when the database is reachable | — |
 

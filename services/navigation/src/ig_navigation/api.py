@@ -54,6 +54,7 @@ READS = {
     " text text_hash lang token_count batch_seq retired_batch_seq chunking_profile",
     "ingestion_api.sections_v1": "section_id corpus_id document_id document_version heading_path text",
     "ingestion_api.chunk_vectors_v1": "chunk_id corpus_id embedding_profile vector",
+    "ingestion_api.chunk_windows_v1": "corpus_id windows_profile chunk_id ordinal char_start char_end vector",
     "ingestion_api.batches_v1": "batch_id corpus_id batch_seq state sealed_at chunks_added chunks_retired",
     "entity_api.entities_v1": "entity_id corpus_id canonical_form label status redirect_to resolution_profile",
     "entity_api.forms_v1": "form_words entity_id corpus_id resolution_profile",
@@ -88,6 +89,7 @@ READS = {
 CALLS = [
     "ingestion_api.lexical_search_v1(text, text, integer)",
     "ingestion_api.dense_search_v1(text, public.vector, integer)",
+    "ingestion_api.window_search_v1(text, public.halfvec, integer)",
     "ingestion_api.lexical_match_v1(text, text[])",
 ]
 SERVED_METRICS = """
@@ -311,6 +313,7 @@ class SearchScores(BaseModel):
     dense: float | None
     lexical: float | None
     bonus: float | None
+    window: float | None = None
 
 
 class SearchResult(BaseModel):
@@ -421,7 +424,7 @@ def graph(
 
 
 def bound(conn: http.Conn, corpus: str, kind: str) -> dict[str, Any]:
-    """The corpus's bound profile of `kind`, `embedding` or `resolution`; empty without one."""
+    """The corpus's bound profile of `kind`, `embedding`, `resolution` or `windows`; empty without one."""
     return {row["kind"]: row for row in conn.execute(search.PROFILES, {"corpus": corpus})}.get(kind, {})
 
 
@@ -753,17 +756,20 @@ def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: 
     # A `reresolve` rebinds the resolution profile after seals, so it is read in the snapshot of the forms it governs.
     with pool.connection() as connection, snapshot(connection) as conn:
         longest = bound(conn, corpus, "resolution").get("config", {}).get("max_form_words")
+        windows = bound(conn, corpus, "windows").get("profile_id")  # bound and written at any time, so read here too
         [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
         profile = embedding.get("profile_id")
         scope = compiled(conn, corpus, basis["run_id"], body.scope) if body.scope else None
+        reach = body.reach or "scope"
         hits, size = search.find(
-            conn, corpus, body.query, mode, query, profile, longest, candidates, body.k, scope, body.reach or "scope"
+            conn, corpus, body.query, mode, query, profile, longest, candidates, body.k, scope, reach, windows
         )
         named = {"corpus": corpus, "chunks": [hit.chunk_id for hit in hits]}
         passages = {row["chunk_id"]: row for row in conn.execute(search.PASSAGES, named)}
         texts = {chunk: row.pop("text") for chunk, row in passages.items()}
         via = {hit.chunk_id: hit.via for hit in hits if hit.via}
-        snippets = preview.shown(conn, corpus, texts, body.scope, scope, body.query, via)
+        told = {hit.chunk_id: hit.told for hit in hits if hit.told}
+        snippets = preview.shown(conn, corpus, texts, body.scope, scope, body.query, via, told)
     results = []
     for rank, hit in enumerate(hits, 1):
         passage, snippet = passages[hit.chunk_id], snippets[hit.chunk_id]
@@ -774,6 +780,8 @@ def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: 
             result.in_scope = hit.in_scope
         if body.explain:
             result.scores = SearchScores(dense=hit.dense, lexical=hit.lexical, bonus=hit.bonus)
+            if hit.window is not None:
+                result.scores.window = hit.window
         results.append(result)
     answer = SearchResponse(results=results, mode_used=mode, basis=Basis(epoch=basis["epoch"], run_id=basis["run_id"]))
     if scope and size:

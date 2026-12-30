@@ -197,6 +197,31 @@ def test_a_name_of_one_result_moves_its_preview_alone() -> None:
     assert found[1] == texts[1][:200] and "Tropur" in found[2]
 
 
+def test_the_place_that_a_passage_was_found_by_is_shown_where_it_is_told_in_other_words() -> None:
+    said = "The water is let in by a gate that a rope lifts."
+    text = f"The ledger is of use. {EN}{said} {EN}"
+    at, asked = text.index(said), preview.Asked(["Whose ledger is it?"])
+    before = preview.previews({1: text, 2: EN}, asked)
+    for told in ((at, at + len(said)), (at + 1, at + len(said) - 1)):  # which may begin and end inside a word
+        found = preview.previews({1: text, 2: EN}, asked, None, {1: told})
+        assert said not in before[1] and said in found[1] and found[2] == before[2]
+    assert preview.previews({1: text}, preview.Asked([]), None, {1: (at, at + len(said))})[1].count(said) == 1
+    many = {key: f"{'Tropur rests. ' if key < 2 else ''}{EN}{said} {EN}" for key in range(12)}
+    where = {key: (one.index(said), one.index(said) + len(said)) for key, one in many.items()}
+    found = preview.previews(many, preview.Asked(["Tropur"]), None, where)
+    assert all(said in one for one in found.values())  # it weighs no less where the others were found so too
+    named = f"{text}Tropur rests. {EN}"  # a word that this passage alone holds weighs as much, and stands behind it
+    found = preview.previews({1: named}, preview.Asked(["Tropur"]), None, {1: (at, at + len(said))})
+    assert said in found[1]
+    long = f"{EN}The water {'and the rope ' * 20}rest. {EN}Tropur rests. {EN}"  # one that no preview has room for
+    span = (at := long.index("The water"), long.index("rest. ", at) + 5)
+    assert "Tropur" in preview.previews({1: long}, preview.Asked(["Tropur"]), None, {1: span})[1]
+    both = f"{EN}Tropur rests. {said} Velmar and Tropur rest. {EN}"
+    at = both.index(said)
+    found = preview.previews({1: f"Tropur. {both}"}, preview.Asked(["Tropur"]), None, {1: (at + 8, at + 8 + len(said))})
+    assert said in found[1] and "Tropur" in found[1]
+
+
 def test_a_scope_asks_by_the_items_of_its_text_clauses() -> None:
     scope = Scope.model_validate(
         {

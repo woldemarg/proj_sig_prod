@@ -32,6 +32,7 @@ from scopetest import grown, holding
 
 C = "/v1/corpora/c"
 WORDS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
+SENTENCE = {"sentences": 1, "step": 1, "least": 40, "most": 400}
 FORMS = ["kappa", "lambda mu", "nu", "xi omicron", "pi"]  # name forms; `nu` is two entities' form, `pi` a hub's
 RESOLUTION = {"type": "exact", "max_form_words": 6, "min_form_chars": 3, "numeric_forms": False}
 _contract = yaml.safe_load((Path(__file__).parents[1] / "docs/ssd/contracts/navigation.openapi.yaml").read_text())
@@ -121,8 +122,34 @@ def generated(url: str, size: int = 40, seed: int = 0) -> SimpleNamespace:
                            retired=retired, profile=profiles["embedding"], status=status)  # fmt: skip
 
 
+def windowed(url: str, g: SimpleNamespace, seed: int = 3) -> None:
+    """Up to three windows of a random unit vector for each of the corpus's chunks but the last, which has none yet, and
+    beside them such as no search may read: of the retired chunk and of a profile that is not bound."""
+    profile, pick = bind(url, windows=SENTENCE)["windows"], np.random.default_rng(seed)
+    held = [(chunk, n) for chunk in [*g.chunks[:-1], g.retired] for n in range(int(pick.integers(1, 4)))]
+    drawn = pick.normal(size=(len(held), DIMENSIONS))
+    of = [(profile, chunk, n, n, n + 1, str(v.tolist())) for (chunk, n), v in zip(held, drawn, strict=True)]
+    of += [("windows:other@000000000000", chunk, 0, 0, 1, "[0,0,0,1]") for chunk in g.chunks]
+    with connect(url) as admin:
+        admin.cursor().executemany(
+            "INSERT INTO ingestion.chunk_windows (corpus_id, windows_profile, chunk_id, ordinal, char_start, char_end,"
+            " vector) VALUES ('c', %s, %s, %s, %s, %s, public.l2_normalize(%s::public.halfvec))",
+            of,
+        )
+    stored = rows(
+        url, "SELECT chunk_id, vector::real[] FROM ingestion.chunk_windows WHERE windows_profile = %s", profile
+    )
+    g.windows = [np.array([v for chunk, v in stored if chunk == one]).reshape(-1, DIMENSIONS) for one in g.chunks]
+
+
 def unit(v: np.ndarray) -> np.ndarray:
     return v / np.linalg.norm(v)
+
+
+def nearest(g: SimpleNamespace, q: np.ndarray) -> np.ndarray:
+    """Each chunk's best window to a question, both in half precision; the least number for a chunk without one."""
+    near = q.astype(np.float16).astype(float)
+    return np.array([(of @ near).max() if len(of) else -np.inf for of in g.windows])
 
 
 def expected(
@@ -138,7 +165,8 @@ def expected(
     """The prototype's ranking on the service's candidates, the lexical spike's model with zeros outside the list:
     `bm25_fusion` and the bridge query (`residual_ranking` of `EntityGraph.bridges`); `(chunk, score, role, via)` of
     every chunk ranked, ties by chunk id. Of a scope, the rows `inside`: the same over them alone, with their corpus's
-    lexical scores, and its bridges among them or `anywhere`."""
+    lexical scores, and its bridges among them or `anywhere`. Where the corpus has windows a third list brings
+    candidates in, by the best window of each, and a chunk's base is the greater of the two cosines (N1)."""
     chunk = np.array(g.chunks)
     kept = np.ones(len(chunk), dtype=bool) if inside is None else inside
 
@@ -152,9 +180,16 @@ def expected(
     dense = g.x @ q
     candidates = np.zeros(len(chunk), dtype=bool)
     candidates[listed + order(np.where(kept, dense, -np.inf))[:n]] = True
+    near = nearest(g, q) if hasattr(g, "windows") else None
+    if near is not None:
+        candidates[order(np.where(kept, near, -np.inf))[:n]] = True
+        dense = np.maximum(dense, near)
     inside = np.zeros(len(chunk))
     inside[listed] = lexical[listed] / lexical.max() if listed else 0.0
-    base = np.where(candidates, dense + (0.3 if mode == "hybrid" else 0.1) * inside, -np.inf)
+    weight = np.full(len(chunk), 0.3 if mode == "hybrid" else 0.1)
+    if near is not None:
+        weight[np.isfinite(near)] = 0  # a chunk that has no window yet is scored as before
+    base = np.where(candidates, dense + weight * inside, -np.inf)
     if mode == "hybrid":
         return [(chunk[i], base[i], "base", None) for i in order(base)]
     seeds = order(base)[:2]
@@ -213,12 +248,23 @@ def test_a_residual_query_of_zero_length_stays_zero_and_ties_break_by_chunk() ->
 # The generated corpus.
 
 
+def test_a_bridge_from_outside_the_candidates_is_told_by_its_name_and_not_by_its_window() -> None:
+    near = {"near": 0.9, "char_start": 3, "char_end": 8}
+    hits = {1: search.Hit(1, 0.5, dense=0.4, bonus=0.1), 2: search.Hit(2, 0.5, dense=0.4, bonus=0.1, via=[7])}
+    found = search.raised(hits, {1: near, 2: near, 3: near})
+    assert [(one.score, one.window, one.told) for one in found.values()] == [(1.0, 0.9, (3, 8)), (1.0, 0.9, None)]
+
+
 @needs_database
+@pytest.mark.parametrize("windows", [False, True])
 @pytest.mark.parametrize("n", [3, 200])
-def test_every_mode_ranks_as_the_prototype_on_the_service_s_candidates(url: str, n: int) -> None:
+def test_every_mode_ranks_as_the_prototype_on_the_service_s_candidates(url: str, n: int, windows: bool) -> None:
     """Questions with and without names and lexical matches, and one whose vector is a bridging chunk's, exactly, so
-    that its residual query is zero; at a candidate list shorter than the corpus and at one that holds it."""
+    that its residual query is zero; at a candidate list shorter than the corpus and at one that holds it; of a corpus
+    without windows and with them."""
     g = generated(url)
+    if windows:
+        windowed(url, g)
     exact = next(row for row in range(len(g.chunks)) if g.bridging[row].any())
     g.x[exact] = [0.0, 1.0, 0.0, 0.0]  # exact in single precision too
     with connect(url) as admin:
@@ -239,9 +285,15 @@ def test_every_mode_ranks_as_the_prototype_on_the_service_s_candidates(url: str,
                 assert [r["chunk_id"] for r in found["results"]] == [w[0] for w in want], (text, mode)
                 assert [r["score"] for r in found["results"]] == pytest.approx([w[1] for w in want], abs=1e-6)
                 assert [r["role"] for r in found["results"]] == [w[2] for w in want], (text, mode)
+                near = dict(zip(g.chunks, nearest(g, q), strict=True)) if windows and mode != "lexical" else {}
+                for r in found["results"]:
+                    held = near.get(r["chunk_id"], -np.inf)
+                    assert r["scores"].get("window", -np.inf) == pytest.approx(held, abs=1e-6)
                 assert [r.get("via") for r in found["results"]] == [
                     None if w[3] is None else [f"entity:{e}" for e in w[3]] for w in want
                 ]
+    if windows:
+        return
     seeded = once(client(url, fake, n), "omega", "bridge")["results"]
     assert seeded[0]["chunk_id"] == g.chunks[exact] and seeded[0]["role"] == "seed"  # the chunk the query equals
     assert "bridge" in {r["role"] for r in seeded}  # bridged, each by the other seed's residual query or by zero
@@ -284,11 +336,12 @@ def test_the_bridge_reaches_current_chunks_through_bridging_names_the_question_d
             )
         assert conn.execute(search.BRIDGE, named | {"grams": [], "seeds": [bare]}).fetchall() == []  # nor a mention
         conn.execute("SET enable_seqscan = off")  # every statement reads through its indexes
-        statements = {name: getattr(search, name) for name in ("PROFILES", "VECTORS", "BRIDGE", "PASSAGES")}
+        named |= {"grams": ["nu"], "chunks": [holder], "entities": [bridging], "windows": "w", "n": 5}
+        names = ("PROFILES", "VECTORS", "WINDOWED", "WINDOWS", "BRIDGE", "PASSAGES")
+        statements = {name: getattr(search, name) for name in names}
         for name, statement in (statements | {"NAMES": preview.NAMES}).items():
-            plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + statement, named | {
-                "grams": ["nu"], "chunks": [holder], "entities": [bridging]}).fetchall())  # fmt: skip
-            assert "Seq Scan" not in plan, (name, plan)
+            plan = "\n".join(row["QUERY PLAN"] for row in conn.execute("EXPLAIN " + statement, named))
+            assert "Seq Scan" not in plan and "Function Scan on window" not in plan, (name, plan)
             lines = plan.splitlines()
             for at, line in enumerate(lines):
                 assert "Index Scan using" not in line or "Index Cond" in lines[at + 1], (name, plan)
@@ -460,16 +513,65 @@ def test_a_bridge_shows_the_name_it_came_by_and_shows_it_for_itself_alone(url: s
         assert bridged and rest and all(r["snippet"] == texts[r["chunk_id"]][:200] for r in rest)
 
 
+@needs_database
+def test_a_passage_shows_the_sentence_that_it_was_found_by_and_is_ranked_as_before_until_it_has_any(url: str) -> None:
+    g = generated(url)
+    q, behind, said = g.x[3], "Nothing of use is said in this sentence. " * 6, "The water is let in by a gate."
+    text = f"{behind}{said} {behind}"
+    fake = Gateway()
+    fake.vector = lambda _: (2 * q).tolist()  # a question's vector may be of any length
+    with connect(url) as admin:
+        admin.execute("UPDATE ingestion.chunks SET text = text || %s", (text,))
+    with client(url, fake) as c:
+        before = {mode: asked(c, "alpha", mode, explain=True) for mode in ("hybrid", "bridge")}
+        profile = bind(url, windows=SENTENCE)["windows"]
+        assert before == {mode: asked(c, "alpha", mode, explain=True) for mode in before}  # none is written yet
+        found, nearer, alike = (g.chunks[row] for row in np.argsort(g.x @ q)[:3])  # the furthest passages
+        with connect(url) as admin:
+            shift = {chunk: len(g.texts[g.chunks.index(chunk)]) + len(behind) for chunk in (found, nearer, alike)}
+            of = [(profile, chunk, n, shift[chunk], shift[chunk] + len(said), str((sign * unit(v)).tolist()))
+                  for chunk, n, sign, v in ((found, 0, -1, q), (found, 1, 1, q), (nearer, 0, -1, q))]  # fmt: skip
+            of += [(profile, alike, n, at, at + 9, str(unit(q).tolist())) for n, at in ((0, shift[alike]), (1, 0))]
+            admin.cursor().executemany(
+                "INSERT INTO ingestion.chunk_windows (corpus_id, windows_profile, chunk_id, ordinal, char_start,"
+                " char_end, vector) VALUES ('c', %s, %s, %s, %s, %s, %s)",
+                of,
+            )
+        everywhere = {"scope": {"all": [{"text": ["use"]}]}}
+        for scope in (everywhere, {}):
+            after = {r["chunk_id"]: r for r in asked(c, "alpha", "hybrid", explain=True, **scope)["results"]}
+            assert after[found]["scores"]["window"] == after[found]["score"] == pytest.approx(1, abs=1e-3)
+            assert said in after[found]["snippet"] and said in after[alike]["snippet"]  # of equal ones the first
+            low = after[nearer]
+            assert low["score"] == low["scores"]["dense"] > low["scores"]["window"] and said not in low["snippet"]
+        was = {r["chunk_id"]: r for r in before["hybrid"]["results"]}
+        with connect(url, "navigation_reader") as conn:
+            keyed = {"corpus": "c", "query": str(q.tolist()), "windows": profile, "chunks": [alike]}
+            assert [row[2] for row in conn.execute(search.WINDOWS, keyed)] == [shift[alike]]  # by its key as well
+        rest = after.keys() - {found, nearer, alike}
+        assert len(rest) > 9 and all(after[one] | {"rank": 0} == was[one] | {"rank": 0} for one in rest)
+
+        def unbound() -> None:
+            with connect(url) as admin:
+                admin.execute("DELETE FROM pipeline.corpus_profiles WHERE kind = 'windows'")
+
+        fake.during = unbound  # while the question is embedded: what is bound is read with what it is bound to
+        assert asked(c, "alpha", "hybrid", explain=True) == before["hybrid"]
+
+
 # Inside a scope.
 
 
 @needs_database
+@pytest.mark.parametrize("windows", [False, True])
 @pytest.mark.parametrize("n", [2, 200])
-def test_a_scope_is_searched_as_a_corpus_of_its_chunks(url: str, n: int) -> None:
+def test_a_scope_is_searched_as_a_corpus_of_its_chunks(url: str, n: int, windows: bool) -> None:
     """Criterion 7 of docs/agent/01-toolset-ssd.md §10: scopes of a third of the corpus, of three chunks, of one and of
     all, each in every mode and reach, against the model over the scope's rows; at two candidates a list, where the
-    corpus's own two best are mostly outside the scope."""
+    corpus's own two best are mostly outside the scope; without windows and with them."""
     g = generated(url)
+    if windows:
+        windowed(url, g)
     draw = np.random.default_rng(2)
     fake, seeds_moved, outside, unlisted = Gateway(), 0, 0, 0
     with client(url, fake, n) as c:
@@ -548,8 +650,9 @@ def test_a_scoped_search_reads_by_index_and_a_whole_corpus_in_time(url: str) -> 
         clauses = {"all": [{"in": [f"community:{m.t1}"]}, {"dated": {"from": "2024-01-01"}}]}
         inside = compiled(conn, "c", m.r1, Scope.model_validate(clauses))
     named = {"text": "alpha", "n": 5, "query": "[1,0,0,0]", "profile": EMBEDDING, "seeds": [m.a0], "grams": []}
-    params = inside.params | named | {"probes": ["[1,0,0,0]"]}
-    planned(url, [("listed", search.listed(inside, True), params), ("bridge", search.bridging(inside), params)])
+    params = inside.params | named | {"probes": ["[1,0,0,0]"], "windows": "windows:x@000000000000"}
+    listed = [(f"listed, windows {of}", search.listed(inside, True, of), params) for of in (False, True)]
+    planned(url, [*listed, ("bridge", search.bridging(inside), params)])
     bound = bind(url, embedding=ROUTED, resolution=RESOLUTION)["embedding"]
     with connect(url) as admin:
         grown(admin, 6000)
