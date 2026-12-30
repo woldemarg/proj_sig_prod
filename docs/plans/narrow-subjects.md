@@ -1,5 +1,10 @@
 # N1: narrow subjects
 
+**Status: read on both models, 2026-12-30; the store of sentence windows and the search over it not merged**, by the
+owner's decision of that day ([report](../reports/narrow-subjects.md#the-decision)). N1.1 and the reading of N1.5 are
+built; N1.2 and N1.3 were built on branches that are kept as a record; N1.4 goes on in epic #535. What follows is the
+plan as it was approved.
+
 Milestone N1, approved on 2026-12-29 after two reviews, which held it against the code and the recorded runs; the cap
 of its paid reading is 10 USD. It is the milestone after A5H and joins two issues: a search that finds the same said in
 other words (#515), and the map's locator for a subject that is a small part of its topic (#514). The tree it was

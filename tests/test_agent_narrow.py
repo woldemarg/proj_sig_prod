@@ -6,6 +6,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import nullcontext
 from fractions import Fraction
 from pathlib import Path
+from threading import Barrier, BrokenBarrierError
 from types import SimpleNamespace
 from typing import Any
 
@@ -439,6 +440,108 @@ def test_the_service_is_asked_in_each_mode_and_has_to_embed_the_question(
     assert heard == [("/v1/corpora/c/search", asked | {"mode": mode}) for mode in ("bridge", "hybrid")]
     told = capsys.readouterr().out
     assert "| served, bridge | 1.00 / 1.00 (1) |" in told and "| served, hybrid | 1.00 / 1.00 (3) |" in told
+
+
+def test_so_many_calls_are_in_flight_at_once_and_the_slowest_are_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    together, asked = Barrier(4), []
+
+    def call(at: int) -> None:
+        asked.append(at)
+        together.wait(5)
+
+    assert len(narrow.clocked(call, 4, 8)) == 8 and sorted(asked) == [*range(8)]
+    pair = Barrier(2)
+    with pytest.raises(BrokenBarrierError):  # one at a time: the second never comes while the first waits
+        narrow.clocked(lambda at: pair.wait(0.2), 1, 2)
+    ticks = iter([0.0, 3.0, 10.0, 11.0, 20.0, 22.0])
+    monkeypatch.setattr(narrow.time, "perf_counter", lambda: next(ticks))
+    assert narrow.clocked(lambda at: None, 1, 3) == [1, 2, 3]
+
+
+@pytest.mark.parametrize("of", ["s", "lifelong"])
+def test_the_searches_of_a_served_corpus_are_timed_one_four_and_eight_at_once(
+    of: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    posted, agents, flown = [], [], []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        posted.append((request.url.path, json.loads(request.content), request.headers["authorization"]))
+        return httpx.Response(200, json={"mode_used": "dense"})
+
+    class Agent:
+        def __init__(self, client: httpx.Client, corpus: str, most: int) -> None:
+            assert corpus == "c"
+            self.heard = list[tuple[str, dict[str, Any]]]()
+            agents.append(self)
+
+        def asked(self, name: str, **given: Any) -> None:
+            self.heard.append((name, given))
+
+    def clocked(call: Any, flight: int, times: int) -> list[float]:
+        flown.append((flight, times))
+        for at in range(times if flight == 1 else 0):
+            call(at)
+        return [0.1] * 10 + [0.2] * 8 + [0.3, 0.9]
+
+    ours, others = ["A OR b", "c"], ["x"]
+    monkeypatch.setattr(narrow, "told", lambda of: {"questions": [{"question": one} for one in ours]})
+    if of == "lifelong":
+        monkeypatch.setattr(narrow, "told", lambda of: {"questions": [{"question": one} for one in others]})
+        monkeypatch.setattr(narrow.places, "suite", lambda folder: [({}, one) for one in ours if folder == Path("f")])
+    client = httpx.Client  # the module's own, which the bench is given another in place of
+    monkeypatch.setattr(narrow.httpx, "Client", lambda **given: client(transport=httpx.MockTransport(answer), **given))
+    monkeypatch.setattr(narrow.places, "Placed", Agent)
+    monkeypatch.setattr(narrow, "clocked", clocked)
+    monkeypatch.setattr(narrow, "TIMES", dict.fromkeys(narrow.TIMES, 3))
+    monkeypatch.setenv("IG_API_URL", "http://a")
+    monkeypatch.setenv("IG_API_TOKEN", "t")
+    assert narrow.main("timed", of, "c", *["f"] * (of == "lifelong")) == 0
+    asked = ["A OR b", "c", "A OR b"]
+    assert posted == [
+        *(("/v1/corpora/c/search", {"query": one, "mode": "bridge", "k": 20}, "Bearer t") for one in asked),
+        *(("/v1/corpora/c/nodes:search", {"query": one, "level": 1}, "Bearer t") for one in asked),
+    ]
+    first, second = " OR ".join(["A or b", "c"] * 6), " OR ".join(["c", "A or b"] * 6)
+    assert [one.heard for one in agents] == [[("search", {"query": first})] * 2, [("search", {"query": second})]]
+    assert flown == [(1, 3), (4, 3), (8, 3)] * 3
+    told = capsys.readouterr().out
+    for name in ("POST /search", "POST /nodes:search", "a search for 12 things"):
+        assert f"| {name} | 8 | 3 | 0.10 | 0.30 | 0.90 |" in told
+
+
+@pytest.mark.parametrize("answer", [httpx.Response(200, json={"mode_used": "lexical"}), httpx.Response(500)])
+def test_a_timed_call_that_fails_or_is_answered_by_words_alone_ends_the_reading(
+    answer: httpx.Response, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = httpx.Client
+    transport = httpx.MockTransport(lambda request: answer)
+    monkeypatch.setattr(narrow.httpx, "Client", lambda **given: client(transport=transport, **given))
+    monkeypatch.setattr(narrow, "told", lambda of: {"questions": [{"question": "q"}]})
+    monkeypatch.setenv("IG_API_URL", "http://a")
+    monkeypatch.setenv("IG_API_TOKEN", "t")
+    with pytest.raises((SystemExit, httpx.HTTPStatusError)) as stopped:
+        narrow.main("timed", "s", "c")
+    assert isinstance(stopped.value, SystemExit) == (answer.status_code == 200)
+
+
+def test_every_thing_of_a_timed_search_has_to_be_embedded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The agent's search asks for each of its things by itself and tells of the first alone how it was answered."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        second = request.url.path.endswith("/search") and body["k"] != 20 and body["query"] == "second"
+        basis = {"epoch": 1, "run_id": "00000000-0000-4000-8000-0000000000aa"}
+        return httpx.Response(200, json={"mode_used": "lexical" if second else "dense", "results": [], "basis": basis})
+
+    client = httpx.Client
+    monkeypatch.setattr(narrow.httpx, "Client", lambda **given: client(transport=httpx.MockTransport(answer), **given))
+    monkeypatch.setattr(narrow, "told", lambda of: {"questions": [{"question": one} for one in ("first", "second")]})
+    monkeypatch.setattr(narrow, "TIMES", dict.fromkeys(narrow.TIMES, 1))
+    monkeypatch.setattr(narrow, "FLIGHTS", (1,))
+    monkeypatch.setenv("IG_API_URL", "http://a")
+    monkeypatch.setenv("IG_API_TOKEN", "t")
+    with pytest.raises(SystemExit, match="/search: answered by words alone"):
+        narrow.main("timed", "s", "c")
 
 
 def told_of(ranked: float, largest: float, oracle: float = 0.9, corpus: float = 0.1, without: float = 0.3) -> Row:

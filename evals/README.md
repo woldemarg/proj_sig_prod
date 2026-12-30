@@ -286,17 +286,36 @@ communities that its best passages lie in. No model is asked but the embedding o
   <the same> uv run python tools/agent/narrow.py nodes dev-cases-2 <corpus> <cache> <the folder> passage:0.1 passage:0.3
   <the same> uv run python tools/agent/narrow.py nodes dev-cases-2 <corpus> <cache> <the folder> max:0@1.1 max:0@1.1
   <the same> uv run python tools/agent/narrow.py served dev-cases-2 <corpus> <cache> <the folder>
+  IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> \
+      uv run python tools/agent/narrow.py timed dev-cases-2 <corpus>
   ```
 
   `vectors` cuts and embeds a unit again where the corpus, or the rule that cuts, is not what its file was made of. Of
-  the two `nodes` lines the first reads the pool with windows off and the second with them on.
-- **Cost and time.** Nothing is paid. The windows of `dev-cases-2` are embedded in 20 seconds, those of the lifelong
-  corpus in 7 minutes; a reading takes under a minute.
-- **Last result** (2026-12-30). By the vectors of single sentences the first 20 passages hold 0.41 of the subjects'
-  sentences where they held 0.15, and the first 50 hold 0.33 of those that share no word with the question where they
-  held 0.10; the questions that name a thing lose nothing. The nodes that the best 50 passages lie in hold 0.80 of the
-  sentences, 0.85 with windows, where `find_nodes` holds 0.13; S0b they miss, with windows by one question. Over the
-  lifelong corpus both are level with today's ([report](../docs/reports/narrow-subjects.md)).
+  the two `nodes` lines the first reads the pool with windows off and the second with them on. `timed` asks the
+  two routes that search, and the agent's `search` for twelve things, with 1, 4 and 8 calls at once; over the lifelong
+  corpus it takes `<the folder>` too.
+- **What the answers gain.** Two passes of the agent over one set, before a change of the tools and after it, and the
+  same two over the lifelong corpus ([below](#the-agent-over-a-real-corpus)), are read together, no model asked:
+
+  ```text
+  uv run python tools/agent/paired.py test-cases-2 <before> <after> <lifelong before> <lifelong after>
+  ```
+
+- **Cost and time.** The bench asks no paid model. The windows of `dev-cases-2` are embedded in 20 seconds, those of
+  the lifelong corpus in 7 minutes; a reading takes under a minute, and `timed` over the lifelong corpus about five.
+  Two passes after a change cost 4.04 USD on both models: 2.76 for the 86 questions with plain retrieval and 1.28 for
+  the 18.
+- **Last result** (2026-12-30). By the vectors of single sentences the first 20 passages would hold 0.41 of the
+  subjects' sentences where they hold 0.15, and the first 50 would hold 0.33 of those that share no word with the
+  question where they hold 0.10; the questions that name a thing would lose nothing. The nodes that the best 50
+  passages lie in hold 0.80 of the sentences, 0.85 with windows, where `find_nodes` holds 0.13; S0b they miss, with
+  windows by one question. Over the lifelong corpus both are level with today's
+  ([report](../docs/reports/narrow-subjects.md)). The windows are the bench's own: the store of them was not merged.
+- **Last result of the answers** (2026-12-30), one pass of each model over a build with the windows stored, which
+  was not merged, against the recorded one without: mean recall of the 16 sweeps that name nothing 0.39 to 0.57 on
+  `claude-haiku-5-5` and 0.34 to 0.50 on `google/gemma-4-26b-a4b-it`, for no more calls and no more USD; profiles,
+  lists and chains hold. Over the lifelong corpus no gain is shown
+  ([report](../docs/reports/narrow-subjects.md#the-agents-reading-n15-issue-524)).
 
 ### The agent over a real corpus
 

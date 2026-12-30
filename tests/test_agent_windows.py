@@ -1,8 +1,8 @@
-"""A passage's windows (libs/ig_common/src/ig_common/windows.py): where its sentences end, what joins a neighbour, and
+"""A passage's windows (tools/agent/windows.py): where its sentences end, what joins a neighbour, and
 how the runs of them follow one another."""
 
 import pytest
-from ig_common.windows import windows
+from windows import windows
 
 
 def told(text: str, sentences: int = 1, step: int = 1, least: int = 1, most: int = 400) -> list[str]:

@@ -8,9 +8,10 @@ questions and what bears on them are those of `places.py`.
     <the same> IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> \\
         python narrow.py nodes <set> <corpus> <cache> <folder> <the agent's search> <the pool's way>
         python narrow.py served <set> <corpus> <cache> <folder>
+    IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> python narrow.py timed <set> <corpus> [<folder>]
 
 `<set>` and `<folder>` are those of `places.py`. `<cache>`, a folder outside git, keeps the corpus's vectors and those
-of its windows (`ig_common.windows`) by unit, `<sentences>.<step>`: `vectors` writes them, embedded by the corpus's own
+of its windows (`windows.py`) by unit, `<sentences>.<step>`: `vectors` writes them, embedded by the corpus's own
 profile as passages are, and writes a unit again where the corpus or the cut is not what its file was made of.
 
 **A way** is written `<fusion>:<weight>[@<unit>[+<feedback>]][/<dimensions>][*]`, of a passage's cosine `p`, its share
@@ -24,7 +25,7 @@ profile as passages are, and writes a unit again where the corpus or the cut is 
 
 `+<feedback>` asks the windows a second time by the question's vector joined with the mean of its so many best windows,
 the nearest as near as before. Each vector is cut to its first `<dimensions>` and has unit length again; windows are in
-half precision, as the store keeps them. `*` asks each question in its other wordings too, those of
+half precision. `*` asks each question in its other wordings too, those of
 `<folder>/wordings.json` by the question's text, and takes the passages from the lists in turn.
 
 The candidates are the best 200 by `p`, by `w` and, where a way has windows, by `s`. `<mode>` is `bridge`, by which the
@@ -39,6 +40,10 @@ functions of `places.py`: a pool of the best so many passages, and a node by its
 the node that they are, or by its **surprise**, the count less what chance would give, in standard deviations. It begins
 with the ranking by the topics' centres, the question embedded as a passage, as it is served, and as a query. Over the
 lifelong corpus, where no sentence is planted, it reads S0b alone, of the questions off the ceiling.
+
+`timed` asks the set's questions of the running service, 1, 4 and 8 at once: of the two routes that search, and of
+the agent's `search` for twelve things in one call. It prints the seconds and judges nothing; `<folder>` is read for
+the lifelong corpus alone, whose questions lie there.
 """
 
 import atexit
@@ -62,22 +67,25 @@ import httpx
 import numpy as np
 import places
 from agent_gate import number, table
+from ig_agent.catalogue import one_thing
 from ig_agent.loop import NEAREST
 from ig_common import gateway
 from ig_common.forms import word_grams
 from ig_common.http import Conn
-from ig_common.windows import windows
 from ig_navigation import nodes, search
 from ig_navigation.api import bound
 from planted import DESIGN, stored, told
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from score import ahead
+from windows import windows
 
 Json = dict[str, Any]
 Array = np.ndarray[Any, Any]
 FAR = 10**9  # the place of a passage that is not among the candidates
 FIRST = (20, 50, 200)  # of the passages, those that the shares are read in
+FLIGHTS = (1, 4, 8)  # calls at once
+TIMES = {"POST /search": 48, "POST /nodes:search": 48, "a search for 12 things": 8}
 MODES = {"bridge": True, "hybrid": False}  # whether the candidates are ranked by the service's bridge query
 AT_ONCE = 8  # requests at the gateway, which its embeddings route takes at once, and questions read at once
 RANKS = 60  # what a place is added to, so that the first does not outweigh the next ones
@@ -611,8 +619,58 @@ def centred(bench: Bench, input_type: str, query: str, level: int) -> list[str]:
     return [one["ref"] for one in found["items"]]
 
 
+def clocked(call: Callable[[int], object], flight: int, times: int) -> list[float]:
+    """The seconds that each of so many calls takes, `flight` of them at once; the slowest last."""
+
+    def one(at: int) -> float:
+        began = time.perf_counter()
+        call(at)
+        return time.perf_counter() - began
+
+    with ThreadPoolExecutor(flight) as pool:
+        return sorted(pool.map(one, range(times)))
+
+
+def by_words(answer: httpx.Response) -> None:
+    """Ends a reading at an answer by words alone, which leaves out the embedding and the scan of the vectors. Every
+    answer is looked at: the agent's search tells of its first thing alone how it was answered."""
+    answer.read()
+    if answer.is_success and answer.json().get("mode_used") == "lexical":
+        raise SystemExit(f"{answer.url.path}: answered by words alone, so the question was not embedded")
+
+
+def timed(of: str, corpus: str, folder: str = "") -> int:
+    """How long the searches of a served corpus take, some at once."""
+    texts = [text for _, text in places.suite(Path(folder))] if of == "lifelong" else []
+    asked = texts or [one["question"] for one in told(of)["questions"]]
+    headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
+    hooks = {"response": [by_words]}
+    with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60, event_hooks=hooks) as client:
+        agents = [places.Placed(client, corpus, 5) for _ in range(2)]  # a process asks four things at once at most
+
+        def post(route: str, at: int, **given: Any) -> None:
+            body = {"query": asked[at % len(asked)]} | given
+            client.post(f"/v1/corpora/{corpus}/{route}", json=body).raise_for_status()
+
+        def twelve(at: int) -> None:
+            things = [one_thing(asked[(at + more) % len(asked)]) for more in range(12)]
+            agents[at % 2].asked("search", query=" OR ".join(things))
+
+        calls: list[Callable[[int], object]] = [partial(post, "search", mode="bridge", k=20)]
+        calls += [partial(post, "nodes:search", level=1), twelve]
+        lines = []
+        for (name, times), call in zip(TIMES.items(), calls, strict=True):
+            for flight in FLIGHTS:
+                took = clocked(call, flight, times)
+                middle, most = (float(np.quantile(took, one, method="inverted_cdf")) for one in (0.5, 0.95))
+                lines.append([name, str(flight), str(times), *(f"{one:.2f}" for one in (middle, most, took[-1]))])
+    table(["what", "at once", "calls", "the median, seconds", "of 95 in 100", "the slowest"], lines)
+    return 0
+
+
 def main(what: str, *given: str) -> int:
     ways: dict[str, Callable[..., int]] = {"vectors": written, "search": searched, "nodes": grouped, "served": served}
+    ways["timed"] = timed
     return ways[what](*given)
 
 
