@@ -54,6 +54,13 @@ def test_a_question_may_cost_a_quarter_more_in_calls_and_in_money(calls: int, us
     )
 
 
+def test_a_cost_of_exactly_a_quarter_more_holds_whatever_the_number_of_questions() -> None:
+    pairs = [(record(refs=("a",) * (1 + (n < 30))), record(refs=("a",) * (1 + (n < 59)))) for n in range(86)]
+    assert paired.cost(pairs)[1:] == (True, "tool calls 1.3 to 1.7, USD 0.0100 to 0.0100 a question")  # 116 and 145
+    pairs[85] = pairs[85][0], pairs[0][1]
+    assert not paired.cost(pairs)[1]  # 116 and 146
+
+
 def test_a_real_corpus_is_cited_no_less_and_no_further_from_its_subject() -> None:
     def marks(documents: int, inside: tuple[int, int]) -> Json:
         return {"score": {"documents": documents, "inside": list(inside)}}
@@ -122,11 +129,10 @@ def test_two_passes_are_read_each_as_what_it_is(
     for name, chunks in ("before", ("chunk:1", "chunk:2")), ("after", ("chunk:11", "chunk:12")):
         (tmp_path / name).mkdir()
         (tmp_path / name / "where.json").write_text(json.dumps({f"f{n}": [one] for n, one in enumerate(chunks, 1)}))
-    text, fact = "Ships sail north. A keel lay dry.", ["document", "start", "end"]
-    truth = {
-        "facts": {"f1": dict(zip(fact, ("d", 0, 17), strict=True)), "f2": dict(zip(fact, ("d", 18, 33), strict=True))}
-    }
-    monkeypatch.setattr(paired, "stored", lambda of: ([{"external_id": "d", "text": text}], truth))
+    for name in ("before", "after", "was", "now"):
+        (tmp_path / name).mkdir(exist_ok=True)
+        (tmp_path / name / "run.json").write_text(json.dumps({"model": "one"}))
+    monkeypatch.setattr(paired, "sentences", lambda of: {"f1": "ships sail north.", "f2": "a keel lay dry."})
     monkeypatch.setattr(paired, "scored", lambda of, out: (questions, passes[out.name]))
     monkeypatch.setattr(
         paired, "rules", lambda _, of: [("1 rule", of is passes["after"], f"{of['agent']['q']['score']}")]
@@ -150,6 +156,10 @@ def test_two_passes_are_read_each_as_what_it_is(
         "| 1 rule | {'recall': [1, 10], 'held': [False, False]} | {'recall': [3, 10], 'held': [False, True]} |",
     ):
         assert line in said
+    (tmp_path / "was" / "run.json").write_text(json.dumps({"model": "another"}))
+    with pytest.raises(Refused, match="not of one model: one, one, another, one"):  # which would hide a loss
+        paired.main("a-set", *outs)
+    (tmp_path / "was" / "run.json").write_text(json.dumps({"model": "one"}))
     lifelong["was"] = 3
     assert paired.main("a-set", *outs) == 1  # one rule that is missed is enough
     lifelong["now"] = 0

@@ -524,6 +524,26 @@ def test_a_timed_call_that_fails_or_is_answered_by_words_alone_ends_the_reading(
     assert isinstance(stopped.value, SystemExit) == (answer.status_code == 200)
 
 
+def test_every_thing_of_a_timed_search_has_to_be_embedded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The agent's search asks for each of its things by itself and tells of the first alone how it was answered."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        second = request.url.path.endswith("/search") and body["k"] != 20 and body["query"] == "second"
+        basis = {"epoch": 1, "run_id": "00000000-0000-4000-8000-0000000000aa"}
+        return httpx.Response(200, json={"mode_used": "lexical" if second else "dense", "results": [], "basis": basis})
+
+    client = httpx.Client
+    monkeypatch.setattr(narrow.httpx, "Client", lambda **given: client(transport=httpx.MockTransport(answer), **given))
+    monkeypatch.setattr(narrow, "told", lambda of: {"questions": [{"question": one} for one in ("first", "second")]})
+    monkeypatch.setattr(narrow, "TIMES", dict.fromkeys(narrow.TIMES, 1))
+    monkeypatch.setattr(narrow, "FLIGHTS", (1,))
+    monkeypatch.setenv("IG_API_URL", "http://a")
+    monkeypatch.setenv("IG_API_TOKEN", "t")
+    with pytest.raises(SystemExit, match="/search: answered by words alone"):
+        narrow.main("timed", "s", "c")
+
+
 def told_of(ranked: float, largest: float, oracle: float = 0.9, corpus: float = 0.1, without: float = 0.3) -> Row:
     share = {"ranked": ranked, "largest": largest, "oracle": oracle, "topics": 0.0}
     ways = {way: (Fraction(str(of)), Fraction(str(corpus))) for way, of in share.items()}

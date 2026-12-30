@@ -4,7 +4,8 @@ before it and one after, of one set and one model, held together question by que
     python paired.py <set> <before> <after> <labelled before> <labelled after>
 
 `<set>`, `<before>` and `<after>` are those of `agent_gate.py`, the later run with its baselines; the other two are runs
-of `labelled.py`. No model is asked. It ends with 0 where every rule holds; what is not judged is printed beside them:
+of `labelled.py`. No model is asked. Passes of two models, by the record of each run, are refused: what the models
+differ by would be read as the change. It ends with 0 where every rule holds; what is not judged is printed beside them:
 
 - **1 gain**: of the sweeps that name nothing, by a subject and by a question, the mean recall is above the earlier one
   by the exact paired test. Between `p` and twice as much the plan has both builds asked again.
@@ -27,9 +28,8 @@ from pathlib import Path
 from statistics import mean
 
 import labelled
-from agent_gate import Json, Records, Rule, complete, number, recall, rules, scored, table, tools
+from agent_gate import Json, Records, Refused, Rule, complete, number, recall, rules, scored, sentences, table, tools
 from narrow import stems
-from planted import stored
 from score import ahead, gained, share
 
 Pair = tuple[Json, Json]  # a question's records, the earlier one first
@@ -70,12 +70,14 @@ def harmless(pairs: list[Pair], judged: list[tuple[Rule, Rule]]) -> Rule:
 
 
 def cost(pairs: list[Pair]) -> Rule:
+    """Held by the sums, in which the tool calls are whole numbers: a mean would miss a tie by its last digit."""
     calls, usd = (
-        [sum(map(of, side)) / len(pairs) for side in zip(*pairs, strict=True)]
+        [sum(map(of, side)) for side in zip(*pairs, strict=True)]
         for of in (lambda one: len(tools([one])), lambda one: one["usd"])
     )
-    holds = all(now <= float(number("dearer", "narrow")) * was for was, now in (calls, usd))
-    return "4 cost", holds, "tool calls {:.1f} to {:.1f}, USD {:.4f} to {:.4f} a question".format(*calls, *usd)
+    holds = all(now <= number("dearer", "narrow") * was for was, now in (calls, usd))
+    said = "tool calls {:.1f} to {:.1f}, USD {:.4f} to {:.4f} a question"
+    return "4 cost", holds, said.format(*(total / len(pairs) for total in (*calls, *usd)))
 
 
 def real(pairs: list[Pair]) -> Rule:
@@ -111,18 +113,19 @@ WORDS, HOWS = ("share a word", "share none"), ("all", "returned", "cited")
 
 def main(of: str, *outs: str) -> int:
     before, after, *lifelong = map(Path, outs)
+    models = [str(json.loads((out / "run.json").read_text("utf-8"))["model"]) for out in (before, after, *lifelong)]
+    if len({*models}) > 1:
+        raise Refused(f"the passes are not of one model: {', '.join(models)}")
     (_, was), (questions, now) = scored(of, before), scored(of, after)
     gates = [*zip(rules(questions, was), rules(questions, now), strict=True)]  # refused where a question is missing
-    documents, truth = stored(of)
-    texts = {one["external_id"]: one["text"] for one in documents}
+    spoken = sentences(of)
     sweeps = [one for one in questions.values() if one["family"] == "sweep" and one["by"] == "subject"]
     alike = {
         fact
         for one in sweeps
         for item in one["items"]
         for fact in item["facts"]
-        if (span := truth["facts"][fact])
-        and stems(texts[span["document"]][span["start"] : span["end"]]) & stems(one["question"])
+        if stems(spoken[fact]) & stems(one["question"])
     }
     rows = []
     for name, out, arms in ("before", before, was), ("after", after, now):

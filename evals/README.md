@@ -302,8 +302,9 @@ communities that its best passages lie in. No model is asked but the embedding o
   ```
 
 - **Cost and time.** The bench asks no paid model. The windows of `dev-cases-2` are embedded in 20 seconds, those of
-  the lifelong corpus in 7 minutes; a reading takes under a minute. Two passes after a change cost 4.04 USD on both
-  models: 2.76 for the 86 questions with plain retrieval and 1.28 for the 18.
+  the lifelong corpus in 7 minutes; a reading takes under a minute, and `timed` over the lifelong corpus about five.
+  Two passes after a change cost 4.04 USD on both models: 2.76 for the 86 questions with plain retrieval and 1.28 for
+  the 18.
 - **Last result** (2026-12-30). By the vectors of single sentences the first 20 passages would hold 0.41 of the
   subjects' sentences where they hold 0.15, and the first 50 would hold 0.33 of those that share no word with the
   question where they hold 0.10; the questions that name a thing would lose nothing. The nodes that the best 50

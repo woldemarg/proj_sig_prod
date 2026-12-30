@@ -20,9 +20,9 @@ What came of it:
   `hybrid` search hold 0.80 of a subject's sentences on a made-up corpus where those of `find_nodes` hold 0.13; on
   real texts they are not ahead of it. And the agent's `search` for 12 things takes 15 seconds, since its things are
   asked one after another. Both are taken up in epic #535;
-- of N1 the built system keeps the bench, `tools/agent/narrow.py`, with the cutter of sentence windows that the bench
-  alone calls and a client of the gateway that halves a refused request for vectors, and the reading of two passes
-  of the agent question by question, `tools/agent/paired.py`.
+- of N1 the built system keeps the bench, `tools/agent/narrow.py`, with the cutter of sentence windows beside it,
+  `tools/agent/windows.py`, which the bench alone calls, and a client of the gateway that halves a refused request
+  for vectors, and the reading of two passes of the agent question by question, `tools/agent/paired.py`.
 
 ## The bench and the choice (N1.1, issue #522)
 
@@ -413,8 +413,8 @@ Mean recall, before and after:
 
 **The tools used**, calls a turn over the 86, before and after: Haiku `search` 3.2, 3.0, `read` 3.0, 3.1, `facet` 1.0,
 0.8, `find_entities` 0.8, 0.8, `notes` 0.3, 0.2; the open model `read` 3.0, 2.8, `search` 2.4, 2.1, `find_entities` 0.6,
-0.4, `facet` 0.2, 0.1. Each turn holds one `map`, the loop's own. In all 86 turns Haiku called `find_nodes` twice and the
-open model once, so these questions do not read the map's locator (issue #514).
+0.4, `facet` 0.2, 0.1. Each turn holds one `map`, the loop's own. In all 86 turns Haiku called `find_nodes` once and
+twice, the open model three times and once, so these questions do not read the map's locator (issue #514).
 
 ### Over the real corpus
 
@@ -477,8 +477,9 @@ What N1 found for moving over a large graph fast, with no further vector in the 
 - **a search for several things in one call** (#534): twelve take 15 seconds asked alone and 41 with eight at once,
   since they are asked one after another. With it the other wording is read again: three wordings of a question, at the
   same number of passages and without a window, put 0.13 of the 220 into the first 20 where one puts 0.05;
-- **a result of a search that tells which communities hold more of what it found** (#536): in 86 turns the two models
-  called `find_nodes` twice and once, so a better locator alone changes no answer;
+- **a result of a search that tells which communities hold more of what it found** (#536): in 86 turns of the build
+  that stays Haiku called `find_nodes` once and the open model three times, so a better locator alone changes no
+  answer;
 - one paid reading of the three together, on both models (#537).
 
 The setting that shows a model the places of a question, `context.places`, stays off: no arm of the locator held the

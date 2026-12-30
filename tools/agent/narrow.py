@@ -11,7 +11,7 @@ questions and what bears on them are those of `places.py`.
     IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> python narrow.py timed <set> <corpus> [<folder>]
 
 `<set>` and `<folder>` are those of `places.py`. `<cache>`, a folder outside git, keeps the corpus's vectors and those
-of its windows (`ig_common.windows`) by unit, `<sentences>.<step>`: `vectors` writes them, embedded by the corpus's own
+of its windows (`windows.py`) by unit, `<sentences>.<step>`: `vectors` writes them, embedded by the corpus's own
 profile as passages are, and writes a unit again where the corpus or the cut is not what its file was made of.
 
 **A way** is written `<fusion>:<weight>[@<unit>[+<feedback>]][/<dimensions>][*]`, of a passage's cosine `p`, its share
@@ -72,13 +72,13 @@ from ig_agent.loop import NEAREST
 from ig_common import gateway
 from ig_common.forms import word_grams
 from ig_common.http import Conn
-from ig_common.windows import windows
 from ig_navigation import nodes, search
 from ig_navigation.api import bound
 from planted import DESIGN, stored, told
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from score import ahead
+from windows import windows
 
 Json = dict[str, Any]
 Array = np.ndarray[Any, Any]
@@ -631,19 +631,26 @@ def clocked(call: Callable[[int], object], flight: int, times: int) -> list[floa
         return sorted(pool.map(one, range(times)))
 
 
+def by_words(answer: httpx.Response) -> None:
+    """Ends a reading at an answer by words alone, which leaves out the embedding and the scan of the vectors. Every
+    answer is looked at: the agent's search tells of its first thing alone how it was answered."""
+    answer.read()
+    if answer.is_success and answer.json().get("mode_used") == "lexical":
+        raise SystemExit(f"{answer.url.path}: answered by words alone, so the question was not embedded")
+
+
 def timed(of: str, corpus: str, folder: str = "") -> int:
     """How long the searches of a served corpus take, some at once."""
     texts = [text for _, text in places.suite(Path(folder))] if of == "lifelong" else []
     asked = texts or [one["question"] for one in told(of)["questions"]]
     headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
-    with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60) as client:
+    hooks = {"response": [by_words]}
+    with httpx.Client(base_url=os.environ["IG_API_URL"], headers=headers, timeout=60, event_hooks=hooks) as client:
         agents = [places.Placed(client, corpus, 5) for _ in range(2)]  # a process asks four things at once at most
 
         def post(route: str, at: int, **given: Any) -> None:
             body = {"query": asked[at % len(asked)]} | given
-            answer = client.post(f"/v1/corpora/{corpus}/{route}", json=body).raise_for_status()
-            if answer.json()["mode_used"] == "lexical":
-                raise SystemExit(f"{route}: answered by words alone, so the question was not embedded")
+            client.post(f"/v1/corpora/{corpus}/{route}", json=body).raise_for_status()
 
         def twelve(at: int) -> None:
             things = [one_thing(asked[(at + more) % len(asked)]) for more in range(12)]
