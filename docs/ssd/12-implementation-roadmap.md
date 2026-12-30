@@ -176,10 +176,10 @@ map of a real corpus read without a model, and A5H.3 version 2 of the agent's qu
 and read once on both models. A5H.4, the places of a question on the map, off against on, is not asked, by the owner's
 decision after what A5H.3 read without a model ([report](../reports/agent-map-and-cases.md)). No migration.
 
-O1 Traces in MLflow (owner, 2026-12-29) adds no stage either. Its plan:
-[`docs/plans/traces-in-mlflow.md`](../plans/traces-in-mlflow.md). O1.2, built 2026-12-29, is the server in the
-stack, the module both services trace with and the project of the descriptions, O1.3, built the same day, the agent's
-project, and O1.4 the live walk. No migration.
+O1 Traces in MLflow (owner, 2026-12-29) adds no stage either; built and walked on 2026-12-29
+([report](../reports/traces-in-mlflow.md)). Its plan: [`docs/plans/traces-in-mlflow.md`](../plans/traces-in-mlflow.md).
+O1.2 is the server in the stack, the module both services trace with and the project of the descriptions, O1.3 the
+agent's project, and O1.4 the live walk. No migration.
 
 N1 Narrow subjects (owner, 2026-12-29) adds no stage either. Its plan:
 [`docs/plans/narrow-subjects.md`](../plans/narrow-subjects.md). N1.1 is the bench and the choice of a way, without a
@@ -246,7 +246,10 @@ shows what it had to: each of the three demonstrations reaches a served map from
 answers with sources, on both chat providers ([report](../reports/evals-and-demonstrations.md)). A5G Plan and stored
 answers adds no stage; its gate was read on 2026-12-29 on `claude-haiku-5-5` and on the open model: in 704 turns no call
 written as text is stored as an answer, and over three passes of each model the five rules of A5's gate hold. Neither
-form of a plan held its study, so none is built ([report](../reports/agent-service.md)).
+form of a plan held its study, so none is built ([report](../reports/agent-service.md)). O1 Traces in MLflow adds no
+stage; its live walk was made on 2026-12-29: each turn and each description that was written with MLflow there and ready
+is one whole trace, and with it stopped or switched off both services answer and stop as before
+([report](../reports/traces-in-mlflow.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the

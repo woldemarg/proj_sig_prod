@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel
 
+from ig_common import tracing
 from ig_common.worker import JobFailed
 
 PAUSE, MAX_PAUSE = 0.5, 30.0  # seconds before a gateway request is sent again inside a job, doubling
@@ -133,6 +134,7 @@ def _persistent(
         except JobFailed as failure:
             if over() or not failure.retryable or time.monotonic() + pause > deadline:
                 raise
+            tracing.retried(failure.code)
         time.sleep(pause)
         pause = min(2 * pause, MAX_PAUSE)
 

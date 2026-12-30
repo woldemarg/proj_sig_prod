@@ -408,10 +408,11 @@ deployment's input, not the repository's, and is never committed or copied into 
 [Proposed, PL-195] The volume `mlflow` holds the traces of section 7: a SQLite file with its write-ahead log on, so that
 a reader of a long trace does not hold up a write. It holds text of the corpora and is no system of record: nothing reads
 it but its page, and losing it loses no result. Each service deletes the traces of its own project once they are
-`IG_TRACE_DAYS` old, at its start and then every hour, a hundred at a call; the file's space is used again. What is deleted
-elsewhere, a session of the agent or a description, stays in its trace until that age. **Once tracing is switched off,
-no service deletes by age**: what was written stays in the volume until the volume is removed, by itself (`docker volume
-rm <project>_mlflow`, after an `up` without `tracing.yaml`) or with the stack's others by `down -v`.
+`IG_TRACE_DAYS` old, at its start and then every hour, a hundred at a call; each deletion that fails is told in the log
+and tried again at the next hour. The file's space is used again. What is deleted elsewhere, a session of the agent or a
+description, stays in its trace until that age. **Once tracing is switched off, no service deletes by age**: what was
+written stays in the volume until the volume is removed, by itself (`docker volume rm <project>_mlflow`, after an `up`
+without `tracing.yaml`) or with the stack's others by `down -v`.
 
 ---
 
@@ -496,14 +497,23 @@ an MLflow server of the stack, each to a project of its own, through `ig_common.
   Its tags are `corpus_id`, `turn_id`, `profile`, `prompt_version`, `model`, `state`, the `reason` of a failure, the `epoch`
   and the `run_id` that were read last, and the `correlation_id`, which the descriptions written for the turn share
   ([Loop §2](../../agent/07-loop-library.md)).
-- **Tracing changes nothing of the work.** It begins when the server first answers, asked again every 30 seconds until
-  then, and no service waits for that; what was begun before leaves no trace, not a part of one. MLflow's threads send
-  what is written, from a queue of 200; a full queue drops it, and a write has one attempt of 5 seconds. A step whose
-  write failed is missing from its trace, and is not sent to the server's files instead, which the deletion by age does
-  not reach. A failure is a log line, one a minute for a place, that names its type or its place, never the text that an
-  error quotes. A process that ends gives the queue one second and a write under way its five, inside the ten that
-  Docker allows.
+- **Tracing changes nothing of the work.** It begins when the server first answers, asked again every 5 seconds until
+  then, and no service waits for that; what was begun before leaves no trace, not a part of one. A trace that was
+  open when the server or its service stopped stays "in progress", with the steps written until then, and is deleted at
+  its age. Its question, session and tags are written at its end, so it has none, and is found by its time alone. A turn
+  that a reader stops is `cancelled` in its row at once, and its trace ends when the model call under way does. MLflow's
+  threads send what is written, from a queue of 200; a full queue drops it, and a write has one attempt of 5 seconds. A
+  step whose write failed is missing from its trace, and is not sent to the server's files instead, which the deletion by
+  age does not reach. A failure is a log line, one a minute for a place, that names its type or its place, never the text
+  that an error quotes. A service that stops gives the queue a second as its server shuts down, and `description` one more
+  and a write under way its five as its process ends, inside the ten that Docker allows. The agent is ended by the signal
+  itself: a write that is still under way then is lost.
+- A call of the model that failed and was sent again is one step, whose `retried` lists the codes it failed by: a slow
+  model is told from a gateway that was down.
 - A service that is given an address and was built without the package stops at its start.
+- `tools/compose/traces.py` holds what MLflow has of a corpus against the stack's rows, and counts the agent's tool calls
+  ([the live walk](../../reports/traces-in-mlflow.md)). The amounts in dollars on MLflow's page are its own estimate, by
+  a price list that it carries, not the provider's.
 - The server is asked by the services' network and by the page alone: it refuses another host name, sends no usage data,
   and, as the page and the services' client, calls no address outside the stack.
 

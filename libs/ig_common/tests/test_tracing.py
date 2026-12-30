@@ -11,8 +11,9 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import httpx
 import pytest
-from ig_common import tracing
+from ig_common import gateway, tracing
 from ig_common.http import ApiError
 from tracetest import Server, serving, traced
 
@@ -72,6 +73,27 @@ def test_a_trace_holds_its_steps_its_tags_and_its_model_calls(server: Server) ->
         "total_tokens": 100,
         "cache_read_input_tokens": 80,
     }
+
+
+def test_a_call_that_was_sent_again_says_what_each_attempt_failed_by(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(code: str) -> httpx.Response:
+        return httpx.Response(503, json={"error": {"code": code, "message": "SECRET", "retryable": True}})
+
+    answers = [refused("dependency_unavailable"), refused("rate_limited"), *[httpx.Response(200, json=ANSWER)] * 3]
+    client = gateway.client("http://gateway", "t", "agent", httpx.MockTransport(lambda _: answers.pop(0)))
+    monkeypatch.setattr(gateway.time, "sleep", lambda _: None)
+    with tracing.root("turn", 1):
+        for _ in range(2):
+            with tracing.chat({"messages": []}) as call:
+                call.answered(gateway.request(client, "POST", "/x", {}, deadline=time.monotonic() + 60))
+    gateway.request(client, "POST", "/x", {})  # and without a trace nothing is told
+    assert tracing.drained(5)
+    [spans] = server.spans.values()
+    in_order = sorted(spans, key=lambda span: span.start)
+    told = [span.attributes.get("retried") for span in in_order if span.name == "chat"]
+    assert told == [["dependency_unavailable", "rate_limited"], None] and not any(span.failed for span in spans)
 
 
 def test_a_root_inside_another_trace_has_no_parent_and_the_other_goes_on(server: Server) -> None:
@@ -355,6 +377,63 @@ def test_the_old_traces_of_its_own_project_are_deleted_a_hundred_at_a_call() -> 
         now = time.time() * 1000
         assert [(one["experiment_id"], one["max_traces"]) for one in server.deletions] == [("7", 100)] * 3
         assert all(abs(now - 3 * 86400_000 - int(one["max_timestamp_millis"])) < 60_000 for one in server.deletions)
+
+
+def test_a_deletion_that_failed_waits_for_the_next_round_and_each_is_told() -> None:
+    assert tracing.SWEEP == 3600
+    with serving() as server:
+        server.late = 3
+        server.refuse.add("delete-traces")
+        done = run(
+            """
+            tracing.RETRY, tracing.SWEEP = 0.05, 0.4
+            tracing.start(url, "probe", 3)
+            while not tracing.drained(0):
+                time.sleep(0.05)
+            time.sleep(1)
+            """,
+            server.url,
+        )
+        tried = sum("delete-traces" in path for path in server.paths)
+        assert done.returncode == 0 and 2 <= tried <= 3
+        assert done.stderr.count("old traces were not deleted") == tried
+        assert done.stderr.count("MLflow does not answer") == 1  # once for as long as it is waited for
+
+
+def test_a_server_that_does_not_answer_is_asked_again_after_five_seconds() -> None:
+    with serving() as server:
+        server.late = 9
+        done = run("tracing.start(url, 'probe', 3); time.sleep(2)", server.url)
+        assert "MLflow does not answer, and is asked again every 5 s" in done.stderr
+
+
+def test_what_ends_while_a_server_stops_is_sent_before_the_signal_ends_the_process() -> None:
+    """The signal that ends uvicorn is raised once more when it has stopped, and takes the process with it: nothing that
+    is left for the exit of the interpreter is run."""
+    with serving() as server:
+        code = """
+            import atexit, signal, threading, uvicorn
+            from ig_common import http
+            atexit.register(print, "by itself")
+            tracing.start(url, "probe", 14)
+            while not tracing.drained(0):
+                time.sleep(0.05)
+            class Pool:
+                def open(self): threading.Thread(target=turn).start()
+                def close(self): pass
+            def turn():
+                while not serving.started:
+                    time.sleep(0.05)
+                with tracing.root("turn", 1, corpus_id="c"):
+                    signal.raise_signal(signal.SIGTERM)
+            app = http.create_app("t", "1", ready=lambda: True, metrics=lambda: "", pool=Pool())
+            serving = uvicorn.Server(uvicorn.Config(app, port=0, log_config=None))
+            serving.run()
+        """
+        server.hang = 0.2  # what is written takes a while, as it does on a busy machine
+        done = run(code, server.url)
+        assert done.returncode != 0 and "by itself" not in done.stdout, done.stderr
+        assert [trace["tags"].get("corpus_id") for trace in server.traces.values()] == ["c"]
 
 
 def test_the_process_connects_to_the_server_and_to_no_other_address() -> None:

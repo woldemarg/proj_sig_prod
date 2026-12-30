@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from google.protobuf.json_format import MessageToDict
 from ig_common import tracing
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
@@ -50,9 +51,11 @@ class Server:
     traces: dict[str, dict[str, Any]] = field(default_factory=dict)  # the summaries, by the same id
     deletions: list[dict[str, Any]] = field(default_factory=list)
     left: list[int] = field(default_factory=list)  # how many traces each deletion is to say it took
+    # the spans in the form in which MLflow gives them back, by their trace
+    sent: dict[str, list[dict[str, Any]]] = field(default_factory=lambda: defaultdict(list))
 
     def clear(self) -> None:
-        for held in (self.refuse, self.paths, self.spans, self.traces, self.deletions, self.left):
+        for held in (self.refuse, self.paths, self.spans, self.traces, self.deletions, self.left, self.sent):
             held.clear()
         self.hang, self.late = 0.0, 0
 
@@ -120,6 +123,10 @@ class Server:
                         given,
                     )
                     self.spans[span.trace_id.hex()].append(made)
+                    for one in span.attributes:
+                        if one.value.WhichOneof("value") == "string_value":
+                            one.value.string_value = json.loads(one.value.string_value)
+                    self.sent[span.trace_id.hex()].append(MessageToDict(span, preserving_proto_field_name=True))
 
 
 def _value(value: Any) -> Any:
