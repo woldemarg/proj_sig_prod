@@ -360,6 +360,19 @@ def test_the_sign_test_drops_ties() -> None:
     assert score.ahead(pairs(0, 0, 30)) == (0, 0, 1)
 
 
+def test_a_gain_at_the_mean_is_held_against_every_way_that_the_pairs_could_have_stood() -> None:
+    def gained(*apart: int) -> tuple[Fraction, float]:
+        return score.gained([(Fraction(10 + one, 20), Fraction(1, 2)) for one in apart])
+
+    assert gained(1, 2, 3) == (Fraction(1, 10), 1 / 8)  # no other of the eight ways gives as much
+    assert gained(3, 1, -1) == (Fraction(1, 20), 3 / 8)  # as it stood, all above, and the other one below
+    assert gained(-1, -2) == (Fraction(-3, 40), 1)
+    assert gained(1, 1, 0) == (Fraction(1, 30), 1 / 4)  # a pair that does not differ tells nothing
+    assert gained(*[1] * 16)[1] == 2**-16
+    # one great gain among small losses: the sign test sees one of six, and the mean what the one is worth
+    assert gained(9, -1, -1, -1, -1, -1)[1] == pytest.approx(0.5) and gained(0, 0) == (0, 1)
+
+
 @pytest.mark.parametrize("corpus", DESIGN["corpora"])
 def test_an_answer_made_of_the_truth_has_all_and_an_empty_one_nothing(corpus: str) -> None:
     _, truth = built(**DESIGN["corpora"][corpus])
