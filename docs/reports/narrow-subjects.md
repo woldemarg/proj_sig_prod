@@ -17,8 +17,8 @@ part of either is lost in it. Two questions were put without a model, by `tools/
 
 What is searched for are the 1,099 sentences planted in `dev-cases-2`: 755 for its 46 questions that name a thing, 32
 for the 4 that ask how the trades differ, and 312 for the 12 subjects, of which 220 share no word with their question.
-`test-cases-2` was not read. The candidates are the best 200 of each list, ranked as the agent's `bridge` search ranks
-them.
+`test-cases-2` was not read. For the search the candidates are the best 200 of each list, ranked as the agent's `bridge`
+search ranks them; the locator's pool is ranked otherwise, as [its section](#the-locator) tells.
 
 ### Today
 
@@ -63,7 +63,9 @@ first 20.
    | reciprocal ranks | +0.176 | +0.114 | +0.033 | no |
 
    The two that hold are 0.009 apart, within the 0.02 that the rule allows, so the one without a constant is taken. It
-   holds the second bar by one sentence, 73 of the 220 where 72 are asked.
+   holds the second bar by one sentence, 73 of the 220 where 72 are asked. No one kind of question that names a thing
+   may lose more than 0.05 in the first 20: by the way taken none loses, the worst, the focused ones, being level, and
+   by the other that holds the sweeps by type lose 0.026.
 
 3. **Feedback**, the question joined with its 3 or 5 best windows: +0.236 and +0.245 of the 220 on the way taken, within
    0.02 of it without, by one sentence. Off. On the other way that held it is read as +0.241 and **+0.259**, which is
@@ -135,6 +137,17 @@ The rules are those of `places.py`: S0b, that the five communities hold
 half of the passages of a subject's papers and twice what they hold of the corpus, and are above the five largest on
 more questions than chance gives; the same without the comparison for the planted sentences; and room, that they hold
 0.25 more of the sentences than a turn finds without them.
+
+**The pool is not the agent's search.** It is ranked in `hybrid`, without the bridge, over the best 400 passages of each
+list: with windows off by `passage:0.3`, as the service ranks in that mode, and with windows on by `max:0@1.1`. What a
+turn finds without the nodes, for the room, is its opening by the agent's `bridge` search over the best 200 of each
+list, by `passage:0.1` with windows off and by `max:0@1.1` with them on, and one search by the question's words. As the
+rows were typed, for `<set>` either `dev-cases-2` or `lifelong`:
+
+```text
+narrow.py nodes <set> <corpus> <cache> <folder> passage:0.1 passage:0.3    windows off
+narrow.py nodes <set> <corpus> <cache> <folder> max:0@1.1 max:0@1.1        windows on
+```
 
 `dev-cases-2`, 16 questions, today's ranking and the arms that hold the most:
 

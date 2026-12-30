@@ -273,7 +273,8 @@ communities that its best passages lie in. No model is asked but the embedding o
 
 - **Data.** Every sentence planted in a corpus of version 2 for a question that names a thing or tells of a subject;
   over the lifelong corpus the questions of [Places](#places). `suites/agent-cases-2/dev/wordings.json` holds two more
-  wordings of each question without a name, written by a reader who saw the questions alone.
+  wordings of each question without a name, written by a reader who saw the questions alone; a way with `*` reads it
+  from `<the folder>`, so it is copied there first.
 - **Commands**, on a corpus that is served; the ways are written as the tool's own help says:
 
   ```text
@@ -283,9 +284,12 @@ communities that its best passages lie in. No model is asked but the embedding o
       uv run python tools/agent/narrow.py search dev-cases-2 <corpus> <cache> <the folder of where.json> bridge \
       passage:0.1 max:0@1.1
   <the same> uv run python tools/agent/narrow.py nodes dev-cases-2 <corpus> <cache> <the folder> passage:0.1 passage:0.3
+  <the same> uv run python tools/agent/narrow.py nodes dev-cases-2 <corpus> <cache> <the folder> max:0@1.1 max:0@1.1
   <the same> uv run python tools/agent/narrow.py served dev-cases-2 <corpus> <cache> <the folder>
   ```
 
+  `vectors` cuts and embeds a unit again where the corpus, or the rule that cuts, is not what its file was made of. Of
+  the two `nodes` lines the first reads the pool with windows off and the second with them on.
 - **Cost and time.** Nothing is paid. The windows of `dev-cases-2` are embedded in 20 seconds, those of the lifelong
   corpus in 7 minutes; a reading takes under a minute.
 - **Last result** (2026-12-30). By the vectors of single sentences the first 20 passages hold 0.41 of the subjects'

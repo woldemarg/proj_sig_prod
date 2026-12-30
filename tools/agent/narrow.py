@@ -11,7 +11,7 @@ questions and what bears on them are those of `places.py`.
 
 `<set>` and `<folder>` are those of `places.py`. `<cache>`, a folder outside git, keeps the corpus's vectors and those
 of its windows (`ig_common.windows`) by unit, `<sentences>.<step>`: `vectors` writes them, embedded by the corpus's own
-profile as passages are.
+profile as passages are, and writes a unit again where the corpus or the cut is not what its file was made of.
 
 **A way** is written `<fusion>:<weight>[@<unit>[+<feedback>]][/<dimensions>][*]`, of a passage's cosine `p`, its share
 `w` of the best lexical score, and its best window's cosine `s`:
@@ -42,6 +42,7 @@ lifelong corpus, where no sentence is planted, it reads S0b alone, of the questi
 """
 
 import atexit
+import hashlib
 import json
 import os
 import re
@@ -295,14 +296,16 @@ class Bench:
         call, most = self.embedder
         nothing = [np.nan] * self.profile.dimensions
 
-        def ask(some: tuple[str, ...]) -> Iterable[list[float] | None]:
+        def ask(some: tuple[str, ...]) -> Array:
+            found: Iterable[list[float] | None]
             if input_type == "query":
-                return gateway.vectors(call, self.profile, [*some], input_type)
-            return gateway.vectors_or_none(call, self.profile, [*some])
+                found = gateway.vectors(call, self.profile, [*some], input_type)
+            else:
+                found = gateway.vectors_or_none(call, self.profile, [*some])
+            return np.array([vector or nothing for vector in found], dtype=np.float32)  # a list of floats is 8 times it
 
         with ThreadPoolExecutor(AT_ONCE) as pool:
-            found = [*pool.map(ask, batched(texts, most, strict=False))]
-        return unit(np.array([vector or nothing for some in found for vector in some], dtype=np.float32))
+            return unit(np.concatenate([*pool.map(ask, batched(texts, most, strict=False))]))
 
     @cached_property
     def passages(self) -> tuple[Array, Array]:
@@ -332,6 +335,8 @@ class Bench:
         if (said, dimensions) not in self.loaded:
             if said:
                 with np.load(self.cache / f"{said}.npz") as held:
+                    if "ids" not in held or not np.array_equal(held["ids"], self.passages[0]):
+                        raise SystemExit(f"{said}: its windows are of another state of the corpus; write them again")
                     owner, vectors = held["owner"], held["vectors"]
             else:
                 owner, vectors = np.arange(len(self.passages[0])), self.passages[1]
@@ -370,6 +375,8 @@ class Bench:
 
     def orders(self, way: Way, n: int, bridge: bool) -> list[list[int]]:
         self.of_unit(way.unit, way.dimensions), self.of_unit("", way.dimensions), self.queries  # once, not by each
+        if way.reworded and not self.wordings:
+            raise SystemExit("no other wordings: the folder has no `wordings.json` of these questions")
         others = self.wordings if way.reworded else {}
         texts = [[one, *others.get(one, [])] for one in self.questions[: self.asked]]
         each = [self.questions.index(text) for some in texts for text in some]
@@ -378,15 +385,15 @@ class Bench:
         return [in_turn([found[self.questions.index(text)] for text in some]) for some in texts]
 
     def write(self, units: list[str]) -> None:
-        """The cache of a corpus: its passages, and the windows of each unit that it lacks."""
+        """The cache of a corpus: its passages, and the windows of each unit that it lacks or has of another cut, as
+        after a document is loaded or retired, or the rule of `windows` is changed."""
         self.cache.mkdir(parents=True, exist_ok=True)
         with self.pool.connection() as conn:
             rows = conn.cursor(binary=True).execute(VECTORS, self.named).fetchall()
         vectors = np.stack([np.frombuffer(row["vector"], dtype=">f4", offset=4) for row in rows]).astype(np.float32)
-        np.savez(self.cache / "passages.npz", ids=np.array([row["chunk_id"] for row in rows]), vectors=vectors)
+        ids = np.array([row["chunk_id"] for row in rows])
+        np.savez(self.cache / "passages.npz", ids=ids, vectors=vectors)
         for said in units:
-            if (self.cache / f"{said}.npz").exists():
-                continue
             sentences, step = map(int, said.split("."))
             of, began = DESIGN["narrow"], time.monotonic()
             cut = [
@@ -394,11 +401,16 @@ class Bench:
                 for place, row in enumerate(rows)
                 for start, end in windows(row["text"], sentences, step, of["least"], of["most"])
             ]
+            at, of_cut = self.cache / f"{said}.npz", hashlib.sha256(repr([*ids.tolist(), *cut]).encode()).hexdigest()
+            if at.exists():
+                with np.load(at) as there:
+                    if "cut" in there and str(there["cut"]) == of_cut:
+                        continue
             texts = {text: place for place, text in enumerate(dict.fromkeys(text for _, text in cut))}
             found = self.embedded([*texts], "passage").astype(np.float16)
             owner, found = np.array([place for place, _ in cut]), found[[texts[text] for _, text in cut]]
             held = ~np.isnan(found[:, 0])
-            np.savez(self.cache / f"{said}.npz", owner=owner[held], vectors=found[held])
+            np.savez(at, ids=ids, cut=of_cut, owner=owner[held], vectors=found[held])
             told, took = f"{len(cut)} windows, {len(cut) / len(rows):.2f} a passage", time.monotonic() - began
             print(f"{said}: {told}, {len(texts)} apart, {np.sum(~held)} refused, {took:.0f} s")
 
@@ -431,7 +443,7 @@ def printed(ways: dict[str, Array], facts: list[Fact], first: tuple[int, ...] = 
     if judged:
         head = [name for name, _, _ in judged[0][1]]
         rows = [[said, *(f"{'yes' if ok else 'NO'} {by}" for _, ok, by in rules)] for said, rules in judged]
-        table(["way", *(f"{one}" for one in head)], rows)
+        table(["way", *head], rows)
 
 
 def bearing(orders: dict[str, list[list[int]]], facts: list[set[int]]) -> None:
@@ -498,7 +510,6 @@ class Grouped(places.Placed):
     def __init__(self, client: httpx.Client, bench: Bench, opened: Way) -> None:
         super().__init__(client, bench.corpus, 5)
         self.bench, self.way, self.pool = bench, opened, dict[str, list[int]]()
-        self.arm: Arm = lambda query, level: []
         ids = bench.passages[0]
         lying: tuple[dict[str, set[int]], dict[str, set[int]]] = ({}, {})
         with bench.pool.connection() as conn:
@@ -511,7 +522,7 @@ class Grouped(places.Placed):
         self.held = {node: {f"chunk:{ids[one]}" for one in some} for of in self.lying for node, some in of.items()}
 
     def ranked(self, query: str, level: int) -> list[str]:
-        return self.arm(query, level)[: self.most]
+        return []  # `led` puts in what each arm finds
 
     def pooled(self, depth: int, kind: str, query: str, level: int) -> list[str]:
         """The topics or communities by the first `depth` passages of the question's `pool`."""
@@ -519,12 +530,12 @@ class Grouped(places.Placed):
 
     def led(self, arm: Arm, questions: list[places.Asked], rows: list[places.Row]) -> list[places.Row]:
         """The `rows` of some questions, with the nodes that an arm finds for each."""
-        self.arm, whole = arm, set[str]().union(*map(self.chunks, self.lying[1]))
+        whole = set[str]().union(*map(self.chunks, self.lying[1]))
         return [
             row._replace(
                 ways=row.ways
                 | {
-                    way: places.held(self, one.facts, self.ranked(one.text, level), whole)
+                    way: places.held(self, one.facts, arm(one.text, level)[: self.most], whole)
                     for way, level in (("ranked", 1), ("topics", 0))
                 }
             )

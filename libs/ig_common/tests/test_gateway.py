@@ -40,32 +40,36 @@ def test_a_text_that_is_refused_costs_no_other_its_vector() -> None:
         asked.append(texts)
         if "odd" in texts:
             raise JobFailed("upstream_error", "403", retryable=False)
-        return {"data": [{"index": at, "embedding": [float(text), 0.0]} for at, text in enumerate(texts)]}
+        return {
+            "data": [{"index": at, "embedding": [float(text.strip("a") or 0), 0.0]} for at, text in enumerate(texts)]
+        }
 
     found = gateway.vectors_or_none(call, PROFILE, ["1", "2", "odd", "4", "5"])
     assert found == [[1.0, 0.0], [2.0, 0.0], None, [4.0, 0.0], [5.0, 0.0]]
-    assert asked == [["1", "2", "odd", "4", "5"], ["1", "2"], ["odd", "4", "5"], ["odd"], ["4", "5"]]
-
-
-def refusing(code: str, retryable: bool) -> gateway.Call:
-    def call(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        raise JobFailed(code, "", retryable=retryable)
-
-    return call
+    # after the first refusal one text that says nothing is asked for, once: the provider does answer
+    assert asked == [["1", "2", "odd", "4", "5"], ["a"], ["1", "2"], ["odd", "4", "5"], ["odd"], ["4", "5"]]
+    assert gateway.vectors_or_none(call, PROFILE, ["odd"]) == [None]  # one asked for alone may be refused too
 
 
 @pytest.mark.parametrize(
-    ("code", "retryable"),
-    [("upstream_error", True), ("dependency_unavailable", False), ("upstream_error", False)],  # the last: a wrong key
+    ("code", "retryable", "texts", "requests"),
+    [
+        ("upstream_error", True, 64, 1),
+        ("dependency_unavailable", False, 64, 1),
+        ("upstream_error", False, 64, 2),  # a wrong key: the request, and the text that says nothing
+        ("upstream_error", False, 1, 2),
+    ],
 )
-def test_a_failure_that_is_not_the_text_s_is_raised(code: str, retryable: bool) -> None:
+def test_a_failure_that_is_not_the_text_s_is_raised(code: str, retryable: bool, texts: int, requests: int) -> None:
+    asked = []
+
+    def call(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        asked.append(body)
+        raise JobFailed(code, "", retryable=retryable)
+
     with pytest.raises(JobFailed) as raised:
-        gateway.vectors_or_none(refusing(code, retryable), PROFILE, ["1", "2"])
-    assert (raised.value.code, raised.value.retryable) == (code, retryable)
-
-
-def test_a_text_asked_for_alone_may_be_refused() -> None:
-    assert gateway.vectors_or_none(refusing("upstream_error", False), PROFILE, ["odd"]) == [None]
+        gateway.vectors_or_none(call, PROFILE, [str(one) for one in range(texts)])
+    assert (raised.value.code, raised.value.retryable, len(asked)) == (code, retryable, requests)
 
 
 def test_a_caller_bounds_how_long_a_request_may_take() -> None:

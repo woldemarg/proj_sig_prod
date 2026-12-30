@@ -194,6 +194,9 @@ class Conn:
     def fetchall(self) -> list[dict[str, Any]]:
         return self.rows
 
+    def fetchone(self) -> dict[str, Any]:
+        return self.rows[0]
+
     def __iter__(self) -> Iterator[dict[str, Any]]:
         return iter(self.rows)
 
@@ -235,6 +238,41 @@ def test_a_question_s_other_wordings_are_asked_where_the_way_says_so() -> None:
     one.asked, one.wordings = 1, {"q0": ["q1"]}
     assert one.orders(Way.read("passage:0"), 2, False) == [[0, 1]]
     assert one.orders(Way.read("passage:0*"), 2, False) == [[0, 2, 1, 3]]
+    one.wordings = {}
+    with pytest.raises(SystemExit):  # or its numbers would read as "other wordings add nothing"
+        one.orders(Way.read("passage:0*"), 2, False)
+
+
+def test_the_other_wordings_are_those_of_the_folder_by_the_question_s_text(tmp_path: Path) -> None:
+    one = bench((), [])
+    (tmp_path / "wordings.json").write_text(json.dumps({"q1": ["r1", "r2"], "q9": ["r9"]}), "utf-8")
+    one.ask(["q0", "q1"], tmp_path)
+    assert (one.wordings, one.asked) == ({"q1": ["r1", "r2"]}, 2)
+    assert one.questions == ["q0", "q1", "r1", "r2"]
+    one.ask(["q0"], tmp_path / "none")
+    assert (one.wordings, one.questions) == ({}, ["q0"])
+
+
+def test_a_passage_s_parts_are_read_from_the_cache_cut_and_of_unit_length(tmp_path: Path) -> None:
+    one = bench((10, 20), [], Conn({"chunk_id": 20, "score": 4.0}, {"chunk_id": 10, "score": 1.0}))
+    del one.parts, one.of_unit  # the bench's own
+    one.cache, one.loaded = tmp_path, {}
+    one.passages = np.array([10, 20]), np.array([[3.0, 4.0], [4.0, 3.0]])
+    windows = np.array([[0.6, 0.8], [2.0, 0.0], [-3.0, 4.0]], dtype=np.float16)
+    np.savez(tmp_path / "1.1.npz", ids=one.passages[0], cut="", owner=np.array([0, 0, 1]), vectors=windows)
+    one.questions, one.queries = ["q"], np.array([[0.6, 0.8]])
+    whole = one.parts(0, WINDOWS, 9)
+    assert whole.dense.round(3).tolist() == [1.0, 0.96]
+    assert whole.words.tolist() == [0.25, 1.0]  # of the best score, which is the first row's
+    assert whole.window.round(3).tolist() == [1.0, 0.28]
+    first = one.parts(0, Way.read("max:0@1.1/1"), 9)  # each cut to its first number and of unit length again
+    assert (first.dense.tolist(), first.window.tolist()) == ([1.0, 1.0], [1.0, -1.0])
+    np.savez(tmp_path / "2.2.npz", owner=np.array([0]), vectors=windows[:1])
+    with pytest.raises(SystemExit):  # a file that does not say whose state of the corpus it is of
+        one.of_unit("2.2", 2)
+    one.passages = np.array([10, 30]), one.passages[1]
+    with pytest.raises(SystemExit):  # the windows of another state of the corpus are those of other passages
+        one.of_unit("1.1", 2)
 
 
 def test_the_cache_keeps_each_window_with_its_passage_and_leaves_out_what_is_refused(
@@ -248,7 +286,7 @@ def test_the_cache_keeps_each_window_with_its_passage_and_leaves_out_what_is_ref
         asked = (body or {})["input"]
         if any("odd" in text for text in asked):
             raise JobFailed("upstream_error", "403", retryable=False)
-        return {"data": [{"index": at, "embedding": [float(text[-2]), 0.0]} for at, text in enumerate(asked)]}
+        return {"data": [{"index": at, "embedding": [float(text[-2:-1] or 0), 0.0]} for at, text in enumerate(asked)]}
 
     one = bench((), [], Conn(*held))
     one.cache, one.embedder = tmp_path / "c", (call, 64)
@@ -259,6 +297,35 @@ def test_the_cache_keeps_each_window_with_its_passage_and_leaves_out_what_is_ref
         assert found["owner"].tolist() == [0, 0, 1, 2] and found["vectors"][:, 0].tolist() == [1, 2, 3, 1]
     one.embedder = None
     one.write(["1.1"])  # what is there is not asked for again
+
+
+def test_the_windows_are_cut_again_where_the_corpus_is_not_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def held(**texts: int) -> Conn:
+        line = "A sentence that is long enough to stand, of passage"
+        return Conn(
+            *({"chunk_id": one, "text": f"{line} {of}.", "vector": bytes(4) + bytes(8)} for of, one in texts.items())
+        )
+
+    def call(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        asked = (body or {})["input"]
+        return {"data": [{"index": at, "embedding": [float(text[-3:-1]), 0.0]} for at, text in enumerate(asked)]}
+
+    one = bench((), [], held(p10=10, p20=20, p30=30))
+    one.cache, one.embedder = tmp_path / "c", (call, 64)
+    one.profile = SimpleNamespace(dimensions=2, route="r")
+    monkeypatch.setattr(narrow, "unit", lambda vectors: vectors)  # so that a vector tells its passage
+    one.write(["1.1"])
+    one.pool = SimpleNamespace(connection=lambda: nullcontext(held(p15=15, p20=20, p30=30, p40=40)))
+    one.write(["1.1"])  # one passage retired and two loaded: every place but one is another's
+    with np.load(tmp_path / "c" / "1.1.npz") as found:
+        assert found["owner"].tolist() == [0, 1, 2, 3] and found["vectors"][:, 0].tolist() == [15, 20, 30, 40]
+        assert found["ids"].tolist() == [15, 20, 30, 40]
+    one.pool = SimpleNamespace(connection=lambda: nullcontext(held(p15=16, p20=20, p30=30, p40=40)))
+    one.write(["1.1"])  # the same texts under another id, as after a document is loaded again
+    with np.load(tmp_path / "c" / "1.1.npz") as found:
+        assert found["ids"].tolist() == [16, 20, 30, 40]
 
 
 @pytest.mark.parametrize(("mode", "bridge"), [("bridge", True), ("hybrid", False)])
@@ -298,6 +365,82 @@ def test_the_pool_is_counted_by_topic_or_by_community(monkeypatch: pytest.Monkey
     assert map_.pooled(3, "surprise", "q", 0) == ["surprise", 6]  # by chance of the whole corpus
 
 
+def test_a_question_is_held_to_the_first_nodes_that_an_arm_finds() -> None:
+    rows = [{"chunk_id": 10 + at, "concept_id": at, "community_id": at} for at in range(6)]
+    map_ = narrow.Grouped(httpx.Client(), bench(range(10, 16), [], Conn(*rows)), WINDOWS)
+    asked = places.Asked(("sweep of no name", "en"), True, "q", [{"chunk:15"}, {"chunk:10"}])
+
+    def arm(query: str, level: int) -> list[str]:
+        return [f"{'community' if level else 'concept'}:{at}" for at in range(6)]
+
+    [row] = map_.led(arm, [asked], [told_of(0, 0.2)])
+    assert row.ways["ranked"] == row.ways["topics"] == (Fraction(1, 2), Fraction(5, 6))  # five nodes, not the sixth
+
+
+def test_a_turn_opens_with_the_agent_s_search_or_with_the_words_alone() -> None:
+    asked = []
+    one = bench(range(10, 16), [parts([0] * 6, [0, 0.5, 0, 1, 0, 0], [])])
+    one.order = lambda question, way, n, bridge: asked.append((question, way, n, bridge)) or [3, 1, 0]
+    map_ = narrow.Grouped(httpx.Client(), one, WINDOWS)
+    assert map_.near("q0") == {"chunk:13", "chunk:11", "chunk:10"}
+    assert asked == [(0, WINDOWS, 200, True)]  # the candidates of the service, ranked with the bridge
+    assert map_.near("q0", mode="lexical") == {"chunk:13", "chunk:11"}  # those that hold a word of it
+
+
+def test_today_s_ranking_is_the_service_s_own_at_the_level_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = []
+
+    def found(conn: Any, corpus: str, run: int, request: Any, vector: list[float], limit: int) -> dict[str, Any]:
+        asked.append((corpus, run, request.level, vector, limit))
+        return {"items": [{"ref": "community:1"}]}
+
+    one = bench((), [], Conn({"run_id": 3}))
+    one.embedded = lambda texts, input_type: [np.array([0.5, 0.25])] if (texts, input_type) == (["q"], "query") else []
+    monkeypatch.setattr(narrow.nodes, "search", found)
+    assert narrow.centred(one, "query", "q", 1) == narrow.centred(one, "query", "q", 0) == ["community:1"]
+    assert asked == [("c", 3, 1, [0.5, 0.25], 5), ("c", 3, 0, [0.5, 0.25], 5)]
+
+
+def test_over_the_lifelong_corpus_a_share_is_of_the_first_passages(capsys: pytest.CaptureFixture[str]) -> None:
+    order = [*range(60)]
+    narrow.bearing({"w": [order, order]}, [{0, 1, 2, 3, 4, 59}, {*range(10)}])
+    assert "| w | 0.375 (0.25) | 0.150 (0.10) |" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("words_alone", [False, True])
+def test_the_service_is_asked_in_each_mode_and_has_to_embed_the_question(
+    words_alone: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    heard = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        heard.append((request.url.path, body))
+        order = [20, 10] if body["mode"] == "bridge" else [10, 30, 20]
+        used = "lexical" if words_alone else body["mode"]
+        return httpx.Response(200, json={"mode_used": used, "results": [{"chunk_id": one} for one in order]})
+
+    groups = ("subjects", "share a word", "share no word", "by a question", "name a thing", "chain")
+    one = bench((10, 20, 30), [parts([0] * 3, [0] * 3, [])])
+    monkeypatch.setattr(narrow, "Bench", lambda corpus, cache: one)
+    monkeypatch.setattr(narrow, "read", lambda of, folder, bench: [Fact(0, groups, {1})])
+    client = httpx.Client  # the module's own, which the bench is given another in place of
+    monkeypatch.setattr(
+        narrow.httpx, "Client", lambda **_: client(transport=httpx.MockTransport(answer), base_url="http://a")
+    )
+    monkeypatch.setenv("IG_API_URL", "http://a")
+    monkeypatch.setenv("IG_API_TOKEN", "t")
+    if words_alone:
+        with pytest.raises(SystemExit):
+            narrow.main("served", "s", "c", "k", "f")
+        return
+    assert narrow.main("served", "s", "c", "k", "f") == 0
+    asked = {"query": "q0", "k": 100}
+    assert heard == [("/v1/corpora/c/search", asked | {"mode": mode}) for mode in ("bridge", "hybrid")]
+    told = capsys.readouterr().out
+    assert "| served, bridge | 1.00 / 1.00 (1) |" in told and "| served, hybrid | 1.00 / 1.00 (3) |" in told
+
+
 def told_of(ranked: float, largest: float, oracle: float = 0.9, corpus: float = 0.1, without: float = 0.3) -> Row:
     share = {"ranked": ranked, "largest": largest, "oracle": oracle, "topics": 0.0}
     ways = {way: (Fraction(str(of)), Fraction(str(corpus))) for way, of in share.items()}
@@ -321,24 +464,27 @@ def test_an_arm_of_the_pool_is_taken_that_holds_every_rule(
 ) -> None:
     asked = [places.Asked(("sweep of no name", "en"), True, f"q{at}", [{"chunk:1"}]) for at in range(5)]
 
+    seen: list[Any] = []
+
     class Map:
-        def __init__(self, *_: Any) -> None:
+        def __init__(self, client: Any, bench: Any, opened: Way) -> None:
             self.pooled = "the pool"
+            seen.append(opened)
 
         def led(self, arm: Any, questions: list[Any], rows: list[Row]) -> list[Row]:
-            pool = getattr(arm, "func", None) == "the pool"
-            return [
-                told_of(0.8 if questions is papers else worst, 0.2) if pool else told_of(centres, 0.2) for _ in rows
-            ]
+            if arm.func == "the pool":
+                return [told_of(0.8 if questions is papers else worst, 0.2) for _ in rows]
+            return [told_of(1 if arm.given[-1] == "query" else centres, 0.2) for _ in rows]  # as a query: not today's
 
     papers = [*asked]
     for name in ("IG_ADMIN_DATABASE_URL", "IG_API_URL", "IG_API_TOKEN"):
         monkeypatch.setenv(name, "http://a")
     one = bench((1,), [])
     one.ask = lambda questions, folder: setattr(one, "asked", 0)
+    one.orders = lambda way, n, bridge: seen.append((way, n, bridge)) or []
     monkeypatch.setattr(narrow, "Bench", lambda corpus, cache: one)
     monkeypatch.setattr(narrow, "Grouped", Map)
-    monkeypatch.setattr(narrow, "partial", lambda func, *_: SimpleNamespace(func=func))
+    monkeypatch.setattr(narrow, "partial", lambda func, *given: SimpleNamespace(func=func, given=given))
     monkeypatch.setattr(narrow, "told", lambda of: {})
     monkeypatch.setattr(places, "current", lambda url, corpus: [])
     monkeypatch.setattr(places, "planted", lambda truth, folder: asked)
@@ -348,4 +494,7 @@ def test_an_arm_of_the_pool_is_taken_that_holds_every_rule(
     told = capsys.readouterr().out
     assert f"| count of 50 | {'NO' if ends else 'yes'} | yes: ranked 0.80, 8.0 times" in told
     assert f"| centres, passage | {'yes' if centres else 'NO'} |" in told and "| 0 of 0 |" in told
-    assert ("| 5 of 5 |" in told) == (not centres)
+    [pool] = [line for line in told.split("\n") if line.startswith("| count of 50 |")]
+    assert f"| {0 if centres else 5} of 5 |" in pool  # against the centres as they are served, the question a passage
+    # the turn opens as the agent searches; the pool is of the deepest arm's candidates, ranked without the bridge
+    assert seen == [Way.read("passage:0.1"), (Way.read("max:0@1.1"), 400, False)]
