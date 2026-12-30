@@ -17,6 +17,7 @@ from ig_ingestion import journal
 from ingestiontest import FIXTURE, JOURNAL, add, bind_parity, seal, supersede
 from pgtest import connect, role_url, rows
 from pipelinetest import bind
+from psycopg.types.json import Jsonb
 
 CONFIGS = {p["name"]: p["config"] for p in mentions.PROFILES}
 STUB: extract.Models = {extract.key(CONFIGS["stub"]): extract.stub}
@@ -63,15 +64,20 @@ def bound(
     return ids[extractor]
 
 
-def corpus(url: str, batches: list[list[str]], extractor: str = "stub") -> str:
+def corpus(url: str, batches: list[list[str]], extractor: str = "stub", config: dict[str, Any] | None = None) -> str:
     """Corpus `c` imported from a journal of a document of `texts` a batch, bound as `bound` does, every batch sealed
-    and scheduled; the extractor's id."""
+    and scheduled, its extraction under a new profile of `config` if one is given; the extractor's id."""
     profile = bound(url, extractor)
     bind_parity(url)
     with connect(url, "ingestion") as conn:
         journal.load(conn, "c", generated(batches))
     with connect(url, "coordinator") as conn:
         scheduler.schedule(conn, "c")
+    if config is not None:
+        with connect(url) as admin:
+            register = "SELECT pipeline.register_profile('extractor', 'custom', %s)"
+            [(profile,)] = admin.execute(register, (Jsonb(config),)).fetchall()
+            admin.execute("UPDATE pipeline.jobs SET profile_id = %s WHERE job_type = 'entity.extract'", (profile,))
     return profile
 
 

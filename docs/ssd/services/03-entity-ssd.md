@@ -93,6 +93,7 @@ Identity parameters (they define the output, and therefore the `profile_id`):
 | `threshold` | 0.5. [Proposed, PL-125] Calibrated with the entity weight on a 36-topic set in three languages, every threshold from 0.3 to 0.9 read from the links' stored scores ([plan](../../plans/joint-calibration-experiments.md)); run: no threshold with any weight passed, so 0.5 stays ([report](../../reports/joint-calibration-experiments.md)) |
 | `max_tokens` | the model's window; longer texts are truncated and counted. [Proposed, PL-111] The window is the model's `max_len` in words by the library's word splitter (2,048 for the current model, 384 for `multilingual`), punctuation counted as words; the candidate's encoder has no hard token bound (relative positions, trained on 512). On the probe's forty texts every Cyrillic chunk of at most 960 characters stays within 0.9 of the candidate's window (`max_chunk_chars`), and one of 1,024 does not; denser text can still pass it, and truncated texts are still counted |
 | `max_chunk_chars` | — (new). [Proposed, PL-117] The longest chunk in characters the model reads whole on the probe's texts, 960 under `multilingual` (above); `parity` has none. [Proposed, PL-118] The binding of profiles to a corpus refuses a chunking profile whose `chunk_size` is larger, naming both profiles and both numbers ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)); the model stack binds the chunking profile `multilingual`, 960 / 128, with this extractor |
+| `mask_quotes` | — (new). [Proposed, PL-201] Under `multilingual` the model reads a text that has a Cyrillic letter with a space for each quotation mark « » „ “ ” ", since it takes a mark for a word and then misses the name inside: of 830 invented organizations in « » it finds 0.42 with the marks and 0.80 with spaces ([report](../../reports/quoted-names.md)). A mark is one character, so every offset stays, and a span's surface is the text's own, with the marks right beside it that make pairs with those inside. A text without a Cyrillic letter is read as it is: on labelled English news spaces gave more wrong spans and no more right ones. `parity` has no such key: its spans are the prototype's |
 | `failure_ratio` | — (new); applies to a batch of at least 20 texts; below that the job fails only when every text failed (section 7.2) |
 
 [Proposed, PL-134] **A corpus's own entity types.** A new corpus may take its own labels from a file
@@ -317,10 +318,12 @@ stateDiagram-v2
    later batch and is not tried again, and `attempts` stays 1. So a text's rows do not change once a batch that holds
    it is extracted, and its resolution does not depend on when the resolver runs (section 7.3).
 2. Group by model according to the profile's routing; order by length; run the model in batches. [Proposed, PL-28]
-   Until a profile names a second model, `models.default` reads every text and `routing` is empty.
+   Until a profile names a second model, `models.default` reads every text and `routing` is empty. [Proposed, PL-201]
+   Under `mask_quotes` it reads a Cyrillic text with spaces for its quotation marks, and each span is then taken from
+   the text itself (section 3.1).
 3. For each text keep, per canonical form, the best-scored span.
 4. Insert mention rows with `ON CONFLICT DO NOTHING`, in portions, with a heartbeat between portions. A text with more
-   words than `max_tokens`, as the extractor library splits words, is marked `truncated`.
+   words than `max_tokens`, as the extractor library splits words and as the model reads the text, is marked `truncated`.
 5. A text that makes the model fail is recorded in `extraction_failures` with the error `{code: content_rejected,
    message}`, whose message is the error's class and never the text; a portion that fails is tried again text by text,
    and the job continues. If failed texts exceed `failure_ratio` of a batch of at least 20 distinct texts (those

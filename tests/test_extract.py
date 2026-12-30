@@ -285,14 +285,67 @@ def test_a_label_goes_to_the_model_with_its_description_only_when_the_profile_ha
     assert extract.stub(["Ab"], described, 0.5)[0][0]["label"] == "b"
 
 
+@pytest.mark.parametrize("masked", [False, True])
+def test_quotation_marks_are_read_as_spaces_where_the_profile_says_so_and_the_spans_are_the_text_s(
+    url: str, masked: bool
+) -> None:
+    marked, plain, latin, marks = "Fund «Ab Cd» та „Ef Gh“ і Ij.", "Fund Ab Cd та Kl.", 'Fund "Ab Cd".', "»"
+    config = CONFIGS["stub"] | {"max_tokens": 9} | ({"mask_quotes": True} if masked else {})
+    profile = corpus(url, [[marked, plain, latin, marks]], config=config)
+    read: list[str] = []
+
+    def model(texts: list[str], labels: extract.Labels, threshold: float) -> list[list[extract.Entity]]:
+        read.extend(texts)
+        return extract.stub(texts, labels, threshold)
+
+    assert run(url, {extract.key(config): model}) == 1
+    shown = "Fund  Ab Cd  та  Ef Gh  і Ij." if masked else marked  # `latin` has no Cyrillic letter
+    assert sorted(read) == sorted([shown, plain, latin, marks])  # none blank: a server refuses the batch that has one
+    found = {ordinal: (spans, truncated) for ordinal, spans, truncated in rows(url, SPANS, profile)}
+    names = ["Fund «Ab Cd»", "Ef Gh", "Ij"] if masked else ["Fund", "Ab Cd", "Ef Gh", "Ij"]  # with its closing mark
+    assert [span["surface"] for span in found[0][0]] == names
+    assert all(marked[span["start"] : span["end"]] == span["surface"] for span in found[0][0])
+    assert found[0][1] is not masked  # 13 words with the marks, 9 without
+    others = [[span["surface"] for span in found[n][0]] for n in (1, 2, 3)]
+    assert others == [["Fund Ab Cd", "Kl"], ["Fund", "Ab Cd"], []]
+
+
+@pytest.mark.parametrize(
+    ("text", "surface"),
+    [
+        ("Fund «Ab «Cd»» та", "Fund «Ab «Cd»»"),
+        ("Fund «Ab «Cd» та", "Fund «Ab «Cd»"),  # closed once, as the text has it
+        ("Fund «Ab „Cd“» та", "Fund «Ab „Cd“»"),
+        ('Fund «Ab "Cd"» та', 'Fund «Ab "Cd"»'),
+        ('Fund "Ab "Cd"" та', 'Fund "Ab "Cd""'),
+        ("Fund “Ab Cd” та", "Fund “Ab Cd”"),
+        ('Fund "«Ab» Cd" та', 'Fund "«Ab» Cd"'),
+        ("та «Fund» Ab", "«Fund» Ab"),
+        ('та "Fund" Ab', '"Fund" Ab'),
+        ("та „Fund“ Ab", "„Fund“ Ab"),
+        ("«Fund» Ab «Cd» та", "«Fund» Ab «Cd»"),
+        ("та ««Ab» Fund» Cd", "««Ab» Fund» Cd"),
+        ("та Fund» Ab", "Fund» Ab"),  # what has no pair beside the span stays so
+        ("«Fund «Ab» Cd» та", "Fund «Ab» Cd"),  # and a pair around the span is not of it
+        ("«Fund «Ab»» та", "Fund «Ab»"),
+        ("та ««Fund» Ab»", "«Fund» Ab"),
+    ],
+)
+def test_a_span_has_the_marks_beside_it_that_make_pairs_with_those_inside(text: str, surface: str) -> None:
+    [first, *_], *_ = extract.entities(extract.stub, [text], CONFIGS["stub"] | {"mask_quotes": True})
+    assert (first["text"], text[first["start"] : first["end"]]) == (surface, surface)
+
+
+def test_a_span_of_a_text_that_is_read_as_it_is_stays_the_model_s() -> None:
+    given = {"text": 'Fund "Ab', "label": "x", "score": 1.0, "start": 0, "end": 8}
+    config = CONFIGS["stub"] | {"mask_quotes": True}
+    assert extract.entities(lambda *_: [[given]], ['Fund "Ab" met Cd.'], config) == [[given]]  # no Cyrillic letter
+
+
 def test_a_profile_s_descriptions_reach_the_model_and_its_mentions_keep_the_labels(url: str) -> None:
     seen: list[Any] = []
     config = CONFIGS["stub"] | {"labels": ["code", "place"], "descriptions": {"code": "a serial number"}}
-    corpus(url, [["Ab Cd."]])
-    with connect(url) as admin:
-        register = "SELECT pipeline.register_profile('extractor', 'custom', %s)"
-        [(custom,)] = admin.execute(register, (Jsonb(config),)).fetchall()
-        admin.execute("UPDATE pipeline.jobs SET profile_id = %s WHERE job_type = 'entity.extract'", (custom,))
+    custom = corpus(url, [["Ab Cd."]], config=config)
     remote = extract.Remote(config, ROUTE, 4, server("stub", seen=seen))
     assert run(url, {extract.key(config): remote}) == 1
     assert [body["labels"] for body in seen] == [{"code": "a serial number", "place": "place"}]
