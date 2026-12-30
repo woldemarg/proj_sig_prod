@@ -28,7 +28,7 @@ from navigationtest import planned
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import PROFILE, bind
 from psycopg.rows import dict_row
-from scopetest import grown, holding
+from scopetest import grown, holding, linked, outdated
 
 C = "/v1/corpora/c"
 WORDS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
@@ -283,15 +283,9 @@ def test_the_bridge_reaches_current_chunks_through_bridging_names_the_question_d
                 (bare, bridging),
             )
         assert conn.execute(search.BRIDGE, named | {"grams": [], "seeds": [bare]}).fetchall() == []  # nor a mention
-        conn.execute("SET enable_seqscan = off")  # every statement reads through its indexes
-        statements = {name: getattr(search, name) for name in ("PROFILES", "VECTORS", "BRIDGE", "PASSAGES")}
-        for name, statement in (statements | {"NAMES": preview.NAMES}).items():
-            plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + statement, named | {
-                "grams": ["nu"], "chunks": [holder], "entities": [bridging]}).fetchall())  # fmt: skip
-            assert "Seq Scan" not in plan, (name, plan)
-            lines = plan.splitlines()
-            for at, line in enumerate(lines):
-                assert "Index Scan using" not in line or "Index Cond" in lines[at + 1], (name, plan)
+    named |= {"grams": ["nu"], "chunks": [holder], "entities": [bridging]}
+    statements = {name: getattr(search, name) for name in ("PROFILES", "VECTORS", "BRIDGE", "PASSAGES")}
+    planned(url, [(name, query, named) for name, query in (statements | {"NAMES": preview.NAMES}).items()])
 
 
 @needs_database
@@ -542,6 +536,7 @@ def test_a_result_names_its_document_and_a_scope_only_adds_to_the_answer(url: st
 
 @needs_database
 def test_a_scoped_search_reads_by_index_and_a_whole_corpus_in_time(url: str) -> None:
+    """In time on tables without statistics and with those from before the corpus came."""
     m = holding(url)
     with connect(url, "navigation_reader") as conn:
         conn.row_factory = dict_row
@@ -558,13 +553,18 @@ def test_a_scoped_search_reads_by_index_and_a_whole_corpus_in_time(url: str) -> 
             " SELECT 'c', chunk_id, %s, '[1,0,0,0]' FROM ingestion.chunks WHERE corpus_id = 'c' ON CONFLICT DO NOTHING",
             (bound,),
         )
+        linked(admin)
     fake = Gateway()
     fake.vector = lambda _: [0.6, 0.8, 0.0, 0.0]
     reader = role_url(url, "navigation_reader")
-    with TestClient(api.create(reader, 50, 50, 3.0, navigation(fake))) as c:  # 30,000 chunks, tables without statistics
-        for scope in ({}, {"all": [{"text": ["common"]}]}):
-            found = asked(c, "common text", "bridge", scope=scope, reach="corpus")
-            assert found["mode_used"] == "bridge" and len(found["results"]) == 100
+    with TestClient(api.create(reader, 50, 50, 3.0, navigation(fake))) as c:  # 30,000 chunks, three names in each
+        for taken in (False, True):
+            if taken:
+                outdated(url)
+            for scope in ({}, {"all": [{"text": ["common"]}]}):
+                found = asked(c, "common text", "bridge", scope=scope, reach="corpus")
+                assert found["mode_used"] == "bridge" and len(found["results"]) == 100
+                assert "bridge" in {result["role"] for result in found["results"]}
     same = [chunk for (chunk,) in rows(url, "SELECT chunk_id FROM ingestion.chunks WHERE text = 'common text'")]
     with TestClient(api.create(reader, 50, 50, 3.0, navigation(fake), 10)) as c:  # ten candidates of one score each
         for query, mode in (("common text", "lexical"), ("absent", "hybrid")):  # of each list alone

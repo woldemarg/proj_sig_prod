@@ -149,10 +149,11 @@ def _utc(conn: Conn) -> None:
     conn.execute("SET TIME ZONE 'UTC'")  # timestamps in UTC (10 §9), whatever zone the session started in
 
 
-def pool(url: str, size: int, wait: float) -> ConnectionPool[Conn]:
+def pool(url: str, size: int, wait: float, prepare_threshold: int | None = 5) -> ConnectionPool[Conn]:
     """A pool of `size` connections to `url` for an API: autocommit, rows as dicts, timestamps in UTC. A request waits
-    `wait` seconds for a connection, then the database is `dependency_unavailable`."""
-    kwargs = {"autocommit": True, "row_factory": dict_row}
+    `wait` seconds for a connection, then the database is `dependency_unavailable`. A connection prepares a statement,
+    and may keep its plan, once it has run it more than `prepare_threshold` times; never if None."""
+    kwargs = {"autocommit": True, "row_factory": dict_row, "prepare_threshold": prepare_threshold}
     return ConnectionPool(
         url, min_size=1, max_size=size, timeout=wait, open=False, connection_class=Conn, kwargs=kwargs, configure=_utc
     )

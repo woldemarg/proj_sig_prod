@@ -70,3 +70,36 @@ def grown(admin: psycopg.Connection, documents: int) -> None:
         " FROM ingestion.documents d, generate_series(1, 5) g WHERE d.external_id LIKE 'n%%'",
         (profile,),
     )
+
+
+def linked(admin: psycopg.Connection) -> None:
+    """Six links of each of `grown`'s chunks, three of them names, to 5,000 bridging entities of seven types."""
+    admin.execute(
+        "WITH grown AS (INSERT INTO entity.entities (corpus_id, canonical_key, canonical_form, label,"
+        " resolution_profile, created_change_seq) SELECT 'c', 'grown ' || g, 'Of ' || g, 'type ' || g % 7, 'p', 1"
+        " FROM generate_series(0, 4999) g RETURNING entity_id, canonical_key),"
+        " nodes AS (INSERT INTO graph.entity_nodes (entity_id, corpus_id, anchor_status, name_status)"
+        " SELECT entity_id, 'c', 'bridging', 'bridging' FROM grown)"
+        " INSERT INTO graph.chunk_entities (corpus_id, chunk_id, entity_id, link_type, score)"
+        " SELECT 'c', chunk_id, entity_id, CASE n % 2 WHEN 0 THEN 'mention' ELSE 'name' END, 0.5"
+        " FROM ingestion.chunks CROSS JOIN generate_series(0, 5) n"
+        " JOIN grown ON canonical_key = 'grown ' || (chunk_id * (n + 1) + n) % 5000 WHERE text = 'common text'"
+        " ON CONFLICT DO NOTHING"
+    )
+
+
+def outdated(url: str) -> None:
+    """The statistics taken before corpus `c` came to the tables that every corpus shares, and never since: taken while
+    its rows bear another name."""
+    with connect(url) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")  # no foreign key is checked meanwhile
+        tables = admin.execute(
+            "SELECT c.oid::regclass::text FROM pg_class c JOIN pg_attribute ON attrelid = c.oid"
+            " WHERE attname = 'corpus_id' AND relkind = 'r' AND relnamespace <> 'pipeline'::regnamespace"
+        ).fetchall()
+        for (table,) in tables:
+            admin.execute(f"ALTER TABLE {table} SET (autovacuum_enabled = false)")
+            admin.execute(f"UPDATE {table} SET corpus_id = 'before' WHERE corpus_id = 'c'")
+        admin.execute("ANALYZE")
+        for (table,) in tables:
+            admin.execute(f"UPDATE {table} SET corpus_id = 'c' WHERE corpus_id = 'before'")

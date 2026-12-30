@@ -12,10 +12,10 @@ import scopes
 from fastapi.testclient import TestClient
 from ig_navigation import facet, scope
 from ingestiontest import READER
-from navigationtest import C, client, corpus, planned
+from navigationtest import C, client, corpus, explained, planned
 from pgtest import connect, needs_database
 from psycopg.rows import dict_row
-from scopetest import WORDS, grown, holding
+from scopetest import WORDS, grown, holding, linked, outdated
 
 URL = f"{C}/chunks:facet"
 EVERY: list[dict[str, Any]] = [  # each dimension with each of its orders and options
@@ -357,8 +357,7 @@ def test_an_items_own_chunks_are_counted_once_for_the_order_and_the_page(url: st
         for order, counted in (("chunks", 0), ("of_item", 1), ("own", 1)):
             body = facet.FacetRequest.model_validate({"scope": one, "by": "concept", "order": order})
             query, params = facet.statement(found, body, 0, 2)
-            [row] = conn.execute("EXPLAIN (FORMAT JSON) " + query, params).fetchall()
-            [[plan]] = row.values()  # type: ignore[attr-defined]
+            [plan] = explained(conn, query, params, "JSON")
             [listed] = [node for node in nodes(plan["Plan"]) if node.get("Subplan Name") == "CTE listed"]
             assert sum(node.get("Parent Relationship") == "SubPlan" for node in nodes(listed)) == counted, order
 
@@ -366,7 +365,7 @@ def test_an_items_own_chunks_are_counted_once_for_the_order_and_the_page(url: st
 @needs_database
 def test_no_facet_loops_over_the_corpus_and_ratios_a_digit_apart_stay_apart(url: str) -> None:
     """The whole of 30,000 chunks, three of a thousand topics and six links to 5,000 entities each, on tables without
-    statistics, by every dimension: each inside three seconds."""
+    statistics and with those from before the corpus came, by every dimension: each inside three seconds."""
     m = holding(url)
     with connect(url) as admin:
         grown(admin, 6000)
@@ -388,18 +387,7 @@ def test_no_facet_loops_over_the_corpus_and_ratios_a_digit_apart_stay_apart(url:
             " ON CONFLICT DO NOTHING",
             (m.run,),
         )
-        admin.execute(
-            "WITH grown AS (INSERT INTO entity.entities (corpus_id, canonical_key, canonical_form, label,"
-            " resolution_profile, created_change_seq) SELECT 'c', 'grown ' || g, 'Of ' || g, 'type ' || g % 7, 'p', 1"
-            " FROM generate_series(0, 4999) g RETURNING entity_id, canonical_key),"
-            " nodes AS (INSERT INTO graph.entity_nodes (entity_id, corpus_id, anchor_status, name_status)"
-            " SELECT entity_id, 'c', 'bridging', 'bridging' FROM grown)"
-            " INSERT INTO graph.chunk_entities (corpus_id, chunk_id, entity_id, link_type, score)"
-            " SELECT 'c', chunk_id, entity_id, CASE n % 2 WHEN 0 THEN 'mention' ELSE 'name' END, 0.5"
-            " FROM ingestion.chunks CROSS JOIN generate_series(0, 5) n"
-            " JOIN grown ON canonical_key = 'grown ' || (chunk_id * (n + 1) + n) % 5000 WHERE text = 'common text'"
-            " ON CONFLICT DO NOTHING"
-        )
+        linked(admin)
         admin.execute(
             "UPDATE graph.entity_nodes n SET mention_degree = m, name_degree = k, any_degree = a FROM ("
             "SELECT entity_id, count(*) FILTER (WHERE link_type = 'mention') m, count(DISTINCT chunk_id) a,"
@@ -408,9 +396,12 @@ def test_no_facet_loops_over_the_corpus_and_ratios_a_digit_apart_stay_apart(url:
         )
         [(last,)] = admin.execute("SELECT max(chunk_id) FROM ingestion.chunks WHERE text = 'common text'").fetchall()
     with client(url, max_nodes=1100, timeout=3.0) as c:
-        for body in EVERY:
-            for clauses in ([], [{"text": ["common"]}]):
-                asked(c, body | {"limit": 50, "scope": {"all": clauses}})
+        for taken in (False, True):
+            if taken:
+                outdated(url)
+            for body in EVERY:
+                for clauses in ([], [{"text": ["common"]}]):
+                    asked(c, body | {"limit": 50, "scope": {"all": clauses}})
         body = {"by": "concept", "order": "of_item", "scope": {"all": [{"not": {"in": [f"chunk:{last}"]}}]}}
         items = {item["ref"]: item for item in asked(c, body)["items"]}
         order = [ref for ref in items if ref in (f"concept:{m.k2}", f"concept:{m.k3}")]

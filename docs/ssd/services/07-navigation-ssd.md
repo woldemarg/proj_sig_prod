@@ -389,12 +389,18 @@ outside the served run to its newest kept run (PL-80). ponytail: two index-only 
 summaries per read; a per-corpus change counter when a corpus holds too many nodes for that.
 
 Statement timeout. [Proposed] Every statement of a request runs under `IG_NAVIGATION_STATEMENT_TIMEOUT`, set on the
-API's connections; a statement that exceeds it is cancelled and the request is `503 dependency_unavailable`,
-retryable (PL-44). [Proposed, PL-150] The same connections plan every statement for the parameters of its request
-(`plan_cache_mode = force_custom_plan`): the plan that a connection may otherwise keep for any parameters, once it has
-run a statement ten times, took an entity facet from one second to over twenty. Nor do they compile a statement
-(`jit = off`): the compiler is started by a plan's estimated cost, and of the 1.3 s of a facet by community over one
-chunk it took 1.2.
+API's connections; a statement that exceeds it is cancelled and the request is `503 dependency_unavailable`, retryable
+(PL-44). [Proposed, PL-150, PL-200] The same connections plan every statement at each request, and without the values of
+its parameters: no connection prepares one, and `plan_cache_mode` is `force_generic_plan`. Every corpus shares the
+tables, and their statistics are taken anew only when a tenth of a table has changed. Until then a corpus just loaded is
+not in them, and a planner that is told its name expects one row of it and loops over thousands; without the name it
+takes a corpus for one of average size. A plan that a connection keeps from before a corpus grew loops in the same way.
+The price is a corpus much smaller than the average: it is read by a scan of the table that all corpora share, whose
+time grows with what they hold together (3,200 chunks beside 297,000, in memory: 0.13 s to count them, 1 ms by the
+index). That ends when each corpus has its partition (PL-30, Stage 5), since these plans prune partitions; they use no
+partial index whose condition names a corpus, so a corpus's vector index has to be its partition's.
+Nor do they compile a statement (`jit = off`): the compiler is started by a plan's estimated cost, and of the 1.3 s of a
+facet by community over one chunk it took 1.2.
 
 Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model).
 
@@ -611,7 +617,7 @@ key, or two, is refused.
   (chunk_id, document_id)`. Each clause lists its chunks, in constant text with bound parameters, and the clauses are
   put together as the sets they are: `INTERSECT` for `all`, a union for `any`, `EXCEPT` for `not`. The expression is
   `MATERIALIZED`, so it is read once and first. A set operation hashes or sorts, so its time follows what the clauses
-  hold whatever the tables' statistics say; joined with the corpus's chunks instead, the same lists took over 20 seconds
+  hold also on tables without statistics; joined with the corpus's chunks instead, the same lists took over 20 seconds
   on 50,000 chunks not analysed since their load, against 1.3 at most so. The price is that each clause is read whole,
   also beside a narrower one. ponytail: a clause that holds most of a million chunks takes 4 to 13 seconds, past the
   statement timeout; stored lists of a community's chunks and of a word's when a corpus grows so large.

@@ -6,6 +6,7 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 from contracts import validate
 from fastapi.testclient import TestClient
 from ig_analytics.run import PER_RUN
@@ -15,6 +16,7 @@ from ig_navigation import api, layout
 from ingestiontest import EMBEDDING, add
 from pgtest import connect, role_url, rows
 from pipelinetest import PROFILE, bind, enqueue
+from psycopg.rows import tuple_row
 
 C = "/v1/corpora/c"
 BATCH = """
@@ -305,6 +307,16 @@ def continued(url: str, run: str, epoch: int) -> str:
     return new
 
 
+def explained(conn: psycopg.Connection, statement: str, params: dict[str, Any], form: str = "TEXT") -> Any:
+    """The statement's plan as the service makes it, without its parameters' values (07 §6.1)."""
+    numbered = {  # a whole number with its type, which the driver sends
+        name: f"${at}::bigint" if type(value) is int else f"${at}" for at, (name, value) in enumerate(params.items(), 1)
+    }
+    query = f"EXPLAIN (GENERIC_PLAN, FORMAT {form}) " + statement % numbered
+    lines = [line for (line,) in conn.cursor(row_factory=tuple_row).execute(query)]
+    return lines[0] if form == "JSON" else "\n".join(lines)
+
+
 def planned(url: str, statements: list[tuple[str, str, dict[str, Any]]]) -> list[str]:
     """Each named statement's plan as `navigation_reader`, asserted to read no table whole: no sequential scan, and
     a condition on the key of every index scan but the active growth runs', which holds one row a corpus."""
@@ -312,7 +324,7 @@ def planned(url: str, statements: list[tuple[str, str, dict[str, Any]]]) -> list
     with connect(url, "navigation_reader") as conn:
         conn.execute("SET enable_seqscan = off")  # a scan that no index can serve remains a sequential scan
         for name, statement, params in statements:
-            plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + statement, params))
+            plan = explained(conn, statement, params)
             assert "Seq Scan" not in plan, (name, plan)
             lines = plan.splitlines()  # and no index is read whole: each index scan has a condition on its key
             for at, line in enumerate(lines):

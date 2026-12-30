@@ -15,7 +15,7 @@ from graphtest import ABSOLUTE
 from ig_entity import mentions
 from ig_navigation import api, expand
 from ingestiontest import FIXTURE, READER
-from navigationtest import BATCH, EPOCH, C, chunk_node, client, edge, planned, ref, refs, written
+from navigationtest import BATCH, EPOCH, C, chunk_node, client, edge, explained, planned, ref, refs, written
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import PROFILE, bind
 from psycopg.conninfo import make_conninfo
@@ -118,7 +118,7 @@ def test_a_concept_s_relations_from_the_higher_side_read_their_index_once_the_ru
     named = {"corpus": "c", "types": ["concept"], "ids": [g.k2], "relations": ["RELATED_TO"], "links": [], "run": None}
     named |= {"all": False, "fanout": 10, "hops": 1, "rows": expand.ROWS}
     with connect(url, "navigation_reader") as conn:
-        plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + expand.WALK, named))
+        plan = explained(conn, expand.WALK, named)
     assert "concept_related_by_hi" in plan, plan
 
 
@@ -468,7 +468,8 @@ def test_a_statement_past_the_timeout_is_cancelled_and_answered_as_a_retryable_u
     with TestClient(api.create(own, 50, 50, 0.2)) as c:
         with c.app.state.pool.connection() as conn:  # type: ignore[attr-defined]
             assert conn.execute("SHOW statement_timeout").fetchone() == {"statement_timeout": "200ms"}
-            assert conn.execute("SHOW plan_cache_mode").fetchone() == {"plan_cache_mode": "force_custom_plan"}
+            assert conn.execute("SHOW plan_cache_mode").fetchone() == {"plan_cache_mode": "force_generic_plan"}
+            assert conn.prepare_threshold is None
             assert conn.execute("SHOW jit").fetchone() == {"jit": "off"}
             assert conn.execute("SHOW work_mem").fetchone() == {"work_mem": "7MB"}
             with pytest.raises(psycopg.errors.QueryCanceled):
