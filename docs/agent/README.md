@@ -18,11 +18,11 @@ use for a plan that the loop writes; the configured model was asked in it, `clau
 [A5H](../plans/agent-map-and-cases.md) took out the plan that no model kept and gave the agent's questions a second
 version, both read on the two models ([report](../reports/agent-map-and-cases.md)); the map of a real corpus holds
 places, and the tools do not find a subject that is a small part of one, so none is shown to a model yet.
-[O1](../plans/traces-in-mlflow.md), the traces of a turn and of a written description in MLflow, is in work too, and so is
-[N1](../plans/narrow-subjects.md), a search by sentences and a locator that finds such a subject. What is left is in the
-[Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which
-specifies the graph the agent reads and everything that is built, the agent in [13](../ssd/services/13-agent-ssd.md),
-and follows its conventions.
+[O1](../plans/traces-in-mlflow.md), the traces of a turn and of a written description in MLflow, is built and walked
+live ([report](../reports/traces-in-mlflow.md)). [N1](../plans/narrow-subjects.md), a search by sentences and a locator
+that finds such a subject, is in work. What is left is in the [Roadmap, A6](06-roadmap.md#a6-later). The set sits beside
+[`docs/ssd/`](../ssd/README.md), which specifies the graph the agent reads and everything that is built, the agent in
+[13](../ssd/services/13-agent-ssd.md), and follows its conventions.
 
 | Date | Revision |
 |---|---|
@@ -37,6 +37,7 @@ and follows its conventions.
 | 2026-12-26 | the owner's decisions on A5's measurements: the route's model is `claude-haiku-5-5` (AG-9), and focused questions stay with the agent; the follow-up to A5 begun ([plan](../plans/agent-followup.md)) |
 | 2026-12-27 | the follow-up to A5 built: its gate stands beside that of A5 ([Flows §7.4](05-reference-flows.md#74-the-gate), [Roadmap §3](06-roadmap.md#3-the-increments)) |
 | 2026-12-29 | A5G built: the study of the plan and of the map in a turn's opening stands beside the questions that it answers, and the measurements of the configured model beside AG-9 ([Roadmap §3](06-roadmap.md#3-the-increments)) |
+| 2026-12-29 | O1 built: a turn's trace is described as it is taken ([Loop §2](07-loop-library.md)), and RQ-9 is decided ([Roadmap §3](06-roadmap.md#3-the-increments)) |
 
 ---
 
