@@ -395,6 +395,10 @@ its parameters: no connection prepares one, and `plan_cache_mode` is `force_gene
 tables, and their statistics are taken anew only when a tenth of a table has changed. Until then a corpus just loaded is
 not in them, and a planner that is told its name expects one row of it and loops over thousands; without the name it
 takes a corpus for one of average size. A plan that a connection keeps from before a corpus grew loops in the same way.
+The price is a corpus much smaller than the average: it is read by a scan of the table that all corpora share, whose
+time grows with what they hold together (3,200 chunks beside 297,000, in memory: 0.13 s to count them, 1 ms by the
+index). That ends when each corpus has its partition (PL-30, Stage 5), since these plans prune partitions; they use no
+partial index whose condition names a corpus, so a corpus's vector index has to be its partition's.
 Nor do they compile a statement (`jit = off`): the compiler is started by a plan's estimated cost, and of the 1.3 s of a
 facet by community over one chunk it took 1.2.
 

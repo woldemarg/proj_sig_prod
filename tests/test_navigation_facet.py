@@ -12,7 +12,7 @@ import scopes
 from fastapi.testclient import TestClient
 from ig_navigation import facet, scope
 from ingestiontest import READER
-from navigationtest import C, client, corpus, planned
+from navigationtest import C, client, corpus, explained, planned
 from pgtest import connect, needs_database
 from psycopg.rows import dict_row
 from scopetest import WORDS, grown, holding, linked, outdated
@@ -357,8 +357,7 @@ def test_an_items_own_chunks_are_counted_once_for_the_order_and_the_page(url: st
         for order, counted in (("chunks", 0), ("of_item", 1), ("own", 1)):
             body = facet.FacetRequest.model_validate({"scope": one, "by": "concept", "order": order})
             query, params = facet.statement(found, body, 0, 2)
-            [row] = conn.execute("EXPLAIN (FORMAT JSON) " + query, params).fetchall()
-            [[plan]] = row.values()  # type: ignore[attr-defined]
+            [plan] = explained(conn, query, params, "JSON")
             [listed] = [node for node in nodes(plan["Plan"]) if node.get("Subplan Name") == "CTE listed"]
             assert sum(node.get("Parent Relationship") == "SubPlan" for node in nodes(listed)) == counted, order
 

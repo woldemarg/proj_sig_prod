@@ -16,6 +16,7 @@ from ig_navigation import api, layout
 from ingestiontest import EMBEDDING, add
 from pgtest import connect, role_url, rows
 from pipelinetest import PROFILE, bind, enqueue
+from psycopg.rows import tuple_row
 
 C = "/v1/corpora/c"
 BATCH = """
@@ -306,12 +307,14 @@ def continued(url: str, run: str, epoch: int) -> str:
     return new
 
 
-def explained(conn: psycopg.Connection, statement: str, params: dict[str, Any]) -> str:
+def explained(conn: psycopg.Connection, statement: str, params: dict[str, Any], form: str = "TEXT") -> Any:
     """The statement's plan as the service makes it, without its parameters' values (07 §6.1)."""
     numbered = {  # a whole number with its type, which the driver sends
         name: f"${at}::bigint" if type(value) is int else f"${at}" for at, (name, value) in enumerate(params.items(), 1)
     }
-    return "\n".join(line for (line,) in conn.execute("EXPLAIN (GENERIC_PLAN) " + statement % numbered))
+    query = f"EXPLAIN (GENERIC_PLAN, FORMAT {form}) " + statement % numbered
+    lines = [line for (line,) in conn.cursor(row_factory=tuple_row).execute(query)]
+    return lines[0] if form == "JSON" else "\n".join(lines)
 
 
 def planned(url: str, statements: list[tuple[str, str, dict[str, Any]]]) -> list[str]:
