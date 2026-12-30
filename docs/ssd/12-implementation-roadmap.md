@@ -183,8 +183,10 @@ agent's project, and O1.4 the live walk. No migration.
 
 N1 Narrow subjects (owner, 2026-12-29) adds no stage either. Its plan:
 [`docs/plans/narrow-subjects.md`](../plans/narrow-subjects.md). N1.1 is the bench and the choice of a way, without a
-model, N1.2 the store of the windows and its cost, N1.3 the search over it (#515), N1.4 the map's locator (#514) and N1.5
-the agents' reading. N1.2 brings a migration, if N1.1 finds a way that holds.
+model, N1.2 the store of the windows and its cost, with two migrations, N1.3 the search over it (#515), N1.4 the map's
+locator (#514), which is open, and N1.5 the agents' reading, made on 2026-12-30: on the made-up corpora both models
+find more of a subject that no name tells, and their profiles, lists and chains hold; on the real one no gain is shown
+([report](../reports/narrow-subjects.md)).
 
 **Status on 2026-12-29.**
 

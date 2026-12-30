@@ -4,6 +4,20 @@ The plan is [`docs/plans/narrow-subjects.md`](../plans/narrow-subjects.md); ever
 there before a number was, and what was added to it is told where it is read. Of the lifelong corpus the report gives
 counts only: no name, title or text. What it quotes is of the made-up corpora.
 
+What came of it:
+
+- a corpus that binds `windows` has a vector for each sentence, and a search scores a passage by its own vector or by that
+  of its best sentence, whichever is nearer to the question;
+- on the made-up corpora the search that opens a turn brings 38 of the 223 sentences that share no word with their
+  question, where it brought 2. The answers of the two models cite 46 and 45 of them, where they cited 6 and 9, in one
+  pass each; an earlier pass of Haiku cited 30. Profiles, lists and chains hold, for no more calls or money;
+- on the real corpus the answers cite about as many documents of the subject as before, so no gain is shown there. One
+  model took 1.4 times the calls, 1.15 without one turn;
+- a search over 44,066 passages takes half a second more when asked alone, and 0.6 to 1.0 seconds more in the agents' own
+  runs;
+- none of the ways tried for finding where a subject lies on the map met the rules set for it, so `find_nodes` is as it
+  was.
+
 ## The bench and the choice (N1.1, issue #522)
 
 ### What was asked
@@ -288,3 +302,143 @@ where it took 3.2.
 same passages, roles, previews and parts. The same build asked twice gives 469: the model server's vectors of one
 question differ in the fourth place, and near ties change places. The rest is held by the tests, whose vectors are
 fixed.
+
+## The agents' reading (N1.5, issue #524)
+
+### What was asked
+
+One pass of the 86 questions of `test-cases-2` on each model, under `window-200k`, and of the 18 questions over the
+lifelong corpus under `window-64k`. Beside the first, plain retrieval without an agent: with one search on all 86, and
+with two on the 40 sweeps, profiles and lists. «Before» is the recorded passes of
+[A5H.3](agent-map-and-cases.md#the-first-reading), «after» the same stand and corpora with this build's search and
+`windows` bound, which no deployment does by default.
+
+The agent is the same. Its profile has the same id; since then its code gained only tracing and a limit on how many
+variants a word search with brackets opens into; and the fixed start of Haiku's prompt, the system text and the tools, is
+of the same size, 7,824 tokens. Both models were read at once, for 4.04 USD of the 10 allowed. `tools/agent/paired.py`
+reads the rules and asks no model.
+
+### The rules
+
+| | `claude-haiku-5-5` | the open model |
+|---|---|---|
+| **1 gain**: the 16 sweeps that name nothing, mean recall | **0.391 to 0.566, p 0.002**; ahead on 9 of 9 that differ | **0.338 to 0.498, p 0.013**; ahead on 10 of 13 |
+| of them the 12 by a subject | 0.260 to 0.433, p 0.008 | 0.224 to 0.413, p 0.004 |
+| **3 harmless**: profiles, lists and chains, 26 | holds, +0.033 | holds, +0.047 |
+| the first gate's five rules | all hold, as before | all hold; the first was missed before |
+| **4 cost**: tool calls a question | holds, 9.5 to 9.2 | holds, 7.3 to 6.5 |
+| USD a question | 0.0114 to 0.0111 | 0.0188 to 0.0153 |
+| **5 real corpus**: documents of the subject cited, the mean of 18 | holds, 17.3 to 16.8, behind by p 0.37 | holds, 7.9 to 9.7 |
+| marks inside the subject | 0.79 to 0.79 | 0.78 to 0.76 |
+
+Rule 1 holds on both models at the first look, so nothing was asked again. With two models each tested at 0.05, one of
+them would show a gain by chance about once in ten times. Here the weaker result has p 0.013.
+
+### Told in other words
+
+Rule 2 only reports; nothing passes or fails by it. Of the 312 sentences of the twelve subjects, by whether they share a
+word with their question; a sentence is cited where the answer marks its passage:
+
+| | share a word, 89: before, after | share none, 223: before, after |
+|---|---|---|
+| the search that the loop opens a turn with returns | 33, **83** | 2, **38** |
+| any tool returns, Haiku | 80, 89 | 9, 55 |
+| the answer cites, Haiku | 75, 89 | 6, **46** |
+| any tool returns, the open model | 61, 84 | 11, 47 |
+| the answer cites, the open model | 61, 84 | 9, **45** |
+
+The first row is the surest of them: no model has a part in it, and it is the same on both. What the models find by
+searches of their own adds little to it, 17 and 9 of the 223, over 24 and 17 searches. Plain retrieval, which asks the
+same search once, goes from 0.19 and 0.18 of the sweeps to 0.35 on both models.
+
+The corpus repeats its sentences: the 312 are copies of 93. Haiku and the open model now find every copy of 38 and 35 of
+them, where they found 20 and 19, and no copy of 52 and 55, where it was 70 and 71.
+
+**The size of the gain is less sure than the gain**, for two reasons on Haiku:
+
+- one pass differs from the next. A5H set aside a pass of the same earlier build that it had begun before the
+  communities were described. It holds the twelve sweeps by a subject on Haiku, and there their recall is 0.356 and not
+  0.260: 30 of the 223 were cited, for the model's own searches had found more. Against that pass the gain is 0.077, and
+  the paired test does not show it (p 0.17). The rule was written against the recorded pass and holds against it;
+- to cite is not always to answer. Haiku names passages in order to leave them out («none says they stayed away from
+  work»): 23 of its 135 cited sentences, and 14 of 81 before. Without them the 16 sweeps gain 0.153 and not 0.174, with
+  the same p, and 29 of the 223 are cited where 5 were. The open model does not do so.
+
+### By family
+
+Mean recall, before and after:
+
+| | Haiku | the open model |
+|---|---|---|
+| one fact, and follow-ups, 16 | 1.00, 1.00 | 1.00, 1.00 |
+| profiles, 10 | 1.00, 1.00 | 0.92, 0.91 |
+| lists, 10 | 0.75, 0.77 | 0.76, 0.86 |
+| chains, 6 | 0.82, 0.94 | 0.76, 0.80 |
+| sweeps by type, 4 | 1.00, 0.99 | 0.93, **0.73** |
+| sweeps of no name, by a question, 4 | 0.79, 0.96 | 0.68, 0.75 |
+| sweeps of no name, by a subject, 12 | 0.26, 0.43 | 0.22, 0.41 |
+| overviews, 4 | 0.91, 0.94 | 0.97, 0.84 |
+
+- **The two falls that are large** are the open model's, in families that no rule reads. `sweep-4` asks which
+  periodicals there are and who prints each or writes to it; the answer tells who writes in them, and holds none of 48
+  where it held 44. In the pass that A5H set aside, without windows, it held 12. Two of its four overviews name one
+  topic fewer each. One pass cannot tell either from chance.
+- **The first rule of the first gate** asks for support, the share of an answer's marks that lead to a passage planted
+  for the question, no more than 0.05 below plain retrieval's. Before, the open model missed it because of one answer
+  that strayed from its question. Now its support is 0.967, where 0.939 is asked. Haiku's is 0.935, where 0.931 is asked,
+  a hair above: plain retrieval's rose to 0.981, and its own fell from 0.951, mostly by two answers. `sweep-5` marks ten
+  passages that it lists as not about the question, and `profile-2` six true mentions of the firm on a line with a
+  planted sentence.
+
+**The tools used**, calls a turn over the 86, before and after: Haiku `search` 3.2, 3.0, `read` 3.0, 3.1, `facet` 1.0,
+0.8, `find_entities` 0.8, 0.8, `notes` 0.3, 0.2; the open model `read` 3.0, 2.8, `search` 2.4, 2.1, `find_entities` 0.6,
+0.4, `facet` 0.2, 0.1. Each turn holds one `map`, the loop's own. In all 86 turns Haiku called `find_nodes` twice and the
+open model once, so these questions do not read the map's locator (issue #514).
+
+### Over the real corpus
+
+The lifelong corpus has nothing planted, so what is read is which documents of the subject an answer cites. The 18
+questions, before and after:
+
+| | Haiku | the open model |
+|---|---|---|
+| documents of the subject cited, the mean | 17.3, 16.8 | 7.9, 9.7 |
+| subjects cited, where a question has several, of 14 | 14, 13 | 9, 13 |
+| marks that lie in the subject, the mean | 0.79, 0.79 | 0.78, 0.76 |
+| tool calls a turn | 19.8, 20.7 | 14.8, **20.7** |
+| seconds a turn, the median; USD a question | 96, 114; 0.026, 0.027 | 164, 215; 0.034, **0.044** |
+| a `search`, seconds, the median | 1.0, 1.6 | 1.9, 2.8 |
+
+**Rule 5 holds and nothing more: on real texts the windows bring no gain that this measure shows.** Its questions ask
+for a subject that fills whole documents, which the vector of a passage finds as well; N1.1 read the same
+[without a model](#the-same-way-over-the-lifelong-corpus). The gain above is of a sentence that differs from the
+passage around it, and how often a real question asks for one is not known.
+
+Rule 4 is read over the 86 questions. Over these 18 the open model would miss it, at 1.40 times the calls and 1.31
+times the price. One turn decides it: `place-13` made 80 calls where it made 11, 19 of them a `read` with the same mistake
+in its scope, ran out of its 40 steps and answered with what it had. Without it the two are 1.15 and 1.18.
+
+### Read by eye
+
+Twenty answers of each model, drawn by a seed, were read against the scorer by a reader who had no part in the rest. Of
+195 items of Haiku three are credited where the reader would not, or not in full: a maker that the answer names and sets
+aside, a member of a list told with one of its two roles, a keeper told in part wrongly. Of 184 of the open model one is,
+a member with one role of two; and `comparison-12`, which holds both right values, adds two of another machine. Nothing
+that was told went without credit.
+
+**None of the missed sentences of the six sweeps that were drawn had been returned by a tool.** Over all twelve by a
+subject the tools returned 9 and 2 more of the 223 than the answers cite, so what is not told was nearly always not
+found. Where something is missing, Haiku says that its answer may not be whole in 5 of 5 answers, and the open model in 0
+of 7; its `sweep-10` names two documents and says that none tell of mice.
+
+### What is left
+
+- **Three subjects stay poorly found**: vermin in the stores, wages paid late or in part, and smoke in the rooms, where
+  the answers cite 2 to 9 of 26; of the wages the open model cites 3, where it cited 7. Most of their sentences tell the
+  thing by its signs («wet wood was put on, and the whole house smelt of it for a week»): the vector of one sentence
+  does not hold that either.
+- The windows are bound by hand. A default needs a job that writes them after each seal, and it would rest on the numbers
+  above: a large gain on made-up texts, none that is shown on real ones, half a second a search. A search for 12 things
+  is over 5 seconds, with windows and without.
+- The setting that shows a model the places of a question, `context.places`, stays off: the locator did not hold its
+  rules, [above](#the-locator).
