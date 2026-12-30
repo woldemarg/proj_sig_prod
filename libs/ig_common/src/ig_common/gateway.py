@@ -75,21 +75,24 @@ def vectors(call: Call, profile: Embedding, texts: list[str], input_type: str = 
     return found
 
 
-def vectors_or_none(call: Call, profile: Embedding, texts: list[str]) -> list[list[float] | None]:
-    """The vectors of passages, None for one that the provider refuses by itself (a firewall before the model server
-    reads the bodies): a request that is refused is halved down to it. Before the first halving the provider is asked
-    for a text that says nothing, and where it refuses that too, as with a wrong key, that is raised: two requests."""
+def vectors_or_none(
+    call: Call, profile: Embedding, texts: list[str], input_type: str = "passage"
+) -> list[list[float] | None]:
+    """The vectors of `texts` as `vectors` gives them, None for one that the provider refuses by itself (a firewall
+    before the model server reads the bodies): a request that is refused is halved down to it. Before the first halving
+    the provider is asked for a text that says nothing, and where it refuses that too, as with a wrong key, that is
+    raised: two requests."""
     answers = False
 
     def halved(some: list[str]) -> list[list[float] | None]:
         nonlocal answers
         try:
-            return [*vectors(call, profile, some)]
+            return [*vectors(call, profile, some, input_type)]
         except JobFailed as failure:
             if failure.code != "upstream_error" or failure.retryable:
                 raise
         if not answers:
-            vectors(call, profile, ["a"])
+            vectors(call, profile, ["a"], input_type)
             answers = True
         half = len(some) // 2
         return halved(some[:half]) + halved(some[half:]) if half else [None]

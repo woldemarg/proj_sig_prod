@@ -375,6 +375,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `ingestion_api.lexical_search_v1(corpus_id, query, k)` | `ingestion` | → `chunk_id`, `score` | `entity` (retro-projection), `navigation` (search) |
 | `ingestion_api.lexical_match_v1(corpus_id, words)` | `ingestion` | → `chunk_id` | `navigation` (a scope's clause of words) |
 | `ingestion_api.dense_search_v1(corpus_id, vector, k)` | `ingestion` | → `chunk_id`, `cosine` | `navigation` (search) |
+| `ingestion_api.dense_searches_v1(corpus_id, vectors, k)` | `ingestion` | → `ordinal`, `chunk_id`, `cosine` | `navigation` (a search for several questions) |
 | `entity_api.entities_v1` | `entity` | `entity_id`, `corpus_id`, `canonical_form`, `label`, `status`, `redirect_to`, `resolution_profile` | `graph`, `description`, `navigation` |
 | `entity_api.forms_v1` | `entity` | `form_words`, `entity_id`, `corpus_id`, `resolution_profile` | `navigation` (a question's names, an entity by its name) |
 | `entity_api.link_changes_v1` | `entity` | `change_seq`, `corpus_id`, `batch_seq`, `op` (`add`, `remove`, `merge`), `chunk_id`, `entity_id`, `link_type`, `label`, `score`, `resolution_profile`, `from_entity_id`, `to_entity_id` (both for `merge` only) | `graph` |

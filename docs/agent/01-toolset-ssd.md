@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Built: the scope and the operations of `navigation` ([07](../ssd/services/07-navigation-ssd.md) §6.1 and §7.3 to §7.9, [gate](../reports/scope-operations.md)), and the nine tools as the model sees them ([13 §7](../ssd/services/13-agent-ssd.md#7-processing-logic-and-state-transitions), [gates](../reports/agent-service.md)). The server for outside agents (AG-16, section 6.1) is accepted and not built |
 | **Owners** | `navigation` (the operations behind the graph tools); `agent` (the tool definitions the model sees, and `notes`) |
-| **Amends** | [07 Navigation](../ssd/services/07-navigation-ssd.md): five new operations, and `POST /search` extended; what the map and a node's details needed is built (A1, A2); [02 Ingestion](../ssd/services/02-ingestion-ssd.md): one lexical function in its contract, and two keys of a document's metadata given a meaning |
+| **Amends** | [07 Navigation](../ssd/services/07-navigation-ssd.md): six new operations, and `POST /search` extended; what the map and a node's details needed is built (A1, A2); [02 Ingestion](../ssd/services/02-ingestion-ssd.md): one lexical function in its contract, and two keys of a document's metadata given a meaning |
 | **Decisions** | AG-2, AG-3, AG-11, AG-14, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |
 
 Evidence tags as in [Overview](00-agent-overview.md). An untagged statement is of the built system, but for section 6.1,
@@ -218,7 +218,7 @@ profile, go into one `mentions` clause.
 |---|---|---|
 | [`map`](#51-map) | the top level, or a node's parts, with passports in brief | `GET /map` (extended, built); without `parent` also `GET /status/documents` (new, built) and `GET /status/entity-types` |
 | [`describe`](#52-describe) | a node's description and passport | `POST /nodes/{node_ref}/summary`, `GET /nodes/{node_ref}` |
-| [`search`](#53-search) | chunks ranked for a question | `POST /search` (extended, built) |
+| [`search`](#53-search) | chunks ranked for a question | `POST /search:batch` (new, built), which answers each of several questions as `POST /search` (extended, built) answers it |
 | [`find_entities`](#54-find_entities) | entities by name | `POST /entities:search` (new, built) |
 | [`find_nodes`](#59-find_nodes) | topics and communities by subject | `POST /nodes:search` (new, built) |
 | [`facet`](#55-facet) | counts of the scope over one dimension | `POST /chunks:facet` (new, built) |
@@ -566,8 +566,8 @@ top terms hold, those that hold none left out, and the answer says `mode_used: l
 
 Reads [Existing] what `search` reads, and `graph_api.concepts_v1`, `graph_api.chunk_concepts_v1`,
 `analytics_api.community_members_v1`, `analytics_api.communities_v1`, `description_api.passports_v1`,
-`description_api.summaries_v1`. ponytail: a call costs a search, 1.1 s on the measured corpus and 2.7 s with eight at
-once; an index of the vectors when a corpus makes that slow (issue #534).
+`description_api.summaries_v1`. ponytail: a call costs a search, 1.0 s on the measured corpus and 2.2 s with eight at
+once; an index of the vectors when a corpus makes that slow (issue #542).
 
 ---
 
@@ -579,6 +579,7 @@ All under `/v1/corpora/{corpus_id}`, role `reader`, conventions of
 | Method and path | Status | Change |
 |---|---|---|
 | `POST /search` | extended, built | the request gains `scope` and `reach`, and refuses a key it does not know; a result gains `document`, whose `date` and `kind` are the metadata's, and keeps its `chunk_id`, by which the page opens it. With a scope a result also says `in_scope`, and the answer `scope_size` and `resolved` |
+| `POST /search:batch` | new, built | up to 12 questions under one mode, `k`, scope and reach; `answers`, each what `POST /search` answers for its question alone ([07 §7.3](../ssd/services/07-navigation-ssd.md#73-search)). The agent's `search` asks its things by it |
 | `POST /entities:search` | new, built | section 5.4 |
 | `POST /nodes:search` | new, built | section 5.9 |
 | `POST /chunks:facet` | new, built | section 5.5 |
@@ -590,12 +591,12 @@ All under `/v1/corpora/{corpus_id}`, role `reader`, conventions of
 [Existing] Results there name a chunk by `chunk_id` and a document by `document_id`; the operations of
 the table that are new give references (T5), and a tool makes them from the ids of the others.
 
-The four `POST` operations that are new take their input as a JSON body, as `POST /search` does, since a scope does not
+The `POST` operations that are new take their input as a JSON body, as `POST /search` does, since a scope does not
 fit a query string; none of them changes anything, so none takes an `Idempotency-Key`. `GET /status/documents` takes the
 corpus from its path, as the other status reads do. `entities` is a new path segment: the edge proxy's navigation route
 has it ([11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security)). `chunks:facet`, `chunks:read`,
-`nodes:search` and `status/documents` go with the segments `chunks`, `nodes` and `status`, which the proxy already sends
-to navigation.
+`nodes:search`, `search:batch` and `status/documents` go with the segments `chunks`, `nodes`, `search` and `status`,
+which the proxy already sends to navigation.
 
 **How a scope becomes a statement** is [07 §7.5](../ssd/services/07-navigation-ssd.md#75-the-scope), and a facet's is
 [07 §7.6](../ssd/services/07-navigation-ssd.md#76-the-facet). Each clause lists its chunks, in constant text with bound

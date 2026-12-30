@@ -1,7 +1,7 @@
 # N2: scalable navigation
 
-**Status: in progress.** N2.1 is read without a model, 2026-12-30 ([report](../reports/scalable-navigation.md)); N2.2
-to N2.4 are not begun.
+**Status: in progress.** N2.1 and N2.2 are read without a model, 2026-12-30
+([report](../reports/scalable-navigation.md)); N2.3 and N2.4 are not begun.
 
 Milestone N2, epic #535, the one after [N1](narrow-subjects.md). Its structure is the owner's decision of 2026-12-30,
 taken with the decision not to merge N1's store of sentence windows
@@ -70,6 +70,11 @@ named at which an index is needed.
 Done when a call for 12 things over 44,066 passages takes 5 s or less for 95 in 100, each thing with the results that
 a request of its own gives, and no statement meets the service's limit.
 
+Read on 2026-12-30: 3.4 s for 95 in 100, by the first and the third way together, `POST /search:batch` with one pass
+for several vectors (migration 0049) and the agent's things in four requests at once. Three wordings add nothing in
+the agent's mode, so no task on the description of `search` follows. The scan passes 1.0 s with eight at once
+between 30 and 44 thousand passages; the index is issue #542.
+
 ### N2.3 The other communities of a search (#536)
 
 Where the passages that a search found beyond those it shows lie in communities that the shown ones do not, its result
@@ -89,4 +94,5 @@ and the 18 of the lifelong corpus, against the recorded passes that N1 was held 
 ## Left out
 
 `context.places` and the plan of a turn; the system text; the store of sentence windows; another embedding or chat
-model; the index of `chunk_vectors` itself, which is a package of its own if N2.2 finds the size near.
+model; the index of `chunk_vectors` itself, which is a package of its own since N2.2 found the size near (issue
+#542).

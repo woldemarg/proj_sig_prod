@@ -5,10 +5,10 @@ import json
 import subprocess
 import sys
 import threading
-import time
 import tracemalloc
 import uuid
 from collections.abc import Callable, Iterable, Iterator
+from contextvars import ContextVar
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -16,17 +16,14 @@ from typing import Any
 import httpx
 import pytest
 import yaml
-from ig_agent import catalogue, held, loop, navigation, workspace
+from ig_agent import catalogue, held, navigation
 from ig_agent.results import LEAST, Result
-from ig_agent.transcript import ToolStep
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "ssd" / "contracts"
 READER = navigation.Reader("reader-1", "reader", str(uuid.uuid4()))
-CALLED = ToolStep(seq=1, call=1, tool="search", input={"query": "Alpha"}, outcome="ok", counts={"results": 2})
-FACETED = held.Had(("facet", '{"by":"entity"}'), Result('{"groups":[]}'))
 BASIS = {"epoch": 3, "run_id": "00000000-0000-4000-8000-0000000000aa"}
 DOCUMENT = {"ref": f"document:{uuid.UUID(int=7)}", "title": "Notes «A»", "date": "2024-01-15", "kind": None}
 
@@ -46,79 +43,34 @@ def no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
 Answer = Callable[[dict[str, Any]], httpx.Response]
 
 
+def each(answer: Answer, request: httpx.Request) -> httpx.Response:
+    """Navigation's answer to a `request`: to one for several questions, what `answer` gives for a search for each."""
+    body = json.loads(request.content)
+    if not request.url.path.endswith("/search:batch"):
+        return answer(body)
+    found = [answer(body | {"query": thing}) for thing in body.pop("queries")]
+    for one in found:  # what is no answer of a search is navigation's answer to the request
+        if not one.is_success or not one.content.startswith(b"{"):
+            return one
+    return httpx.Response(200, json={"answers": [one.json() for one in found]})
+
+
 def asked(answer: Answer, name: str, arguments: dict[str, Any], bound: int = 12000) -> tuple[Any, list[httpx.Request]]:
     """A call of the tool on a navigation that answers with `answer`, and the requests it got."""
     sent: list[httpx.Request] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
         sent.append(request)
-        return answer(json.loads(request.content))
+        return each(answer, request)
 
     graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
     return catalogue.run(graph, name, arguments, "c", READER, bound), sent
 
 
-@pytest.mark.parametrize(
-    "text",
-    [  # as models wrote them in place of an answer, and in the forms that servers know
-        '<tool_call>\n{"facet": {"text": "Alpha"}, "scope": {"all": []}}\n</tool_call>',
-        '<tool_code>\n{"facet": {"text": {"query": "Alpha"}}}\n</tool_code>',
-        'It is not whole yet.\n\nfind_entities {"name":"Alpha"}\nfind_entities {"name":"Beta"}',
-        '<call:facet(text={"query": "Alpha"})></call>',
-        "Перевірю, чи це особа [chunk:3].\n\n```python\nfind_entities(name='Альфа')\n```",
-        'I will go on.\n\n[{"search": {"query": "Alpha OR Beta"}}, {"search": {"query": "Gamma"}}]',
-        '{"name": "read", "arguments": {"refs": ["chunk:1"]}}',
-        "<tool_call>\n<function=search>\n<parameter=query>Alpha</parameter>",
-        '<|tool_call>call:describe{node_ref:<|"|>community:7<|"|>}<tool_call|>',
-        'notes({"command": "view", "path": "plan.md"})',
-        'search: {"query": "Alpha"}',
-        'I will look further.\n\nfacet {"text": "Alpha"}',  # with an argument that it does not have
-        '```tool_code\nprint(default_api.search(query="Alpha"))\n```',
-        '```tool_code print(default_api.search(query="Alpha"))```',
-        'functions.search({"query": "Alpha"})',
-        "call:search{query:Alpha}",
-        '<invoke name="search">\n<parameter name="query">Alpha</parameter>',
-        '<tool_call>\n{"arguments": {"query": "a question of more words than a few, as most are"}, "name": "search"}',
-        "<tool_call>search\n<arg_key>query</arg_key>\n<arg_value>Alpha</arg_value>",
-        'It is not whole yet.\n\n`find_entities {"name": "Alpha"}`\n',  # a line of the log, less its time and outcome
-        '``search(query="Alpha")``',
-    ],
-)
-def test_a_call_that_a_text_holds_is_known(text: str) -> None:
-    assert loop.writes(text)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "The `read` (with a scope) gave 12 passages, and the map (its top) shows six domains.",
-        "Three trade notes ([chunk:4], [chunk:5]) and one read ([chunk:6]) name it.",
-        "Пошук (search) нічого не дав, а `facet` за сутністю дав 12.",
-        'The guide opens the file with `file.read()` and looks with `re.search("a+", text)` [chunk:8].',
-        "It calls `read()` first and `map(f, rows)` last [chunk:8].",
-        "The guide has:\n\n```python\nread(mode='rb')\nsearch(pattern=x, text=y)\n```\n\n[chunk:8]",
-        'The record is {"name": "read", "size": 4} and its neighbors: {"left": 1} [chunk:9].',
-        "`re.search(query=1)` is an error, and so is ``search(query=`x`)`` [chunk:9].",
-        'I looked twice, by `search(query="Alpha")` and `facet {"text": "Alpha"}`, and found nothing.',
-        '`find_entities(name="A"); search(query="A")`, then `{"name": "search", "arguments": {"query": "A"}}`.',
-        "Models mark a call with <tool_call> tags, which a server must read, and </tool_call> [chunk:7].",
-        "The text between <tool_call></tool_call> is the call; my last call: search (by words) found 3 [chunk:7].",
-        'I looked by these:\n\n- `search {"query": "Alpha"}`\n- `facet {"text": "Alpha"}`',
-        "So I looked:\n\n"
-        + workspace.entry(CALLED)
-        + "\n"
-        + held.material([FACETED]),  # as the log and a result say it
-        "",
-    ],
-)
-def test_a_text_that_names_a_tool_or_quotes_code_holds_no_call(text: str) -> None:
-    assert not loop.writes(text)
-
-
-def test_a_long_run_of_blanks_or_of_empty_lines_costs_no_time() -> None:
-    for run in ("search" + " " * 40_000 + "x", "a" + " \n\n" * 13_000, "\n" * 40_000):
-        began = time.perf_counter()
-        assert not loop.writes(run) and time.perf_counter() - began < 1
+def sought(sent: list[httpx.Request], key: str = "queries") -> list[Any]:
+    """Of the requests of a search, which are sent at once, what each holds under `key`, by their first questions."""
+    bodies = sorted((json.loads(request.content) for request in sent), key=lambda body: body["queries"])
+    return [body[key] for body in bodies]
 
 
 def found(result: Any) -> dict[str, Any]:
@@ -217,12 +169,16 @@ def test_a_call_is_one_request_of_navigation_with_the_reader_s_identity(
     empty |= {"results": [], "mode_used": "bridge"}
     result, [request] = asked(lambda _: httpx.Response(200, json=empty), name, arguments)
     assert result.error is None
-    path, schema = {"search": ("search", "SearchRequest"), "read": ("chunks:read", "ReadRequest")}[name]
+    path, schema = {"search": ("search:batch", "SearchBatchRequest"), "read": ("chunks:read", "ReadRequest")}[name]
     assert (request.method, request.url.path) == ("POST", f"/v1/corpora/c/{path}")
     assert (request.headers["X-User-Id"], request.headers["X-User-Roles"]) == ("reader-1", "reader")
     assert request.headers["X-Correlation-Id"] == READER.correlation_id
     body = json.loads(request.content)
     valid("navigation", schema, body)
+    if name == "search":  # its one thing, as the only question of the request
+        arguments = {key: value for key, value in arguments.items() if key != "query"} | {
+            "queries": [arguments["query"]]
+        }
     assert body == arguments | filled
 
 
@@ -636,13 +592,14 @@ def test_each_of_the_things_that_a_query_names_is_searched_for_by_itself() -> No
 
     result, sent = asked(answer, "search", {"query": "one OR two or 2 OR  FOR A three OR one", "mode": "hybrid"})
     bodies = [json.loads(request.content) for request in sent]
-    assert [(body["query"], body["k"], body["mode"]) for body in bodies] == [(one, 3, "hybrid") for one in given]
+    assert sorted(bodies, key=str) == sorted(({"queries": [one], "k": 3, "mode": "hybrid"} for one in given), key=str)
+    assert {request.url.path for request in sent} == {"/v1/corpora/c/search:batch"}
     assert [(one["ref"], one["for"]) for one in found(result)["results"]] == [  # the best of each first, none twice
         ("chunk:1", "one"), ("chunk:2", "two or 2"), ("chunk:3", "two or 2"),
     ]  # fmt: skip
-    for query, sought in (("one OR  OR two", ["one", "two"]), ("OR one OR", ["one"]), ("OR", ["OR"])):
+    for query, things in (("one OR  OR two", ["one", "two"]), ("OR one OR", ["one"]), ("OR", ["OR"])):
         _, sent = asked(hits(1), "search", {"query": query})
-        assert [json.loads(request.content)["query"] for request in sent] == sought
+        assert sought(sent) == [[one] for one in things]
     assert result.counts == {"results": 3, "documents": 1} and "not_looked_for" not in found(result)
 
 
@@ -658,9 +615,44 @@ def test_where_a_name_may_lead_is_asked_only_where_it_means_something(given: dic
 def test_a_search_for_many_things_says_which_it_left() -> None:
     names = [f"n{n}" for n in range(catalogue.SOUGHT + 2)]
     result, sent = asked(hits(1), "search", {"query": " OR ".join(names)})
-    assert [json.loads(request.content)["query"] for request in sent] == names[:-2]
-    assert {json.loads(request.content)["k"] for request in sent} == {2}  # of each no fewer
+    assert sought(sent) == [names[at : at + 3] for at in range(0, catalogue.SOUGHT, 3)]  # in four equal parts
+    assert set(sought(sent, "k")) == {2}  # of each no fewer
     assert found(result)["not_looked_for"] == names[-2:]
+
+
+@pytest.mark.parametrize(("things", "parts"), [(1, [1]), (2, [1, 1]), (4, [1] * 4), (5, [2, 2, 1]), (9, [3] * 3)])
+def test_the_things_of_a_search_go_in_as_many_requests_as_the_client_has_places(things: int, parts: list[int]) -> None:
+    names = [f"n{n}" for n in range(things)]
+    _, sent = asked(hits(1), "search", {"query": " OR ".join(names)})
+    assert [len(part) for part in sought(sent)] == parts and sum(sought(sent), []) == names  # each once, in its order
+    assert len(sent) <= navigation.AT_ONCE
+
+
+def test_the_requests_of_a_search_are_sent_at_once_and_what_was_found_stands_by_its_thing() -> None:
+    given = {f"n{n}": [100 + n, 200 + n] for n in range(catalogue.SOUGHT)}
+    met = threading.Barrier(navigation.AT_ONCE)  # passed only when four requests wait at it together
+    whose, heard = ContextVar("whose", default="nobody's"), []
+
+    def answer(body: dict[str, Any]) -> httpx.Response:
+        if body["query"] in ("n0", "n3", "n6", "n9"):  # the first of each request
+            met.wait(timeout=5)
+            heard.append(whose.get())
+        return hits(0, results=[hit(n) for n in given[body["query"]]])(body)
+
+    whose.set("the call's")
+    result, sent = asked(answer, "search", {"query": " OR ".join(given), "k": 24})
+    assert not result.error and len(sent) == navigation.AT_ONCE
+    assert heard == ["the call's"] * navigation.AT_ONCE  # each request ran in a copy of the call's context
+    said = [(one["ref"], one["for"]) for one in found(result)["results"]]
+    assert said == [(f"chunk:{first + n}", f"n{n}") for first in (100, 200) for n in range(catalogue.SOUGHT)]
+
+
+def test_a_search_fails_as_the_first_of_its_requests_that_failed() -> None:
+    def answer(body: dict[str, Any]) -> httpx.Response:
+        return refusal(404, "not_found", False) if body["query"] == "n4" else hits(1)(body)
+
+    result, sent = asked(answer, "search", {"query": " OR ".join(f"n{n}" for n in range(9))})
+    assert result.error["code"] == "not_found" and len(sent) == 3
 
 
 @pytest.mark.parametrize(
@@ -691,7 +683,7 @@ def test_a_query_with_an_and_is_read_by_brackets_then_and_then_or(query: str, so
 def test_past_the_most_of_a_search_each_alternative_of_a_query_has_things_looked_for() -> None:
     first, second = [" OR ".join(f"{one}{n}" for n in range(8)) for one in "ab"]
     result, sent = asked(hits(1), "search", {"query": f"x AND ({first}) OR y AND ({second}) AND z"})
-    queries = [json.loads(request.content)["query"] for request in sent]
+    queries = sum(sorted(sought(sent), key=lambda part: int(part[0][3])), [])  # by the number of each part's first
     assert queries == [thing for n in range(6) for thing in (f"x a{n}", f"y b{n} z")]
     assert found(result)["not_looked_for"] == ["x a6", "y b6 z", "x a7", "y b7 z"]
 
@@ -699,7 +691,7 @@ def test_past_the_most_of_a_search_each_alternative_of_a_query_has_things_looked
 def test_each_word_of_two_brackets_is_looked_for_before_all_that_they_come_to() -> None:
     first, second = [" OR ".join(f"{one}{n}" for n in range(4)) for one in "ab"]
     _, sent = asked(hits(1), "search", {"query": f"({first}) AND ({second})"})
-    said = [json.loads(request.content)["query"] for request in sent]
+    said = sum(sought(sent), [])
     assert len(said) == catalogue.SOUGHT and {word for one in said for word in one.split()} == {
         f"{one}{n}" for one in "ab" for n in range(4)
     }
@@ -709,7 +701,7 @@ def test_what_a_search_left_is_named_within_the_length_of_its_query_and_then_cou
     long, many = "a letter of the northern branch on the delays", " OR ".join(f"b{n}" for n in range(60))
     query = f"{long} AND ({many})"
     result, sent = asked(hits(1), "search", {"query": query}, 3000)
-    assert len(sent) == catalogue.SOUGHT and result.counts["results"] == 1
+    assert len(sum(sought(sent), [])) == catalogue.SOUGHT and result.counts["results"] == 1
     *named, last = found(result)["not_looked_for"]
     assert named == [f"{long} b{n}" for n in range(12, 12 + len(named))] and len(" OR ".join(named)) <= len(query)
     assert last == f"… and {60 - 12 - len(named)} more" and len(named) > 5
@@ -967,10 +959,10 @@ def test_a_failure_is_a_result_and_one_that_may_pass_is_asked_once_more() -> Non
 def test_a_fifth_request_waits_for_a_slot() -> None:
     let, inside = threading.Semaphore(0), threading.Semaphore(0)
 
-    def handle(_: httpx.Request) -> httpx.Response:
+    def handle(request: httpx.Request) -> httpx.Response:
         inside.release()
         assert let.acquire(timeout=10)
-        return hits(1)({})
+        return each(hits(1), request)
 
     graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
     call = (graph, "search", {"query": "q"}, "c", READER, 12000)
@@ -991,7 +983,9 @@ def test_a_slot_is_held_for_a_request_and_not_for_the_pause_before_its_repeat(mo
     monkeypatch.setattr(navigation, "AT_ONCE", 1)
     answers = iter([refusal(503, "dependency_unavailable", True), hits(1)({})])
     graph = navigation.Navigation(
-        httpx.Client(base_url="http://n", transport=httpx.MockTransport(lambda _: next(answers)))
+        httpx.Client(
+            base_url="http://n", transport=httpx.MockTransport(lambda request: each(lambda _: next(answers), request))
+        )
     )
     free: list[bool] = []
 

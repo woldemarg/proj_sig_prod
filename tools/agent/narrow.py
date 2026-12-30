@@ -8,7 +8,7 @@ questions and what bears on them are those of `places.py`.
     <the same> IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> \\
         python narrow.py nodes <set> <corpus> <cache> <folder> <the agent's search> <the pool's way>
         python narrow.py served <set> <corpus> <cache> <folder>
-    IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> python narrow.py timed <set> <corpus> [<folder>]
+    IG_API_URL=<the proxy> IG_API_TOKEN=<a reader's> python narrow.py timed <set> <corpus> [<folder> [<row> ...]]
 
 `<set>` and `<folder>` are those of `places.py`. `<cache>`, a folder outside git, keeps the corpus's vectors and those
 of its windows (`windows.py`) by unit, `<sentences>.<step>`: `vectors` writes them, embedded by the corpus's own
@@ -87,7 +87,7 @@ FAR = 10**9  # the place of a passage that is not among the candidates
 FIRST = (20, 50, 200)  # of the passages, those that the shares are read in
 FLIGHTS = (1, 4, 8)  # calls at once
 TIMES = {"POST /search": 48, "POST /nodes:search": 48, "POST /nodes:search under a parent": 48}
-TIMES |= {"a search for 12 things": 8}
+TIMES |= {"a search for 12 things": 24}
 MODES = {"bridge": True, "hybrid": False}  # whether the candidates are ranked by the service's bridge query
 AT_ONCE = 8  # requests at the gateway, which its embeddings route takes at once, and questions read at once
 RANKS = 60  # what a place is added to, so that the first does not outweigh the next ones
@@ -619,14 +619,16 @@ def clocked(call: Callable[[int], object], flight: int, times: int) -> list[floa
 
 def by_words(answer: httpx.Response) -> None:
     """Ends a reading at an answer by words alone, which leaves out the embedding and the scan of the vectors. Every
-    answer is looked at: the agent's search tells of its first thing alone how it was answered."""
+    answer is looked at, and each of those to a request for several questions: the agent's search tells of its first
+    thing alone how it was answered."""
     answer.read()
-    if answer.is_success and answer.json().get("mode_used") == "lexical":
+    found = answer.json() if answer.is_success else {}
+    if any(one.get("mode_used") == "lexical" for one in (found, *found.get("answers", []))):
         raise SystemExit(f"{answer.url.path}: answered by words alone, so the question was not embedded")
 
 
-def timed(of: str, corpus: str, folder: str = "") -> int:
-    """How long the searches of a served corpus take, some at once."""
+def timed(of: str, corpus: str, folder: str = "", *only: str) -> int:
+    """How long the searches of a served corpus take, some at once: all of `TIMES`, or `only` those named."""
     texts = [text for _, text in places.suite(Path(folder))] if of == "lifelong" else []
     asked = texts or [one["question"] for one in told(of)["questions"]]
     headers = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
@@ -648,7 +650,7 @@ def timed(of: str, corpus: str, folder: str = "") -> int:
         calls += [partial(post, "nodes:search", level=1), partial(post, "nodes:search", level=1, parent=widest), twelve]
         lines = []
         for (name, times), call in zip(TIMES.items(), calls, strict=True):
-            for flight in FLIGHTS:
+            for flight in FLIGHTS if not only or name in only else ():
                 took = clocked(call, flight, times)
                 middle, most = (float(np.quantile(took, one, method="inverted_cdf")) for one in (0.5, 0.95))
                 lines.append([name, str(flight), str(times), *(f"{one:.2f}" for one in (middle, most, took[-1]))])

@@ -172,6 +172,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /subgraph` | `seeds` (up to 20 `node_ref`), `hops` (1 or 2), `relations`, `max_nodes`, `max_edges` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, ordinal, char_start, char_end, document, section, concepts[], entities[], retired}`, `basis` |
 | `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?, scope?, reach?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet, document: {ref, title, date, kind}}`, `mode_used`, `basis`; with a scope also `scope_size`, `resolved` and each result's `in_scope` |
+| `POST /search:batch` | `{queries: [1 to 12 questions], mode, k, explain?, scope?, reach?}` | `answers[]`, one for each question in the order of `queries`, each what `POST /search` answers for it alone (section 7.3; PL-203) |
 | `POST /nodes/{node_ref}/summary` | as [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) | forwarded to `description-api`; the stream is passed through |
 | `GET /status` | — | newest sealed batch, epoch, run, served layout, the map's state, pipeline lag, bound profiles |
 | `GET /health-report` | `run_id` (default: the served run) | the markers of `analytics_api.health_reports_v1` (role `operator`) |
@@ -556,6 +557,25 @@ inside one domain finds what its names lead to in another. `reach` without a sco
 corpus. ponytail: each scoped search scores every hit of the corpus and reads the scope's vectors one by one; a lexical
 function that takes the scope's condition, and a vector index, when that is too slow.
 
+[Proposed, PL-203] **Several questions in one request.** `POST /search:batch` takes up to 12 questions under one mode,
+`k`, scope and reach, and answers each as `POST /search` answers it alone, in the order asked. It saves what the
+questions share. Their vectors come from the gateway in one request, or in as many as the route's `max_batch` asks
+for. Without a scope the dense candidates of all of them come from one pass over the corpus's vectors,
+`ingestion_api.dense_searches_v1` ([02 §6.4](02-ingestion-ssd.md#64-read-contracts)), where a request each would scan
+them once a question. The words, the keyed reads and the bridge step run for each question in turn, in the request's
+one snapshot; inside a scope so do the dense candidates, by the scope's own statement. A question whose vector the
+gateway does not give is answered by `lexical` and says so in its own `mode_used`, and the others are answered as
+asked. A request that would be refused for one of its questions is refused whole. [Measured] Over 44,066 passages a
+pass for twelve vectors takes 0.9 s where a scan for one takes 0.36 s. The words of a question take 0.51 s and are
+read for each by itself, so the caller that wants twelve answers soonest still sends them in a few requests at once
+([report](../../reports/scalable-navigation.md)).
+
+An answer is the single request's for the same vector of its question, to the last bit. [Measured] The stack's model
+server gives a text a vector that differs by about a thousandth of a radian with the texts beside it in a request,
+as it gives a passage by its batch. So over the 44,066 passages the scores of twelve questions asked together lay
+within 0.0003 of those asked alone: the first 20 passages of each were the same in the same order, in `bridge` and
+in `hybrid`, and among the first 100 near ties changed places.
+
 ### 7.4 Bounded expansion
 
 `/neighbors` and `/subgraph` are fixed SQL statements over the read contracts: a recursive query with a depth limit,
@@ -748,12 +768,13 @@ document when a corpus makes that slow.
 else, on a made-up corpus, the first five communities hold 0.83 of its sentences; by the cosine to the topics'
 centres, which this replaces, they held 0.13. On the made-up corpus that was kept apart, read once, they hold 0.50
 where the centres held 0.21. On a real corpus of 44,066 chunks they hold 0.61 of a subject's passages where the
-centres held 0.69. A call costs a search: there 1.09 s at the median and 1.26 s for 95 in 100, and 2.70 and 3.15 s
+centres held 0.69. A call costs a search: there 0.98 s at the median and 1.19 s for 95 in 100, and 2.19 and 3.03 s
 with eight at once, where it took 0.10 and 0.15 s at the median; under a `parent`, the widest of the map's top
-level, 0.78 and 0.94 s, and 1.24 and 1.71 s with eight at once.
+level, 0.81 and 1.21 s, and 1.25 and 1.70 s with eight at once. Those are read with the scan of migration 0049
+(PL-203); before it a call took 1.09 and 1.26 s, and 2.70 and 3.15 s with eight at once.
 
 ponytail: the pool comes from the two scans of a search, of the words and of every vector of the corpus, and the count
-itself takes 0.01 s; an index of the vectors when a corpus makes the scans slow (issue #534).
+itself takes 0.01 s; an index of the vectors when a corpus makes the scans slow (issue #542).
 
 ---
 
@@ -774,7 +795,10 @@ A start-up check compares the corpus's `embedding` profile with what the gateway
 start-up check, the comparison runs with each `hybrid` or `bridge` search, before its question is embedded, since
 corpora are bound after start-up. A search is answered by `lexical` when the route does not match, when the gateway
 fails or answers outside its contract (a vector that is not finite or is zero among it), or when it does not answer within
-`IG_NAVIGATION_SEARCH_DEADLINE`, which bounds the connect and each read and write of each of the two requests. The
+`IG_NAVIGATION_SEARCH_DEADLINE`, which bounds the connect and each read and write of each of the two requests.
+[Proposed, PL-203] Where the provider refuses a request for one of its texts, as a filter before a model server
+does, the gateway is asked for a text that says nothing and then for the texts by halves, each request under the
+same deadline: of several questions the refused one alone is answered by `lexical`. The
 search holds no database connection while it waits. The status endpoint reports what the database shows, an unbound
 or centring profile, and not the route (PL-45). [Proposed] The same holds
 for a profile that centres vectors (`centring` other than `none`,
@@ -991,6 +1015,10 @@ Acceptance criteria:
 11. [Proposed, PL-202] The nodes come by the number of the question's best passages that they hold, the first of a
     `hybrid` search for it, a passage once in a community; no dormant topic is found, and with a `parent` the passages
     are its own and no node is outside it.
+12. [Proposed, PL-203] Each of several questions asked in one request is answered as a request of its own answers it,
+    in every mode, with a scope and without, and with `explain`; a question that cannot be embedded is answered by
+    words while the others are answered as asked; the gateway gets one request for all the vectors, or one for each
+    `max_batch` of them.
 
 Criteria 6 to 10 are tests on the fixture's corpus, and were read on a corpus of 44,066 chunks on 2026-12-25 by
 `tools/compose/scope_gate.py`: every answer holds them, but a facet by entity was now and then cancelled at the timeout

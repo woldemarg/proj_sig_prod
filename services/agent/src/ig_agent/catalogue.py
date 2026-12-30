@@ -9,7 +9,9 @@ another agent would be its second caller (§6.1).
 import json
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from contextvars import copy_context
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import partial
@@ -23,7 +25,7 @@ from ig_common.http import ApiError
 from ig_common.scope import CLAUSES, FORMS, REFERENCES, ChunkRef, Label, ReadRef, Scope, Strict, sendable
 from pydantic import AfterValidator, Field, StringConstraints, ValidationError, WrapValidator
 
-from ig_agent.navigation import Navigation, Reader
+from ig_agent.navigation import AT_ONCE, Navigation, Reader
 from ig_agent.nodes import (
     Describe,
     FindNodes,
@@ -363,19 +365,28 @@ def way_on(by: str, items: list[dict[str, Any]]) -> str:
 
 def search(call: Call, asked: Search) -> Result:
     """Each of the things that a query names is looked for by itself, since one search for all of them finds what is
-    near to none; the best of each come first, and each result says what it was found `for`. Of those that were left
-    out it names as many as the query itself has room for: joined words stand in many things, and in one query once."""
-    body = asked.model_dump(by_alias=True, exclude_none=True)
+    near to none; the best of each come first, and each result says what it was found `for`. They are asked for in as
+    many requests as the client has places, at once and in equal parts, since navigation reads its vectors once for the
+    things of a request; each request runs in a copy of the call's context, as the calls of a reply do. Of those that
+    were left out it names as many as the query itself has room for: joined words stand in many things, and in one
+    query once."""
+    body = asked.model_dump(by_alias=True, exclude_none=True, exclude={"query"})
     named_in = things(asked.query)
     several = len(named_in) > 1
     if asked.scope is None or asked.mode != "bridge":  # where it means nothing and is refused
         body.pop("reach", None)
     if several:
         body["k"] = max(2, asked.k // len(named_in))
-    answers = []
-    for thing in named_in[:SOUGHT]:
-        call.look()
-        answers.append(call.ask("search", body | {"query": thing}))
+    sought = named_in[:SOUGHT]
+
+    def looked_for(some: tuple[str, ...]) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = call.ask("search:batch", body | {"queries": some})["answers"]
+        return found
+
+    with ThreadPoolExecutor(AT_ONCE) as requests:
+        parts = batched(sought, -(-len(sought) // AT_ONCE), strict=False)
+        asked_for = [requests.submit(copy_context().run, looked_for, some) for some in parts]
+        answers = [one for part in asked_for for one in part.result()]
     found = dict[int, dict[str, Any]]()
     for at in zip_longest(*[answer["results"] for answer in answers]):
         for thing, one in zip(named_in, at, strict=False):

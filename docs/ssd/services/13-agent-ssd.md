@@ -193,7 +193,7 @@ same tools for another agent would copy nothing of it.
 
 | Tool | Navigation's operation | The result opens with | and lists |
 |---|---|---|---|
-| `search` | `POST /search` ([07 §7.3](07-navigation-ssd.md#73-search)), once for each thing that the query names | `mode_used`, `not_looked_for` | `results`: `ref`, `rank`, `score`, `for`, `role`, `via`, `in_scope`, the document, the snippet |
+| `search` | `POST /search:batch` ([07 §7.3](07-navigation-ssd.md#73-search)), the things that the query names in at most four requests at once | `mode_used`, `not_looked_for` | `results`: `ref`, `rank`, `score`, `for`, `role`, `via`, `in_scope`, the document, the snippet |
 | `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `chars`, `truncated`, `left` | `extracts`: the document, `complete`, `next`, the text of each chunk under its reference |
 | `find_entities` | `POST /entities:search` | `total` | `entities`: `ref`, `name`, `label`, `match`, `chunks` (in a scope), the two degrees, `anchor_status`; `status` and `became` of one that is not active |
 | `find_nodes` | `POST /nodes:search` | `mode_used`, `total`, `truncated` | `nodes`: `ref`, `title`, five leading `terms`, `size`, `score`, `community`, `domain`, `concepts` |
@@ -254,6 +254,10 @@ a node is called is its title or, without one, its three leading terms.
   of each come first, each with the thing it was found `for`; they share the number asked for, two each at the least,
   twelve things at the most, and `not_looked_for` names the rest, as many as the query itself has room for, and counts
   what is left of them. That is the model's way to say so: a reader's own question is one thing, whatever it says.
+  The things go to navigation in as many requests as its client has places, four, at once and in equal parts, each
+  request with the things of its part (`POST /search:batch`; PL-203): asked one after another, twelve things over
+  44,066 passages took 14 s, and so they take under 4 s ([report](../../reports/scalable-navigation.md)). The
+  call fails as its first request to fail does.
 - **A query that holds an `AND` too is read as a model means it**: brackets first, then `AND`, then `OR`, and what an
   `AND` joins is one thing, its words together. `a OR b AND (x OR y)` looks for `a`, `b x` and `b y`. A phrase in quotes
   is one word whatever stands in it, and what stands beside a bracket is joined to each of its alternatives. A bracket

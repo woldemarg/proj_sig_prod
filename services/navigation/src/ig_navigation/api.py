@@ -26,6 +26,7 @@ import math
 import uuid
 from collections.abc import Iterator
 from functools import partial
+from itertools import batched
 from typing import Annotated, Any, Literal
 
 import httpx
@@ -86,6 +87,7 @@ READS = {
 CALLS = [
     "ingestion_api.lexical_search_v1(text, text, integer)",
     "ingestion_api.dense_search_v1(text, public.vector, integer)",
+    "ingestion_api.dense_searches_v1(text, public.vector[], integer)",
     "ingestion_api.lexical_match_v1(text, text[])",
 ]
 SERVED_METRICS = """
@@ -296,13 +298,25 @@ class EntityTypes(BaseModel):
     labels: list[str]
 
 
-class SearchRequest(Strict):
-    query: Annotated[str, StringConstraints(min_length=1, max_length=2000), AfterValidator(sendable)]
+Question = Annotated[str, StringConstraints(min_length=1, max_length=2000), AfterValidator(sendable)]
+
+
+class Searched(Strict):
+    """What a search is asked beside its question."""
+
     mode: search.Mode
     k: Annotated[int, Field(ge=1, le=100)] = 10
     explain: bool = False
     scope: Scope | None = None
     reach: search.Reach | None = None
+
+
+class SearchRequest(Searched):
+    query: Question
+
+
+class SearchBatchRequest(Searched):
+    queries: Annotated[list[Question], Field(min_length=1, max_length=search.ASKED)]
 
 
 class SearchScores(BaseModel):
@@ -329,6 +343,10 @@ class SearchResponse(BaseModel):
     scope_size: ScopeSize | None = None
     resolved: list[Resolved] | None = None
     basis: Basis
+
+
+class SearchBatchResponse(BaseModel):
+    answers: list[SearchResponse]
 
 
 class NotModified(Exception):
@@ -424,29 +442,40 @@ def bound(conn: http.Conn, corpus: str, kind: str) -> dict[str, Any]:
 
 
 def embedded(
-    embedder: httpx.Client | None, config: dict[str, Any] | None, text: str, input_type: Literal["query", "passage"]
-) -> list[float] | None:
-    """The question's vector under the corpus's embedding profile `config`; None where dense search is refused for
-    the profile (unbound, centring, not the gateway's route) or the gateway does not answer with one within its
-    deadline (07 §8). ponytail: a search asks the gateway twice, the route and the vector, the deadline bounding the
+    embedder: httpx.Client | None,
+    config: dict[str, Any] | None,
+    texts: list[str],
+    input_type: Literal["query", "passage"],
+) -> list[list[float] | None]:
+    """The questions' vectors under the corpus's embedding profile `config`, asked for in one request of the gateway,
+    or in as few as its route takes them. None for each where dense search is refused for the profile (unbound,
+    centring, not the gateway's route) or the gateway does not answer within its deadline (07 §8), and for one that
+    the provider refuses by itself or whose vector is not finite or has no direction. ponytail: a search asks the
+    gateway twice, the route and the vectors, and again by halves where a text is refused, the deadline bounding the
     connect and each read and write of each; keep the route check per profile if its latency matters."""
+    nothing: list[list[float] | None] = [None] * len(texts)
     try:
         profile = gateway.Embedding.model_validate(config)
     except ValidationError:
-        return None
+        return nothing
     if embedder is None or profile.centring != "none":
-        return None
+        return nothing
     call = partial(gateway.request, embedder)
     try:
-        gateway.check_route(call, profile)
-        [vector] = gateway.vectors(call, profile, [text], input_type)
-        if not all(math.isfinite(value) for value in vector) or not any(vector):
-            raise ValueError("the vector is not finite, or has no direction")
+        most = gateway.check_route(call, profile).get("max_batch") or len(texts)
+        found = [
+            one
+            for some in batched(texts, most, strict=False)
+            for one in gateway.vectors_or_none(call, profile, [*some], input_type)
+        ]
+        vectors = [one if one and all(map(math.isfinite, one)) and any(one) else None for one in found]
     except (JobFailed, ValueError, KeyError, TypeError) as failure:  # also an answer that is not the contract's
         reason = failure.code if isinstance(failure, JobFailed) else type(failure).__name__
         log.warning("the question is not embedded: the search is lexical", extra={"code": reason})
-        return None
-    return vector
+        return nothing
+    if None in vectors:
+        log.warning("the question is not embedded: the search is lexical", extra={"code": "ValueError"})
+    return vectors
 
 
 def _snapshot(conn: Connection) -> Iterator[http.Conn]:
@@ -730,6 +759,55 @@ def get_health_report(
     return HealthReport(run_id=run, markers=[Marker(**row) for row in markers])
 
 
+def searched(request: Request, corpus_id: str, body: Searched, asked: list[str]) -> list[SearchResponse]:
+    """The answer of a search to each of the questions `asked`, as `body` asks for them: their vectors from one request
+    of the gateway, their answers out of one snapshot."""
+    if body.reach and (body.scope is None or body.mode != "bridge"):
+        raise http.ApiError("invalid_request", "`reach` goes with a scope, in the bridge mode")
+    pool = request.app.state.pool
+    with pool.connection() as conn:  # released while the gateway embeds the questions
+        corpus = http.corpus(conn, corpus_id)
+        embedding = bound(conn, corpus, "embedding")
+    embedder, candidates = request.app.state.search
+    nothing: list[list[float] | None] = [None] * len(asked)
+    queries = nothing if body.mode == "lexical" else embedded(embedder, embedding.get("config"), asked, "query")
+    # The embedding profile cannot change meanwhile: a corpus changes it only before its first seal, with no chunk yet.
+    # A `reresolve` rebinds the resolution profile after seals, so it is read in the snapshot of the forms it governs.
+    with pool.connection() as connection, snapshot(connection) as conn:
+        longest = bound(conn, corpus, "resolution").get("config", {}).get("max_form_words")
+        [newest] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
+        basis = Basis(epoch=newest["epoch"], run_id=newest["run_id"])
+        profile = embedding.get("profile_id")
+        scope = compiled(conn, corpus, basis.run_id, body.scope) if body.scope else None
+        reach = body.reach or "scope"
+        found = search.find_each(
+            conn, corpus, asked, body.mode, queries, profile, longest, candidates, body.k, scope, reach
+        )
+        answers = []
+        for text, query, (hits, size) in zip(asked, queries, found, strict=True):
+            named = {"corpus": corpus, "chunks": [hit.chunk_id for hit in hits]}
+            passages = {row["chunk_id"]: row for row in conn.execute(search.PASSAGES, named)}
+            texts = {chunk: row.pop("text") for chunk, row in passages.items()}
+            via = {hit.chunk_id: hit.via for hit in hits if hit.via}
+            snippets = preview.shown(conn, corpus, texts, body.scope, scope, text, via)
+            results = []
+            for rank, hit in enumerate(hits, 1):
+                passage, snippet = passages[hit.chunk_id], snippets[hit.chunk_id]
+                result = SearchResult(**passage, snippet=snippet, score=hit.score, rank=rank, role=hit.role)
+                if hit.via is not None:  # an assigned field is set, and `exclude_unset` keeps it
+                    result.via = [f"entity:{entity}" for entity in hit.via]
+                if scope:
+                    result.in_scope = hit.in_scope
+                if body.explain:
+                    result.scores = SearchScores(dense=hit.dense, lexical=hit.lexical, bonus=hit.bonus)
+                results.append(result)
+            answer = SearchResponse(results=results, mode_used=body.mode if query else "lexical", basis=basis)
+            if scope and size:
+                answer.scope_size, answer.resolved = ScopeSize(**size), scope.resolved
+            answers.append(answer)
+    return answers
+
+
 @router.post(
     "/search",
     tags=["search"],
@@ -738,45 +816,22 @@ def get_health_report(
     responses=http.errors(400, 401, 403, 404),
 )
 def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: Request) -> SearchResponse:
-    if body.reach and (body.scope is None or body.mode != "bridge"):
-        raise http.ApiError("invalid_request", "`reach` goes with a scope, in the bridge mode")
-    pool = request.app.state.pool
-    with pool.connection() as conn:  # released while the gateway embeds the question
-        corpus = http.corpus(conn, corpus_id)
-        embedding = bound(conn, corpus, "embedding")
-    embedder, candidates = request.app.state.search
-    query = None if body.mode == "lexical" else embedded(embedder, embedding.get("config"), body.query, "query")
-    mode = body.mode if query else "lexical"
-    # The embedding profile cannot change meanwhile: a corpus changes it only before its first seal, with no chunk yet.
-    # A `reresolve` rebinds the resolution profile after seals, so it is read in the snapshot of the forms it governs.
-    with pool.connection() as connection, snapshot(connection) as conn:
-        longest = bound(conn, corpus, "resolution").get("config", {}).get("max_form_words")
-        [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
-        profile = embedding.get("profile_id")
-        scope = compiled(conn, corpus, basis["run_id"], body.scope) if body.scope else None
-        hits, size = search.find(
-            conn, corpus, body.query, mode, query, profile, longest, candidates, body.k, scope, body.reach or "scope"
-        )
-        named = {"corpus": corpus, "chunks": [hit.chunk_id for hit in hits]}
-        passages = {row["chunk_id"]: row for row in conn.execute(search.PASSAGES, named)}
-        texts = {chunk: row.pop("text") for chunk, row in passages.items()}
-        via = {hit.chunk_id: hit.via for hit in hits if hit.via}
-        snippets = preview.shown(conn, corpus, texts, body.scope, scope, body.query, via)
-    results = []
-    for rank, hit in enumerate(hits, 1):
-        passage, snippet = passages[hit.chunk_id], snippets[hit.chunk_id]
-        result = SearchResult(**passage, snippet=snippet, score=hit.score, rank=rank, role=hit.role)
-        if hit.via is not None:  # an assigned field is set, and `exclude_unset` keeps it
-            result.via = [f"entity:{entity}" for entity in hit.via]
-        if scope:
-            result.in_scope = hit.in_scope
-        if body.explain:
-            result.scores = SearchScores(dense=hit.dense, lexical=hit.lexical, bonus=hit.bonus)
-        results.append(result)
-    answer = SearchResponse(results=results, mode_used=mode, basis=Basis(epoch=basis["epoch"], run_id=basis["run_id"]))
-    if scope and size:
-        answer.scope_size, answer.resolved = ScopeSize(**size), scope.resolved
+    [answer] = searched(request, corpus_id, body, [body.query])
     return answer
+
+
+@router.post(
+    "/search:batch",
+    tags=["search"],
+    operation_id="searchBatch",
+    response_model=SearchBatchResponse,
+    response_model_exclude_unset=True,  # as of each answer of `/search`
+    responses=http.errors(400, 401, 403, 404),
+)
+def post_search_batch(
+    who: Reader, corpus_id: CorpusId, body: SearchBatchRequest, request: Request
+) -> SearchBatchResponse:
+    return SearchBatchResponse(answers=searched(request, corpus_id, body, body.queries))
 
 
 def create(

@@ -293,7 +293,7 @@ def search_nodes(
         corpus = http.corpus(conn, corpus_id)  # once: an alias may move while the gateway answers (10 §9)
         embedding = bound(conn, corpus, "embedding")
     embedder, candidates = request.app.state.search
-    vector = embedded(embedder, embedding.get("config"), body.query, "query")  # the vector that `search` ranks by
+    [vector] = embedded(embedder, embedding.get("config"), [body.query], "query")  # the one `search` ranks by
     with pool.connection() as connection, snapshot(connection) as conn:
         _, basis = opened(conn, corpus)
         profile, limit = embedding.get("profile_id"), bounded(request, body.limit)

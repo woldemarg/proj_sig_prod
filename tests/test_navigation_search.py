@@ -36,6 +36,9 @@ FORMS = ["kappa", "lambda mu", "nu", "xi omicron", "pi"]  # name forms; `nu` is 
 RESOLUTION = {"type": "exact", "max_form_words": 6, "min_form_chars": 3, "numeric_forms": False}
 _contract = yaml.safe_load((Path(__file__).parents[1] / "docs/ssd/contracts/navigation.openapi.yaml").read_text())
 RESPONSE = Draft202012Validator({"$ref": "#/components/schemas/SearchResponse", "components": _contract["components"]})
+SEVERAL = Draft202012Validator(
+    {"$ref": "#/components/schemas/SearchBatchResponse", "components": _contract["components"]}
+)
 
 
 def generated(url: str, size: int = 40, seed: int = 0) -> SimpleNamespace:
@@ -188,6 +191,15 @@ def asked(c: TestClient, query: str, mode: str, k: int = 100, **body: Any) -> di
     assert answer.status_code == 200, answer.text
     found: dict[str, Any] = answer.json()
     RESPONSE.validate(found)
+    return found
+
+
+def each(c: TestClient, queries: list[str], mode: str, k: int = 100, **body: Any) -> list[dict[str, Any]]:
+    """The answers to several questions asked in one request."""
+    answer = c.post(f"{C}/search:batch", json={"queries": queries, "mode": mode, "k": k, **body}, headers=READER)
+    assert answer.status_code == 200, answer.text
+    SEVERAL.validate(answer.json())
+    found: list[dict[str, Any]] = answer.json()["answers"]
     return found
 
 
@@ -384,6 +396,118 @@ def test_search_falls_back_to_lexical_when_the_query_cannot_be_embedded_as_the_v
     with connect(url) as admin:
         admin.execute("DELETE FROM pipeline.corpus_profiles WHERE kind = 'embedding'")
     assert fallback(Gateway()) == lexical
+
+
+QUESTIONS = ["alpha kappa", "gamma", "Lambda Mu delta nu", "omega", "alpha kappa"]  # one in no text, one twice
+
+
+def vectors_of(g: SimpleNamespace) -> dict[str, list[float]]:
+    """A vector of its own for each of `QUESTIONS`, between two chunks' vectors."""
+    mixed = {text: g.x[2 * at] + 0.5 * g.x[2 * at + 1] for at, text in enumerate(dict.fromkeys(QUESTIONS))}
+    return {text: (vector / np.linalg.norm(vector)).tolist() for text, vector in mixed.items()}
+
+
+@needs_database
+@pytest.mark.parametrize("mode", ["bridge", "hybrid", "lexical"])
+def test_each_of_several_questions_is_answered_as_a_search_for_it_alone(
+    url: str, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    g = generated(url)
+    fake, vectors = Gateway(), vectors_of(g)
+    fake.vector = vectors.__getitem__
+    scope = {"all": [{"in": [f"chunk:{chunk}" for chunk in g.chunks[::3]]}]}
+    asks: list[dict[str, Any]] = [{"k": 7, "explain": True}, {"k": 3}, {"scope": scope}]
+    asks += [{"scope": scope, "reach": "corpus", "explain": True}] * (mode == "bridge")
+    with client(url, fake, 5) as c:  # five candidates a list: the lists of two questions differ
+        alone = [[asked(c, one, mode, **given) for one in QUESTIONS] for given in asks]
+        assert len({json.dumps(found["results"]) for found in alone[0]}) == len(set(QUESTIONS))
+        fake.requests.clear()
+        monkeypatch.setattr(search, "DENSE", "SELECT 1 / 0")  # several are not read one by one
+        for given, want in zip(asks[:2], alone, strict=False):
+            assert each(c, QUESTIONS, mode, **given) == want, given
+        monkeypatch.undo()
+        monkeypatch.setattr(
+            search, "DENSES", "SELECT 1 / 0"
+        )  # a scope reads its own vectors, and one question its list
+        for given, want in zip(asks[2:], alone[2:], strict=True):
+            assert each(c, QUESTIONS, mode, **given) == want, given
+        assert each(c, QUESTIONS[:1], mode, k=7, explain=True) == alone[0][:1]
+    said = [QUESTIONS] * len(asks) + [QUESTIONS[:1]]
+    assert fake.requests == ([] if mode == "lexical" else said)  # one request of the gateway for all of them
+
+
+@needs_database
+def test_a_question_that_cannot_be_embedded_is_answered_by_words_and_the_others_as_they_are(url: str) -> None:
+    g = generated(url)
+    fake, vectors = Gateway(), vectors_of(g)
+    fake.vector = lambda text: [0.0] * DIMENSIONS if text == "gamma" else vectors[text]  # of no direction
+    with client(url, fake) as c:
+        alone = [asked(c, one, "bridge", k=7) for one in QUESTIONS]
+        assert each(c, QUESTIONS, "bridge", k=7) == alone
+        assert [found["mode_used"] for found in alone] == ["bridge", "lexical", "bridge", "bridge", "bridge"]
+        fake.route |= {"max_batch": 2}  # the route takes two texts a request
+        fake.requests.clear()
+        assert each(c, QUESTIONS, "bridge", k=7) == alone
+        assert fake.requests == [QUESTIONS[:2], QUESTIONS[2:4], QUESTIONS[4:]]
+
+    class Refusing(Gateway):
+        """Before the model server stands a filter that refuses a request which holds `gamma`."""
+
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/v1/embeddings" and "gamma" in json.loads(request.content)["input"]:
+                refusal = {"code": "upstream_error", "message": "refused", "retryable": False}
+                return httpx.Response(502, json={"error": refusal})
+            return super().__call__(request)
+
+    refusing = Refusing()
+    refusing.vector = lambda text: vectors.get(text, vectors["omega"])  # and of the text that says nothing
+    with client(url, refusing) as c:
+        assert [asked(c, one, "bridge", k=7) for one in QUESTIONS] == alone
+        assert each(c, QUESTIONS, "bridge", k=7) == alone  # the refused one alone goes by words
+    down = Gateway()
+    down.down = 2
+    with client(url, down) as c:
+        found = each(c, QUESTIONS, "hybrid", k=7)
+        assert [one["mode_used"] for one in found] == ["lexical"] * len(QUESTIONS)
+        assert found == [asked(c, one, "lexical", k=7) for one in QUESTIONS]
+
+
+@needs_database
+def test_each_of_several_questions_shows_its_passages_by_its_own_words(url: str) -> None:
+    generated(url)
+    with connect(url) as admin:  # a word at the end of every passage, past what a preview shows from its beginning
+        admin.execute(
+            "UPDATE ingestion.chunks SET text = text || %s", (" Nothing of use is said here." * 9 + " sigma",)
+        )
+    with client(url, Gateway()) as c:
+        first, last = each(c, ["alpha", "sigma"], "lexical", k=5)
+        assert first["results"] and not any("sigma" in one["snippet"] for one in first["results"])
+        assert last["results"] and all("sigma" in one["snippet"] for one in last["results"])
+
+
+@needs_database
+def test_a_request_for_several_questions_is_held_to_the_rules_of_one(url: str) -> None:
+    generated(url)
+    with client(url, Gateway()) as c:
+        for refused in [
+            {"queries": []},
+            {"queries": ["a"] * 13},
+            {"queries": ["a", ""]},
+            {"queries": ["a", "b\0"]},
+            {"queries": "a"},
+            {"query": "a"},
+            {"k": 0},
+            {"mode": "dense"},
+            {"reach": "corpus"},  # without a scope
+            {"scope": {"all": [{"in": ["chunk:1"]}]}, "reach": "corpus", "mode": "hybrid"},
+        ]:
+            body = {"queries": ["alpha"], "mode": "bridge"} | refused
+            answer = c.post(f"{C}/search:batch", json=body, headers=READER)
+            assert answer.status_code == 400 and answer.json()["error"]["code"] == "invalid_request", refused
+        assert len(each(c, ["alpha"] * 12, "lexical", k=1)) == 12
+        assert c.post(f"{C}/search:batch", json={"queries": ["a"], "mode": "hybrid"}).status_code == 401
+        other = c.post("/v1/corpora/none/search:batch", json={"queries": ["a"], "mode": "hybrid"}, headers=READER)
+        assert other.status_code == 404
 
 
 @needs_database

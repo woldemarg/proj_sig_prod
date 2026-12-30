@@ -207,6 +207,37 @@ def test_dense_search_returns_the_nearest_current_chunks_of_the_bound_embedding_
     assert found == [(near, pytest.approx(1 / 1.25**0.5)), (far, pytest.approx(0.5 / 1.25**0.5))]
 
 
+def test_a_dense_search_for_several_vectors_gives_each_the_rows_of_a_search_for_it_alone(url: str) -> None:
+    assert bind(url, "c", "p", embedding={}) == {"embedding": EMBEDDING}
+    with connect(url, "ingestion") as conn:
+        current = add(conn, "a", [0, 1, 2, 3, 0, 1])  # two pairs of one vector each: ties, which the id breaks
+        [retired] = add(conn, "b", [0])
+        [unbound] = add(conn, "e", [2])
+        conn.execute(VECTOR, ("c", unbound, OTHER, unit(0)))
+        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1")
+        conn.execute("UPDATE ingestion.chunks SET retired_batch_seq = 2 WHERE chunk_id = %s", (retired,))
+        add(conn, "f", [0])  # ready, not sealed yet: not current
+    queries = ["[1.0, 0.5, 0.0, 0.0]", "[0.0, 0.2, 0.9, 0.1]", "[1.0, 0.5, 0.0, 0.0]", "[0.3, 0.3, 0.3, 0.3]"]
+    several = (
+        "SELECT * FROM ingestion_api.dense_searches_v1('c', %s::vector[], %s) ORDER BY ordinal, cosine DESC, chunk_id"
+    )
+    with connect(url, "navigation") as conn, conn.cursor() as cur:
+        for k in (1, 3, 100):
+            alone = [
+                cur.execute("SELECT * FROM ingestion_api.dense_search_v1('c', %s, %s)", (one, k)).fetchall()
+                for one in queries
+            ]
+            found = cur.execute(several, (queries, k)).fetchall()
+            assert [column.name for column in cur.description or ()] == ["ordinal", "chunk_id", "cosine"]
+            assert found == [(place, *row) for place, rows in enumerate(alone, 1) for row in rows], k  # to the last bit
+        assert {chunk for chunk, _ in alone[0]} == {*current, unbound}  # at 100 every current chunk of the profile
+        assert cur.execute(several, ([], 3)).fetchall() == []
+        gapped = cur.execute(several, ([queries[0], None, queries[1]], 3)).fetchall()  # a null among them finds nothing
+        assert gapped == [(place, *row) for place, rows in ((1, alone[0][:3]), (3, alone[1][:3])) for row in rows]
+        with pytest.raises(errors.DataException):  # of another length than the stored ones, as for one vector
+            cur.execute(several, (["[1.0, 0.5]"], 3))
+
+
 def test_a_seal_refuses_to_run_outside_a_transaction(url: str) -> None:
     with connect(url, "ingestion") as conn, pytest.raises(psycopg.ProgrammingError):
         sealing.seal(conn, "c")  # each statement would commit alone, and the seal lock with it

@@ -499,6 +499,17 @@ def test_the_searches_of_a_served_corpus_are_timed_one_four_and_eight_at_once(
     told = capsys.readouterr().out
     for name in ("POST /search", "POST /nodes:search", "POST /nodes:search under a parent", "a search for 12 things"):
         assert f"| {name} | 8 | 3 | 0.10 | 0.30 | 0.90 |" in told
+    del flown[:], posted[:]
+    only = ("a search for 12 things", "POST /nodes:search")  # the rows that are named, and no other
+    assert narrow.main("timed", of, "c", "f" if of == "lifelong" else "", *only) == 0
+    assert flown == [(1, 3), (4, 3), (8, 3)] * 2 and {path for path, _, _ in posted} == {"/v1/corpora/c/nodes:search"}
+    assert [line.split(" | ")[0] for line in capsys.readouterr().out.splitlines()[2:] if line] == [
+        *["| POST /nodes:search"] * 3,
+        *["| a search for 12 things"] * 3,
+    ]
+    assert narrow.TIMES["a search for 12 things"] == 3  # as it stands here; of the bench:
+    monkeypatch.undo()
+    assert narrow.TIMES["a search for 12 things"] == 24  # the calls that its rule is read over
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(200, json={"mode_used": "lexical"}), httpx.Response(500)])
@@ -517,24 +528,28 @@ def test_a_timed_call_that_fails_or_is_answered_by_words_alone_ends_the_reading(
 
 
 def test_every_thing_of_a_timed_search_has_to_be_embedded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The agent's search asks for each of its things by itself and tells of the first alone how it was answered."""
+    """The agent's search asks for several things in a request and tells of the first alone how it was answered."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(200, json={"nodes": [{"node_ref": "community:1", "size": 1}]})
         body = json.loads(request.content)
-        second = request.url.path.endswith("/search") and body["k"] != 20 and body["query"] == "second"
         basis = {"epoch": 1, "run_id": "00000000-0000-4000-8000-0000000000aa"}
-        return httpx.Response(200, json={"mode_used": "lexical" if second else "dense", "results": [], "basis": basis})
+        one = {"mode_used": "dense", "results": [], "basis": basis}
+        if not request.url.path.endswith("/search:batch"):
+            return httpx.Response(200, json=one)
+        by_words = [one | {"mode_used": "lexical" if thing == "second" else "dense"} for thing in body["queries"]]
+        return httpx.Response(200, json={"answers": by_words})
 
     client = httpx.Client
     monkeypatch.setattr(narrow.httpx, "Client", lambda **given: client(transport=httpx.MockTransport(answer), **given))
-    monkeypatch.setattr(narrow, "told", lambda of: {"questions": [{"question": one} for one in ("first", "second")]})
+    things = ["first", "second", *(f"thing{n}" for n in range(10))]  # `second` is never the first of its request
+    monkeypatch.setattr(narrow, "told", lambda of: {"questions": [{"question": one} for one in things]})
     monkeypatch.setattr(narrow, "TIMES", dict.fromkeys(narrow.TIMES, 1))
     monkeypatch.setattr(narrow, "FLIGHTS", (1,))
     monkeypatch.setenv("IG_API_URL", "http://a")
     monkeypatch.setenv("IG_API_TOKEN", "t")
-    with pytest.raises(SystemExit, match="/search: answered by words alone"):
+    with pytest.raises(SystemExit, match="/search:batch: answered by words alone"):
         narrow.main("timed", "s", "c")
 
 

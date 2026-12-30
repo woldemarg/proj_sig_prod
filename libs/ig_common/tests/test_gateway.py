@@ -34,10 +34,12 @@ def test_a_caller_names_itself_and_asks_for_query_vectors() -> None:
 
 def test_a_text_that_is_refused_costs_no_other_its_vector() -> None:
     asked: list[list[str]] = []
+    kinds: list[str] = []
 
     def call(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         texts = (body or {})["input"]
         asked.append(texts)
+        kinds.append((body or {})["input_type"])
         if "odd" in texts:
             raise JobFailed("upstream_error", "403", retryable=False)
         return {
@@ -49,6 +51,9 @@ def test_a_text_that_is_refused_costs_no_other_its_vector() -> None:
     # after the first refusal one text that says nothing is asked for, once: the provider does answer
     assert asked == [["1", "2", "odd", "4", "5"], ["a"], ["1", "2"], ["odd", "4", "5"], ["odd"], ["4", "5"]]
     assert gateway.vectors_or_none(call, PROFILE, ["odd"]) == [None]  # one asked for alone may be refused too
+    assert set(kinds) == {"passage"}
+    assert gateway.vectors_or_none(call, PROFILE, ["1", "odd"], "query") == [[1.0, 0.0], None]
+    assert kinds[-4:] == ["query"] * 4  # the two, the text that says nothing, and each of the two: all as queries
 
 
 @pytest.mark.parametrize(
