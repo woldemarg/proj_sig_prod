@@ -1,8 +1,7 @@
 # N2: scalable navigation
 
-**Status: in progress.** N2.1 and N2.2 are read without a model, 2026-12-30
-([report](../reports/scalable-navigation.md)); N2.3 was read the same day and builds
-nothing; N2.4 is not begun.
+**Status: read, 2026-12-30** ([report](../reports/scalable-navigation.md)). N2.1 and N2.2 are built and read without
+a model; N2.3 was read and builds nothing; N2.4 read both models and shows no gain in the answers.
 
 Milestone N2, epic #535, the one after [N1](narrow-subjects.md). Its structure is the owner's decision of 2026-12-30,
 taken with the decision not to merge N1's store of sentence windows
@@ -100,6 +99,12 @@ and the 18 of the lifelong corpus, against the recorded passes that N1 was held 
 
 N2.3 built nothing, so the cheap check has no communities named to follow. What it asks in their place, and with it
 whether the full reading is run, is fixed with the package's rules, before its first number.
+
+Read on 2026-12-30 for 3.60 USD. On `dev-cases-2` neither model called `find_nodes` in any of 16 sweeps, where 4 turns
+were set, so the 86 questions were not asked. On the lifelong corpus the answers are not behind in the documents of
+the subject that they cite. The small window was added with rules of its own: there Haiku is 0.096 behind the earlier
+build in one pass of each, p 0.045, and 0.028 behind over two, p 0.049. The rule of no harm fails, and whether N2.1
+is taken so is the owner's.
 
 ## Left out
 
