@@ -265,6 +265,12 @@ by each way that the agent's tools have of finding them, and by about the best t
   ([report](../docs/reports/agent-map-and-cases.md#the-map-of-a-real-corpus-a5h2-issue-499)). On `dev-cases-2` and
   `test-cases-2` S0a holds and S0b fails
   ([report](../docs/reports/agent-map-and-cases.md#the-corpus-held-to-its-rules)).
+- **Since `find_nodes` goes by the passages of a search** (2026-12-30). On `dev-cases-2` the five communities that it
+  puts first hold 0.83 of a subject's planted sentences where they held 0.13, and 0.82 of the passages of its papers
+  where they held 0.16; on `test-cases-2`, read once, 0.50 of the sentences where they held 0.21. Over the lifelong
+  corpus they hold 0.78 of a question on all 18 where they held 0.79, and are above the five largest on 10, as
+  before. S0b fails on all three still
+  ([report](../docs/reports/scalable-navigation.md#n21-find_nodes-by-the-passages-of-a-search-issue-514)).
 
 ### Narrow subjects
 

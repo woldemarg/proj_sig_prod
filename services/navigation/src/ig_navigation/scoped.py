@@ -291,10 +291,12 @@ def search_nodes(
     pool = request.app.state.pool
     with pool.connection() as conn:  # released while the gateway embeds the question
         corpus = http.corpus(conn, corpus_id)  # once: an alias may move while the gateway answers (10 §9)
-        embedding = bound(conn, corpus, "embedding").get("config")
-    vector = embedded(request.app.state.search[0], embedding, body.query, "passage")
+        embedding = bound(conn, corpus, "embedding")
+    embedder, candidates = request.app.state.search
+    vector = embedded(embedder, embedding.get("config"), body.query, "query")  # the vector that `search` ranks by
     with pool.connection() as connection, snapshot(connection) as conn:
         _, basis = opened(conn, corpus)
-        found = nodes.search(conn, corpus, basis.run_id, body, vector, bounded(request, body.limit))
+        profile, limit = embedding.get("profile_id"), bounded(request, body.limit)
+        found = nodes.search(conn, corpus, basis.run_id, body, vector, profile, candidates, limit)
     request.state.operation |= {"mode": found["mode_used"], "truncated": found["truncated"]}
     return NodeSearchResponse(**found, basis=basis)

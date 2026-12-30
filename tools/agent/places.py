@@ -15,7 +15,8 @@ lies in the few nodes of the map that lead for it. No model is asked.
 
 The nodes are those that the agent's own tools give:
 
-- **ranked**: the communities that `find_nodes` puts first for the question's words, by their best topic;
+- **ranked**: the communities that `find_nodes` puts first for the question's words: those that hold the most of
+  the best passages of a search for it;
 - **passages**: the communities that hold the most of the passages nearest to the question, which a turn opens with, as
   `facet` counts them;
 - **largest**: the largest communities, whatever is asked: what the other two have to beat;

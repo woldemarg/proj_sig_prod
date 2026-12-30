@@ -388,20 +388,6 @@ def test_a_turn_opens_with_the_agent_s_search_or_with_the_words_alone() -> None:
     assert map_.near("q0", mode="lexical") == {"chunk:13", "chunk:11"}  # those that hold a word of it
 
 
-def test_today_s_ranking_is_the_service_s_own_at_the_level_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
-    asked = []
-
-    def found(conn: Any, corpus: str, run: int, request: Any, vector: list[float], limit: int) -> dict[str, Any]:
-        asked.append((corpus, run, request.level, vector, limit))
-        return {"items": [{"ref": "community:1"}]}
-
-    one = bench((), [], Conn({"run_id": 3}))
-    one.embedded = lambda texts, input_type: [np.array([0.5, 0.25])] if (texts, input_type) == (["q"], "query") else []
-    monkeypatch.setattr(narrow.nodes, "search", found)
-    assert narrow.centred(one, "query", "q", 1) == narrow.centred(one, "query", "q", 0) == ["community:1"]
-    assert asked == [("c", 3, 1, [0.5, 0.25], 5), ("c", 3, 0, [0.5, 0.25], 5)]
-
-
 def test_over_the_lifelong_corpus_a_share_is_of_the_first_passages(capsys: pytest.CaptureFixture[str]) -> None:
     order = [*range(60)]
     narrow.bearing({"w": [order, order]}, [{0, 1, 2, 3, 4, 59}, {*range(10)}])
@@ -465,6 +451,11 @@ def test_the_searches_of_a_served_corpus_are_timed_one_four_and_eight_at_once(
     posted, agents, flown = [], [], []
 
     def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            assert (request.url.path, request.url.query) == ("/v1/corpora/c/map", b"")  # the top level
+            return httpx.Response(
+                200, json={"nodes": [{"node_ref": f"community:{n}", "size": n % 7} for n in (3, 6, 9)]}
+            )
         posted.append((request.url.path, json.loads(request.content), request.headers["authorization"]))
         return httpx.Response(200, json={"mode_used": "dense"})
 
@@ -496,16 +487,17 @@ def test_the_searches_of_a_served_corpus_are_timed_one_four_and_eight_at_once(
     monkeypatch.setenv("IG_API_URL", "http://a")
     monkeypatch.setenv("IG_API_TOKEN", "t")
     assert narrow.main("timed", of, "c", *["f"] * (of == "lifelong")) == 0
-    asked = ["A OR b", "c", "A OR b"]
+    asked, under = ["A OR b", "c", "A OR b"], "community:6"  # the largest of the map's top level
     assert posted == [
         *(("/v1/corpora/c/search", {"query": one, "mode": "bridge", "k": 20}, "Bearer t") for one in asked),
         *(("/v1/corpora/c/nodes:search", {"query": one, "level": 1}, "Bearer t") for one in asked),
+        *(("/v1/corpora/c/nodes:search", {"query": one, "level": 1, "parent": under}, "Bearer t") for one in asked),
     ]
     first, second = " OR ".join(["A or b", "c"] * 6), " OR ".join(["c", "A or b"] * 6)
     assert [one.heard for one in agents] == [[("search", {"query": first})] * 2, [("search", {"query": second})]]
-    assert flown == [(1, 3), (4, 3), (8, 3)] * 3
+    assert flown == [(1, 3), (4, 3), (8, 3)] * 4
     told = capsys.readouterr().out
-    for name in ("POST /search", "POST /nodes:search", "a search for 12 things"):
+    for name in ("POST /search", "POST /nodes:search", "POST /nodes:search under a parent", "a search for 12 things"):
         assert f"| {name} | 8 | 3 | 0.10 | 0.30 | 0.90 |" in told
 
 
@@ -513,8 +505,8 @@ def test_the_searches_of_a_served_corpus_are_timed_one_four_and_eight_at_once(
 def test_a_timed_call_that_fails_or_is_answered_by_words_alone_ends_the_reading(
     answer: httpx.Response, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client = httpx.Client
-    transport = httpx.MockTransport(lambda request: answer)
+    client, top = httpx.Client, httpx.Response(200, json={"nodes": [{"node_ref": "community:1", "size": 1}]})
+    transport = httpx.MockTransport(lambda request: top if request.method == "GET" else answer)
     monkeypatch.setattr(narrow.httpx, "Client", lambda **given: client(transport=transport, **given))
     monkeypatch.setattr(narrow, "told", lambda of: {"questions": [{"question": "q"}]})
     monkeypatch.setenv("IG_API_URL", "http://a")
@@ -528,6 +520,8 @@ def test_every_thing_of_a_timed_search_has_to_be_embedded(monkeypatch: pytest.Mo
     """The agent's search asks for each of its things by itself and tells of the first alone how it was answered."""
 
     def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"nodes": [{"node_ref": "community:1", "size": 1}]})
         body = json.loads(request.content)
         second = request.url.path.endswith("/search") and body["k"] != 20 and body["query"] == "second"
         basis = {"epoch": 1, "run_id": "00000000-0000-4000-8000-0000000000aa"}
@@ -561,9 +555,9 @@ def test_the_nodes_are_held_to_the_map_s_rules() -> None:
     assert [ok for _, ok, _ in narrow.locates([*good[:4], *[level] * 6], [])] == [False]
 
 
-@pytest.mark.parametrize(("worst", "centres", "ends"), [(0.8, 0, 0), (0.4, 0, 1), (0.4, 0.8, 1)])
+@pytest.mark.parametrize(("worst", "served", "ends"), [(0.8, 0, 0), (0.4, 0, 1), (0.4, 0.8, 1)])
 def test_an_arm_of_the_pool_is_taken_that_holds_every_rule(
-    worst: float, centres: float, ends: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    worst: float, served: float, ends: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     asked = [places.Asked(("sweep of no name", "en"), True, f"q{at}", [{"chunk:1"}]) for at in range(5)]
 
@@ -575,9 +569,8 @@ def test_an_arm_of_the_pool_is_taken_that_holds_every_rule(
             seen.append(opened)
 
         def led(self, arm: Any, questions: list[Any], rows: list[Row]) -> list[Row]:
-            if arm.func == "the pool":
-                return [told_of(0.8 if questions is papers else worst, 0.2) for _ in rows]
-            return [told_of(1 if arm.given[-1] == "query" else centres, 0.2) for _ in rows]  # as a query: not today's
+            assert arm.func == "the pool"  # and none for the service, whose rows are the map's own
+            return [told_of(0.8 if questions is papers else worst, 0.2) for _ in rows]
 
     papers = [*asked]
     for name in ("IG_ADMIN_DATABASE_URL", "IG_API_URL", "IG_API_TOKEN"):
@@ -592,12 +585,13 @@ def test_an_arm_of_the_pool_is_taken_that_holds_every_rule(
     monkeypatch.setattr(places, "current", lambda url, corpus: [])
     monkeypatch.setattr(places, "planted", lambda truth, folder: asked)
     monkeypatch.setattr(places, "of_papers", lambda truth, chunks: papers)
-    monkeypatch.setattr(places, "rows", lambda map_, some: [told_of(0, 0.2)] * len(some))
+    monkeypatch.setattr(places, "rows", lambda map_, some: [told_of(served, 0.2)] * len(some))
     assert narrow.main("nodes", "s", "c", "k", "f", "passage:0.1", "max:0@1.1") == ends
     told = capsys.readouterr().out
     assert f"| count of 50 | {'NO' if ends else 'yes'} | yes: ranked 0.80, 8.0 times" in told
-    assert f"| centres, passage | {'yes' if centres else 'NO'} |" in told and "| 0 of 0 |" in told
+    assert f"| served | {'yes' if served else 'NO'} |" in told and "| 0 of 0 |" in told
+    assert told.index("| served |") < told.index("| count of 50 |")  # the table begins with the service's own
     [pool] = [line for line in told.split("\n") if line.startswith("| count of 50 |")]
-    assert f"| {0 if centres else 5} of 5 |" in pool  # against the centres as they are served, the question a passage
+    assert f"| {0 if served else 5} of 5 |" in pool  # against what the service gives
     # the turn opens as the agent searches; the pool is of the deepest arm's candidates, ranked without the bridge
     assert seen == [Way.read("passage:0.1"), (Way.read("max:0@1.1"), 400, False)]

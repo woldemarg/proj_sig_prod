@@ -580,10 +580,10 @@ TOOLS = {
     ),
     "find_nodes": Tool(
         FindNodes,
-        "Find the topics (concepts) nearest to a subject, or with `level` 1 or 2 the communities that hold them: the"
-        " way in for a subject that has no name. Use what it gives in the `in` clause of a scope. It knows meaning, not"
-        " words: where a term is used, `facet` counts under a `text` clause. `concepts` counts a community's topics"
-        " among the 50 nearest.",
+        "Find the topics (concepts) in which the best passages for a subject lie, or with `level` 1 or 2 the"
+        " communities that hold them: the way in for a subject that has no name. Use what it gives in the `in` clause"
+        " of a scope. `score` is a node's share of the best passages, 50 at the most; `concepts` counts a"
+        " community's topics that hold one. Where a term is used, `facet` counts under a `text` clause.",
         find_nodes,
     ),
     "facet": Tool(

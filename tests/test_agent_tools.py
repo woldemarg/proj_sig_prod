@@ -36,6 +36,7 @@ from ig_agent import catalogue, loop, navigation, nodes, prompt
 from ig_agent.results import LEAST, Result, fitted, spelt
 from ig_agent.transcript import StepRef, ToolStep
 from ig_navigation.__main__ import Settings
+from ig_navigation.nodes import POOL
 
 NOTE = ("notes", {"command": "create", "path": "findings/t.md", "title": "T", "content": "A [chunk:1]."})
 Asked = list[tuple[str, str, dict[str, Any]]]  # each request: its method, the end of its path, its body or parameters
@@ -366,9 +367,9 @@ def test_nodes_by_subject_come_with_where_they_lie() -> None:
     }
     assert [ref for ref, _ in refs(result)] == ["concept:12", "community:31", "community:7", "concept:13"]
     assert result.counts == {"nodes": 2, "total": 640}
-    dense = answer | {"mode_used": "dense", "basis": BASIS}  # every node is ranked by its meaning
+    dense = answer | {"mode_used": "dense", "basis": BASIS}  # the nodes that hold a passage found for it
     result, said, _ = called(lambda *_: dense, "find_nodes", query="a subject")
-    assert result.counts == {"nodes": 2} and not {"total", "truncated"} & {*said}
+    assert result.counts == {"nodes": 2, "total": 640} and (said["total"], said["truncated"]) == (640, True)
     _, said, _ = called(lambda *_: dense | {"items": [two] * 40}, "find_nodes", query="a subject", bound=2000)
     assert said["cut"].endswith(" of 40 nodes fit: name a `parent`, or make fewer calls at once")
 
@@ -377,6 +378,10 @@ def match(number: int, **more: Any) -> dict[str, Any]:
     one = {"ref": f"entity:{number}", "name": "Name One", "label": "organization", "status": "active"}
     one |= {"redirect": None, "match": "exact", "chunks": 0, "mention_degree": 42, "name_degree": 50}
     return one | {"anchor_status": "hub", "name_status": "hub", "specificity": 4.1} | more
+
+
+def test_the_depth_that_the_tool_tells_is_the_one_that_navigation_counts_by() -> None:
+    assert f"the best passages, {POOL} at the most" in catalogue.TOOLS["find_nodes"].does
 
 
 def test_entities_by_name_say_how_often_they_are_met_and_what_a_merged_one_became() -> None:
