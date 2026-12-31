@@ -70,6 +70,11 @@ SHAPE = ("first", "second", "third", "outside", "without the map")
 LIFELONG = EVALS / "suites" / "lifelong-places" / "questions.json"
 
 
+def nameless(asked: Json) -> bool:
+    """Whether a question is a sweep that names no thing."""
+    return bool(asked["family"] == "sweep" and asked["by"] in UNNAMED)
+
+
 class Asked(NamedTuple):
     """A question, with what bears on it."""
 
@@ -288,7 +293,7 @@ def of_papers(truth: Json, chunks: Iterable[tuple[str, str]]) -> list[Asked]:
     for ref, document in chunks:
         held.setdefault(document, []).append({ref})
     for one in truth["questions"]:
-        if one["family"] == "sweep" and one["by"] in UNNAMED:
+        if nameless(one):
             papers = dict.fromkeys(truth["facts"][fact]["document"] for item in one["items"] for fact in item["facts"])
             facts = [fact for paper in papers for fact in held[paper]]
             found.append(Asked(("its papers' chunks", one["language"]), True, one["question"], facts))
@@ -301,10 +306,10 @@ def planted(truth: Json, folder: Path) -> list[Asked]:
     found = list[Asked]()
     for one in truth["questions"]:
         facts = dict.fromkeys(fact for item in one.get("items", []) for fact in item["facts"])
-        nameless = one["family"] == "sweep" and one["by"] in UNNAMED
-        kind = "sweep of no name" if nameless else one["family"]
+        bare = nameless(one)
         if facts:
-            found.append(Asked((kind, one["language"]), nameless, one["question"], [where[fact] for fact in facts]))
+            kind = "sweep of no name" if bare else one["family"]
+            found.append(Asked((kind, one["language"]), bare, one["question"], [where[fact] for fact in facts]))
     return found
 
 

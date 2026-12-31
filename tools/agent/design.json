@@ -44,6 +44,7 @@
     "comparison": {"differences": 16, "reported": 14, "contradictions": 2, "states": 4, "newest": 3}
   },
   "steps": {"ks": [2, 3, 4], "saved": 0.1, "lost": 0.02, "recall": 0.01, "ending": 2},
+  "arms": {"turns": 3, "saved": 0.15, "dearer": 1.1},
   "spend": {
     "package": "N3", "cap": 12,
     "first": {
