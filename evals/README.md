@@ -363,6 +363,11 @@ its answers cite. It says nothing of whether an answer is right.
 - **After the change of `find_nodes`** (2026-12-30), one pass of each: 16.9 and 9.6 documents, 0.80 and 0.75 of the
   marks inside; neither is behind, and neither gain is shown. `find_nodes` is called in 11 and 10 of the 18 turns, as
   in 11 and 8 before ([report](../docs/reports/scalable-navigation.md#over-the-real-corpus)).
+- **With a node's card**, a build that is not merged (2026-12-31), two passes of each build: an answer of `claude-haiku-5-5` cites 15.78 documents
+  where the build before has 16.22 in the same passes, and one of `google/gemma-4-26b-a4b-it` 8.67 where 8.44, with
+  0.81 and 0.78 of their marks inside; neither is ahead and neither behind. `find_nodes` is called in 14 and 15 of
+  Haiku's 18 turns where in 10 and 10, and in 9 and 11 of the other's where in 12 and 9
+  ([report](../docs/reports/graph-exploration.md#how-the-turns-went-to-the-map)).
 
 ### The steps of recorded turns
 
@@ -381,6 +386,43 @@ and nothing is written.
 - **Last result** (2026-12-31, the recorded passes of A5H, N1 and N2 on both models): no number holds. In
   `window-64k` 0 to 9 steps in 100 are empty and no turn has three running
   ([report](../docs/reports/graph-exploration.md#the-audit-of-recorded-turns)).
+
+### Two builds read together
+
+What a change of the tools did to the agent's turns, read from the passes of the build before it and of the one
+after ([plan](../docs/plans/graph-exploration.md), N3.6). No model is asked and nothing is written.
+
+- **Data.** The folders of runs of the agent's gate and of the lifelong corpus, all of one window. An arm of the
+  agent in them is named by its build and its pass: `before-1`, `now-2`. A folder keeps the bindings of one run, so
+  two builds whose profiles differ have a folder each. The screening also takes a file of JSON, the references of
+  the nodes that had a description before a pass, and reads from a run's folder `names.json` where it is there: by
+  arm, question and the number of a step's row, the names that a list of nodes showed, which a record does not keep.
+  No tool of the repository writes either. The first is the description service's rows of the corpus as they stood
+  before the pass. The second is each recorded call of `find_nodes` asked of navigation again, its names kept only
+  where the record holds a passage of the list, which is where the list's form showed them.
+- **Command.**
+  `uv run python tools/agent/arms.py screened <described.json> evals/runs/<run> ... [--recorded evals/runs/<run> ...]`
+  prints each pass's turns by the way that they went into the graph: a node without a description that was
+  described, an entity that a node's card named, a passage of a card, a node that a description linked to; and beside
+  them the way that turns took before the cards, a listed node, which counts for nothing. Under a pass come the
+  recorded passes of its model over its questions. It ends with 0 where a model has a counted turn.
+  `uv run python tools/agent/arms.py paired evals/runs/<run> ...` gives a question the mean of its passes in each
+  build and prints what the passes took and three rules, by `design.json`'s `arms`, `gate`, `narrow` and `passes`:
+  quality (the cited documents of the subject, or the recall of the sweeps that name nothing, ahead by the exact
+  paired test, and the other model not behind), economy (the median of the model's calls of a turn over the corpus
+  with labels down by 15 in 100, for no more tokens) and no harm (on the questions of one fact, recall no more than
+  0.03 lower and the model's calls no more than 1.1 times what they were). It ends with 0 where no harm holds on every
+  model and none is behind.
+- **Cost and time.** Seconds, 0 USD. The 360 turns that it read last cost 7.80 USD.
+- **Last result** (2026-12-31), the build before a node's card and the one with it, which is on a branch and not
+  merged, two passes of each on both models
+  in `window-64k` ([report](../docs/reports/graph-exploration.md#the-two-builds-read-together-p)): neither model is
+  ahead and neither is behind. An answer over the lifelong corpus cites 8.67 documents of the subject where it cited
+  8.44 on `google/gemma-4-26b-a4b-it`, and 15.78 where 16.22 on `claude-haiku-5-5`; the recall of the 16 sweeps is
+  0.340 where it was 0.303, and 0.390 where 0.370. A turn over the lifelong corpus takes no fewer calls of the model.
+  No harm holds on the first model and
+  fails on the second, whose questions of one fact took 1.116 times the calls. The screening before it had counted one
+  turn of Haiku's twelve and none of the other's.
 
 ## A run's record
 
