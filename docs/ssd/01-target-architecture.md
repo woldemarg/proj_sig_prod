@@ -327,7 +327,7 @@ flowchart LR
 | Source files | blob store (or the customer's own store, by reference) | `ingestion` | by `source_uri`, through `ingestion` only | never rebuilt; a changed file is a new document version |
 | Document metadata, versions | `ingestion.documents`, `document_versions` | `ingestion` | `ingestion_api.documents_v1` | — |
 | Sections, chunks | `ingestion.sections`, `chunks` | `ingestion` | `ingestion_api.chunks_v1`, `sections_v1` | `chunking` profile changes: rebuild into a new corpus ([09 §8](infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) |
-| Chunk vectors | `ingestion.chunk_vectors` | `ingestion` | `ingestion_api.chunk_vectors_v1`, `dense_search_v1` | `embedding` profile changes: rebuild into a new corpus |
+| Chunk vectors | `ingestion.chunk_vectors` | `ingestion` | `ingestion_api.chunk_vectors_v1`, `dense_search_v1`, `dense_searches_v1` | `embedding` profile changes: rebuild into a new corpus |
 | Mentions | `entity.mentions` | `entity` | not exposed (internal to `entity`) | `extractor` profile changes: re-extraction campaign |
 | Entities, forms, redirects | `entity.entities`, `forms`, `redirects` | `entity` | `entity_api.entities_v1`, `forms_v1` | `resolution` profile changes: re-resolution campaign from stored mentions |
 | Link changes | `entity.link_changes` | `entity` | `entity_api.link_changes_v1` | regenerated from mentions and the registry on request |

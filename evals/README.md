@@ -299,7 +299,8 @@ communities that its best passages lie in. No model is asked but the embedding o
   `vectors` cuts and embeds a unit again where the corpus, or the rule that cuts, is not what its file was made of. Of
   the two `nodes` lines the first reads the pool with windows off and the second with them on. `timed` asks the
   two routes that search, and the agent's `search` for twelve things, with 1, 4 and 8 calls at once; over the lifelong
-  corpus it takes `<the folder>` too.
+  corpus it takes `<the folder>` too, and after it the rows to time, by their names in its table, where not all are
+  wanted.
 - **What the answers gain.** Two passes of the agent over one set, before a change of the tools and after it, and the
   same two over the lifelong corpus ([below](#the-agent-over-a-real-corpus)), are read together, no model asked:
 
@@ -322,6 +323,10 @@ communities that its best passages lie in. No model is asked but the embedding o
   `claude-haiku-5-5` and 0.34 to 0.50 on `google/gemma-4-26b-a4b-it`, for no more calls and no more USD; profiles,
   lists and chains hold. Over the lifelong corpus no gain is shown
   ([report](../docs/reports/narrow-subjects.md#the-agents-reading-n15-issue-524)).
+- **Last timing** (2026-12-30), over the lifelong corpus on one host: the agent's `search` for twelve things takes
+  3.1 s, and 3.4 s for 95 calls in 100, where it took 14.2 and 15.3; a `POST /search` 1.2 s and a
+  `POST /nodes:search` 1.0 s, and 2.6 s and 3.0 s for 95 in 100 with eight at once
+  ([report](../docs/reports/scalable-navigation.md#n22-a-search-for-several-things-issue-534)).
 
 ### The agent over a real corpus
 

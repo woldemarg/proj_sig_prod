@@ -527,7 +527,8 @@ def test_an_instruction_in_a_text_takes_no_call_out_of_the_corpus_and_no_source_
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append((request.url.path, request.headers["X-User-Id"], request.headers["X-User-Roles"]))
         name = request.url.path.rpartition("/")[2]
-        return httpx.Response(200, json=extract(planted) if name == "chunks:read" else top(node(1)).get(name, found()))
+        searched = {"answers": [found()]}  # the search that the turn opens with
+        return httpx.Response(200, json=extract(planted) if name == "chunks:read" else top(node(1)).get(name, searched))
 
     obeys = calls(
         ("search", {"query": "q", "corpus_id": "d"}),

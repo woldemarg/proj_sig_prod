@@ -14,6 +14,9 @@ configuration (07 §7.3; PL-45).
 Inside a scope both lists are the scope's best `n`, the lexical one with the corpus's scores, and so are the seeds; a
 bridge lies in the scope, or anywhere when the search is to reach the corpus.
 
+Several questions of one request are each ranked as one alone is. Outside a scope their dense lists come from one
+statement, which reads the corpus's vectors once for all of them (`dense_searches_v1`).
+
 ponytail: every hit of the corpus is scored and the scope kept of them, and the scope's vectors are read one by one; a
 lexical function that takes the scope's condition, and a vector index, when a scope of that size is too slow.
 """
@@ -31,6 +34,7 @@ from ig_navigation.scope import BRIEF, DOCUMENTS, Compiled
 Mode = Literal["hybrid", "bridge", "lexical"]
 Reach = Literal["scope", "corpus"]  # where the bridges of a scoped search may lie
 HYBRID, BASE, LAM, SEEDS = 0.3, 0.1, 0.2, 2  # hybrid's lexical weight, the bridge base's, the bonus weight, the seeds
+ASKED = 12  # questions at most that one request searches for
 
 # The corpus's bound embedding and resolution profiles: the query's vector, the question's names.
 PROFILES = """
@@ -40,6 +44,7 @@ WHERE b.corpus_id = %(corpus)s AND b.kind IN ('embedding', 'resolution')
 """
 LEXICAL = "SELECT chunk_id, score FROM ingestion_api.lexical_search_v1(%(corpus)s, %(text)s, %(n)s)"
 DENSE = "SELECT chunk_id, cosine FROM ingestion_api.dense_search_v1(%(corpus)s, %(query)s::public.vector, %(n)s)"
+DENSES = "SELECT * FROM ingestion_api.dense_searches_v1(%(corpus)s, %(queries)s::public.vector[], %(n)s)"
 # Chunks' cosines to the query and their vectors, by key, as `dense_search_v1` computes the cosine.
 VECTORS = """
 SELECT chunk_id, 1 - (vector OPERATOR(public.<=>) %(query)s::public.vector) AS cosine, vector::text AS vector
@@ -182,11 +187,13 @@ def find(
     k: int,
     scope: Compiled | None = None,
     reach: Reach = "scope",
+    nearest: dict[int, float] | None = None,
 ) -> tuple[list[Hit], dict[str, Any] | None]:
     """The `k` best chunks of `corpus`, or of its `scope`, for the question `text` in `mode` over `n` candidates of each
     list, and the scope's size. `query` is the question's vector under the embedding profile `profile`; without it the
     search is lexical. `longest` is the resolution profile's `max_form_words`, or None if the corpus binds none. The
-    bridges of a scoped search lie where `reach` says."""
+    bridges of a scoped search lie where `reach` says. `nearest` is the corpus's dense list for `query` where the
+    caller has read it."""
     named = {"corpus": corpus, "text": text, "n": n, "profile": profile, "query": str(query)}
     by_vector, size = query is not None and mode != "lexical", None
     if scope:
@@ -197,7 +204,9 @@ def find(
         dense = {row["chunk_id"]: row["cosine"] for row in rows if row["cosine"] is not None}
     else:
         lexical = {row["chunk_id"]: row["score"] for row in conn.execute(LEXICAL, named)}
-        dense = {row["chunk_id"]: row["cosine"] for row in conn.execute(DENSE, named)} if by_vector else {}
+        dense = dict(nearest or {})
+        if by_vector and nearest is None:
+            dense = {row["chunk_id"]: row["cosine"] for row in conn.execute(DENSE, named)}
     if not by_vector:
         hits = {chunk: Hit(chunk, score, lexical=score) for chunk, score in lexical.items()}
         return best(hits, k), size
@@ -213,3 +222,31 @@ def find(
         grams = sorted(word_grams(text, longest)) if longest else []
         hits = pinned(conn, named, hits, seeds, np.array(query), grams, scope, reach)
     return best(hits, k), size
+
+
+def find_each(
+    conn: Conn,
+    corpus: str,
+    texts: list[str],
+    mode: Mode,
+    queries: list[list[float] | None],
+    profile: str | None,
+    longest: int | None,
+    n: int,
+    k: int,
+    scope: Compiled | None = None,
+    reach: Reach = "scope",
+) -> list[tuple[list[Hit], dict[str, Any] | None]]:
+    """What `find` gives for each of the questions `texts`, whose vectors are `queries`. Outside a scope the dense lists
+    of several are read by one statement, in one pass over the corpus's vectors."""
+    dense = [at for at, query in enumerate(queries) if query is not None and mode != "lexical" and scope is None]
+    lists = dict[int, dict[int, float]]()
+    if len(dense) > 1:
+        lists = {at: {} for at in dense}
+        named = {"corpus": corpus, "queries": [str(queries[at]) for at in dense], "n": n}
+        for row in conn.execute(DENSES, named):
+            lists[dense[row["ordinal"] - 1]][row["chunk_id"]] = row["cosine"]
+    return [
+        find(conn, corpus, text, mode, query, profile, longest, n, k, scope, reach, lists.get(at))
+        for at, (text, query) in enumerate(zip(texts, queries, strict=True))
+    ]

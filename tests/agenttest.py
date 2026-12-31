@@ -186,7 +186,12 @@ def graph(answer: Callable[[str, dict[str, Any]], dict[str, Any]], card: dict[st
         if request.method == "GET" and path in of_card:
             given = of_card[path]
             return given if isinstance(given, httpx.Response) else httpx.Response(200, json=given)
-        return httpx.Response(200, json=answer(path, json.loads(request.content or "{}")))
+        body = json.loads(request.content or "{}")
+        if path == "search:batch":  # each of its questions as the search for it alone, which `answer` knows
+            return httpx.Response(
+                200, json={"answers": [answer("search", body | {"query": one}) for one in body.pop("queries")]}
+            )
+        return httpx.Response(200, json=answer(path, body))
 
     return httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle))
 
