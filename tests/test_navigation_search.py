@@ -683,7 +683,7 @@ def test_a_passage_comes_with_the_topics_it_lies_in_and_a_request_reads_them_onc
         assert asked(c, "omega", "lexical")["results"] == [] and read[2:] == [[]]
     with connect(url, "navigation_reader") as conn:
         conn.row_factory = dict_row
-        whole = [m.a0, m.a1, m.a2]  # of one text: k1 1.9, k8 1.6 and k2 1.25 by the sums, and k9 (0.6) no more
+        whole = [m.a0, m.a1, m.a2]  # of one text: k1 1.9, k8 1.6 and k2 1.25 by the sums; k10, a0's heaviest, 0.95
         unserved = served.topics(conn, "c", None, [whole, [], [m.b0]])
         assert unserved == [lain((m.k1, None), (m.k8, None), (m.k2, None)), [], lain((m.k1, None))]
         assert served.topics(conn, "d", m.r1, [whole]) == [[]]  # of another corpus

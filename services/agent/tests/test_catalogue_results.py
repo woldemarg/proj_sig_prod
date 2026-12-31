@@ -28,7 +28,7 @@ from cataloguetest import (
     valid,
 )
 from ig_agent import catalogue, held, navigation
-from ig_agent.results import LEAST, Result
+from ig_agent.results import LEAST, Result, ending, spelt
 
 
 @pytest.fixture(autouse=True)
@@ -124,7 +124,8 @@ def test_with_cards_a_passage_says_the_topic_it_lies_in_and_a_result_those_that_
 def test_the_topics_of_a_search_take_the_room_that_its_passages_leave_and_none_of_theirs() -> None:
     """Whatever the bound, a result with cards shows the passages that it shows without, and of the topics as much as
     there is room for beside them: both, the topic of each passage alone, or nothing."""
-    answer = hits(0, results=[hit(n, topics=lain((n % 3 + 1, 9), (4, None))) for n in range(1, 13)])
+    lying = {n: lain((n % 3 + 1, 9), (4, None)) if n < 7 else lain((7, None)) for n in range(1, 13)}
+    answer = hits(0, results=[hit(n, topics=lying[n]) for n in lying])
     forms = set()
     for bound in range(LEAST, 4200, 7):
         plain, _ = asked(answer, "search", {"query": "q", "k": 12}, bound)
@@ -139,10 +140,20 @@ def test_the_topics_of_a_search_take_the_room_that_its_passages_leave_and_none_o
         else:  # of the passages that are shown, and of no other
             assert len(said["results"]) == shown and all("in" in one for one in said["results"])
         if form[0]:
-            held = [one["in"] for one in said["results"]]
-            assert {one["ref"] for one in said["topics"]} <= {*held, "concept:4"} and len(said["topics"]) <= 3
-            assert shown < 2 or said["topics"][0] == {"ref": "concept:4"}  # the one that every passage lies in
+            held = {one["ref"] for n in range(1, shown + 1) for one in lying[n]}  # those of the passages shown
+            assert {one["ref"] for one in said["topics"]} <= held and len(said["topics"]) == min(3, len(held))
+            assert shown < 2 or said["topics"][0] == {"ref": "concept:4"}  # the one that the most of them lie in
     assert forms == {(True, True), (False, True), (False, False)}
+    whole, plain = (asked(answer, "search", {"query": "q", "k": 12}, cards=cards)[0] for cards in (True, False))
+    fullest = [whole.content, spelt({key: value for key, value in found(whole).items() if key != "topics"})]
+    for bound in range(len(plain.message()), len(whole.message()) + 2):  # to the character
+        result, _ = asked(answer, "search", {"query": "q", "k": 12}, bound, cards=True)
+        assert result.content == roomiest(bound, result.then, *fullest, plain.content)
+
+
+def roomiest(bound: int, then: str, *forms: str) -> str:
+    """The first of a result's `forms` that `bound` holds with what it says at its end."""
+    return next(one for one in forms if len(one) + len(ending(then)) <= bound)
 
 
 def test_with_cards_an_extract_says_the_topic_it_lies_in_within_the_room_that_the_text_leaves() -> None:
@@ -159,6 +170,8 @@ def test_with_cards_an_extract_says_the_topic_it_lies_in_within_the_room_that_th
         "concept:5", "community:2", "concept:6"
     ]  # fmt: skip
     assert (result.extracts, result.counts, result.then) == (plain.extracts, plain.counts, plain.then)
+    bare = asked(lambda body: texts(body, 3, 400), "read", {"refs": ["chunk:1", "chunk:2", "chunk:3"]}, cards=True)[0]
+    assert bare == plain  # in no topic: as without
     forms = set()
     for bound in range(LEAST, 2400, 5):
         plain, _ = asked(reading, "read", {"refs": ["chunk:1", "chunk:2", "chunk:3"]}, bound)
@@ -171,6 +184,12 @@ def test_with_cards_an_extract_says_the_topic_it_lies_in_within_the_room_that_th
         assert form != (False, False) or result == plain
         assert not form[1] or all("in" in one for one in said["extracts"])
     assert forms == {(True, True), (False, True), (False, False)}
+    some = {"refs": ["chunk:1", "chunk:2", "chunk:3"], "max_chars": 1200}  # the same text at each bound
+    whole, plain = (asked(reading, "read", some, cards=cards)[0] for cards in (True, False))
+    fullest = [whole.content, spelt({key: value for key, value in found(whole).items() if key != "topics"})]
+    for bound in range(len(plain.message()), len(whole.message()) + 2):  # to the character
+        result, _ = asked(reading, "read", some, bound, cards=True)
+        assert result.content == roomiest(bound, result.then, *fullest, plain.content)
     cut, _ = asked(lambda body: texts(body, 1, 5000, topics), "read", {"refs": ["chunk:1"]}, 2000, cards=True)
     assert list(found(cut)["extracts"][0]) == ["document", "complete", "next", "in", "text", "cut"]
 

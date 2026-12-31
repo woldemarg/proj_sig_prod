@@ -202,10 +202,12 @@ def test_an_extract_comes_with_the_topics_that_hold_the_most_of_its_chunks(url: 
         documents = [f"document:{key}" for key in (m.doc_a, m.doc_b, m.doc_lone)]
         whole, other, lone = read(c, refs=documents)["extracts"]
         assert whole["chunks"] == refs(m.a0, m.a1, m.a2)
-        assert whole["topics"] == lain((m.k1, m.m1), (m.k8, None), (m.k2, m.m1))  # 1.9, 1.6, 1.25; k9's 0.6 no more
+        assert whole["topics"] == lain((m.k1, m.m1), (m.k8, None), (m.k2, m.m1))  # 1.9, 1.6, 1.25; and k10 0.95
         assert (other["topics"], lone["topics"]) == (m.lies[m.b0], [])
         [one] = read(c, refs=refs(m.a1))["extracts"]
         assert (one["chunks"], one["topics"]) == (refs(m.a1), m.lies[m.a1])
+        [cut] = read(c, refs=documents[:1], max_chars=len(whole["text"]) - 1)["extracts"]  # of what it holds alone
+        assert (cut["chunks"], cut["topics"]) == (refs(m.a0, m.a1), lain((m.k1, m.m1), (m.k2, m.m1), (m.k10, m.m3)))
         assert read(c, refs=documents, scope={"all": [{"text": ["absent"]}]})["extracts"] == []
 
 

@@ -52,21 +52,21 @@ def lain(*topics: tuple[int, int | None]) -> list[dict[str, Any]]:
 
 
 def topical(url: str) -> SimpleNamespace:
-    """`holding` with topics grown since its served run: k8 (a0 0.9, a2 0.7) in no community, k9 (a0 0.6), put into m3,
-    and k10 (a0 0.1); and a document `lone` whose one chunk, of the text "beta", no topic holds. `lies` is each
-    passage's active topics, the three heaviest in their order: a0's k1 before k8 by its id, then k9, and neither k2
-    (0.4) nor k10; a1's without the dormant k3; a2's without the retired run's."""
+    """`holding` with topics grown since its served run: k8 (a0 0.9, a2 0.7) and k9 (a0 0.6) in no community, and k10
+    (a0 0.95), put into m3; and a document `lone` whose one chunk, of the text "beta", no topic holds. `lies` is each
+    passage's active topics, the three heaviest in their order: a0's k10, then k1 before k8 by its id, and neither k9
+    nor k2 (0.4); a1's without the dormant k3; a2's without the retired run's."""
     m = holding(url)
     with connect(url, "ingestion") as conn:
         [lone] = add(conn, "lone", [0], texts=["beta"])
         conn.execute("UPDATE ingestion.chunks SET batch_seq = 1 WHERE chunk_id = %s", (lone,))
     with connect(url) as admin:
         k8, k9 = topic(admin, m.run, 5, {m.a0: 0.9, m.a2: 0.7}), topic(admin, m.run, 6, {m.a0: 0.6})
-        k10 = topic(admin, m.run, 7, {m.a0: 0.1})
-        admin.execute("INSERT INTO analytics.community_members VALUES (%s, %s, %s)", (m.r1, k9, m.m3))
+        k10 = topic(admin, m.run, 7, {m.a0: 0.95})
+        admin.execute("INSERT INTO analytics.community_members VALUES (%s, %s, %s)", (m.r1, k10, m.m3))
         [(doc_lone,)] = admin.execute("SELECT document_id FROM ingestion.documents WHERE external_id = 'lone'")
     lies = {
-        m.a0: lain((m.k1, m.m1), (k8, None), (k9, m.m3)),
+        m.a0: lain((k10, m.m3), (m.k1, m.m1), (k8, None)),
         m.a1: lain((m.k2, m.m1), (m.k1, m.m1)),
         m.a2: lain((k8, None), (m.k1, m.m1)),
         m.b0: lain((m.k1, m.m1)),
