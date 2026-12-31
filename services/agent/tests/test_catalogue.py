@@ -432,6 +432,7 @@ def words(*clauses: Iterable[str], **beside: str) -> list[dict[str, Any]]:
         ({"scope": {"all": [{"in": [["chunk:1"], "chunk:3"]}]}}, {"scope": {"all": [{"in": ["chunk:1", "chunk:3"]}]}}),
         ({"scope": {"all": AB}}, {"scope": {"all": [AB]}}),  # one for a list
         ({"scope": {"all": [CHUNK, {"text": "AB-14"} | FIVE]}}, {"scope": {"all": [CHUNK, FIVE, AB]}}),  # several forms
+        ({"scope": {"all": [{"text": ["old gate"]} | FIVE]}}, {"scope": {"all": [FIVE, *words(["old"], ["gate"])]}}),
         ({"scope": {"all": [{"text": "AB-14"}]}}, {"scope": {"all": [AB]}}),
         ({"scope": {"all": [{"text": ["text"]}]}}, {"scope": {"all": [{"text": ["text"]}]}}),  # a word that is its key
         ({"scope": json.dumps({"all": [AB]})}, {"scope": {"all": [AB]}}),  # JSON as a text

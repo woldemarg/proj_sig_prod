@@ -209,7 +209,9 @@ a node is called is its title or, without one, its three leading terms.
   definition: nothing the model writes chooses them. What it writes is held to the whole schema, whatever its provider
   enforced. A call that breaks it is not sent, and is told the first three wrong fields and what each takes, in words
   and not as a pattern. A clause of a scope is read as the form whose one key it holds, so its error is that form's
-  alone. A tool that takes a scope is
+  alone; a clause of `all` that holds the keys of several forms is read as a clause for each
+  ([07 §7.5](07-navigation-ssd.md#75-the-scope), PL-205), before a name of several words in it is written out, and its
+  error is that of the first part that is wrong. A tool that takes a scope is
   sent `strict: false` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)); the four that take none are strict,
   and what a provider does not enforce in their schemas, as a bound on a number, is held here.
 - **A call whose meaning is plain is taken, whatever its shape**, since the smaller a model is the less it keeps to a

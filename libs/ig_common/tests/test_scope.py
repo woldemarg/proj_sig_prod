@@ -6,6 +6,7 @@ import warnings
 from typing import Any
 
 import pytest
+from ig_common import scope
 from ig_common.scope import Scope
 from pydantic import ValidationError
 
@@ -55,6 +56,16 @@ def test_an_error_lies_in_the_form_whose_key_the_clause_holds(clause: Any, place
     assert found == places
 
 
+def test_the_keys_beside_a_form_s_own_are_those_that_the_forms_take() -> None:
+    forms = (scope.In, scope.Mentions, scope.Text, scope.Dated, scope.Kind, scope.AnyOf, scope.Not)
+    beside = dict[str, tuple[str, ...]]()
+    for form, model in zip(scope.FORMS, forms, strict=True):
+        for name, field in model.model_fields.items():
+            if (key := field.alias or name) != form:
+                beside[key] = (*beside.get(key, ()), form)
+    assert beside == scope.BESIDE
+
+
 ONE, WIDE = {"in": ["chunk:1"]}, {"within": "document"}
 FIVE, ALP, DAY, KIND = {"mentions": ["entity:5"]}, {"text": ["alp"]}, {"dated": {"to": "2024-01-01"}}, {"kind": ["k"]}
 EITHER, NONE = {"any": [{"in": ["concept:2"]}, {"text": ["bet"]}]}, {"not": {"kind": ["report"]}}
@@ -71,6 +82,7 @@ EITHER, NONE = {"any": [{"in": ["concept:2"]}, {"text": ["bet"]}]}, {"not": {"ki
         (ALP | DAY | WIDE, [ALP | WIDE, DAY]),
         (ONE | FIVE | ALP | DAY | KIND, [ONE, FIVE, ALP, DAY, KIND]),
         (ALP | NONE | EITHER, [ALP, EITHER, NONE]),
+        (FIVE | DAY | NONE | EITHER | {"link": "name"} | WIDE, [FIVE | {"link": "name"} | WIDE, DAY, EITHER, NONE]),
     ],
 )
 def test_a_clause_of_all_with_several_forms_is_read_as_a_clause_for_each(

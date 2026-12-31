@@ -3,6 +3,7 @@ navigation's requests and for the tools of the agent, whose model writes them: w
 meaning, as the model reads it in the schema. What a scope selects is navigation's (`ig_navigation.scope`)."""
 
 from collections.abc import Callable
+from itertools import chain
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -153,26 +154,31 @@ _Not = Annotated[Not, Tag("<not>")]
 Clause = Annotated[_In | _Mentions | _Text | _Dated | _Kind | _AnyOf | _Not, _by_key(*FORMS)]
 
 
-def _each(clause: Any, read: Callable[[Any], Any]) -> Any:
-    """A clause of `all` that holds several forms, read as a clause for each: every clause of `all` is to hold, so that
-    is what it says, and a model that writes it so is not sent back for it. A key that stands beside a form's own goes
-    with the one form there that takes it; where none or two do, or the key is unknown, the clause is read as it was
-    written, and refused. Each part is read in the clause's own place, where its error then lies. Under `any` and `not`
-    several forms stay refused: either of them or both, there, is not said."""
-    parts = {form: {form: clause[form]} for form in _held(clause)}
-    if len(parts) < 2:
-        return read(clause)
-    for key in clause.keys() - parts.keys():
-        whose = [form for form in BESIDE.get(key, ()) if form in parts]
+def parts(clause: Any) -> list[Any]:
+    """What a clause of `all` says: where it holds several forms, a clause for each, since every clause of `all` is to
+    hold, and a model that writes it so is not sent back for it. A key that stands beside a form's own goes with the
+    one form there that takes it; where none or two do, or the key is unknown, the clause is left as it was written,
+    and is refused when it is read. Under `any` and `not` several forms stay refused: either of them or both, there,
+    is not said."""
+    held = {form: {form: clause[form]} for form in _held(clause)}
+    if len(held) < 2:
+        return [clause]
+    for key in clause.keys() - held.keys():
+        whose = [form for form in BESIDE.get(key, ()) if form in held]
         if len(whose) != 1:
-            return read(clause)
-        parts[whose[0]][key] = clause[key]
-    return [read(part) for part in parts.values()]
+            return [clause]
+        held[whose[0]][key] = clause[key]
+    return [*held.values()]
 
 
-def _flat(clauses: list[Any]) -> list[Any]:
-    """The clauses with those that one of several forms was read as in its place, no more than a scope holds."""
-    flat = [one for clause in clauses for one in (clause if isinstance(clause, list) else [clause])]
+def _each(clause: Any, read: Callable[[Any], Any]) -> list[Any]:
+    """The `parts` of a clause, each read in the clause's own place, where its error then lies."""
+    return [read(part) for part in parts(clause)]
+
+
+def _flat(clauses: list[list[Any]]) -> list[Any]:
+    """The clauses that each one of `all` was read as, in its place, no more than a scope holds."""
+    flat = [*chain.from_iterable(clauses)]
     if len(flat) > CLAUSES:
         says = "List should have at most {max_length} items after validation, not {actual_length}"  # as pydantic's
         raise PydanticCustomError("too_long", says, {"max_length": CLAUSES, "actual_length": len(flat)})
@@ -183,6 +189,4 @@ class Scope(Strict):
     """The chunks that satisfy every clause of `all`; with none, the whole corpus. The items of one clause's list are
     alternatives."""
 
-    all: Annotated[
-        list[Annotated[Clause, WrapValidator(_each)]], Field(max_length=CLAUSES), AfterValidator(_flat)
-    ] = []
+    all: Annotated[list[Annotated[Clause, WrapValidator(_each)]], Field(max_length=CLAUSES), AfterValidator(_flat)] = []
