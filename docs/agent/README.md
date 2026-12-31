@@ -28,7 +28,8 @@ subject on the map of a made-up corpus, on a real one a little less well than be
 the other communities of a search was read and is not built; both models were read with the first two, and no gain in
 their answers is shown. [N3](../plans/graph-exploration.md), epic #546, is in progress: the passage from the map to
 reading inside it. Its audit of recorded turns found almost no step that gives its context nothing in `window-64k`,
-so no rule ends a look early ([report](../reports/graph-exploration.md)). What is left is in the
+so no rule ends a look early; a node that `find_nodes` lists comes with its card and a found passage with its topic,
+in `window-64k` alone until a model has read them ([report](../reports/graph-exploration.md)). What is left is in the
 [Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the
 graph the agent reads and everything that is built, the agent in [13](../ssd/services/13-agent-ssd.md), and follows
 its conventions.

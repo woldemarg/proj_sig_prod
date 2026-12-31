@@ -111,6 +111,7 @@ A new profile kind, `agent`, bound per corpus like the others
 | `context.nearest_chars` | the most the passages nearest to the question may hold in the opening of a turn; 0 leaves them out (section 7.4) | 20,000 |
 | `context.rewrite` | whether an answer is written once more in a context of its own (section 7.5); a profile without the key keeps the answer that the look ended with | `true` |
 | `context.look_on` | whether a reply without a call is held against what is left before it ends the look (section 7.2); a profile without the key takes it as it comes | `true` |
+| `context.cards` | whether a node that `find_nodes` lists comes with its card and a passage of `search` and `read` with its topic, and the three tools' descriptions say so ([13 §7.1](../ssd/services/13-agent-ssd.md#71-the-tools)); a profile without the key has the results and the descriptions as they were | `false` |
 
 ```json
 {
@@ -181,25 +182,34 @@ first answered the questions of the second and the third inner gate, the two oth
 | `limits.read_chars` | 40,000 | 16,000 | 6,000 |
 | `limits.result_chars` | 12,000 | 8,000 | 3,000 |
 | `context.handoff_tokens` | 140,000 | 40,000 | 19,700 |
-| `context.card_chars` | 30,000 | 11,600 | 2,380 |
+| `context.card_chars` | 30,000 | 10,800 | 2,380 |
 | `context.nearest_chars` | 20,000 | 0 | 0 |
 | `context.rewrite` | `true` | `true` | `true` |
 | `context.look_on` | `true` | `true` | `true` |
+| `context.cards` | `false` | `true` | `false` |
 | `context.index_chars` | 20,000 | 8,000 | 2,000 |
 | `context.recall_chars` | 40,000 | 3,000 | 2,000 |
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
 | tokens to spare under rule 1 | 8,182 | 545 | 27 |
-| `F`: the tools and the system text, in tokens | 9,723 | 9,723 | 5,961, with four tools of the nine |
+| `F`: the tools and the system text, in tokens | 9,723 | 10,087, with the words of the cards | 5,961, with four tools of the nine |
 | tokens to spare under rule 2 | 40,005 | 95 | 111 |
-| tokens to spare under rule 3 | 68,732 | 6,641 | 1,766 |
-| the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
+| tokens to spare under rule 3 | 68,732 | 6,277 | 1,766 |
+| the card of 20 domains (section 7.4) | whole, its edges cut | a list; brief until PL-206, at 11,600 | a list |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full
   step.
 - **`F` was assumed to be 5,000 tokens until the tools existed**, so criterion 6 of section 10 is read three times: with
   the two tools of the first inner gate (3,238 tokens), with the tools and the system text a profile ships with, as in
   the table, and on the stack before the first live turn.
+- **The words of the cards took 800 characters of the card of the map in `window-64k`** (PL-206;
+  [plan](../plans/graph-exploration.md), N3.5): three tools' descriptions grew by 801 characters there, rule 2 had 95
+  tokens to spare, and the plan takes the rest from `context.card_chars`, 10,800 where it was 11,600, so the 95
+  stand. [Measured] On the lifelong corpus as it stood on 2026-12-31, 25 nodes at the top and 464 characters a node
+  in the brief form at the median, that form holds a top of 22 nodes where it held 24. That corpus's own card was a
+  list before and is one now, with 132 of its borders where it had 145; a made-up corpus's card of 6 nodes is whole
+  at 7,740 characters either way. The 20 domains of section 7.4's reading took 11,400 characters in the brief form,
+  which the bound no longer holds.
 - **The nearest passages open a turn only in the first.** Rule 2 has no room for them in the two others beside the card
   and a full step, so there a turn begins with the card alone; a card given up for passages was not measured.
 - **32,000 tokens is the floor, and it holds four tools**: `search`, `read`, `find_entities` and `notes`. With all nine

@@ -160,7 +160,7 @@ LEFT JOIN chosen r ON r.based_on_epoch = e.epoch
 ORDER BY e.epoch DESC
 """
 
-LYING = 3  # of the topics that a passage lies in, those it is given with: the heaviest
+HEAVIEST = 3  # of the topics that a passage lies in, those that it is given with
 # The active topics of each passage, heaviest first by the sum of its chunks' weights and `most` of them, each with its
 # community in the run: none for a topic grown since. A passage is the chunks that share a place; each is read by key.
 TOPICS = """
@@ -186,7 +186,7 @@ ORDER BY t.place, t.nth
 def topics(conn: Conn, corpus: str, run: uuid.UUID | None, passages: list[list[int]]) -> list[list[dict[str, Any]]]:
     """The topics in which each of `passages` lies, a passage the chunks of one text: one statement for them all."""
     places = [place for place, chunks in enumerate(passages) for _ in chunks]
-    named = {"corpus": corpus, "run": run, "places": places, "most": LYING}
+    named = {"corpus": corpus, "run": run, "places": places, "most": HEAVIEST}
     named |= {"chunks": [chunk for chunks in passages for chunk in chunks]}
     lying: list[list[dict[str, Any]]] = [[] for _ in passages]
     for row in conn.execute(TOPICS, named):

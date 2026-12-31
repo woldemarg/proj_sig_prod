@@ -538,13 +538,16 @@ def moved(runtime: Runtime[Turn], usage: Usage, before: Basis | None, basis: Bas
     return [prompt.MOVED]
 
 
-@traced.tool(lambda runtime, usage, tool, given, bound: (tool, given))
-def of_itself(runtime: Runtime[Turn], usage: Usage, tool: str, given: dict[str, Any], bound: int) -> Result:
-    """A call that the loop makes before the model is asked, kept as any other: an answer may cite what it gave."""
+@traced.tool(lambda runtime, usage, tool, given, *_: (tool, given))
+def of_itself(
+    runtime: Runtime[Turn], usage: Usage, tool: str, given: dict[str, Any], bound: int, cards: bool = False
+) -> Result:
+    """A call that the loop makes before the model is asked, kept as any other: an answer may cite what it gave. With
+    `cards` where the model reads its result, as it reads that of a call of its own."""
     turn, began = runtime.context, clock()
     step = ToolStep(seq=next(turn.seq), call=usage.calls, tool=tool, input=given)
     runtime.stream_writer(step)
-    result = catalogue.run(turn.navigation, tool, given, turn.corpus, turn.reader, bound)
+    result = catalogue.run(turn.navigation, tool, given, turn.corpus, turn.reader, bound, cards=cards)
     keep(runtime, usage, newest([result], None), ended(step, result, round((clock() - began) * 1000)))
     return result
 
@@ -573,7 +576,7 @@ def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
     found = of_itself(runtime, usage, "search", {"query": query, "k": NEAREST}, turn.profile.limits.result_chars)
     if not (refs := found.chunks()):
         return None
-    result = of_itself(runtime, usage, "read", {"refs": refs, "around": 0}, room)
+    result = of_itself(runtime, usage, "read", {"refs": refs, "around": 0}, room, turn.profile.context.cards)
     return result if result.extracts else None
 
 

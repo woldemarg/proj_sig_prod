@@ -18,6 +18,14 @@ What came of it so far:
   100 steps of the open model are empty, and ending a look after two would miss the rule's numbers there too. The
   calls go elsewhere: a third or more of them write and check the answer, and half of the open model's calls come
   after its first draft was sent back, a fifth to a quarter of all being steps with tools.
+- **N3.5.** A node that `find_nodes` lists comes with its card, and a passage of `search` and `read` with the topic
+  that it lies in, behind a profile's key that is on in `window-64k` alone. Its rules were read without a model. A
+  list of ten keeps its nodes' state, lead and names within its bound in 69 of 70 recorded queries (C1). A call
+  takes what it took (C2). The three topics that hold the most of a search's passages hold as much of a subject as
+  the first three that `find_nodes` lists: 0.49 against 0.43 on the made-up corpus, 0.39 against 0.39 on the real
+  one (C3). **The size part of C3 fails**: a search fills its 8,000 characters with passages, so the topic is shown
+  in the room that is left, which 547 of 962 recorded searches and 813 of 823 recorded readings have. No model has
+  read a card or a topic yet.
 
 ## The audit of recorded turns
 
@@ -243,3 +251,137 @@ the lifelong questions twice.
 - Table D is by model and by the kind of corpus, not by the family of a question as the plan had it. In
   `window-64k` the two are one. In the rows beside, eight families are one row, and a comparison has no planted item
   of its own, so nothing counts as lost on it: 6 of the 20 turns that would end there at `k` of 2 are comparisons.
+
+## The card of a listed node and the topic of a passage
+
+N3.5, issue #549. No model was asked: every number is read through the stand's navigation and the agent's own tools,
+over the lifelong corpus and `dev-cases-2`, by the plan's rules C1 to C3, which were written before them. What is
+built sits behind the profile key `context.cards`, on in `window-64k` alone, and its PR waits for the paid reading
+(plan, D7).
+
+### What is built
+
+- **Navigation.** A node that `POST /nodes:search` lists comes with the card that the map has of it without a model:
+  the state of its description, its title and lead where it has one, its entities by type with their leading names,
+  its leading documents. It comes with its two best passages of those that the question found, and with the
+  community next above it by its name and the state of its description. A result of `POST /search` and an extract
+  of `POST /chunks:read` name the topics that the passage lies in, three at the most, each with its community. They
+  are added fields: no model call, no new vector, table or recount
+  ([07 §7.3, §7.8, §7.9](../ssd/services/07-navigation-ssd.md#79-topics-by-subject)).
+- **The agent**, where a profile sets `context.cards`: `find_nodes` shows the card, and `search` and `read` show
+  `in` with each passage, the topic that it lies in, and once a result `topics`, the three that hold the most of
+  what it shows ([13 §7.1](../ssd/services/13-agent-ssd.md#71-the-tools)). The three tools' descriptions name the new
+  fields and say nothing of when to call them. With the key off the results and the descriptions are what they
+  were, which tests hold for the two other profiles.
+
+### The size of a card (C1)
+
+The plan had the list shown through the forms of the map. A node in the map's whole form, with its passages and the
+community above it, takes about 1,300 characters, and a list of ten has 8,000 in `window-64k`. So a list has forms
+of its own, each for all of its nodes, and says what a lesser one leaves out: the documents of passages; then the
+leads too; then also the names and the passages. The rule: of the recorded queries of `find_nodes`, asked again for
+ten nodes at 8,000 characters, 9 in 10 keep at least eight nodes with state, lead and names. Of the 73 distinct
+queries of the `window-64k` passes 70 list ten nodes now.
+
+| A lead cut at | Lists of the 70 that keep eight nodes so |
+|---|---|
+| 300 characters | 61: fails |
+| 250 | 69: **holds** |
+| 200, 160 | 70 |
+
+A lead in a list has 250 characters. At that, 32 of the 70 lists come whole, 37 without the documents of passages
+and one without leads. A list is 7,236 characters at the median where it was 2,112, and names 32 things that a later
+call can take where it named 17, 15 of them passages. Of the 700 nodes 595 have no description: their card is the
+state, the names and the passages.
+
+### What a call costs (C2)
+
+This build's navigation and `develop`'s ran beside each other over one database, and the recorded calls were asked
+of each in turn, the order swapped from one call to the next, in the same minutes and on mains power: alone, then
+four at once. Of `find_nodes` they are the 79 distinct recorded calls; of `search` the first 60 of each corpus,
+as `bridge` for ten passages.
+
+| Seconds | Alone, the median | Alone, 95 in 100 | Four at once, the median | Four at once, 95 in 100 |
+|---|---|---|---|---|
+| `POST /nodes:search`: `develop` | 0.500 | 0.844 | 0.585 | 0.941 |
+| with the card | 0.510 | 0.890 | 0.586 | 0.950 |
+| `POST /search`: `develop` | 0.445 | 1.022 | 0.458 | 1.142 |
+| with the topics | 0.436 | 1.034 | 0.500 | 1.149 |
+
+The rule: alone, the median no more than 0.1 s above for a list and 0.05 s for a search; with four at once, the
+time of 95 in 100 no more than a tenth above. **It holds for both**: 0.010 s and a ratio of 1.010 for a list,
+0.009 s under and 1.006 for a search. A search's median with four at once is 0.04 s above, which the rule does not
+read.
+
+### Whether the topics of a search lead to the subject (C3)
+
+The rule reads what a turn is shown: the agent's own `search`, `bridge`, ten passages. A is the three topics that
+hold the most of those ten, B the first three topics that `find_nodes` lists, each by the share that its three hold
+of what bears on the question: the subject's planted sentences on the 16 nameless sweeps of `dev-cases-2`, the
+chunks of the rubrics' documents on the 18 lifelong questions.
+
+| | A | B | The rule | |
+|---|---|---|---|---|
+| `dev-cases-2`: the bench, before anything was built | 0.484 | 0.428 | A at least half of B | holds |
+| through the built tool | 0.489 | 0.428 | | holds |
+| the lifelong corpus: the bench | 0.377 | 0.385 | A no less than B less 0.10 | holds |
+| through the built tool | 0.386 | 0.385 | | holds |
+
+The bench and the tool differ where two topics hold as many passages. Printed beside, deciding nothing: with
+`hybrid` in place of `bridge` A is 0.599 and 0.357; all the topics that the passages of a result name in `in` hold
+0.567 and 0.397. None of the 340 shown passages lies in no topic.
+
+**The size part fails.** The rule's third part: for 9 of 10 recorded searches the result grows by a tenth at the
+most and loses no passage to the bound. The 962 recorded searches of the `window-64k` passes that answer now were
+asked again at 8,000 characters with the legend as the plan drew it (reference, title or terms, state, and the
+community by its name) and with its short form (reference and community):
+
+| | Holds for | Lose a passage | Longer by more than a tenth |
+|---|---|---|---|
+| the legend of the plan | 0 of 962 | 481 | 481 |
+| its short form | 409 of 962 | 479 | 74 |
+
+A result without the fields is 7,033 characters at the median of 8,000: the snippets fill the bound, and whatever
+is added pushes a passage out. The plan says that if only the size fails, `topics` shrinks to reference and
+community; that form fails the same part. **So the short form is built to take spare room alone**, which is the
+builder's reading of the plan's fallback and the owner's to weigh: a result shows the passages that it shows
+without the key, and of the topic both fields, `in` alone, or neither, whichever its bound still holds. Through the
+built tools, on the distinct recorded calls of the same passes:
+
+| At the bound of `window-64k` | Asked | Both fields | `in` alone | Neither | Shows what it showed without |
+|---|---|---|---|---|---|
+| `search`, 8,000 characters | 962 | 483 | 64 | 415 | 960; asked again, 962 |
+| `read`, 16,000 | 823 | 805 | 8 | 10 | 823 |
+
+A model would see the topic of a passage in 547 of 962 of those searches, the ones that leave room, and in 813 of
+823 readings. Where both fields come, a search is longer by 8.5 % at the median and a reading by 3.5 %. The two
+results of a comparison are two answers of navigation, minutes apart: in the run of the table two searches gave
+other passages the second time, and when all were asked again none did. Within one answer a result with the fields
+shows the passages of the one without by how it is made, which tests hold to the character of a bound.
+
+### The room of the new words
+
+The three descriptions take 801 characters more with their new sentences: 22,191 with version 3 of the system
+text, 10,087 tokens by the profile's estimate, where the tools and the text took 9,723. `window-64k` had 95 tokens
+to spare under its second rule, so by the plan the rest comes off its card of the map: `context.card_chars` is
+10,800 where it was 11,600, and the 95 tokens stand. What that costs the opening, read through the tool `map`:
+
+| The opening's card | At 11,600 | At 10,800 |
+|---|---|---|
+| the lifelong corpus, 25 nodes at the top | a list of the 25, with 145 borders | a list of the 25, with 132 |
+| the largest top that the brief form holds, by that corpus's nodes (464 characters each at the median) | 24 nodes | 22 |
+| `dev-cases-2`, 6 nodes | whole, 7,740 characters | the same |
+
+### What it does not tell
+
+- No model has read a card or a topic. Whether one leads a turn into a node is the screening's question (N3.6).
+- C3's first two parts say that the topics of a search hold a subject about as well as those of a list. They do not
+  say that a model follows them, and on the lifelong corpus both hold under two fifths of it.
+- Half of the recorded searches have no room for the topic. Those are the full ones, of ten passages; the rule was
+  written so that none of them loses a passage, and the reading of N3.6 has the topic in the others alone.
+- The times are of one host and one stand, both builds in the same minutes. A search differs more from one hour to
+  another than the two builds differ.
+- The recorded calls are those of earlier passes over the same questions, and the lifelong questions are one set
+  of 18.
+- The passages that open a turn say their topics too where the key is on, which a test holds. The one profile
+  with the key opens a turn with no passages, so no reading of this milestone shows them.

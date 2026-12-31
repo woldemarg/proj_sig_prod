@@ -679,6 +679,20 @@ def test_a_turn_opens_with_the_passages_nearest_to_its_question_and_to_the_one_b
     assert kept.answer and [one.ref for one in kept.answer.citations] == ["chunk:2"] and kept.answer.grounded
 
 
+@pytest.mark.parametrize("cards", [True, False])
+def test_with_cards_the_passages_that_open_a_turn_say_the_topic_that_they_lie_in(cards: bool) -> None:
+    def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        read = part(1, left=0)
+        read["extracts"][0]["topics"] = [{"ref": "concept:7", "community": "community:3"}]
+        return found(1) if path == "search" else read
+
+    model = Model(says("An answer."))
+    turned(model, profile(context=NEAREST | {"cards": cards}), answer)
+    passages = model.sent[0]["messages"][1]["content"].split("# The passages nearest to the question")[1]
+    assert ('"in":"concept:7"' in passages) is cards  # as a reading of the model's own says it
+    assert ('"topics":[{"ref":"concept:7","community":"community:3"}]' in passages) is cards
+
+
 @pytest.mark.parametrize(("room", "listed"), [(20_000, 0), (1_039, 2)])  # nothing found, and no room for a result
 def test_a_turn_with_no_passage_to_open_with_is_told_of_none(room: int, listed: int) -> None:
     sent, model = list[str](), Model(says("An answer."))

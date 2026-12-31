@@ -93,10 +93,12 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Version 1 is the
 text that the third gate was read under, and the rule holds from there. Every profile offers `notes`: what a turn leaves
 a context with is in them. The two for the larger windows offer all nine tools, which take 21,390 characters with
-version 3 of the text, or 9,723 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
-`search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,115 characters,
-5,961 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-64k`, 95 tokens, and
-past that is paid for with another part. A corpus stays on the profile that it is bound to. One of version 1 fits too,
+version 3 of the text, or 9,723 tokens as the profiles estimate; in `window-64k`, which turns the cards on (section
+7.1), three of the tools say so in 801 characters more: 22,191 characters, 10,087 tokens. With them `window-32k` would
+fail rule 2, so it offers `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the
+others: 13,115 characters, 5,961 tokens. All three fit; a longer text or tool finds the least room under rule 2 in
+`window-64k`, 95 tokens, and past that is paid for with another part, as the cards' words were with 800 characters
+of its card of the map (PL-206). A corpus stays on the profile that it is bound to. One of version 1 fits too,
 and its text is the same to the letter, and its answer is the one that the model ends its look with, as before; the
 tools and the rest of the loop are those of this release, so its turns differ from those of the release before. Version
 2 is written for models of modest size too, and `window-200k` alone opens a turn with the passages nearest to its
@@ -193,10 +195,10 @@ same tools for another agent would copy nothing of it.
 
 | Tool | Navigation's operation | The result opens with | and lists |
 |---|---|---|---|
-| `search` | `POST /search:batch` ([07 §7.3](07-navigation-ssd.md#73-search)), the things that the query names in at most four requests at once | `mode_used`, `not_looked_for` | `results`: `ref`, `rank`, `score`, `for`, `role`, `via`, `in_scope`, the document, the snippet |
-| `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `chars`, `truncated`, `left` | `extracts`: the document, `complete`, `next`, the text of each chunk under its reference |
+| `search` | `POST /search:batch` ([07 §7.3](07-navigation-ssd.md#73-search)), the things that the query names in at most four requests at once | `mode_used`, `not_looked_for`; with cards `topics` | `results`: `ref`, `rank`, `score`, `for`, `role`, `via`, `in_scope`, with cards `in`, the document, the snippet |
+| `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `chars`, `truncated`, `left`; with cards `topics` | `extracts`: the document, `complete`, `next`, with cards `in`, the text of each chunk under its reference |
 | `find_entities` | `POST /entities:search` | `total` | `entities`: `ref`, `name`, `label`, `match`, `chunks` (in a scope), the two degrees, `anchor_status`; `status` and `became` of one that is not active |
-| `find_nodes` | `POST /nodes:search` | `mode_used`, `total`, `truncated` | `nodes`: `ref`, `title`, five leading `terms`, `size`, `score`, `community`, `domain`, `concepts` |
+| `find_nodes` | `POST /nodes:search` | `mode_used`, `total`, `truncated`; with cards `left_out` | `nodes`: `ref`, `title`, five leading `terms`, `size`, `score`, `community`, `domain`, `concepts`; with cards also `state`, `lead`, `names`, `passages`, and the community above by its title and state |
 | `facet` | `POST /chunks:facet` ([07 §7.6](07-navigation-ssd.md#76-the-facet)), the whole corpus where no scope is given | `total`, `truncated`, `next_cursor` | `items`: `ref` with what it is called, `chunks`, `share`, `of_item`, and what the dimension adds |
 | `map` | `GET /map`; for the top also `GET /status/documents` and `GET /status/entity-types` | `corpus` (the top): its documents, chunks, dates, kinds and types of entity; `left_out`, what a form less than the fullest leaves out | `nodes`, and `borders` between them, the strongest first |
 | `describe` | `POST /nodes/{node_ref}/summary`, then `GET /nodes/{node_ref}` | the node's title, size, place and state | the `text`, its `sources` by the numbers of its marks, `coverage`, `links`; `terms`, `passages` and `entities` of the passport, `at_least` where these are not all |
@@ -204,6 +206,30 @@ same tools for another agent would copy nothing of it.
 
 `scope_size` and `resolved` come first wherever a scope or a `parent` is given. An item names itself in `ref`, and what
 a node is called is its title or, without one, its three leading terms.
+
+- **Cards** (PL-206; [plan](../../plans/graph-exploration.md), N3.5). A profile's `context.cards` turns on what leads
+  from the map to the text, and with it the words of the three tools' descriptions that name the new fields. It is on
+  in `window-64k` alone, the window that the readings of the plan are of; with the key off the results and the
+  descriptions are what they were, to the letter, which a test holds for the other two profiles. No word of it says
+  when to call a tool.
+  - `find_nodes` shows each node with its card ([07 §7.9](07-navigation-ssd.md#79-topics-by-subject)): the `state` of
+    its description and the `lead` of one that is written, cut to 250 characters; `names`, its leading entities by
+    type; `passages`, its two best passages, each by its document's reference and title; and the community above it
+    by its title or terms and its state in place of the bare reference. The list comes in the fullest of four forms
+    that its bound holds for all its nodes, and `left_out` says what a lesser one leaves out: the documents of
+    passages, then the leads too, then also the names and the passages. [Measured] At 8,000 characters, the bound of
+    `window-64k`, 69 of 70 recorded lists of ten nodes keep each node's state, lead and names, which is why a lead
+    has 250 characters. The description of the tool says what the fields are, and that a node whose `state` is
+    `absent` has only its raw terms, which `describe` writes a text for.
+  - `search` and `read` show the topic of a passage: `in` with each result and each extract, the heaviest of the
+    topics that navigation names for it, and once a result `topics`, the three that hold the most of what it shows,
+    each by its reference and its community's. They take the room that the passages and the text leave, and none of
+    theirs: a result shows the passages it shows without the key, a reading the same text, and of the topics both
+    fields, `in` alone, or neither, whichever the bound still holds. [Measured] Of 962 recorded searches, asked again
+    at 8,000 characters, 483 show both, 64 `in` alone and 415 neither; of 823 recorded readings at 16,000, 805, 8 and
+    10 ([report](../../reports/graph-exploration.md)). The topics are references that the result gave, so a scope may
+    name them and the turn's record has them. The passages that a turn opens with are a reading of the loop's own, and
+    say the same where the key is on.
 
 - **The arguments.** The corpus, the reader and the bound of the result are arguments of every call and stand in no
   definition: nothing the model writes chooses them. What it writes is held to the whole schema, whatever its provider

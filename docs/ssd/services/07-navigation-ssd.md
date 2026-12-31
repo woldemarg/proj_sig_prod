@@ -171,7 +171,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /subgraph` | `seeds` (up to 20 `node_ref`), `hops` (1 or 2), `relations`, `max_nodes`, `max_edges` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, ordinal, char_start, char_end, document, section, concepts[], entities[], retired}`, `basis` |
-| `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?, scope?, reach?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet, document: {ref, title, date, kind}}`, `mode_used`, `basis`; with a scope also `scope_size`, `resolved` and each result's `in_scope` |
+| `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?, scope?, reach?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet, document: {ref, title, date, kind}, topics: [{ref, community}]}`, `mode_used`, `basis`; with a scope also `scope_size`, `resolved` and each result's `in_scope` |
 | `POST /search:batch` | `{queries: [1 to 12 questions], mode, k, explain?, scope?, reach?}` | `answers[]`, one for each question in the order of `queries`, each what `POST /search` answers for it alone (section 7.3; PL-203) |
 | `POST /nodes/{node_ref}/summary` | as [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) | forwarded to `description-api`; the stream is passed through |
 | `GET /status` | — | newest sealed batch, epoch, run, served layout, the map's state, pipeline lag, bound profiles |
@@ -182,8 +182,8 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /status/documents` | — | `{documents, chunks, dated {documents, from, to}, kinds[] {kind, documents}, other_kinds}` |
 | `POST /chunks:facet` | `{scope, by, level?, labels?, link?, order?, limit?, cursor?}` | `items[]` by the dimension, `total`, `truncated`, `next_cursor`, `scope_size {chunks, documents, undated?}`, `resolved`, `basis` |
 | `POST /entities:search` | `{name, labels?, scope?, limit?}` | `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis`; with a scope also `scope_size`, `resolved` |
-| `POST /chunks:read` | `{refs?, scope?, from?, around?, max_chars?}` | `extracts[]` `{document: {ref, title, date, kind}, chunks, starts, text, complete, next}`, `chars`, `truncated`, `left` `{documents, chunks}`, `basis`; with a scope also `scope_size`, `resolved` |
-| `POST /nodes:search` | `{query, level?, parent?, limit?}` | `items[]` `{ref, level, title, top_terms, size, score, community, domain, concepts}`, `mode_used`, `total`, `truncated`, `basis`; with a `parent` also `resolved` |
+| `POST /chunks:read` | `{refs?, scope?, from?, around?, max_chars?}` | `extracts[]` `{document: {ref, title, date, kind}, chunks, starts, text, complete, next, topics: [{ref, community}]}`, `chars`, `truncated`, `left` `{documents, chunks}`, `basis`; with a scope also `scope_size`, `resolved` |
+| `POST /nodes:search` | `{query, level?, parent?, limit?}` | `items[]` `{ref, level, title, lead, top_terms, summary_state, entity_counts, entity_counts_partial, documents, size, score, community, domain, concepts, passages: [{ref, document}], parent: {ref, title, top_terms, summary_state}}`, `mode_used`, `total`, `truncated`, `basis`; with a `parent` also `resolved` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -251,6 +251,13 @@ the way in for a question that names no entity. The answer is at most as many no
 cursor. `parent` keeps it to one community's topics; a merged or split one is read as its successors, which `resolved`
 names, one outside the served run is `not_found`, and a `level` that is not below the parent's is `invalid_request`.
 The rules are those of the [Toolset §5.9](../../agent/01-toolset-ssd.md); section 7.9 says how the question is read.
+
+[Proposed, PL-206] The passage from the map to the text needs no second call. A node that `POST /nodes:search` lists
+comes with what the map shows of it without a model, with the best two passages of its count and with the community
+next above it by its name (section 7.9). A result of `POST /search` and an extract of `POST /chunks:read` name the
+`topics` that the passage lies in, each with its community (sections 7.3 and 7.8). Every field is an added one: no
+field that the answers had changes, no model is called, and nothing is stored for it
+([plan](../../plans/graph-exploration.md), N3.5).
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -557,6 +564,17 @@ inside one domain finds what its names lead to in another. `reach` without a sco
 corpus. ponytail: each scoped search scores every hit of the corpus and reads the scope's vectors one by one; a lexical
 function that takes the scope's condition, and a vector index, when that is too slow.
 
+[Proposed, PL-206] **The topics of a passage.** Each result names the active topics that its chunk lies in
+(`graph_api.chunk_concepts_v1`): the heaviest first by the chunk's weight in them, of two as heavy the one with the
+lower id, three at the most, and each with its community of level 1 in the served run, which is null for a topic
+grown since and where no run is served. A dormant topic is not named, and a chunk that no topic holds, as one sealed
+after the newest epoch, has an empty list. One statement reads them for all the passages of a request, those of
+every question of `POST /search:batch` among them, a passage of two answers once and each chunk by its key
+(`ig_navigation.served.TOPICS`). [Measured] It costs a search nothing that its rule could see: on the stand's two
+corpora, for 120 recorded searches asked of this build and of the one before over one database in the same minutes,
+a search alone takes 0.44 s at the median on both, and with four at once 1.15 s against 1.14 s for 95 in 100
+([report](../../reports/graph-exploration.md)).
+
 [Proposed, PL-203] **Several questions in one request.** `POST /search:batch` takes up to 12 questions under one mode,
 `k`, scope and reach, and answers each as `POST /search` answers it alone, in the order asked. It saves what the
 questions share. Their vectors come from the gateway in one request, or in as many as the route's `max_batch` asks
@@ -742,6 +760,9 @@ word index on the forms when a registry is too large for that.
   that was not chosen is marked by a line `[…]`. `starts` says where in the text each chunk's part begins, a line
   between two parts being the later one's, so that a reader can tell which chunk says what (PL-173). The code is the shared library's (`ig_common.documents.extract`), which
   a description's sources are joined with ([06 §7.5](06-description-reconciliation-ssd.md#75-generation-step-shared)).
+- **The topics.** [Proposed, PL-206] An extract names the three active topics that hold the most of the chunks it
+  gives, by the sum of those chunks' weights in each, with their communities, as a search names a passage's (section
+  7.3): of what was read and of no chunk beyond it, from one statement for the answer's extracts.
 
 ponytail: a scope of a whole corpus lists every chunk of it to read the first few documents; a cut of the list by
 document when a corpus makes that slow.
@@ -763,6 +784,14 @@ document when a corpus makes that slow.
 - **Without a vector** (section 8) the active topics are ranked by the share of the question's words, as lemmas
   (`ig_common.forms`), that a topic's title and top terms hold; one that holds none is left out, and `mode_used` is
   `lexical`. A community comes by its best topic's score, with `concepts` its topics among the 50 leading ones.
+- **What a node comes with.** [Proposed, PL-206] The card that `GET /map` gives of a node (section 6.1): its title and
+  lead where it is described, the state of its description, its leading terms, its entities by type with the leading
+  names of each, and its leading documents; one fragment of the statement serves both (`served.CARD`). `passages` are
+  the two best passages of the pool that lie in it, each with its document; none where the nodes were ranked by
+  words. `parent` is the community next above it, a topic's community or a community's domain, by its title, its
+  leading terms and the state of its description: null at the top, and for a topic grown since the served run. The
+  card, the parents and the passages' documents are read for the nodes of the page alone, each by its key, after the
+  pool is counted: no aggregate over a node's chunks.
 
 [Measured] The depth of the pool and its ranking were chosen without a model
 ([report](../../reports/scalable-navigation.md), N2.1). Where a subject is a sentence in documents about something
@@ -773,6 +802,11 @@ centres held 0.69. A call costs a search: there 0.98 s at the median and 1.19 s 
 with eight at once, where it took 0.10 and 0.15 s at the median; under a `parent`, the widest of the map's top
 level, 0.81 and 1.21 s, and 1.25 and 1.70 s with eight at once. Those are read with the scan of migration 0049
 (PL-203); before it a call took 1.09 and 1.26 s, and 2.70 and 3.15 s with eight at once.
+
+[Measured] With the card a call takes what it took: for the 79 recorded calls of the agent's tool, asked of this
+build and of the one before over one database in the same minutes, 0.51 s at the median against 0.50 s, and 0.95 s
+against 0.94 s for 95 in 100 with four at once
+([report](../../reports/graph-exploration.md)).
 
 ponytail: the pool comes from the two scans of a search, of the words and of every vector of the corpus, and the count
 itself takes 0.01 s; an index of the vectors when a corpus makes the scans slow (issue #542).

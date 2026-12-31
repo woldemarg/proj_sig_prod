@@ -333,7 +333,7 @@ Chunks for a question, optionally inside a scope.
 | | |
 |---|---|
 | Input | `query`, `mode` (`hybrid`, `bridge`, `lexical`; default `bridge`), `scope?`, `reach?` (`scope` or `corpus`, with a scope in `bridge` mode; default `scope`), `k` (100 at most [Existing]) |
-| Output | `results[]` `{ref, score, rank, role, via?, in_scope?, snippet, document: {ref, title, date, kind}}`, `mode_used`, `scope_size`, `basis` |
+| Output | `results[]` `{ref, score, rank, role, via?, in_scope?, snippet, document: {ref, title, date, kind}, topics: [{ref, community}]}`, `mode_used`, `scope_size`, `basis` |
 
 [Existing] Without a scope it is `POST /search` as built
 ([07 §7.3](../ssd/services/07-navigation-ssd.md#73-search)). With a scope, each part of the ranking is computed inside
@@ -359,6 +359,13 @@ corpus's embedding profile is not the gateway route's, or when that profile cent
 and says `mode_used: lexical` ([07 §8](../ssd/services/07-navigation-ssd.md#8-integration-requirements)); the model
 reads `mode_used` and does not take such a result for a search by meaning. ponytail: the scoped dense ranking scans the
 scope's vectors; an index when a scope of that size is too slow.
+
+[Proposed, PL-206] **Where a passage lies.** Every result names the `topics` that hold its chunk: the active ones, the
+heaviest first and three at the most, each with its community in the served run
+([07 §7.3](../ssd/services/07-navigation-ssd.md#73-search)). A found passage is then a way onto the map: the topic it
+lies in is a scope to read or to count in, and a node that `describe` tells of. The agent's tool shows the heaviest as
+`in` with each passage, and once a result the three that hold the most of its passages, where a profile turns that on
+and the result's room holds it ([13 §7.1](../ssd/services/13-agent-ssd.md#71-the-tools)).
 
 ### 5.4 `find_entities`
 
@@ -466,7 +473,7 @@ Text, on purpose and within a budget.
 | | |
 |---|---|
 | Input | `refs?` (chunks and documents), `scope?`, `from?` (a chunk), `around?` (0 to 3; default 0), `max_chars` |
-| Output | `scope_size?`, `resolved?`, `extracts[]` `{document: {ref, title, date, kind}, chunks: [ref], starts, text, complete, next}`, `chars`, `truncated`, `left: {documents, chunks}`, `basis` |
+| Output | `scope_size?`, `resolved?`, `extracts[]` `{document: {ref, title, date, kind}, chunks: [ref], starts, text, complete, next, topics: [{ref, community}]}`, `chars`, `truncated`, `left: {documents, chunks}`, `basis` |
 
 - A **chunk** reference gives the chunk's text.
 - A **document** reference gives its current chunks in document order as one extract. With a `scope`, only the
@@ -490,6 +497,9 @@ Text, on purpose and within a budget.
   sentence with the paragraph before it, where the scope's names or words chose the one chunk and not the other. The
   neighbours need not lie in the scope. A document's chunks and their neighbours are one list, made first and the same
   in every call; the budget, `from` and `next` move along it, so a neighbour too comes once.
+- **Where it lies.** [Proposed, PL-206] An extract names the `topics` that hold the most of the chunks it gives, by
+  the sum of their weights in each, three at the most and each with its community, as a result of `search` names a
+  passage's (section 5.3).
 
 The budget is shared: each extract may take an equal part of `max_chars`, and what one leaves unused passes to the next.
 An extract holds whole chunks, and also where the part is shorter those up to the first one that was asked for, its
@@ -532,7 +542,7 @@ The map by subject. The way in for a question that names no entity: a condition,
 | | |
 |---|---|
 | Input | `query`, `level?` (0, 1 or 2; default 0), `parent?` (a community: only the nodes under it), `limit` |
-| Output | `resolved?` (with a `parent`), `items[]` `{ref, level, title, top_terms, size, score, community, domain, concepts}`, `mode_used`, `total`, `truncated`, `basis` |
+| Output | `resolved?` (with a `parent`), `items[]` `{ref, level, title, lead, top_terms, summary_state, entity_counts, documents, size, score, community, domain, concepts, passages: [{ref, document}], parent: {ref, title, top_terms, summary_state}}`, `mode_used`, `total`, `truncated`, `basis` |
 
 A node is ranked by the passages of a search that lie in it. The question is searched as `search` searches it in
 `hybrid` mode ([07 §7.3](../ssd/services/07-navigation-ssd.md#73-search)), by the same vector, and its 50 best
@@ -549,6 +559,17 @@ A topic comes with its `community` and its `domain`, so one call shows how a sub
 `concepts` is the number of the community's topics that hold one. `parent` is the tool's way to ask "where inside
 this domain": the passages are then the 50 best of a search inside that community, counted by the nodes under it. Of
 the corpus's 50 a small community would hold none.
+
+[Proposed, PL-206] **What a listed node comes with.** A list of nodes by three raw terms each says little of where
+to read: [Measured] of the 870 nodes that the tool listed in the recorded turns over a real corpus, 804 had no
+description ([report](../reports/graph-exploration.md)). So a node comes with the card that the map shows of it
+without a model (section 5.1): the state of its description and, where it has one, its title and lead; its entities
+by type with the leading names of each; its leading documents. It comes with `passages`, the two best of the
+question's passages that lie in it, each by its document: what to read first. And with `parent`, the community next
+above it by its title or terms and the state of its description, since a model that goes on from a list mostly goes
+to that community (plan, the recorded turns). All of it is read for the nodes of the page alone
+([07 §7.9](../ssd/services/07-navigation-ssd.md#79-topics-by-subject)). The agent's tool shows it where a profile
+turns it on ([13 §7.1](../ssd/services/13-agent-ssd.md#71-the-tools)).
 
 Only active topics are listed, and only the nodes that hold one of the passages: `total` is their number. A topic
 left without a chunk is `dormant` [Existing]. A topic grown after the served run is

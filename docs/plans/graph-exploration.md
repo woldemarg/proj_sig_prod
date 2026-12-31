@@ -3,7 +3,11 @@
 **Status: in progress.** N3.1 and N3.2 are built. N3.3 read the recorded turns, and by its rule no number of empty
 steps is taken: N3.4 builds nothing ([report](../reports/graph-exploration.md#the-audit-of-recorded-turns)). The
 predicate of an empty step therefore lies beside the tool that counts by it (`tools/agent/idle.py`), and not in the
-agent, whose loop has no call for it.
+agent, whose loop has no call for it. N3.5 is built behind `context.cards`, with two things that differ from its
+text below ([report](../reports/graph-exploration.md#the-card-of-a-listed-node-and-the-topic-of-a-passage)): a list of
+`find_nodes` has forms of its own and not the map's, whose whole form of ten nodes passes the bound; and the size part
+of C3 failed for the legend and for its short form too, so the short form is shown only in the room that a result's
+passages leave.
 
 Milestone N3, epic #546, the one after [N2](scalable-navigation.md): the plan of the owner's brief of 2026-12-31, with
 issues #538 and #539 included, approved on 2026-12-31 as its fifth revision after the owner's four reviews. What
