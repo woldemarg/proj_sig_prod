@@ -24,7 +24,7 @@ from ig_navigation.expand import parsed, shown
 from ig_navigation.facet import NODE, described
 from ig_navigation.scope import BRIEF, DOCUMENTS, compiled
 from ig_navigation.search import find
-from ig_navigation.served import CARD
+from ig_navigation.served import CARD, STATE, TERMS
 
 POOL = 50  # the best passages of a search, by whose nodes the map is entered: the depth that was measured
 PASSAGES = 2  # of the pool's passages that a node holds, those it is listed with: the best
@@ -61,8 +61,8 @@ HOLDING = TOPICS.format(
 OF_NODE = "WHERE corpus_id = %(corpus)s AND node_ref = {ref} OFFSET 0"
 # The communities `keys` as a node under one names it: by title and terms, with the state of its description.
 ABOVE = f"""
-SELECT i.key AS id, s.title, coalesce(jsonb_path_query_array(p.top_terms, '$[*].term'), '[]') AS top_terms,
-       coalesce(s.state, 'absent') AS summary_state
+SELECT i.key AS id, s.title, {TERMS},
+       {STATE}
 FROM unnest(%(keys)s::bigint[]) AS i (key)
 LEFT JOIN LATERAL (
     SELECT top_terms FROM description_api.passports_v1 {OF_NODE.format(ref="'community:' || i.key")}) p ON true

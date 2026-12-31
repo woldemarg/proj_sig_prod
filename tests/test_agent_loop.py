@@ -34,6 +34,7 @@ from agenttest import (
     found,
     full,
     graph,
+    hit,
     marks,
     node,
     note,
@@ -506,12 +507,10 @@ def test_a_call_waits_for_a_description_no_longer_than_its_bound_and_the_turn(
 ) -> None:
     run, waits, kept = loop.catalogue.run, list[float](), Kept()
 
-    def waited(
-        graph: Any, name: str, given: Any, corpus: str, reader: Any, bound: int, wait: float = 0, *of: Any, **more: Any
-    ) -> Any:
+    def waited(graph: Any, name: str, *given: Any, wait: float = 0, **more: Any) -> Any:
         waits.append(wait)
-        assert name == "map" or of == (kept.look,)  # a turn that is cancelled leaves the wait
-        return run(graph, name, given, corpus, reader, bound, wait, *of, **more)
+        assert name == "map" or more["look"] == kept.look  # a turn that is cancelled leaves the wait
+        return run(graph, name, *given, wait=wait, **more)
 
     monkeypatch.setattr(loop, "clock", lambda: 0.0)
     monkeypatch.setattr(loop.catalogue, "run", waited)
@@ -681,16 +680,21 @@ def test_a_turn_opens_with_the_passages_nearest_to_its_question_and_to_the_one_b
 
 @pytest.mark.parametrize("cards", [True, False])
 def test_with_cards_the_passages_that_open_a_turn_say_the_topic_that_they_lie_in(cards: bool) -> None:
+    lying = [{"ref": "concept:7", "community": "community:3"}]
+
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
         read = part(1, left=0)
-        read["extracts"][0]["topics"] = [{"ref": "concept:7", "community": "community:3"}]
-        return found(1) if path == "search" else read
+        read["extracts"][0]["topics"] = lying
+        return found(results=[hit(1, topics=lying)]) if path == "search" else read
 
     model = Model(says("An answer."))
-    turned(model, profile(context=NEAREST | {"cards": cards}), answer)
+    _, kept = turned(model, profile(context=NEAREST | {"cards": cards}), answer)
     passages = model.sent[0]["messages"][1]["content"].split("# The passages nearest to the question")[1]
     assert ('"in":"concept:7"' in passages) is cards  # as a reading of the model's own says it
     assert ('"topics":[{"ref":"concept:7","community":"community:3"}]' in passages) is cards
+    named = {step.tool: [ref.ref for ref in step.refs] for step in kept.steps if isinstance(step, ToolStep)}
+    assert named["search"] == ["chunk:1"]  # the search before it, which no model reads, is for its passages alone
+    assert ("concept:7" in named["read"]) is cards
 
 
 @pytest.mark.parametrize(("room", "listed"), [(20_000, 0), (1_039, 2)])  # nothing found, and no room for a result

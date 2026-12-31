@@ -85,8 +85,8 @@ def answered(had: list[Had], call: tuple[str, str], bound: int) -> Result | None
 def repeated(before: Result, had: Collection[str], bound: int) -> Result:
     """What is said of a call whose result stands `before`: which of the passages it named are still to be read, or the
     way on from what it listed where that was no passage. A small model that is only told to do another thing asks for
-    the same on and on."""
-    listed = before.chunks()
+    the same on and on. A list of nodes listed nodes: the passages that their cards name are not what it is to read."""
+    listed = [] if "nodes" in before.counts else before.chunks()
     if unread := [ref for ref in listed if ref not in had][:LISTED]:
         onward = prompt.UNREAD.format(refs=", ".join(unread))
     else:

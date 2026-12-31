@@ -77,15 +77,17 @@ SELECT (SELECT max(level) FROM navigation.layout_nodes
 # types that lead it, and `documents` the titles of its representative chunks' documents, three at most.
 # `entity_counts_partial`: a community's counts are lower bounds under a `capped` profile; a concept's are whole.
 # `OFFSET 0` keeps their lookup by chunk: joined freely, tables without statistics are read whole, once a node.
-CARD = """s.title,
+TERMS = "coalesce(jsonb_path_query_array(p.top_terms, '$[*].term'), '[]') AS top_terms"
+STATE = "coalesce(s.state, 'absent') AS summary_state"
+CARD = f"""s.title,
        CASE WHEN s.sources IS NOT NULL THEN split_part(s.text, E'\\n\\n', 1) END AS lead,
-       coalesce(jsonb_path_query_array(p.top_terms, '$[*].term'), '[]') AS top_terms,
-       coalesce(s.state, 'absent') AS summary_state,
+       {TERMS},
+       {STATE},
        CASE WHEN p.entity_profile IS NOT NULL THEN coalesce((
            SELECT jsonb_object_agg(t.kind->>'label', jsonb_build_object(
                'entities', t.kind->'entities', 'density', t.kind->'density',
                'top', CASE WHEN t.i <= 3 THEN jsonb_path_query_array(t.kind->'top', '$[0 to 2].form') ELSE '[]' END))
-           FROM jsonb_array_elements(p.entity_profile->'labels') WITH ORDINALITY AS t (kind, i)), '{}')
+           FROM jsonb_array_elements(p.entity_profile->'labels') WITH ORDINALITY AS t (kind, i)), '{{}}')
        END AS entity_counts,
        n.level > 0 AND coalesce((p.entity_profile->>'capped')::boolean, false) AS entity_counts_partial,
        ARRAY(

@@ -14,7 +14,7 @@ from ig_agent.results import FEWER, TITLE, Call, Result, clipped, fitted, given,
 
 PAUSE = 2.0  # seconds between two readings of a node whose description is being written
 TERMS = 5  # of a node in a list
-LEAD = 250  # characters of a lead in a list: at 8,000 characters 9 lists of 10 in 10 keep each node's (C1 of N3.5)
+LEAD = 250  # characters of a lead in a list: at 8,000 characters 69 of 70 recorded lists of ten keep each node's
 RELATIONS = {"community": "BRIDGES", "concept": "RELATED_TO", "entity": "CO_MENTIONED"}  # 10 §2.1, of nodes of one kind
 clock = time.monotonic
 
@@ -179,14 +179,21 @@ def describe(call: Call, asked: Describe) -> Result:
     return Result(content, counts, once([itself, *given(result)]), node["basis"])
 
 
-# What a list of nodes with their cards says is left out, from the whole of a card down (`card`).
-LEFT = (None, "the documents of passages", "leads, the documents of passages", "leads, the names of entities, passages")
+# What a list of nodes with their cards says is left out, from the whole of a card down (`card`) to none of it: in the
+# last a node is as a list without cards has it.
+LEFT = (
+    None,
+    "the documents of passages",
+    "leads, the documents of passages",
+    "leads, the names of entities, passages",
+    "states, leads, the names of entities, passages, the titles above",
+)
 # What the description of `find_nodes` says of a card: the fields, and what an undescribed node has.
 CARDS = (
     "Each node comes with the `state` of its description and the `lead` of one that is written; `names`, its leading"
     " entities by type; `passages`, the best two of those passages that lie in it; and the community above it by its"
-    " title. `left_out` says what a short room left no place for. A node whose `state` is `absent` has only its raw"
-    " terms: `describe` writes its text and gives its entities, passages and links."
+    " title. `left_out` says what a short room left no place for. A node whose `state` is `absent` has raw terms, no"
+    " text: `describe` writes its text and gives its entities, passages and links."
 )
 
 
@@ -213,22 +220,23 @@ def lying(passage: dict[str, Any]) -> dict[str, Any]:
 
 def find_nodes(call: Call, asked: FindNodes) -> Result:
     """The nodes where a subject lies: as a list places them or, with cards, each in the fullest form of its card that
-    the bound holds for all of them, and in the least where none does."""
+    the bound holds for all of them. Where no form of a card does, they are as the list without cards has them, so that
+    a card costs a list no node."""
     found = call.ask("nodes:search", asked.model_dump(exclude_none=True))
     advice = f"name a `parent`, or {FEWER}"
+    plain = [
+        placed(one) | held({"score": round(one["score"], 3)} | {k: one[k] for k in ("community", "domain", "concepts")})
+        for one in found["items"]
+    ]
+    result = listing(call, found, "nodes", plain, advice)
     if not call.cards:
-        items = [
-            placed(one)
-            | held({"score": round(one["score"], 3)} | {k: one[k] for k in ("community", "domain", "concepts")})
-            for one in found["items"]
-        ]
-        return listing(call, found, "nodes", items, advice)
+        return result
     for less, without in enumerate(LEFT):
-        items = [card(one, less) for one in found["items"]]
-        result = listing(call, found, "nodes", items, advice, **held({"left_out": without}))
-        if result.more_from is None:
-            break
-    return dataclasses.replace(result, more_from=call.bound + 1) if less else result
+        items = [card(one, less) for one in found["items"]] if without != LEFT[-1] else plain
+        fuller = listing(call, found, "nodes", items, advice, **held({"left_out": without}))
+        if fuller.counts["nodes"] == len(items):
+            return dataclasses.replace(fuller, more_from=call.bound + 1) if less else fuller
+    return dataclasses.replace(result, more_from=call.bound + 1)
 
 
 def neighbors(call: Call, asked: Neighbors) -> Result:

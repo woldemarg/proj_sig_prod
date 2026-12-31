@@ -1,6 +1,7 @@
 """The agent's tools over nodes and counts (docs/agent/01-toolset-ssd.md §5, §8; plan A5.8) with a navigation by script:
 the form of each result at its bounds, what it asks for, the references it gives, and a turn's card."""
 
+import dataclasses
 import itertools
 import json
 import re
@@ -34,7 +35,7 @@ from agenttest import (
     turned,
     valid,
 )
-from ig_agent import catalogue, loop, navigation, nodes, prompt
+from ig_agent import catalogue, held, loop, navigation, nodes, prompt
 from ig_agent.profile import Profile
 from ig_agent.results import LEAST, TITLE, Result, fitted, given, listed, spelt
 from ig_agent.transcript import StepRef, ToolStep
@@ -422,7 +423,7 @@ def test_with_its_card_a_listed_node_says_what_is_in_it_and_where_to_read_it() -
         "passages": [{"ref": "chunk:121", "document": paper}, {"ref": "chunk:122", "document": paper}],
     }  # fmt: skip
     assert [*first] == ["ref", "title", "terms", "size", "state", "names", "score", "community", "domain", "passages"]
-    assert (second["state"], second["lead"]) == ("fresh", lead[: nodes.LEAD - 1] + "…") and "community" not in second
+    assert (second["state"], second["lead"]) == ("fresh", lead[:249] + "…") and "community" not in second
     assert [*second][4:7] == ["state", "lead", "names"]
     assert third["domain"] == {"ref": "community:7", "title": "v0, v1, v2", "state": "absent"}
     assert (third["state"], third["concepts"]) == ("stale", 4) and "community" not in third
@@ -434,6 +435,8 @@ def test_with_its_card_a_listed_node_says_what_is_in_it_and_where_to_read_it() -
     ]  # fmt: skip
     listed_ = {one["ref"]: one for one in result.refs}
     assert listed_["chunk:121"] == listed("chunk:121", DOCUMENT)  # named, and its text not given
+    again = json.loads(held.repeated(result, [], 1_000).content)["error"]["message"]
+    assert again == f"{prompt.REPEATED} {prompt.OTHERWISE}"  # what a card names is not what the list listed
     long = nodes.lying({"ref": "chunk:1", "document": DOCUMENT | {"title": "d" * (TITLE + 1)}})
     assert long == {"ref": "chunk:1", "document": {"ref": DOCUMENT["ref"], "title": "d" * (TITLE - 1) + "…"}}
     assert result.counts == {"nodes": 3, "total": 3}
@@ -450,15 +453,15 @@ def test_a_list_of_nodes_with_their_cards_is_in_the_fullest_form_that_its_bound_
     items = [topic(n, summary_state="fresh", lead=lead) for n in range(1, 11)]
     answer = {"items": items, "mode_used": "dense", "total": 40, "truncated": True, "basis": BASIS}
 
-    def at(bound: int) -> tuple[Result, dict[str, Any]]:
-        result, said, _ = called(lambda *_: answer, "find_nodes", bound, cards=True, query="a subject")
+    def at(bound: int, cards: bool = True) -> tuple[Result, dict[str, Any]]:
+        result, said, _ = called(lambda *_: answer, "find_nodes", bound, cards=cards, query="a subject")
         return result, said
 
     whole, said = at(12_000)
     assert "left_out" not in said and "cut" not in said and whole.more_from is None
     kept = [("lead", "names", "passages"), ("lead", "names", "passages"), ("names", "passages"), ()]
     bound = len(whole.content)
-    for less, without in enumerate(nodes.LEFT[1:], 1):
+    for less, without in enumerate(nodes.LEFT[1:-1], 1):
         result, said = at(bound - 1)  # one character less than the form before it takes
         first = said["nodes"][0]
         assert said["left_out"] == without and "cut" not in said and len(said["nodes"]) == 10
@@ -471,10 +474,24 @@ def test_a_list_of_nodes_with_their_cards_is_in_the_fullest_form_that_its_bound_
     assert [ref for ref, _ in refs(at(bound)[0])][:5] == ["concept:1", "community:31", "community:7", "concept:2"] + [
         "concept:3"
     ]
-    result, said = at(bound - 1)
-    assert said["left_out"] == nodes.LEFT[-1] and said["cut"].startswith("9 of 10 nodes fit: name a `parent`")
-    assert result.more_from == bound and result.counts == {"nodes": 9, "total": 40}
-    assert len(at(LEAST)[1]["nodes"]) == 3
+    result, said = at(bound - 1)  # not even the least of a card for each: the nodes as a list without cards has them
+    assert said.pop("left_out") == nodes.LEFT[-1] == "states, leads, the names of entities, passages, the titles above"
+    assert said == at(12_000, cards=False)[1] and result.more_from == bound
+    assert [ref for ref, _ in refs(result)][:4] == ["concept:1", "community:31", "community:7", "concept:2"]
+    bound = len(result.content) - 1  # nor the word of what is left out: the list without cards, as it is
+    plain, result = at(bound, cards=False)[0], at(bound)[0]
+    assert plain.counts["nodes"] == 10 and result == dataclasses.replace(plain, more_from=bound + 1)
+    assert at(LEAST) == at(LEAST, cards=False) and at(LEAST)[0].more_from == LEAST + 1
+
+
+@pytest.mark.parametrize("limit", [10, 50])
+def test_a_list_of_nodes_with_their_cards_shows_no_fewer_nodes_than_the_list_without(limit: int) -> None:
+    items = [topic(n) for n in range(1, limit + 1)]
+    answer = {"items": items, "mode_used": "dense", "total": limit, "truncated": False, "basis": BASIS}
+    for bound in range(LEAST, 9_000, 97):
+        plain, _, _ = called(lambda *_: answer, "find_nodes", bound, query="a subject")
+        carded, _, _ = called(lambda *_: answer, "find_nodes", bound, cards=True, query="a subject")
+        assert carded.counts["nodes"] >= plain.counts["nodes"], bound  # and within it, as `called` holds
 
 
 def test_the_references_of_a_result_are_those_of_its_items_and_of_the_keys_that_hold_references() -> None:

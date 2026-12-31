@@ -178,6 +178,10 @@ def test_two_releases_are_compared_but_for_the_document_that_the_newer_names(url
             for result in answer["results"]:
                 del result["document"]
 
+        def untold(answer: dict[str, Any]) -> None:  # a release before the topics of a passage
+            for result in answer["results"]:
+                del result["topics"]
+
         def release(fault: Any) -> httpx.Client:
             return httpx.Client(base_url="http://api", transport=Altered(api, "/search", fault), headers=READER)
 
@@ -188,6 +192,7 @@ def test_two_releases_are_compared_but_for_the_document_that_the_newer_names(url
         assert found["wrong"]["another mode"] == 10  # this API has no gateway: `hybrid` and `bridge` fell back
         assert not gate.api.broken
         assert compared(older, lambda answer: answer["results"].pop())["wrong"]["lexical"] == 5
+        assert compared(untold, lambda answer: None)["wrong"]["lexical"] == 0
         assert compared(older, older)["wrong"]["no document"] and gate.api.broken  # the contract asks for it
 
 

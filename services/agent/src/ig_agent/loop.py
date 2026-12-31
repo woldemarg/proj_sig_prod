@@ -161,6 +161,11 @@ class Turn:
     def held(self, calls: int) -> int:
         return shared(self.profile.limits, calls)[0]
 
+    def run(self, tool: str, given: dict[str, Any], bound: int, **more: Any) -> Result:
+        """A call of a tool over the turn's corpus for its reader, with cards where the profile has them."""
+        more = {"cards": self.profile.context.cards} | more
+        return catalogue.run(self.navigation, tool, given, self.corpus, self.reader, bound, **more)
+
     @property
     def room(self) -> int:
         """The characters of the first message of a context that a full step still follows (§3.2, rule 2)."""
@@ -401,8 +406,7 @@ def read(turn: Turn, given: dict[str, Any], bound: int, had: Collection[str]) ->
         return failed("not_found", prompt.MADE_UP.format(refs=names), bound)
     said = f"{prompt.LEFT_OUT.format(refs=names)}\n\n" if lost else ""
     room, full = bound - len(said), min(turn.profile.limits.read_chars, shared(turn.profile.limits, 1)[1])
-    more, cards = (turn.navigation, "read", given, turn.corpus, turn.reader, room), turn.profile.context.cards
-    found = catalogue.run(*more, had=[*had], full=full, cards=cards)
+    found = turn.run("read", given, room, had=[*had], full=full)
     return replace(found, then=(said + found.then).rstrip())  # what to do next stays the last
 
 
@@ -445,8 +449,7 @@ def ran(turn: Turn, call: Message, bound: int, basis: Basis | None, had: list[Ha
         result = read(turn, given, bound, texts(had))
     else:
         wait, look = min(limits.describe_seconds, turn.ends - began), turn.store.look
-        ask = (turn.navigation, name, given, turn.corpus, turn.reader, bound, wait, look)
-        result = catalogue.run(*ask, cards=turn.profile.context.cards)
+        result = turn.run(name, given, bound, wait=wait, look=look)
     return result, round((clock() - began) * 1000)
 
 
@@ -538,16 +541,16 @@ def moved(runtime: Runtime[Turn], usage: Usage, before: Basis | None, basis: Bas
     return [prompt.MOVED]
 
 
-@traced.tool(lambda runtime, usage, tool, given, *_: (tool, given))
+@traced.tool(lambda runtime, usage, tool, given, *_, **__: (tool, given))
 def of_itself(
-    runtime: Runtime[Turn], usage: Usage, tool: str, given: dict[str, Any], bound: int, cards: bool = False
+    runtime: Runtime[Turn], usage: Usage, tool: str, given: dict[str, Any], bound: int, **more: Any
 ) -> Result:
-    """A call that the loop makes before the model is asked, kept as any other: an answer may cite what it gave. With
-    `cards` where the model reads its result, as it reads that of a call of its own."""
+    """A call that the loop makes before the model is asked, kept as any other: an answer may cite what it gave. `more`
+    says where it differs from a call of the model's own."""
     turn, began = runtime.context, clock()
     step = ToolStep(seq=next(turn.seq), call=usage.calls, tool=tool, input=given)
     runtime.stream_writer(step)
-    result = catalogue.run(turn.navigation, tool, given, turn.corpus, turn.reader, bound, cards=cards)
+    result = turn.run(tool, given, bound, **more)
     keep(runtime, usage, newest([result], None), ended(step, result, round((clock() - began) * 1000)))
     return result
 
@@ -573,10 +576,11 @@ def nearest(runtime: Runtime[Turn], usage: Usage) -> Result | None:
         return None
     before = [one.question for one in turn.earlier[-1:]]
     query = catalogue.one_thing("\n".join([*before, turn.question])[-QUESTION:])
-    found = of_itself(runtime, usage, "search", {"query": query, "k": NEAREST}, turn.profile.limits.result_chars)
+    asked, most = {"query": query, "k": NEAREST}, turn.profile.limits.result_chars
+    found = of_itself(runtime, usage, "search", asked, most, cards=False)  # which no model reads: its passages alone
     if not (refs := found.chunks()):
         return None
-    result = of_itself(runtime, usage, "read", {"refs": refs, "around": 0}, room, turn.profile.context.cards)
+    result = of_itself(runtime, usage, "read", {"refs": refs, "around": 0}, room)
     return result if result.extracts else None
 
 
