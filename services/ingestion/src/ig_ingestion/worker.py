@@ -242,7 +242,7 @@ def _embed(
     """A vector for every chunk of the version still without one, a request at a time, each request's committed. Every
     request carries the job's correlation id and trace context (10 §9); one that fails retryably, the route check's
     too, is sent again while the step's deadline lasts, and one that the provider refuses is halved down to the chunk
-    it refuses by itself, which the failure names (02 §8)."""
+    it refuses by itself, which the failure names (02 §7.2). A job that is no longer this worker's asks no further."""
     if not profile.embeddable:
         message = "the embedding profile is the journal import's, or not stored in full precision"
         raise JobFailed("profile_mismatch", message, retryable=False)
@@ -250,7 +250,8 @@ def _embed(
     headers = {"X-Correlation-Id": job["correlation_id"]} | (
         {"traceparent": job["traceparent"]} if job.get("traceparent") else {}
     )
-    call = functools.partial(gateway.request, client, headers=headers, deadline=time.monotonic() + deadline_seconds)
+    until = time.monotonic() + deadline_seconds
+    call = functools.partial(gateway.request, client, headers=headers, deadline=until, before=task.check)
     size = min(texts_per_request, gateway.check_route(call, profile).get("max_batch") or texts_per_request)
     missing = cur.execute(MISSING, (*scope, profile_id)).fetchall()
     for start in range(0, len(missing), size):

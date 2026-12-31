@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from ig_common.worker import LeaseLost, Task
 from ig_ingestion import api, sealing, splitter, worker
 from ig_ingestion.worker import RoutesReady
 from ingestiontest import (
@@ -49,6 +50,16 @@ def error(status: int, code: str, retryable: bool) -> httpx.Response:
     """The gateway's answer with an error of the error model (10 §7)."""
     body = {"code": code, "message": "m", "retryable": retryable, "correlation_id": str(uuid.uuid4())}
     return httpx.Response(status, json={"error": body})
+
+
+def pieces() -> list[tuple[str, int]]:
+    """The chunks of the sample text and their starts, as the bound profile splits it."""
+    text = TEXT.removeprefix("\ufeff").replace("\r\n", "\n")
+    return splitter.split(text, SPLITTING["chunk_size"], SPLITTING["chunk_overlap"], SPLITTING["separators"])
+
+
+def chunk_texts() -> list[str]:
+    return [piece for piece, _ in pieces()]
 
 
 @pytest.fixture
@@ -87,7 +98,7 @@ def test_a_registered_document_is_chunked_embedded_and_made_ready_with_its_event
     gateway.route["max_batch"] = 64  # above the worker's texts a request, which bound the requests
     assert run(url, blobs, gateway) and not run(url, blobs, gateway)
     text = TEXT.removeprefix("\ufeff").replace("\r\n", "\n")
-    expected = splitter.split(text, 40, 8, SPLITTING["separators"])
+    expected = pieces()
     assert len(expected) > 2 * PER_REQUEST
     chunks = rows(
         url,
@@ -336,11 +347,6 @@ def test_a_retryable_gateway_failure_is_retried_in_the_job_until_its_deadline_th
     assert run(url, blobs, gateway) and job_state(url)[1] == ("succeeded", 2)
 
 
-def chunk_texts() -> list[str]:
-    text = TEXT.removeprefix("\ufeff").replace("\r\n", "\n")
-    return [piece for piece, _ in splitter.split(text, 40, 8, SPLITTING["separators"])]
-
-
 def test_a_request_the_provider_refuses_is_halved_and_its_document_is_ready(
     client: TestClient, url: str, blobs: Path
 ) -> None:
@@ -356,24 +362,43 @@ def test_a_request_the_provider_refuses_is_halved_and_its_document_is_ready(
     assert rows(url, "SELECT count(*) FROM ingestion.chunk_vectors") == [(len(texts),)]
 
 
+@pytest.mark.parametrize("alone", [[1], [0, 1]])  # of the first request's two chunks
 def test_a_chunk_the_provider_refuses_by_itself_fails_its_document_and_is_named(
-    client: TestClient, url: str, blobs: Path
+    client: TestClient, url: str, blobs: Path, alone: list[int]
 ) -> None:
     body = register(client, "a", TEXT.encode()).json()
     texts, gateway = chunk_texts(), Gateway()
-    gateway.refuses = lambda sent: texts[1] in sent
+    gateway.refuses = lambda sent: any(texts[n] in sent for n in alone)
     assert run(url, blobs, gateway)
     assert job_state(url) == [("dead", 1)] and sweep(url) == 1
     [version] = client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["versions"]
-    [(odd,)] = rows(url, "SELECT chunk_id FROM ingestion.chunks WHERE ordinal = 1")
+    refused = rows(url, "SELECT chunk_id FROM ingestion.chunks WHERE ordinal = ANY(%s) ORDER BY ordinal", alone)
+    named = ", ".join(str(one) for (one,) in refused)
     assert (version["state"], version["stage"], version["error"]["code"]) == ("failed", "embed", "upstream_error")
-    assert f"chunk {odd} " in version["error"]["message"]
-    assert rows(url, "SELECT count(*) FROM ingestion.chunk_vectors WHERE chunk_id = %s", odd) == [(0,)]
+    assert f"chunk {named} by itself" in version["error"]["message"]
+    assert rows(url, "SELECT count(*) FROM ingestion.chunk_vectors") == [(0,)]  # nor the vector of the one beside it
     assert not [e for e in logged_events(url) if e["event_type"] == worker.READY]
     with connect(url, "coordinator") as coordinator:  # the filter's rule mended: the job retried embeds what is missing
         coordinator.execute("SELECT pipeline.retry_job(job_id) FROM pipeline.jobs")
     assert run(url, blobs, Gateway())
     assert client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["state"] == "ready"
+
+
+def test_a_job_that_is_no_longer_the_workers_asks_no_further_while_a_request_is_halved(
+    client: TestClient, url: str, blobs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register(client, "a", TEXT.encode())
+    texts, gateway = chunk_texts(), Gateway()
+    gateway.refuses = lambda sent: texts[1] in sent
+
+    def check(task: Task) -> None:  # as the heartbeat finds the lease gone once the first request is refused
+        if gateway.refused:
+            raise LeaseLost(task.job["job_id"])
+
+    monkeypatch.setattr(Task, "check", check)
+    assert run(url, blobs, gateway)
+    assert gateway.refused == [texts[:2]] and not gateway.requests  # nor the text that says nothing
+    assert rows(url, "SELECT count(*) FROM ingestion.chunk_vectors") == [(0,)]
 
 
 def test_a_provider_that_refuses_every_text_ends_the_job_after_two_requests(
