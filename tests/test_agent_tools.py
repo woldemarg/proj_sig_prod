@@ -423,7 +423,7 @@ def test_with_its_card_a_listed_node_says_what_is_in_it_and_where_to_read_it() -
         "passages": [{"ref": "chunk:121", "document": paper}, {"ref": "chunk:122", "document": paper}],
     }  # fmt: skip
     assert [*first] == ["ref", "title", "terms", "size", "state", "names", "score", "community", "domain", "passages"]
-    assert (second["state"], second["lead"]) == ("fresh", lead[:249] + "…") and "community" not in second
+    assert (second["state"], second["lead"]) == ("fresh", lead[:159] + "…") and "community" not in second
     assert [*second][4:7] == ["state", "lead", "names"]
     assert third["domain"] == {"ref": "community:7", "title": "v0, v1, v2", "state": "absent"}
     assert (third["state"], third["concepts"]) == ("stale", 4) and "community" not in third

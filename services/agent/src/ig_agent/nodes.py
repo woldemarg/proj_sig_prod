@@ -14,7 +14,7 @@ from ig_agent.results import FEWER, TITLE, Call, Result, clipped, fitted, given,
 
 PAUSE = 2.0  # seconds between two readings of a node whose description is being written
 TERMS = 5  # of a node in a list
-LEAD = 250  # characters of a lead in a list: at 8,000 characters 69 of 70 recorded lists of ten keep each node's
+LEAD = 160  # characters of a lead in a list: at 8,000 a recorded list of ten keeps all ten, were each node described
 RELATIONS = {"community": "BRIDGES", "concept": "RELATED_TO", "entity": "CO_MENTIONED"}  # 10 §2.1, of nodes of one kind
 clock = time.monotonic
 

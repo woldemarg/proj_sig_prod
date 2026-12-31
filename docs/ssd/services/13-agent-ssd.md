@@ -213,23 +213,30 @@ a node is called is its title or, without one, its three leading terms.
   descriptions are what they were, to the letter, which a test holds for the other two profiles. No word of it says
   when to call a tool.
   - `find_nodes` shows each node with its card ([07 §7.9](07-navigation-ssd.md#79-topics-by-subject)): the `state` of
-    its description and the `lead` of one that is written, cut to 250 characters; `names`, its leading entities by
+    its description and the `lead` of one that is written, cut to 160 characters; `names`, its leading entities by
     type; `passages`, its two best passages, each by its document's reference and title; and the community above it
-    by its title or terms and its state in place of the bare reference. The list comes in the fullest of four forms
+    by its title or terms and its state in place of the bare reference. The list comes in the fullest of five forms
     that its bound holds for all its nodes, and `left_out` says what a lesser one leaves out: the documents of
-    passages, then the leads too, then also the names and the passages. [Measured] At 8,000 characters, the bound of
-    `window-64k`, 69 of 70 recorded lists of ten nodes keep each node's state, lead and names, which is why a lead
-    has 250 characters. The description of the tool says what the fields are, and that a node whose `state` is
-    `absent` has only its raw terms, which `describe` writes a text for.
+    passages; then the leads too; then also the names and the passages; and in the last the card as a whole, each
+    node being as a list without cards has it. Where not even that holds them all, the list is the one without
+    cards, cut as that is: a card costs a list no node, which a test holds over a sweep of bounds. [Measured] At
+    8,000 characters, the bound of `window-64k`, each of 70 recorded lists of ten nodes keeps every node's state,
+    lead and names. Of their 700 nodes 595 had no description, and so no lead; with a lead of the full length given
+    to every node all 70 keep them still, where at 250 characters 25 would, which is why a lead has 160. The
+    description of the tool says what the fields are, and that a node whose `state` is `absent` has raw terms and no
+    text, which `describe` writes. The passages of a list are its cards': a call that repeats a list is told to ask
+    in other words, as it is without the key, and not to read them.
   - `search` and `read` show the topic of a passage: `in` with each result and each extract, the heaviest of the
     topics that navigation names for it, and once a result `topics`, the three that hold the most of what it shows,
     each by its reference and its community's. They take the room that the passages and the text leave, and none of
     theirs: a result shows the passages it shows without the key, a reading the same text, and of the topics both
     fields, `in` alone, or neither, whichever the bound still holds. [Measured] Of 962 recorded searches, asked again
     at 8,000 characters, 483 show both, 64 `in` alone and 415 neither; of 823 recorded readings at 16,000, 805, 8 and
-    10 ([report](../../reports/graph-exploration.md)). The topics are references that the result gave, so a scope may
-    name them and the turn's record has them. The passages that a turn opens with are a reading of the loop's own, and
-    say the same where the key is on.
+    10 ([report](../../reports/graph-exploration.md)). A result that had no room for them is the one without the key,
+    and says nothing of it: the same search is not run again in a larger room for the topics alone, since a reading
+    of its passages says them. The topics are references that the result gave, so a scope may name them and the
+    turn's record has them. The passages that a turn opens with are a reading of the loop's own, and say the same
+    where the key is on.
 
 - **The arguments.** The corpus, the reader and the bound of the result are arguments of every call and stand in no
   definition: nothing the model writes chooses them. What it writes is held to the whole schema, whatever its provider

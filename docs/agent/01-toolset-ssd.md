@@ -542,7 +542,7 @@ The map by subject. The way in for a question that names no entity: a condition,
 | | |
 |---|---|
 | Input | `query`, `level?` (0, 1 or 2; default 0), `parent?` (a community: only the nodes under it), `limit` |
-| Output | `resolved?` (with a `parent`), `items[]` `{ref, level, title, lead, top_terms, summary_state, entity_counts, documents, size, score, community, domain, concepts, passages: [{ref, document}], parent: {ref, title, top_terms, summary_state}}`, `mode_used`, `total`, `truncated`, `basis` |
+| Output | `resolved?` (with a `parent`), `items[]` `{ref, level, title, lead, top_terms, summary_state, entity_counts, entity_counts_partial, documents, size, score, community, domain, concepts, passages: [{ref, document}], parent: {ref, title, top_terms, summary_state}}`, `mode_used`, `total`, `truncated`, `basis` |
 
 A node is ranked by the passages of a search that lie in it. The question is searched as `search` searches it in
 `hybrid` mode ([07 §7.3](../ssd/services/07-navigation-ssd.md#73-search)), by the same vector, and its 50 best

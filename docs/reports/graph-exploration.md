@@ -20,12 +20,13 @@ What came of it so far:
   after its first draft was sent back, a fifth to a quarter of all being steps with tools.
 - **N3.5.** A node that `find_nodes` lists comes with its card, and a passage of `search` and `read` with the topic
   that it lies in, behind a profile's key that is on in `window-64k` alone. Its rules were read without a model. A
-  list of ten keeps its nodes' state, lead and names within its bound in 69 of 70 recorded queries (C1). A call
-  takes what it took (C2). The three topics that hold the most of a search's passages hold as much of a subject as
+  list of ten keeps its nodes' state, lead and names within its bound in each of 70 recorded queries, as they are
+  and with every node described, once a lead is cut at 160 characters (C1). A call takes what it took (C2). The three topics that hold the most of a search's passages hold as much of a subject as
   the first three that `find_nodes` lists: 0.49 against 0.43 on the made-up corpus, 0.39 against 0.39 on the real
-  one (C3). **The size part of C3 fails**: a search fills its 8,000 characters with passages, so the topic is shown
-  in the room that is left, which 547 of 962 recorded searches and 813 of 823 recorded readings have. No model has
-  read a card or a topic yet.
+  one (C3). **The size part of C3 fails for the legend of the plan and for its short form**: a search fills its
+  8,000 characters with passages. So the topic is shown in the room that is left, which 547 of 962 recorded searches
+  and 813 of 823 recorded readings have; so built, no search loses a passage and 888 of the 962 grow by a tenth at
+  the most, which holds the part. No model has read a card or a topic yet.
 
 ## The audit of recorded turns
 
@@ -279,20 +280,34 @@ built sits behind the profile key `context.cards`, on in `window-64k` alone, and
 The plan had the list shown through the forms of the map. A node in the map's whole form, with its passages and the
 community above it, takes about 1,300 characters, and a list of ten has 8,000 in `window-64k`. So a list has forms
 of its own, each for all of its nodes, and says what a lesser one leaves out: the documents of passages; then the
-leads too; then also the names and the passages. The rule: of the recorded queries of `find_nodes`, asked again for
-ten nodes at 8,000 characters, 9 in 10 keep at least eight nodes with state, lead and names. Of the 73 distinct
-queries of the `window-64k` passes 70 list ten nodes now.
+leads too; then also the names and the passages; and last the card as a whole, where a node is as a list without
+cards has it. Where not even that holds every node, the list is the one without cards, so that a card costs a list
+no node. The review of this task found that the first build did not keep that: in the least form of a card a list
+showed 7 nodes where the list without showed 10, at 2,000 characters. A test now holds the two over a sweep of
+bounds.
 
-| A lead cut at | Lists of the 70 that keep eight nodes so |
-|---|---|
-| 300 characters | 61: fails |
-| 250 | 69: **holds** |
-| 200, 160 | 70 |
+The rule: of the recorded queries of `find_nodes`, asked again for ten nodes at 8,000 characters, 9 in 10 keep at
+least eight nodes with state, lead and names. Of the 73 distinct queries of the `window-64k` passes 70 list ten
+nodes now, 61 of them topics and 9 communities. Of their 700 nodes 595 have no description, and so no lead: a list
+of topics has three described nodes at the most (55 of the 61 have none), and a list of communities ten. So the rule
+was read twice: on the lists as they are, and with a lead longer than a list shows given to every node, which is
+what a corpus whose descriptions are all written would list.
 
-A lead in a list has 250 characters. At that, 32 of the 70 lists come whole, 37 without the documents of passages
-and one without leads. A list is 7,236 characters at the median where it was 2,112, and names 32 things that a later
-call can take where it named 17, 15 of them passages. Of the 700 nodes 595 have no description: their card is the
-state, the names and the passages.
+| A lead cut at | Lists of the 70 that keep the leads, as they are | With every node described |
+|---|---|---|
+| 300 characters | 61: fails | not read |
+| 250 | 69 | 25: fails |
+| 200 | 70 | 59: fails |
+| 190 | not read | 63 |
+| 180 | not read | 65 |
+| 160 | 70: **holds** | 70: **holds** |
+
+A lead in a list has 160 characters. The first build of this task took 250, the longest that held on the lists as
+they are. The review asked what a list of described nodes keeps: at 250 it is 25 of 70, the other 45 falling to the
+form without any lead. At 160, 36 of the 70 lists as they are come whole and 34 without the documents of passages;
+with every node described all 70 come without those documents. A list is 7,124 characters at the median where it
+was 2,112, and names 32 things that a later call can take where it named 17, 15 of them passages. The card of a
+node without a description is the state, the names and the passages.
 
 ### What a call costs (C2)
 
@@ -331,8 +346,8 @@ The bench and the tool differ where two topics hold as many passages. Printed be
 `hybrid` in place of `bridge` A is 0.599 and 0.357; all the topics that the passages of a result name in `in` hold
 0.567 and 0.397. None of the 340 shown passages lies in no topic.
 
-**The size part fails.** The rule's third part: for 9 of 10 recorded searches the result grows by a tenth at the
-most and loses no passage to the bound. The 962 recorded searches of the `window-64k` passes that answer now were
+**The size part fails as the plan drew it.** The rule's third part: for 9 of 10 recorded searches the result grows
+by a tenth at the most and loses no passage to the bound. The 962 recorded searches of the `window-64k` passes that answer now were
 asked again at 8,000 characters with the legend as the plan drew it (reference, title or terms, state, and the
 community by its name) and with its short form (reference and community):
 
@@ -340,12 +355,15 @@ community by its name) and with its short form (reference and community):
 |---|---|---|---|
 | the legend of the plan | 0 of 962 | 481 | 481 |
 | its short form | 409 of 962 | 479 | 74 |
+| the short form in spare room alone, as built | 888 of 962: **holds** | 0 | 74 |
 
 A result without the fields is 7,033 characters at the median of 8,000: the snippets fill the bound, and whatever
 is added pushes a passage out. The plan says that if only the size fails, `topics` shrinks to reference and
 community; that form fails the same part. **So the short form is built to take spare room alone**, which is the
 builder's reading of the plan's fallback and the owner's to weigh: a result shows the passages that it shows
-without the key, and of the topic both fields, `in` alone, or neither, whichever its bound still holds. Through the
+without the key, and of the topic both fields, `in` alone, or neither, whichever its bound still holds. Held to the
+rule's own count, that form keeps the part: asked again, each of the 962 searches shows the passages that it shows
+without the key, and 74 are longer by more than a tenth, all of them among those that show both fields. Through the
 built tools, on the distinct recorded calls of the same passes:
 
 | At the bound of `window-64k` | Asked | Both fields | `in` alone | Neither | Shows what it showed without |
@@ -375,6 +393,15 @@ to spare under its second rule, so by the plan the rest comes off its card of th
 ### What it does not tell
 
 - No model has read a card or a topic. Whether one leads a turn into a node is the screening's question (N3.6).
+- C1's second reading gives every node a lead of the full length; it is not a list of written descriptions. What a
+  list of described topics shows is read again in N3.6, once descriptions are written and before a model reads one.
+- A turn's record keeps the references of a result and not its text. The passages of a card are references, so a
+  record tells a reading that followed a card. Its names are names: which entity a card was the first to name is
+  read by name, from the recorded call asked again, and not from a record's references. And the audit's table B
+  tells a listed node from the community beside it by its title, which both have under the key: it is not read on
+  such records.
+- A call that repeats a list of nodes is told to ask in other words, with the key as without it, though the list
+  names passages now. So a reading that follows a list followed its card, and not a line of the loop.
 - C3's first two parts say that the topics of a search hold a subject about as well as those of a list. They do not
   say that a model follows them, and on the lifelong corpus both hold under two fifths of it.
 - Half of the recorded searches have no room for the topic. Those are the full ones, of ten passages; the rule was
