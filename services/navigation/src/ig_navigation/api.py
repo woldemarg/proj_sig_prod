@@ -337,6 +337,9 @@ class PassageTopic(BaseModel):
     community: NodeRef | None
 
 
+Lying = Annotated[list[PassageTopic], Field(max_length=served.HEAVIEST)]  # those of a passage, the heaviest first
+
+
 class SearchResult(BaseModel):
     chunk_id: int
     score: float
@@ -345,7 +348,7 @@ class SearchResult(BaseModel):
     via: list[NodeRef] | None = None
     snippet: str
     document: DocumentBrief
-    topics: list[PassageTopic]
+    topics: Lying
     in_scope: bool | None = None
     scores: SearchScores | None = None
 
