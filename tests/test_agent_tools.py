@@ -35,7 +35,7 @@ from agenttest import (
 )
 from ig_agent import catalogue, loop, navigation, nodes, prompt
 from ig_agent.profile import Profile
-from ig_agent.results import LEAST, Result, fitted, given, listed, spelt
+from ig_agent.results import LEAST, TITLE, Result, fitted, given, listed, spelt
 from ig_agent.transcript import StepRef, ToolStep
 from ig_navigation.__main__ import Settings
 from ig_navigation.nodes import POOL
@@ -433,6 +433,8 @@ def test_with_its_card_a_listed_node_says_what_is_in_it_and_where_to_read_it() -
     ]  # fmt: skip
     listed_ = {one["ref"]: one for one in result.refs}
     assert listed_["chunk:121"] == listed("chunk:121", DOCUMENT)  # named, and its text not given
+    long = nodes.lying({"ref": "chunk:1", "document": DOCUMENT | {"title": "d" * (TITLE + 1)}})
+    assert long == {"ref": "chunk:1", "document": {"ref": DOCUMENT["ref"], "title": "d" * (TITLE - 1) + "…"}}
     assert result.counts == {"nodes": 3, "total": 3}
     by_words = [topic(12, passages=[], entity_counts=None, parent=None, community=None, domain=None)]
     _, said, _ = called(lambda *_: answer | {"items": by_words, "basis": BASIS}, "find_nodes", cards=True, query="q")

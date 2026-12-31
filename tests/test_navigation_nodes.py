@@ -119,6 +119,7 @@ def test_a_node_stands_by_the_chunks_of_the_pool_that_it_holds_each_counted_once
     assert [g["passages"] for g in by_community] == [[12, 13], [11]]
     wide = [{"chunk": chunk, "id": 5, "community": None, "domain": None} for chunk in (14, 11, 13)]
     assert [t["passages"] for t in nodes.counted(wide, pool, 0)] == [[11, 13]]  # two of its three
+    assert [t["passages"] for t in nodes.counted(wide, pool[::-1], 0)] == [[14, 13]]  # by their places in the pool
     by_domain = nodes.counted(held[::-1], pool, 2)
     assert [(g["id"], g["score"], g["concepts"]) for g in by_domain] == [(71, 0.5, 2), (72, 0.25, 1)]
     assert [(g["community"], g["domain"]) for g in by_domain] == [(None, None), (None, None)]
