@@ -388,7 +388,7 @@ def test_a_call_that_breaks_the_schema_is_told_the_field_and_what_it_takes() -> 
 
     every = takes("scope.all[1]", "in, mentions, text, dated, kind, any, not")
     assert clause({"about": ["chunk:1"]}) == clause("chunk:1") == every
-    assert clause({"in": ["chunk:1"], "text": ["alp"]}) == every
+    assert clause({"mentions": ["entity:5"], "text": ["alp"], "within": "document"}) == every
     assert clause({"any": [{"text": ["alp"]}, {"kind": ["k"]}]}) == takes("scope.all[1].any[1]", "in, mentions, text")
     assert clause({"not": {"dated": {}}}) == takes("scope.all[1].not", "in, mentions, text, kind")
 
@@ -431,6 +431,7 @@ def words(*clauses: Iterable[str], **beside: str) -> list[dict[str, Any]]:
          {"scope": {"all": [{"mentions": ["entity:5"] * 2, "link": "any"}]}}),
         ({"scope": {"all": [{"in": [["chunk:1"], "chunk:3"]}]}}, {"scope": {"all": [{"in": ["chunk:1", "chunk:3"]}]}}),
         ({"scope": {"all": AB}}, {"scope": {"all": [AB]}}),  # one for a list
+        ({"scope": {"all": [CHUNK, {"text": "AB-14"} | FIVE]}}, {"scope": {"all": [CHUNK, FIVE, AB]}}),  # several forms
         ({"scope": {"all": [{"text": "AB-14"}]}}, {"scope": {"all": [AB]}}),
         ({"scope": {"all": [{"text": ["text"]}]}}, {"scope": {"all": [{"text": ["text"]}]}}),  # a word that is its key
         ({"scope": json.dumps({"all": [AB]})}, {"scope": {"all": [AB]}}),  # JSON as a text
