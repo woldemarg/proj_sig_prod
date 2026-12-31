@@ -50,6 +50,7 @@ class Context(BaseModel):
     nearest_chars: NonNegativeInt = 0  # of the passages nearest to the question, which a turn opens with
     rewrite: bool = False  # an answer is written once more, from the passages that its context read
     look_on: bool = False  # an answer that leaves a part of the question, or what was looked for unread, is sent back
+    cards: bool = False  # a node that `find_nodes` lists comes with its card, and the tool's description says so
 
 
 class Profile(BaseModel):

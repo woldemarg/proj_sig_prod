@@ -196,7 +196,7 @@ class Turn:
 
 
 def offered(profile: Profile) -> list[dict[str, Any]]:
-    return catalogue.definitions(profile.tools, NOTES)
+    return catalogue.definitions(profile.tools, NOTES | (catalogue.CARDED if profile.context.cards else {}))
 
 
 def system(profile: Profile) -> str:
@@ -443,8 +443,9 @@ def ran(turn: Turn, call: Message, bound: int, basis: Basis | None, had: list[Ha
     elif name == "read":
         result = read(turn, given, bound, texts(had))
     else:
-        wait = min(limits.describe_seconds, turn.ends - began)
-        result = catalogue.run(turn.navigation, name, given, turn.corpus, turn.reader, bound, wait, turn.store.look)
+        wait, look = min(limits.describe_seconds, turn.ends - began), turn.store.look
+        ask = (turn.navigation, name, given, turn.corpus, turn.reader, bound, wait, look)
+        result = catalogue.run(*ask, cards=turn.profile.context.cards)
     return result, round((clock() - began) * 1000)
 
 

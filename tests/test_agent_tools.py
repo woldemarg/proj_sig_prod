@@ -17,6 +17,7 @@ from agenttest import (
     MOST,
     READER,
     READS,
+    SHIPPED,
     WINDOWS,
     Kept,
     Model,
@@ -33,7 +34,8 @@ from agenttest import (
     valid,
 )
 from ig_agent import catalogue, loop, navigation, nodes, prompt
-from ig_agent.results import LEAST, Result, fitted, spelt
+from ig_agent.profile import Profile
+from ig_agent.results import LEAST, Result, fitted, given, listed, spelt
 from ig_agent.transcript import StepRef, ToolStep
 from ig_navigation.__main__ import Settings
 from ig_navigation.nodes import POOL
@@ -56,6 +58,7 @@ def called(
     bound: int = 12000,
     wait: float = 0,
     look: Callable[[], None] = lambda: None,
+    cards: bool = False,
     **arguments: Any,
 ) -> tuple[Result, dict[str, Any], Asked]:
     """A call of a tool on a navigation that answers by a request's path and its body or parameters: an error by its
@@ -73,7 +76,7 @@ def called(
         return httpx.Response(200, json=given)
 
     graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
-    result = catalogue.run(graph, tool, arguments, "c", READER, bound, wait, look)
+    result = catalogue.run(graph, tool, arguments, "c", READER, bound, wait, look, cards=cards)
     assert len(result.message()) <= bound
     for ref in result.refs:
         valid("agent", "StepRef", ref)
@@ -338,10 +341,26 @@ def test_a_description_is_cut_to_its_bound_from_the_names_to_the_text_and_says_s
 # Lists.
 
 
-def test_nodes_by_subject_come_with_where_they_lie() -> None:
-    one = {"ref": "concept:12", "level": 0, "title": None, "top_terms": [f"t{n}" for n in range(9)], "size": 38}
+def topic(number: int, **more: Any) -> dict[str, Any]:
+    """A topic as navigation lists it by subject (07 §7.9): undescribed, in a described community, with the map's card
+    of it and its two best passages. Its second type of entity is called as a key of a result is."""
+    one = {"ref": f"concept:{number}", "level": 0, "title": None, "top_terms": [f"t{n}" for n in range(9)], "size": 38}
     one |= {"score": 0.71239, "community": "community:31", "domain": "community:7", "concepts": None}
-    two = one | {"ref": "concept:13", "title": "A topic", "community": None, "domain": None}
+    kinds = {"organization": {"entities": 9, "density": 0.51234, "top": ["Name One", "Name Two"]}}
+    kinds |= {"community": {"entities": 5, "density": 0.1, "top": ["Name Six"]}}
+    kinds |= {"place": {"entities": 2, "density": 0.1, "top": []}}
+    one |= {"lead": None, "summary_state": "absent", "entity_counts": kinds, "entity_counts_partial": False}
+    one |= {
+        "documents": ["Notes A"],
+        "passages": [{"ref": f"chunk:{number * 10 + n}", "document": DOCUMENT} for n in (1, 2)],
+    }
+    above = {"ref": "community:31", "title": "A community", "top_terms": ["u0", "u1"], "summary_state": "fresh"}
+    return one | {"parent": above} | more
+
+
+def test_nodes_by_subject_come_with_where_they_lie() -> None:
+    one = topic(12)
+    two = one | {"ref": "concept:13", "title": "A topic", "community": None, "domain": None, "parent": None}
     moved = [{"from": "community:3", "to": ["community:7"]}]
     answer = {"items": [one, two], "mode_used": "lexical", "total": 640, "truncated": True, "resolved": moved}
     valid("navigation", "NodeSearchResponse", answer | {"basis": BASIS})
@@ -372,6 +391,135 @@ def test_nodes_by_subject_come_with_where_they_lie() -> None:
     assert result.counts == {"nodes": 2, "total": 640} and (said["total"], said["truncated"]) == (640, True)
     _, said, _ = called(lambda *_: dense | {"items": [two] * 40}, "find_nodes", query="a subject", bound=2000)
     assert said["cut"].endswith(" of 40 nodes fit: name a `parent`, or make fewer calls at once")
+
+
+def test_with_its_card_a_listed_node_says_what_is_in_it_and_where_to_read_it() -> None:
+    lead = "What it is about. " * 30
+    described = topic(13, title="A topic", summary_state="fresh", lead=lead, parent=None, community=None, domain=None)
+    group = topic(
+        31, ref="community:31", level=1, title="A community", community=None, concepts=4, summary_state="stale"
+    )
+    group |= {
+        "parent": {
+            "ref": "community:7",
+            "title": None,
+            "top_terms": ["v0", "v1", "v2", "v3"],
+            "summary_state": "absent",
+        }
+    }
+    answer = {"items": [topic(12), described, group], "mode_used": "dense", "total": 3, "truncated": False}
+    valid("navigation", "NodeSearchResponse", answer | {"basis": BASIS})
+    result, said, _ = called(lambda *_: answer | {"basis": BASIS}, "find_nodes", cards=True, query="a subject")
+    paper = {"ref": DOCUMENT["ref"], "title": DOCUMENT["title"]}
+    first, second, third = said.pop("nodes")
+    assert said == {"mode_used": "dense", "total": 3} and result.more_from is None
+    assert first == {
+        "ref": "concept:12", "title": "t0, t1, t2", "terms": ["t0", "t1", "t2", "t3", "t4"], "size": 38,
+        "state": "absent", "names": {"organization": ["Name One", "Name Two"], "community": ["Name Six"]},
+        "score": 0.712, "community": {"ref": "community:31", "title": "A community", "state": "fresh"},
+        "domain": "community:7",
+        "passages": [{"ref": "chunk:121", "document": paper}, {"ref": "chunk:122", "document": paper}],
+    }  # fmt: skip
+    assert [*first] == ["ref", "title", "terms", "size", "state", "names", "score", "community", "domain", "passages"]
+    assert (second["state"], second["lead"]) == ("fresh", lead[: nodes.LEAD - 1] + "…") and "community" not in second
+    assert [*second][4:7] == ["state", "lead", "names"]
+    assert third["domain"] == {"ref": "community:7", "title": "v0, v1, v2", "state": "absent"}
+    assert (third["state"], third["concepts"]) == ("stale", 4) and "community" not in third
+    assert refs(result) == [
+        ("concept:12", "t0, t1, t2"), ("community:31", "A community"), ("community:7", None),
+        ("chunk:121", DOCUMENT["title"]), ("chunk:122", DOCUMENT["title"]),
+        ("concept:13", "A topic"), ("chunk:131", DOCUMENT["title"]), ("chunk:132", DOCUMENT["title"]),
+        ("chunk:311", DOCUMENT["title"]), ("chunk:312", DOCUMENT["title"]),
+    ]  # fmt: skip
+    listed_ = {one["ref"]: one for one in result.refs}
+    assert listed_["chunk:121"] == listed("chunk:121", DOCUMENT)  # named, and its text not given
+    assert result.counts == {"nodes": 3, "total": 3}
+    by_words = [topic(12, passages=[], entity_counts=None, parent=None, community=None, domain=None)]
+    _, said, _ = called(lambda *_: answer | {"items": by_words, "basis": BASIS}, "find_nodes", cards=True, query="q")
+    assert said["nodes"] == [
+        {"ref": "concept:12", "title": "t0, t1, t2", "terms": ["t0", "t1", "t2", "t3", "t4"], "size": 38}
+        | {"state": "absent", "score": 0.712}
+    ]
+
+
+def test_a_list_of_nodes_with_their_cards_is_in_the_fullest_form_that_its_bound_holds() -> None:
+    lead = "What it is about. " * 30
+    items = [topic(n, summary_state="fresh", lead=lead) for n in range(1, 11)]
+    answer = {"items": items, "mode_used": "dense", "total": 40, "truncated": True, "basis": BASIS}
+
+    def at(bound: int) -> tuple[Result, dict[str, Any]]:
+        result, said, _ = called(lambda *_: answer, "find_nodes", bound, cards=True, query="a subject")
+        return result, said
+
+    whole, said = at(12_000)
+    assert "left_out" not in said and "cut" not in said and whole.more_from is None
+    kept = [("lead", "names", "passages"), ("lead", "names", "passages"), ("names", "passages"), ()]
+    bound = len(whole.content)
+    for less, without in enumerate(nodes.LEFT[1:], 1):
+        result, said = at(bound - 1)  # one character less than the form before it takes
+        first = said["nodes"][0]
+        assert said["left_out"] == without and "cut" not in said and len(said["nodes"]) == 10
+        assert {key for key in ("lead", "names", "passages") if key in first} == {*kept[less]}
+        assert first.get("passages", [None])[0] in (None, "chunk:11")  # by its reference alone
+        assert (first["state"], first["community"]["title"]) == ("fresh", "A community")
+        assert result.more_from == bound  # the same call in more room says more
+        assert at(len(result.content))[1] == said
+        bound = len(result.content)
+    assert [ref for ref, _ in refs(at(bound)[0])][:5] == ["concept:1", "community:31", "community:7", "concept:2"] + [
+        "concept:3"
+    ]
+    result, said = at(bound - 1)
+    assert said["left_out"] == nodes.LEFT[-1] and said["cut"].startswith("9 of 10 nodes fit: name a `parent`")
+    assert result.more_from == bound and result.counts == {"nodes": 9, "total": 40}
+    assert len(at(LEAST)[1]["nodes"]) == 3
+
+
+def test_the_references_of_a_result_are_those_of_its_items_and_of_the_keys_that_hold_references() -> None:
+    paper = {"ref": DOCUMENT["ref"], "title": "Notes"}
+    item = {"ref": "concept:1", "title": "A topic", "community": {"ref": "community:2", "title": "Above"}}
+    item |= {"domain": "community:3", "passages": [{"ref": "chunk:4", "document": paper}, "chunk:5"], "links": None}
+    item |= {"names": {"community": ["chunk:6"], "via": "chunk:7"}, "terms": ["chunk:8"], "parent": []}
+    assert [*given([item, {"via": ["entity:9"], "became": "concept:10", "snippet": "…", "ref": "chunk:11"}])] == [
+        listed("concept:1", title="A topic"),
+        listed("community:2", title="Above"),
+        listed("community:3"),
+        listed("chunk:4", paper),
+        listed("chunk:5"),
+        listed("chunk:11", read=True),
+        listed("entity:9"),
+        listed("concept:10"),
+    ]
+
+
+def test_the_card_is_offered_and_given_only_where_a_profile_turns_it_on() -> None:
+    shipped = {name: Profile.model_validate(config) for name, config in SHIPPED.items()}
+    assert {name for name, one in shipped.items() if one.context.cards} == {"window-64k"}
+    assert Profile.model_validate(SHIPPED["window-200k"]).context.cards is False
+    for one in shipped.values():
+        if not one.context.cards:  # what the model is sent of the tools is what it was
+            assert loop.offered(one) == catalogue.definitions(one.tools, loop.NOTES)
+    on, off = (
+        {tool["function"]["name"]: tool["function"] for tool in loop.offered(profile("window-64k", context=cards))}
+        for cards in ({"cards": True}, {"cards": False})
+    )
+    assert {name for name in on if on[name] != off[name]} == {"find_nodes"}
+    assert on["find_nodes"] == off["find_nodes"] | {"description": f"{off['find_nodes']['description']} {nodes.CARDS}"}
+    assert all(word in nodes.CARDS for word in ("`state`", "`lead`", "`names`", "`passages`", "`absent`", "`describe`"))
+    assert off["find_nodes"]["description"] == catalogue.TOOLS["find_nodes"].does
+    answer = {"items": [topic(12)], "mode_used": "dense", "total": 1, "truncated": False, "basis": BASIS}
+
+    def told(cards: bool) -> dict[str, Any]:
+        model = Model(calls(("find_nodes", {"query": "a subject"})), says("Nothing."))
+        graph = lambda path, body: answer if path == "nodes:search" else small(path, body)  # noqa: E731
+        turned(model, profile("window-64k", context={"cards": cards}), graph)
+        [said] = [m["content"] for m in model.sent[1]["messages"] if m["role"] == "tool"]
+        return json.loads(said)["nodes"][0]
+
+    assert "state" in told(True) and told(True)["community"]["title"] == "A community"
+    assert told(False) == {
+        "ref": "concept:12", "title": "t0, t1, t2", "terms": ["t0", "t1", "t2", "t3", "t4"], "size": 38,
+        "score": 0.712, "community": "community:31", "domain": "community:7",
+    }  # fmt: skip
 
 
 def match(number: int, **more: Any) -> dict[str, Any]:

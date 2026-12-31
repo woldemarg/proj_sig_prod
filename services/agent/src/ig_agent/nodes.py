@@ -1,6 +1,7 @@
 """The agent's tools over the nodes of the map (13 §7.1; docs/agent/01-toolset-ssd.md §5.1, §5.2, §5.7, §5.9): a level
 of it, what a node is about, the nodes where a subject lies, and those that a node is linked to."""
 
+import dataclasses
 import time
 from collections.abc import Iterator
 from typing import Annotated, Any, Literal
@@ -9,10 +10,11 @@ from ig_common.http import ApiError
 from ig_common.scope import CommunityRef, Strict, sendable
 from pydantic import AfterValidator, Field, StringConstraints
 
-from ig_agent.results import FEWER, Call, Result, clipped, fitted, given, held, listed, listing, once, spelt
+from ig_agent.results import FEWER, TITLE, Call, Result, clipped, fitted, given, held, listed, listing, once, spelt
 
 PAUSE = 2.0  # seconds between two readings of a node whose description is being written
 TERMS = 5  # of a node in a list
+LEAD = 250  # characters of a lead in a list: at 8,000 characters 9 lists of 10 in 10 keep each node's (C1 of N3.5)
 RELATIONS = {"community": "BRIDGES", "concept": "RELATED_TO", "entity": "CO_MENTIONED"}  # 10 §2.1, of nodes of one kind
 clock = time.monotonic
 
@@ -177,13 +179,56 @@ def describe(call: Call, asked: Describe) -> Result:
     return Result(content, counts, once([itself, *given(result)]), node["basis"])
 
 
+# What a list of nodes with their cards says is left out, from the whole of a card down (`card`).
+LEFT = (None, "the documents of passages", "leads, the documents of passages", "leads, the names of entities, passages")
+# What the description of `find_nodes` says of a card: the fields, and what an undescribed node has.
+CARDS = (
+    "Each node comes with the `state` of its description and the `lead` of one that is written; `names`, its leading"
+    " entities by type; `passages`, the best two of those passages that lie in it; and the community above it by its"
+    " title. `left_out` says what a short room left no place for. A node whose `state` is `absent` has only its raw"
+    " terms: `describe` writes its text and gives its entities, passages and links."
+)
+
+
+def card(node: dict[str, Any], less: int) -> dict[str, Any]:
+    """A listed node with the card that the map shows of it, cut to a list's room: the state of its description and its
+    lead, the names of its leading entities by type, its best passages by their documents, and the community next above
+    it by what it is called. At each step of `less` it says less, as `LEFT` names."""
+    names = {label: of["top"] for label, of in (node["entity_counts"] or {}).items() if of["top"]}
+    passages = [one["ref"] if less else lying(one) for one in node["passages"]]
+    over = {"community": node["community"], "domain": node["domain"]}
+    if above := node["parent"]:
+        told = {"ref": above["ref"], "title": called(above), "state": above["summary_state"]}
+        over |= {("community", "domain")[node["level"]]: held(told)}
+    shown = placed(node) | {"state": node["summary_state"], "lead": less < 2 and clipped(node["lead"] or "", LEAD)}
+    shown |= {"names": less < 3 and names, "score": round(node["score"], 3)} | over
+    return held(shown | {"concepts": node["concepts"], "passages": less < 3 and passages})
+
+
+def lying(passage: dict[str, Any]) -> dict[str, Any]:
+    """A passage of a listed node by its document, of which a list has room for the reference and the title."""
+    document = {"ref": passage["document"]["ref"], "title": clipped(passage["document"]["title"], TITLE)}
+    return {"ref": passage["ref"], "document": document}
+
+
 def find_nodes(call: Call, asked: FindNodes) -> Result:
+    """The nodes where a subject lies: as a list places them or, with cards, each in the fullest form of its card that
+    the bound holds for all of them, and in the least where none does."""
     found = call.ask("nodes:search", asked.model_dump(exclude_none=True))
-    items = [
-        placed(one) | held({"score": round(one["score"], 3)} | {k: one[k] for k in ("community", "domain", "concepts")})
-        for one in found["items"]
-    ]
-    return listing(call, found, "nodes", items, f"name a `parent`, or {FEWER}")
+    advice = f"name a `parent`, or {FEWER}"
+    if not call.cards:
+        items = [
+            placed(one)
+            | held({"score": round(one["score"], 3)} | {k: one[k] for k in ("community", "domain", "concepts")})
+            for one in found["items"]
+        ]
+        return listing(call, found, "nodes", items, advice)
+    for less, without in enumerate(LEFT):
+        items = [card(one, less) for one in found["items"]]
+        result = listing(call, found, "nodes", items, advice, **held({"left_out": without}))
+        if result.more_from is None:
+            break
+    return dataclasses.replace(result, more_from=call.bound + 1) if less else result
 
 
 def neighbors(call: Call, asked: Neighbors) -> Result:

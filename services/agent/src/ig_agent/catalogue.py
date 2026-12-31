@@ -27,6 +27,7 @@ from pydantic import AfterValidator, Field, StringConstraints, ValidationError, 
 
 from ig_agent.navigation import AT_ONCE, Navigation, Reader
 from ig_agent.nodes import (
+    CARDS,
     Describe,
     FindNodes,
     Limit,
@@ -650,6 +651,10 @@ def slim(schema: Any) -> Any:
     return kept
 
 
+# The tools that say more where a listed node comes with its card, as a profile's `context.cards` has it.
+CARDED: dict[str, Described] = {"find_nodes": (f"{TOOLS['find_nodes'].does} {CARDS}", FindNodes.model_json_schema())}
+
+
 def definitions(names: list[str], more: Mapping[str, Described] = MappingProxyType({})) -> list[dict[str, Any]]:
     """The `tools` of a request to the gateway (08 §6), in the order of `names`; `more` is what those of the caller's
     own do and take. The grammar of a scope, most of a definition's length, stands in the first of them that takes one.
@@ -752,15 +757,17 @@ def run(
     look: Callable[[], object] = lambda: None,
     had: Collection[str] = (),
     full: int = 0,
+    cards: bool = False,
 ) -> Result:
     """A call of the tool `name` with the `arguments` a model wrote, whatever its provider enforced: its result, or its
     failure as one, within `bound` characters, which are `LEAST` at the least. `wait` is the seconds that a description
     may take to be written, and `look` is called as it waits: what it raises ends the call. `had` names the chunks whose
-    text the model has before it, and `full` is the bound of such a call that shares its step with no other."""
+    text the model has before it, and `full` is the bound of such a call that shares its step with no other. With
+    `cards` a listed node comes with its card."""
     tool = TOOLS[name]
     try:
         asked = tool.arguments.model_validate(mended(tool.arguments.model_validate, arguments))
-        result = tool.call(Call(partial(navigation.ask, corpus, reader), bound, wait, look, had, full), asked)
+        result = tool.call(Call(partial(navigation.ask, corpus, reader), bound, wait, look, had, full, cards), asked)
         return result if len(result.message()) <= bound else failed("too_large", FRAME, bound)
     except ValidationError as error:
         return failed("invalid_arguments", told(error), bound)

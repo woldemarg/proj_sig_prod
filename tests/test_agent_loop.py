@@ -507,11 +507,11 @@ def test_a_call_waits_for_a_description_no_longer_than_its_bound_and_the_turn(
     run, waits, kept = loop.catalogue.run, list[float](), Kept()
 
     def waited(
-        graph: Any, name: str, given: Any, corpus: str, reader: Any, bound: int, wait: float = 0, *of: Any
+        graph: Any, name: str, given: Any, corpus: str, reader: Any, bound: int, wait: float = 0, *of: Any, **more: Any
     ) -> Any:
         waits.append(wait)
         assert name == "map" or of == (kept.look,)  # a turn that is cancelled leaves the wait
-        return run(graph, name, given, corpus, reader, bound, wait, *of)
+        return run(graph, name, given, corpus, reader, bound, wait, *of, **more)
 
     monkeypatch.setattr(loop, "clock", lambda: 0.0)
     monkeypatch.setattr(loop.catalogue, "run", waited)

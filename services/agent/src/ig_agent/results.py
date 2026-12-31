@@ -13,6 +13,7 @@ TITLE = 200  # characters of a title or a name in a result
 FEWER = "make fewer calls at once"
 NARROWER = f"ask in a narrower scope, or {FEWER}"
 BARE = ("via", "parent", "community", "domain", "became", "links", "passages")  # keys of references without a name
+QUIET = ("document", "names")  # keys that hold no reference: a chunk's document, and names by a type of any name
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ class Call:
     look: Callable[[], object] = lambda: None  # called before each reading of that wait: what it raises ends the call
     had: Collection[str] = ()  # the chunks whose text the model has before it
     full: int = 0  # characters that the result of such a call has where no other shares its step
+    cards: bool = False  # a listed node comes with its card (`context.cards` of the profile)
 
 
 def listed(ref: str, document: dict[str, Any] | None = None, read: bool = False, title: str | None = None) -> Any:
@@ -69,20 +71,21 @@ def listed(ref: str, document: dict[str, Any] | None = None, read: bool = False,
     return {"ref": ref, "read": read, "title": title, "document": of}
 
 
-def given(part: Any) -> Iterator[dict[str, Any]]:
+def given(part: Any, bare: bool = False) -> Iterator[dict[str, Any]]:
     """The references that a part of a result names, in their order: the `ref` of an item, a chunk's with its document
-    and as read where its snippet is, and those of the keys `BARE`."""
+    and as read where its snippet is, and under the keys `BARE` a reference that stands by itself, which `bare` says
+    the part is."""
     if isinstance(part, dict):
         if "ref" in part:
             yield listed(part["ref"], part.get("document"), "snippet" in part, part.get("title") or part.get("name"))
         for key, value in part.items():
-            if key in BARE:
-                yield from map(listed, [value] if isinstance(value, str) else value or [])
-            elif key != "document":
-                yield from given(value)
+            if key not in QUIET:
+                yield from given(value, key in BARE)
     elif isinstance(part, list):
         for one in part:
-            yield from given(one)
+            yield from given(one, bare)
+    elif bare and isinstance(part, str):
+        yield listed(part)
 
 
 def once(refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
