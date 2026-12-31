@@ -203,13 +203,13 @@ reading of both models (#537), which shows no gain in the answers; one rule of n
 owner took the milestone as built on 2026-12-31.
 
 N3 Graph exploration on the fly (owner, 2026-12-31) adds no stage either. Its plan:
-[`docs/plans/graph-exploration.md`](../plans/graph-exploration.md), epic #546. N3.1 halves an embeddings request that
-the provider refuses, down to the chunk that it refuses by itself (#538), and N3.2 reads a clause of a scope that
-holds several forms as a clause for each (#539). N3.3 read the recorded turns without a model on 2026-12-31
-([report](../reports/graph-exploration.md#the-audit-of-recorded-turns)): a step that gives its context nothing is
-rare in them, so the rule that would end a look after some such steps (N3.4, #548) is not built. N3.5, a node's card
-in `find_nodes` and the topic of a passage (#549), and N3.6, `describe` on the fly with the paid reading (#550), are
-to come.
+[`docs/plans/graph-exploration.md`](../plans/graph-exploration.md), epic #546. N3.1 halves an embeddings request
+that the provider refuses, down to the chunk that it refuses by itself (#538), and N3.2 reads a clause of a scope
+that holds several forms as a clause for each (#539). N3.3 read the recorded turns without a model on 2026-12-31
+([report](../reports/graph-exploration.md), "The audit of recorded turns"): in `window-64k` a step that gives its
+context nothing is rare in them, so the rule that would end a look after some such steps (N3.4, #548) is not built.
+N3.5, a node's card in `find_nodes` and the topic of a passage (#549), and N3.6, `describe` on the fly with the paid
+reading (#550), are to come.
 
 **Status on 2026-12-30.**
 

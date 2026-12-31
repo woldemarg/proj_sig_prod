@@ -34,6 +34,7 @@ REFUSED = call("search", failed=True)
         ([call("read", ref(3, read=True), ref(5, read=True))], False),
         ([call("search", ref(1)), call("read", ref(3, read=True)), REFUSED], True),
         ([call("search", ref(1)), call("read", ref(4, read=True))], False),
+        ([call("search", ref(1), {"ref": "entity:9", "read": False, "title": "A name", "document": None})], True),
     ],
 )
 def test_a_step_is_empty_when_each_call_of_it_was_refused_or_gave_the_passages_that_the_context_held(
@@ -65,11 +66,11 @@ def test_the_calls_of_one_step_are_held_against_what_stood_before_it_and_not_aga
 
 def test_the_empty_steps_are_counted_while_they_run_and_a_step_of_the_notes_neither_adds_nor_ends_them() -> None:
     new, old, notes = [call("search", ref(8))], [call("search", ref(1))], [call("notes")]
-    assert after(0, old, HELD) == 1
-    assert after(2, old, HELD) == 3
-    assert after(2, notes, HELD) == 2
-    assert after(2, new, HELD) == 0
-    assert after(0, new, []) == 0 and after(0, [call("search", ref(1))], []) == 0  # a context that holds nothing yet
+    assert after(0, empty(old, HELD)) == 1
+    assert after(2, empty(old, HELD)) == 3
+    assert after(2, empty(notes, HELD)) == 2
+    assert after(2, empty(new, HELD)) == 0
+    assert after(0, empty(new, [])) == 0 and after(0, empty(old, [])) == 0  # a context that holds nothing yet
 
 
 def test_a_stored_step_is_read_as_the_call_that_it_was() -> None:

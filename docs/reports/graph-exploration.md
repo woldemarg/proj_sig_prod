@@ -11,11 +11,13 @@ What came of it so far:
   alone, and the failure names that chunk (issue #538). A clause of a scope that holds several forms is read as a
   clause for each (issue #539): the 19 calls that one recorded turn lost to it are all taken now, and each gives what
   the same scope written out gives.
-- **N3.3.** Recorded turns hold almost no step that gives its context nothing. In the window that the readings are
-  of, 0 to 9 steps in 100 are empty and no turn has three of them running. Ending a look after two would save 1.4 %
-  of the open model's calls on the real corpus, where the rule asks for 10 %, and none of Haiku's. **No number is
-  taken, and no stopping is built** (N3.4). The calls go elsewhere: a third or more of them write and check the
-  answer, and the open model makes a fifth to a quarter of its calls after its draft was sent back.
+- **N3.3.** In `window-64k`, the window that the readings are of, recorded turns hold almost no step that gives its
+  context nothing: 0 to 9 steps in 100 are empty and no turn has three of them running. Ending a look after two
+  would save 1.4 % of the open model's calls on the real corpus, where the rule asks for 10 %, and none of Haiku's.
+  **No number is taken, and no stopping is built** (N3.4). In the large window, which chooses nothing, 17 to 20 of
+  100 steps of the open model are empty, and ending a look after two would miss the rule's numbers there too. The
+  calls go elsewhere: a third or more of them write and check the answer, and half of the open model's calls come
+  after its first draft was sent back, a fifth to a quarter of all being steps with tools.
 
 ## The audit of recorded turns
 
@@ -45,11 +47,12 @@ has of the same records:
 | calls of the model a turn | 15.7, 18.9 | 12.9, 12.9 | the same |
 | calls of the tools a turn, the loop's own among them | 14.8, 20.3 | 19.8, 18.9 | the same |
 | turns that call `find_nodes`, of 18 | 8, 10 | 11, 11 | the same |
-| the tools' share of a turn's seconds | 4 %, 3 % | 8 %, 9 % | "0.02 to 0.08" |
 
 On the sweeps of `dev-cases-2` the turns that call `find_nodes` are 1, 1, 0, 1, 0, 1 of 16 in the small window and
-0, 0 in the large, as that report has them. Over every pass read here the tools take 1 % to 9 % of the seconds, and
-14 % in N1.5's lifelong pass of Haiku, which that report did not hold.
+0, 0 in the large, as that report has them. Its "0.02 to 0.08" of a turn's seconds for all the tools is of four
+passes, A5H's over the lifelong corpus and over `test-cases-2`: for them the tool gives 4 % and 8 %, 2 % and 3 %.
+Over every pass read here the tools take 1 % to 9 % of the seconds, and 14 % in N1.5's lifelong pass of Haiku, which
+that report did not hold.
 
 ### What an empty step is
 
@@ -57,7 +60,8 @@ A step is the calls of the tools that one reply of the model asks for. It is **e
 of:
 
 - refused: its arguments are wrong, the service refuses it, or it repeats a call of this context (`repeated`);
-- a `search` whose every passage the context was listed before, by any tool;
+- a `search` whose every passage the context was listed before, by any tool, with its text or by its reference
+  alone; a `search` that finds no passage is counted with these;
 - a `read` that gives no passage whose text the context had not.
 
 A call of another tool that answers (`facet`, `map`, `describe`, `find_nodes`, `find_entities`, `neighbors`) never
@@ -82,13 +86,15 @@ of empty steps running begins anew. Nothing in the predicate looks at the answer
 
 In the large window the open model's steps are empty more often, 17 % to 20 % of them (68 of 341, 52 of 307 and 63
 of 372 on the first cases, 17 of 89 on the sweeps), and 12 % to 13 % on `test-cases-2`; Haiku's 3 % to 5 %. There a
-context opens with 20 passages read, so a search or a reading can repeat them from the first step. Two empty steps run together in 6, 7 and 6 of
-the open model's 76 turns, and in none of Haiku's. By family the open model's empty steps of the first cases lie
-most in the chains (34, 18, 6), the comparisons (12, 13, 15) and the rosters (10, 13, 13).
+context opens with 20 passages read, so a search or a reading can repeat them from the first step. Two empty steps
+run together in 6, 7 and 6 of the open model's 76 turns, and in none of Haiku's. By family the open model's empty
+steps of the first cases lie most in the chains (34, 18, 6), the comparisons (12, 13, 15) and the rosters (10, 13,
+13).
 
-A count that holds each step against the whole turn, with no contexts, gives 8, 1, 9 and 1 empty steps where the
-table has 7, 0, 6 and 1 on A5H.3's and N2.4's lifelong passes: the difference is the steps after a hand-off, whose
-context no longer holds what the step repeats.
+Of the 13 steps that the table has as listed before, 4 are searches that found no passage. A count that holds each
+step against the whole turn, with no contexts, gives 8, 1, 9 and 1 empty steps where the table has 7, 0, 6 and 1 on
+A5H.3's and N2.4's lifelong passes: the difference is the steps after a hand-off, whose context no longer holds what
+the step repeats. Both counts are of the same records, made beside the tool, which does not print them.
 
 Printed beside, deciding nothing: of the passages that a lifelong turn read, the answer does not cite 66 % to 74 %
 for the open model (848 of 1,281; 1,119 of 1,570; 1,345 of 1,819) and 35 % to 41 % for Haiku (181 of 439; 173 of
@@ -119,7 +125,10 @@ each model, and on the sweeps no more than 0.01 of recall; the smallest such `k`
 | Haiku | 244 | 0 | 1,892 | 0 | 2,009 | 0 | 0.000 |
 
 With `k` of 3 or 4 no turn of `window-64k` ends. In the large window the open model's turns that end are 9 and 4,
-saving 3.8 % and 2.9 % of its calls for 0.003 of recall.
+saving 3.8 % and 2.9 % of its calls for 0.003 of recall. That window's rows choose nothing, and at `k` of 2 they
+would not hold the rule's numbers either: 7.8 % of the calls saved where 10 % is asked, 3.0 % of what the answers
+are credited with lost where 2 % is allowed, and 0.012 of recall where 0.01 is. No pass in that window asked the
+lifelong questions, which the rule reads the first two on.
 
 **No `k` holds, where it is chosen or where it is checked: none is taken.** The saving is a seventh of what the
 rule asks for at its best. By the plan no stopping is built, and N3.4 has nothing to build. The predicate therefore
@@ -130,7 +139,8 @@ The half of issue #539 that the plan left to this table, a line of the loop's ow
 running, is not built either. In `window-64k` a refusal of one tool with one code follows itself in one pass
 alone, six times: five are the refusal of that issue's turn, whose cause N3.2 removed in the grammar, and one is a
 `read` asked again. In the large window it is mostly a call refused as `repeated` and asked once more, in one pass of
-the open model.
+the open model. The tool prints how many such refusals a pass has; which tool and code they are was read beside it,
+from the same records.
 
 ### What the calls of the model were (table A)
 
@@ -150,8 +160,11 @@ answer; the findings that the loop asks for at a hand-off or after a budget's en
 | findings | 2 %, 3 %, 4 % | 9 %, 9 %, 8 % |
 | reply not kept, repair | 2 %, 2 %, 1 % | 1 %, 2 %, 1 % |
 
-The answer, its check and its second writing are 35 % to 41 % of the open model's calls and 33 % to 36 % of
-Haiku's. The open model makes 19 % to 24 % of its calls after a draft was sent back, and Haiku 6 % to 10 %.
+The answer, its check and its second writing are 35 % to 41 % of the open model's calls and 34 % to 36 % of
+Haiku's. Steps with tools after a draft was sent back are 19 % to 24 % of the open model's calls and 6 % to 10 % of
+Haiku's. All the calls that come after a turn's first send-back, the answers, their checks and the findings among
+them, are 48 % to 53 % of the open model's (149 of 282, 169 of 355, 172 of 341) and 20 % to 29 % of Haiku's (48 of
+233, 70 of 242, 47 of 233): counted from the marks of the same records, beside the tool.
 
 A call is not a measure of cost. The records of the lifelong corpus hold a turn's sums alone, since its exchanges
 are not kept aside, so the table above is of calls. Where each call's own tokens are recorded, on the made-up
@@ -160,7 +173,7 @@ corpora, the same roles take:
 | Share of the calls, of the prompts' tokens, of the USD | The open model: sweeps in `window-64k`; `test-cases-2` | Haiku: the same |
 |---|---|---|
 | step | 42 %, 46 %, 43 %; 36 %, 36 %, 32 % | 45 %, 56 %, 42 %; 37 %, 41 %, 35 % |
-| step after a draft was sent back | 16 %, 24 %, 23 %; 11 %, 24 %, 21 % | 7 %, 10 %, 4 %; 9 %, 18 %, 8 % |
+| step after a draft was sent back | 16 %, 24 %, 22 %; 11 %, 24 %, 21 % | 7 %, 10 %, 4 %; 9 %, 18 %, 8 % |
 | answer | 15 %, 21 %, 21 %; 18 %, 25 %, 25 % | 16 %, 22 %, 17 %; 20 %, 33 %, 28 % |
 | check of a draft | 14 %, 0 %, 0 %; 18 %, 1 %, 0 % | 16 %, 1 %, 5 %; 20 %, 1 %, 5 % |
 | second writing | 9 %, 6 %, 9 %; 13 %, 9 %, 14 % | 9 %, 4 %, 12 %; 14 %, 7 %, 24 % |
@@ -173,10 +186,11 @@ turn is to be read with the turn's tokens beside it.
 
 ### The way into a listed node (table B)
 
-Of the nodes that `find_nodes` listed in a pass's turns, each once a turn, with what a later call of the same turn
-did with it. A node that had no description when it was listed is told from the record: it is called by its three
-leading terms, having no title. The plan would read that from the stand's descriptions; the record tells the day
-of the call, and the stand another.
+Of the nodes that `find_nodes` listed in a pass's turns, each once a turn, with what a later call of the model in
+the same turn did with it: the calls of tools that one reply asks for were written before any of them was answered,
+so none of them is later than another. A node that had no description when it was listed is told from the record: it
+is called by its three leading terms, having no title. The plan would read that from the stand's descriptions; the
+record tells the day of the call, and the stand another.
 
 | Lifelong, `window-64k` | Listed | Called by terms | Described later | A scope laid in it | Neither |
 |---|---|---|---|---|---|
@@ -189,18 +203,19 @@ of the call, and the stand another.
 
 | The communities named beside them | Listed | Described later | A scope laid in it | Neither |
 |---|---|---|---|---|
-| A5H.3: the open model | 56 | 1 | 3 | 52 |
+| A5H.3: the open model | 56 | 1 | 1 | 54 |
 | Haiku | 102 | 5 | 12 | 88 |
 | N1.5: the open model | 63 | 3 | 1 | 59 |
-| Haiku | 115 | 1 | 8 | 107 |
+| Haiku | 115 | 0 | 6 | 109 |
 | N2.4: the open model | 81 | 4 | 6 | 74 |
 | Haiku | 106 | 0 | 4 | 102 |
 
 Of 870 listed nodes 804 had no description, and 836 were not touched again. Where a later call lays a scope, it is
-more often in the community beside a listed topic (34 of 523) than in the topic (13 of 870), which is why N3.5
-gives that community a name and a state. The first passage read in such a scope comes one to three calls of the
-model after the listing. On the made-up corpora `find_nodes` is called in 0 to 3 turns of a pass; no listed topic
-is entered by a scope there, and a community beside one in three passes, five times in all.
+more often in the community beside a listed topic (30 of 523) than in the topic (13 of 870), which is why N3.5
+gives that community a name and a state. The first passage that a call in such a scope gives, a listing's too,
+comes one to three calls of the model after the listing, by a pass's median. On the made-up corpora `find_nodes` is
+called in 0 to 3 turns of a pass; no listed topic is entered by a scope there, and a community beside one in two
+passes, four times in all.
 
 ### Two passes of one build (table E)
 
@@ -218,9 +233,13 @@ the lifelong questions twice.
 
 - The roles of table A are read from a turn's rows and marks. The check of a draft and the findings that write no
   note leave no row, and are told by their place among the calls; the tests hold the rule on made-up turns, and no
-  record says which call was which.
+  record says which call was which. A request that the provider refused outright leaves its mark on the call before
+  it, and is counted as a reply of that call that was not kept.
 - A node "called by terms" is one whose name in the record is three terms with commas between them. A title of that
   very form would be counted with them.
 - The lifelong questions are one set of 18, which every check of this milestone has seen.
 - Table D replays an ending on turns that did not end so. What a model would write from the notes of a shorter look
   is not in a record; the table counts what no tool had given, which is the least that is lost.
+- Table D is by model and by the kind of corpus, not by the family of a question as the plan had it. In
+  `window-64k` the two are one. In the rows beside, eight families are one row, and a comparison has no planted item
+  of its own, so nothing counts as lost on it: 6 of the 20 turns that would end there at `k` of 2 are comparisons.

@@ -44,6 +44,7 @@ def whole(*records: Json, planted: bool = False, model: str = HAIKU, name: str =
 
 
 NEW, OLD = tool(1, "search", ref("chunk:1")), tool(2, "search", ref("chunk:1"))
+LOOPS = {"path": "findings/read-1.md"}  # where the loop writes down what a context read
 
 
 def test_a_context_holds_what_the_loop_read_for_it_and_not_what_the_loop_searched_for() -> None:
@@ -71,13 +72,17 @@ def test_the_empty_steps_are_counted_within_a_context_and_a_hand_off_begins_them
     [
         ([mark(2, "budget")], True),
         ([mark(2, "notice"), mark(2, "budget")], True),
-        ([tool(3, "notes"), tool(3, "notes"), mark(3, "handoff")], True),  # the loop's notes of what the context read
+        ([mark(2, "basis"), mark(2, "budget")], True),
+        ([tool(3, "notes", **LOOPS)] * 2 + [mark(3, "handoff")], True),  # the loop's notes of what the context read
+        ([{"kind": "think", "call": 3}, tool(3, "notes", **LOOPS), mark(3, "handoff")], True),  # and its reasoning
+        ([{"kind": "think", "call": 3}, mark(3, "budget")], True),  # no note came of them, and no step was left
         ([mark(2, "handoff")], True),
         ([], False),
         ([mark(2, "notice"), tool(3, "search")], False),
         ([tool(3, "notes"), tool(4, "search"), mark(4, "handoff")], False),  # the model's own notes, and a step more
+        ([tool(3, "notes", **LOOPS), tool(4, "notes", **LOOPS), mark(4, "handoff")], False),  # its own, then the loop's
+        ([tool(3, "notes", path="findings/a.md"), mark(3, "budget")], False),  # its own, as the budget ended
         ([mark(2, "again", reason="cut"), mark(3, "budget")], False),
-        ([{"kind": "think", "call": 3}, mark(3, "budget")], False),
     ],
 )
 def test_the_loop_left_a_context_after_a_step_where_a_hand_off_or_a_budget_s_end_follows_it(
@@ -95,19 +100,62 @@ def test_each_call_of_the_model_is_told_by_the_turn_s_rows() -> None:
         "step", "answer", "check of a draft", "step after a send-back", "answer",  # the second was not checked
         "second writing", "second writing", "repair", "repair",
     ]  # fmt: skip
-    handed = [NEW, tool(2, "notes"), mark(2, "handoff"), tool(3, "notes"), tool(4), mark(5, "again", reason="empty")]
+    handed = [NEW, tool(2, "notes", **LOOPS), mark(2, "handoff"), tool(3, "notes"), tool(4)]
+    handed += [mark(5, "again", reason="empty")]
     assert steps.roles(turn(6, *handed)) == ["step", "findings", "step", "step", "reply not kept", "answer"]
+    once_more = [NEW, mark(2, "again", reason="draft"), mark(3, "again", reason="cut")]  # the second writing was cut
+    assert steps.roles(turn(4, *once_more)) == ["step", "answer", "second writing", "second writing"]
+    broken = [NEW, mark(2, "again", reason="broken"), tool(2)]  # a reply that broke off is the same call, asked again
+    assert steps.roles(turn(3, *broken)) == ["step", "step", "answer"]
+    assert steps.roles(turn(2, NEW, mark(2, "again", reason="broken"))) == ["step", "answer"]
+    own = [NEW, tool(2, "notes", **LOOPS), tool(3)]  # the model's own note at such a path, and the loop leaves nothing
+    assert steps.roles(turn(4, *own)) == ["step", "step", "step", "answer"]
+    refused = [NEW, mark(1, "again", reason="empty")]  # of the request after a step: the step stands
+    assert steps.roles(turn(2, *refused)) == ["step", "answer"]
+
+
+def test_a_draft_that_is_sent_back_is_no_reply_that_was_cut_and_the_steps_after_it_all_say_so() -> None:
+    looked_on = [NEW, mark(3, "again", reason="unfinished"), tool(4), tool(5)]
+    assert steps.roles(turn(6, *looked_on)) == [
+        "step", "answer", "check of a draft", "step after a send-back", "step after a send-back", "answer",
+    ]  # fmt: skip
+    rewritten = [NEW, mark(3, "again", reason="draft"), mark(5, "again", reason="unfinished"), tool(6)]
+    assert steps.roles(turn(7, *rewritten)) == [
+        "step", "answer", "check of a draft", "second writing", "check of a draft",  # the second writing's own check
+        "step after a send-back", "answer",
+    ]  # fmt: skip
+    at_once = [NEW, mark(2, "again", reason="draft"), mark(3, "again", reason="unfinished"), tool(4)]
+    assert steps.roles(turn(5, *at_once)) == ["step", "answer", "second writing", "step after a send-back", "answer"]
+
+
+def test_the_request_that_the_loop_makes_as_it_leaves_a_context_is_its_findings_with_a_note_or_without() -> None:
+    unnoted = [NEW, mark(2, "handoff"), tool(3)]
+    assert steps.roles(turn(4, *unnoted)) == ["step", "findings", "step", "answer"]
+    nothing_read = [NEW, mark(1, "handoff"), tool(2)]  # the context had nothing to note: no request was made
+    assert steps.roles(turn(3, *nothing_read)) == ["step", "step", "answer"]
+    ended = [NEW, tool(2, "notes", **LOOPS), mark(2, "budget")]  # a hand-off that left no step for a context more
+    assert steps.roles(turn(3, *ended)) == ["step", "findings", "answer"]
+    own = [NEW, tool(2, "notes", path="findings/a.md"), mark(2, "budget")]  # the model's notes as the budget ended
+    assert steps.roles(turn(3, *own)) == ["step", "step", "answer"]
+    cut = [NEW, mark(1, "again", reason="cut"), mark(1, "handoff")]  # a reply not kept, and the context left after it
+    assert steps.roles(turn(1, *cut[1:])) == ["reply not kept"]
 
 
 def test_after_a_budget_s_end_the_notes_are_the_loop_s_and_the_calls_without_a_row_its_findings_and_the_answer() -> (
     None
 ):
-    noted = [NEW, mark(1, "budget"), tool(2, "notes"), mark(3, "again", reason="cut"), mark(4, "repair")]
+    noted = [NEW, mark(1, "budget"), tool(2, "notes", **LOOPS), mark(3, "again", reason="cut"), mark(4, "repair")]
     assert steps.roles(turn(5, *noted)) == ["step", "findings", "reply not kept", "answer", "repair"]
     assert steps.roles(turn(3, NEW, mark(1, "budget"))) == ["step", "findings", "answer"]  # they wrote no note
     assert steps.roles(turn(2, NEW, mark(1, "budget"))) == ["step", "answer"]  # the context had nothing to note
-    twice = [NEW, mark(2, "again", reason="empty"), mark(3, "again", reason="nothing"), tool(4, "notes")]
+    written = [NEW, mark(1, "budget"), mark(2, "again", reason="draft")]  # nor here: the answer, and it once more
+    assert steps.roles(turn(3, *written)) == ["step", "answer", "second writing"]
+    cut = [NEW, mark(1, "budget"), mark(3, "again", reason="cut")]  # findings without a note, and an answer cut
+    assert steps.roles(turn(4, *cut)) == ["step", "findings", "reply not kept", "answer"]
+    twice = [NEW, mark(2, "again", reason="empty"), mark(3, "again", reason="nothing"), tool(4, "notes", **LOOPS)]
     assert steps.roles(turn(5, *twice)) == ["step", "reply not kept", "reply not kept", "findings", "answer"]
+    asked_again = [NEW, mark(1, "budget"), mark(2, "again", reason="cut")]  # the findings were cut, and came after it
+    assert steps.roles(turn(4, *asked_again)) == ["step", "reply not kept", "findings", "answer"]
 
 
 def test_the_calls_of_a_pass_are_summed_by_what_they_were_with_their_prompts_and_their_cost() -> None:
@@ -126,7 +174,8 @@ def test_a_listed_node_is_followed_to_its_description_its_scope_and_its_first_pa
     nodes = [ref("concept:1", title="alp, bet, gam"), ref("concept:2", title="A title, with a comma")]
     nodes += [ref("concept:3", title="Of three"), ref("community:9")]
     within = {"scope": {"all": [{"in": ["concept:2"]}]}}
-    rows = [tool(1, "find_nodes", *nodes), tool(2, "describe", ref("concept:1"), node_ref="concept:1")]
+    rows = [tool(1, "find_nodes", *nodes), tool(1, "describe", node_ref="concept:3")]  # written in the same reply
+    rows += [tool(2, "describe", ref("concept:1"), node_ref="concept:1")]
     rows += [tool(3, "facet", by="document", **within), tool(5, "read", ref("chunk:4", True), **within)]
     rows += [tool(6, "find_nodes", ref("concept:1", title="alp, bet, gam"), parent="community:9")]
     one = whole(record(turn(7, *rows)))
@@ -143,13 +192,15 @@ def test_the_empty_steps_of_a_pass_are_counted_by_why_and_the_runs_of_them_by_tu
         tool(6, "read", ref("chunk:1", True)),
         tool(7, "read", ref("chunk:1", True)),
         tool(7, "search", failed="x"),
+        tool(8, "read", failed="x"),  # another tool refused than in the step before
+        tool(9, "search", ref("chunk:5", True)),  # with its snippet, which is no reading
     ]
-    long, short = record(turn(8, *rows, text="It holds [chunk:9].")), record(turn(2, NEW), family="sweep")
-    row, families = steps.idle(whole(long, short))
-    # eight steps; five empty: listed before, refused twice, and after a reading of what was only listed: read before,
-    # then that beside a refusal. Three of them running, and one refusal that follows the same
-    assert row == [8, 5, "62%", 2, 1, 1, 1, 1, 1, 0, 1, "1/1"]
-    assert families == {"place": 5, "sweep": 0}
+    long, short = record(turn(10, *rows, text="It holds [chunk:9].")), record(turn(2, NEW), family="sweep")
+    row, families = steps.emptied(whole(long, short))
+    # ten steps; six empty: listed before, refused twice, and after a reading of what was only listed: read before,
+    # then that beside a refusal, then a refusal. Three of them running, twice, and one refusal that follows the same
+    assert row == [10, 6, "60%", 3, 1, 1, 1, 1, 1, 0, 1, "1/1"]
+    assert families == {"place": 6, "sweep": 0}
 
 
 def stopping(*later: Json, calls: int = 9, text: str = "") -> Json:
@@ -165,6 +216,8 @@ def test_a_look_that_ends_after_so_many_empty_steps_saves_the_calls_after_them_l
     assert steps.stopped(one, 3) is None
     assert steps.stopped(record(stopping(late), {"chunk:7"}), 2) == (4, 1, 0)  # no planted item: no recall
     assert steps.stopped(record(stopping(calls=4)), 2) == (-1, 0, 0)  # the ending takes more than the turn did
+    named = turn(9, NEW, OLD, tool(3, "read", ref("chunk:9")), late)  # the last empty step names it, without its text
+    assert steps.stopped(record(named, {"chunk:9"}), 2) == (4, 0, 0)
 
 
 def test_a_step_after_which_the_loop_left_the_context_ends_no_look() -> None:
@@ -185,8 +238,11 @@ def passed(saved: int, lost: int, recall: int = 0, model: str = HAIKU, planted: 
 
 def test_a_number_of_empty_steps_holds_by_the_calls_saved_and_what_is_lost_at_their_bounds() -> None:
     assert steps.cost([passed(10, 2)], 2) == [
-        [HAIKU, "labelled", 2, 1, 100, 10, Fraction(1, 10), 100, 2, Fraction(1, 50), 0]
+        (HAIKU, "labelled", 2, 1, 100, 10, Fraction(1, 10), 100, 2, Fraction(1, 50), 0)
     ]
+    judged = passed(0, 0, 2, planted=True).records  # two turns of 100 items each, and one of a question without items
+    [mixed] = steps.cost([whole(*judged, record(turn(1, NEW), name="s"), planted=True)], 2)
+    assert (mixed.turns, mixed.recall) == (3, Fraction(1, 100))  # the mean of the turns that have items
     assert steps.holds(steps.cost([passed(10, 2)], 2))
     assert not steps.holds(steps.cost([passed(9, 2)], 2)) and not steps.holds(steps.cost([passed(10, 3)], 2))
     other = passed(0, 0, model="another")
@@ -197,10 +253,15 @@ def test_a_number_of_empty_steps_holds_by_the_calls_saved_and_what_is_lost_at_th
     assert not steps.holds(steps.cost([passed(0, 0, 0, planted=True)], 2))  # no turn of the corpus with labels
 
 
-def test_the_smallest_number_that_holds_where_it_is_chosen_and_where_it_is_checked_is_taken() -> None:
+def test_the_smallest_number_that_holds_where_it_is_chosen_is_taken_if_it_holds_where_it_is_checked() -> None:
     three = stopping(OLD | {"call": 4}, tool(5, "search", ref("chunk:7")), calls=30)  # three running, 24 saved of 30
     assert steps.taken([passed(10, 2)], [passed(10, 2)]) == (2, {2: [True, True], 3: [False, False], 4: [False, False]})
     assert steps.taken([passed(10, 2)], [passed(9, 2)])[0] is None
+    assert steps.taken([passed(9, 2)], [passed(10, 2)])[0] is None  # where it is checked alone
+    between = stopping(tool(4, "read", ref("chunk:9")), tool(5, "search", ref("chunk:7")), calls=30)
+    checked = whole(record(between, {"chunk:9"}))  # what it is credited with is named by the third empty step
+    k, held = steps.taken([whole(record(three))], [checked])
+    assert (k, held[2], held[3]) == (None, [True, False], [True, True])  # the runs it is checked on choose nothing
     k, held = steps.taken([whole(record(three))], [whole(record(three)), passed(0, 0)])
     assert (k, held[2], held[3]) == (2, [True, True], [True, True])
     late = whole(record(three, {"chunk:7"}))  # all that it is credited with came after the second empty step
