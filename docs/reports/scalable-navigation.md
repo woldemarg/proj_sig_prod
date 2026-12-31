@@ -1,8 +1,9 @@
 # Scalable navigation, milestone N2 (epic #535)
 
-The plan is [`docs/plans/scalable-navigation.md`](../plans/scalable-navigation.md). Each package fixed its rules
-before it read a number, and they are told here where they are read. Of the lifelong corpus the report gives shares,
-counts and times only: no name, title or text.
+The plan is [`docs/plans/scalable-navigation.md`](../plans/scalable-navigation.md); what the owner decided on the
+readings is [at the end](#the-owners-decisions). Each package fixed its rules before it read a number, and they are
+told here where they are read. Of the lifelong corpus the report gives shares, counts and times only: no name, title
+or text.
 
 What came of it:
 
@@ -19,8 +20,7 @@ What came of it:
 - **N2.3.** A note in a search's result of the communities that hold what it found below the passages shown was
   read without a model and is not built. Followed by a search inside each community named, it finds 0.04 to 0.08
   less of a narrow subject's sentences than as many further passages of the same ranking, and it comes on 11 to 16
-  of 16 questions of one fact, whose answer the result shows already. The task is left to the owner with the
-  reading.
+  of 16 questions of one fact, whose answer the result shows already.
 - **N2.4.** Read on both models for 3.60 USD of 6: **no gain in the answers is shown.** On the made-up corpus the
   models do not ask the map, 0 of 32 turns, so by the rule the 86 questions were not asked. On the real corpus they
   ask it in 21 of 36 turns, and the answers are not behind in the documents of the subject that they cite. In the
@@ -86,8 +86,8 @@ and on how many of the questions that differ a way is above the centres:
   were taken, since they lose 0.01 on the lifelong corpus, inside the rule's 0.02, and nothing on the made-up one,
   need no setting of their own, and make the pool the very passages that `search` would list. The first 50 by 200
   candidates differ from those by 400 on 14 of 16 questions and on all 18: with 400 more passages enter that hold a
-  word of the question and are far from it. This departs from the rule's letter and is the owner's to accept or to
-  reverse, by one argument of the call.
+  word of the question and are far from it. This departs from the rule's letter, and the owner took it as built;
+  400 is one argument of the call.
 
 ### Through the running service
 
@@ -416,10 +416,10 @@ of the community's first passage below the 20. Four forms: only communities that
 | G (c), the silence | on the 16 questions of one fact, 10 focused and 6 follow-ups, the note comes for nothing on 4 at the most: it comes, and no community named holds the fact or the 20 hold it already |
 | G (d), the real corpus | on the 18 questions of the lifelong corpus, of the passages taken as in (a) the share that lie in the documents of the question's rubrics is no less than that of as many passages of the plain ranking, less 0.02 |
 
-**If no form holds all four, no note is built:** the package ends with the reading, and #536 is left to the owner
-with it. Of the forms that hold, rule F takes the one with the largest gain in (a), and within 0.02 of it the quieter
-one. Two rules were for a build: K, a `POST /search` no more than 0.1 s slower at the median, and S, an answer
-without a note equal in every field to the one before.
+**If no form holds all four, no note is built:** the package ends with the reading, and what becomes of #536 is the
+owner's. Of the forms that hold, rule F takes the one with the largest gain in (a), and within 0.02 of it the quieter
+one. Two rules were for a build: K, a `POST /search` no more than 0.1 s slower at the median, and S, an answer without
+a note equal in every field to the one before.
 
 Printed beside them, deciding nothing: the pool by the `hybrid` ranking, the one `find_nodes` counts; 10 passages
 shown; a pool of 100; the other families of `dev-cases-2`.
@@ -521,7 +521,7 @@ lack on those five, the community holds 4. On the lifelong corpus it comes on 10
 
 - **Nothing changes in the product:** no field of an answer, no migration, no word of a tool's description. Rules K
   and S had nothing to be read on.
-- **#536 is left to the owner:** to close it with this reading, or to ask for another form of the note.
+- **#536 is closed with this reading,** by the owner's decision; no other form of the note is asked for.
 - **The note would not reach a turn's opening.** There the loop searches by itself and gives the model the 20
   passages read, not the search's result; a note for the opening would be a change of what a context starts from.
 - **`find_nodes` gives much of what the form `any` would say, when it is asked.** Since N2.1 it counts the first 50
@@ -676,9 +676,10 @@ first step; half are of the small window, and the answers over the lifelong corp
 ### To know
 
 - **Nothing changes in the product by this package.**
-- **For the owner:** whether N2.1 is taken with H64 failed on Haiku. The suspects are the longer description of
-  `find_nodes` and chance: what a search gives is the same. The description could go back to its earlier length, but
-  the words that were added tell a model what the scores now are, and whether that would change anything was not read.
+- **N2.1 is taken with H64 failed on Haiku,** by the [owner's decision](#the-owners-decisions). The suspects are the
+  longer description of `find_nodes` and chance: what a search gives is the same. The description could go back to its
+  earlier length, but the words that were added tell a model what the scores now are, and whether that would change
+  anything was not read.
 - **What the milestone gives the agent today** is a locator that finds a narrow subject on the map when it is asked,
   and a search for twelve things that takes about a fifth of its former time on a large corpus. It is not shown to
   make the answers fuller or cheaper. The time and the USD of a turn are in the model's own steps, 8 to 19 calls, and
@@ -687,3 +688,19 @@ first step; half are of the small window, and the answers over the lifelong corp
   been missed.
 - **The spend** is 3.60 USD of the 6 allowed, 1.49 for Haiku and 2.11 for the open model, over 164 turns.
 - **The scripts of the readings are not in the repository;** they are in comments of the issue.
+
+## The owner's decisions
+
+Of 2026-12-31, on what the readings left open. No number or rule above is changed by them.
+
+- **N2.1 is taken as built,** with the service's 200 candidates where rule C's letter said 400, and with H64 failed on
+  Haiku. The owner reads that loss as the difference between passes and not as the locator's: a search gives the same
+  on both builds, the made-up sweeps hardly ask the map, and the exact test over all four passes, added after the
+  rule, has p 0.22. On the real corpus the models do ask the map, in 21 of 36 turns.
+- **N2.2 is taken as built:** four requests at once, each with one pass over the vectors. One request of the gateway
+  serves the questions of a request, so the scores stay within 0.0003 of those asked alone. No limit is set on the
+  vectors of a statement below the twelve of a request: the index of issue #542 comes before the sizes at which it
+  would matter. No issue is opened for `lexical_search_v1`, 0.51 s a question, while all the tools take 0.02 to 0.08
+  of a turn.
+- **N2.3 stays unbuilt,** and #536 is closed with its reading.
+- **The scripts of the one-off readings stay in the comments** of issues #536, #537 and #542, and not in `tools/`.
