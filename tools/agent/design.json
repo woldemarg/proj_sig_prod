@@ -43,8 +43,9 @@
     "led": 7, "led_uk": 3, "claimed": 1, "dateless": 2, "fall": 0.5, "loss": 0.03, "loss_each": 0.05,
     "comparison": {"differences": 16, "reported": 14, "contradictions": 2, "states": 4, "newest": 3}
   },
+  "steps": {"ks": [2, 3, 4], "saved": 0.1, "lost": 0.02, "recall": 0.01, "ending": 2},
   "spend": {
-    "package": "N2", "cap": 6,
+    "package": "N3", "cap": 12,
     "first": {
       "claude-haiku-5-5": {"agent": 0.02, "baseline": 0.003},
       "claude-sonnet-5-5": {"agent": 0.08, "baseline": 0.05},
