@@ -1,6 +1,7 @@
-"""`POST /nodes:search` (07 §7.9; docs/agent/01-toolset-ssd.md §5.9; plan A3.6, and N2.1 of the epic of scalable
-navigation): the passages that are counted and the nodes they are counted by, whose passages they are, the topics the
-served run does not hold, a parent's own passages, the fallback by words."""
+"""`POST /nodes:search` (07 §7.9; docs/agent/01-toolset-ssd.md §5.9; plan A3.6, N2.1 of the epic of scalable
+navigation, and N3.5 of that of graph exploration): the passages that are counted and the nodes they are counted by,
+whose passages they are, the topics the served run does not hold, a parent's own passages, the fallback by words; and
+what a node comes with: the map's card of it, its best passages and the community above it, read for a page alone."""
 
 import logging
 import re
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from ig_common import gateway
@@ -17,6 +19,7 @@ from ingestiontest import READER, ROUTED, Gateway
 from navigationtest import PASSPORT, C, corpus, planned
 from pgtest import connect, needs_database, role_url
 from pipelinetest import bind
+from psycopg.types.json import Jsonb
 
 URL = f"{C}/nodes:search"
 
@@ -74,6 +77,22 @@ def refs(found: dict[str, Any]) -> list[str]:
     return [item["ref"] for item in found["items"]]
 
 
+def passages(url: str) -> dict[int, dict[str, Any]]:
+    """Each chunk as a node names it among its passages: with its document, as an answer names one."""
+    with connect(url) as admin:
+        rows = admin.execute(
+            "SELECT chunk_id, document_id, title FROM ingestion.chunks JOIN ingestion.documents USING (document_id)"
+        ).fetchall()
+    return {
+        chunk: {"ref": f"chunk:{chunk}", "document": {"ref": f"document:{paper}", "title": title} | UNDATED}
+        for chunk, paper, title in rows
+    }
+
+
+UNDATED = {"date": None, "kind": None}
+ABSENT = {"title": None, "top_terms": [], "summary_state": "absent"}  # of a community that has no description
+
+
 # Pure.
 
 
@@ -93,9 +112,13 @@ def test_a_node_stands_by_the_chunks_of_the_pool_that_it_holds_each_counted_once
         (2, 0.25, None),
     ]
     assert [(t["community"], t["domain"]) for t in topics] == [(7, 71), (None, None), (8, 72), (7, 71)]
+    assert [t["passages"] for t in topics] == [[12, 13], [12, 14], [11], [13]]  # the best two, as the pool has them
     by_community = nodes.counted(held, pool, 1)  # 13 lies in two topics of 7, and counts once
     assert [(g["id"], g["score"], g["concepts"]) for g in by_community] == [(7, 0.5, 2), (8, 0.25, 1)]
     assert [(g["community"], g["domain"]) for g in by_community] == [(None, 71), (None, 72)]
+    assert [g["passages"] for g in by_community] == [[12, 13], [11]]
+    wide = [{"chunk": chunk, "id": 5, "community": None, "domain": None} for chunk in (14, 11, 13)]
+    assert [t["passages"] for t in nodes.counted(wide, pool, 0)] == [[11, 13]]  # two of its three
     by_domain = nodes.counted(held[::-1], pool, 2)
     assert [(g["id"], g["score"], g["concepts"]) for g in by_domain] == [(71, 0.5, 2), (72, 0.25, 1)]
     assert [(g["community"], g["domain"]) for g in by_domain] == [(None, None), (None, None)]
@@ -161,10 +184,16 @@ def test_nodes_come_by_the_best_passages_that_they_hold_each_with_where_it_stand
         assert refs(found) == [f"concept:{k}" for k in (m.k1, m.k6, m.k2)]  # both; the best of the two; the other
         assert [item["score"] for item in found["items"]] == [1, 0.5, 0.5]
         assert [(item["community"], item["domain"]) for item in found["items"]] == [(m1, t1), (m2, t1), (m1, t1)]
+        lying = passages(url)
         assert found["items"][0] == {
             "ref": f"concept:{m.k1}", "level": 0, "title": None, "top_terms": ["t"], "size": 3,
             "score": 1, "community": m1, "domain": t1, "concepts": None,
+            "lead": None, "summary_state": "absent", "entity_counts": None, "entity_counts_partial": False,
+            "documents": [], "passages": [lying[m.a2], lying[m.a0]],
+            "parent": {"ref": m1, "title": "A title", "top_terms": ["t"], "summary_state": "fresh"},
         }  # fmt: skip
+        assert [item["passages"] for item in found["items"][1:]] == [[lying[m.a2]], [lying[m.a0]]]
+        assert [item["parent"]["ref"] for item in found["items"][1:]] == [m2, m1]
         assert found["basis"] == {"epoch": 3, "run_id": m.r1}
         assert [find(c, limit=n)["truncated"] for n in (2, 3)] == [True, False]  # the list of three is not cut at three
         communities = find(c, level=1)
@@ -172,15 +201,19 @@ def test_nodes_come_by_the_best_passages_that_they_hold_each_with_where_it_stand
         assert [(i["score"], i["concepts"]) for i in communities["items"]] == [(1, 2), (0.5, 1)]  # a0 once in m1
         assert [(i["level"], i["community"], i["domain"]) for i in communities["items"]] == [(1, None, t1)] * 2
         assert communities["items"][0]["title"] == "A title"
+        assert [i["summary_state"] for i in communities["items"]] == ["fresh", "absent"]
+        assert [i["parent"] for i in communities["items"]] == [{"ref": t1} | ABSENT] * 2  # the domain above each
+        assert [i["passages"] for i in communities["items"]] == [[lying[m.a2], lying[m.a0]], [lying[m.a2]]]
         domains = find(c, level=2)
         assert refs(domains) == [t1] and domains["items"][0]["concepts"] == 3 and domains["total"] == 1
-        assert [(i["level"], i["score"], i["domain"]) for i in domains["items"]] == [(2, 1, None)]
+        assert [(i["level"], i["score"], i["domain"], i["parent"]) for i in domains["items"]] == [(2, 1, None, None)]
 
         fake.vector = lambda _: [0.0, 0.6, 0.0, 0.8]  # b0, then a1, which the dormant k3 holds too
         found = find(c)
         assert refs(found) == [f"concept:{k}" for k in (m.k6, m.k7, m.k1, m.k8)]  # a tie by reference
         above = [(item["community"], item["domain"]) for item in found["items"]]
         assert above[2:] == [(m1, t1), (None, None)]  # k8 was grown since
+        assert found["items"][3]["parent"] is None
         assert refs(find(c, level=1)) == [m2, m3, m1]  # k8 stands in no community
         domains = find(c, level=2)
         assert refs(domains) == [t1, t2]
@@ -188,6 +221,63 @@ def test_nodes_come_by_the_best_passages_that_they_hold_each_with_where_it_stand
 
     with client(url, fake, max_nodes=2) as c:
         assert len(find(c)["items"]) == len(find(c, limit=9)["items"]) == 2 and find(c)["total"] == 4
+
+
+@needs_database
+def test_a_node_comes_with_the_card_that_the_map_shows_of_it(url: str) -> None:
+    m = mapped(url)
+    k1, m1 = f"concept:{m.k1}", f"community:{m.m1}"
+    kinds = [{"label": "zone", "entities": 2, "chunks": 2, "density": 0.5, "top": [{"form": "p"}, {"form": "q"}]}]
+    with connect(url) as admin:
+        admin.execute("UPDATE ingestion.documents SET title = 'about ' || external_id")
+        admin.execute(
+            "UPDATE description.passports SET medoid_chunks = %s, entity_profile = %s",
+            (Jsonb([{"chunk_id": m.b0, "cosine": 0.5}]), Jsonb({"labels": kinds, "capped": True})),
+        )
+        admin.execute(
+            "UPDATE description.summaries SET sources = '[]', text = %s", ("What it is.\n\nWhat joins it [1].",)
+        )
+    fake = Gateway()
+    fake.vector = lambda _: [1.0, 0.0, 0.0, 0.0]
+    card = ("title", "lead", "top_terms", "summary_state", "entity_counts", "entity_counts_partial", "documents")
+    with client(url, fake) as c:
+        for level, ref in ((0, k1), (1, m1)):
+            [on_map] = [
+                node
+                for node in c.get(f"{C}/map", params={"level": level}, headers=READER).json()["nodes"]
+                if node["node_ref"] == ref
+            ]
+            [found] = [item for item in find(c, level=level)["items"] if item["ref"] == ref]
+            assert [found[key] for key in card] == [on_map[key] for key in card]
+        assert [found[key] for key in card] == [
+            "A title", "What it is.", ["t"], "fresh", {"zone": {"entities": 2, "density": 0.5, "top": ["p", "q"]}},
+            True, ["about b"],
+        ]  # fmt: skip
+
+
+@needs_database
+def test_the_cards_the_parents_and_the_passages_documents_are_read_for_the_page_alone(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m = mapped(url)
+    fake = Gateway()
+    fake.vector = lambda _: [1.2, 0.0, 1.6, 0.0]  # a2, then a0: k1 holds both, k6 the first, k2 the second
+    monkeypatch.setattr(nodes, "POOL", 2)
+    read: dict[str, Any] = {}
+    execute = psycopg.Connection.execute
+    names = {nodes.lookup("concept"): "keys", nodes.ABOVE: "keys", nodes.LYING: "chunks"}
+
+    def spied(self: Any, statement: Any, params: Any = None, **more: Any) -> Any:
+        if statement in names:
+            read[statement] = params[names[statement]]
+        return execute(self, statement, params, **more)
+
+    with client(url, fake) as c:
+        monkeypatch.setattr(psycopg.Connection, "execute", spied)
+        assert find(c, limit=1)["total"] == 3
+        assert read == {nodes.lookup("concept"): [m.k1], nodes.ABOVE: [m.m1], nodes.LYING: [m.a2, m.a0]}
+        find(c, limit=2)
+        assert read[nodes.ABOVE] == [m.m1, m.m2] and read[nodes.LYING] == [m.a2, m.a0]  # each asked for once
 
 
 @needs_database
@@ -318,6 +408,12 @@ def test_without_a_vector_topics_come_by_the_question_s_words_in_their_titles_an
         found = find(c, "Green, green harbour?")
         assert found["mode_used"] == "lexical" and found["total"] == 2
         assert [(i["ref"], i["score"]) for i in found["items"]] == [(f"concept:{k}", 0.5) for k in (m.k1, m.k7)]
+        assert [i["passages"] for i in found["items"]] == [[], []]  # no search, and so no passage of one
+        described = ABSENT | {"title": "A title", "summary_state": "fresh"}  # no passport is left, and so no term
+        assert [i["parent"] for i in found["items"]] == [
+            {"ref": f"community:{m.m1}"} | described,
+            {"ref": f"community:{m.m3}"} | ABSENT,
+        ]
         assert refs(find(c, "зелена лампа")) == [f"concept:{m.k2}"]  # another case, by lemmas
         assert refs(find(c, "green harbour", level=2)) == [f"community:{n}" for n in (m.t1, m.t2)]
         assert refs(find(c, "green harbour", parent=f"community:{m.t2}")) == [f"concept:{m.k7}"]
@@ -368,5 +464,5 @@ def test_a_request_beyond_the_rules_is_refused_and_a_corpus_without_a_map_has_no
 def test_the_topics_and_a_page_are_read_by_index(url: str) -> None:
     m = mapped(url)
     named = {"corpus": "c", "run": m.r1, "parents": [m.t1], "chunks": [m.a0], "keys": [m.k1]}
-    statements = [(name, getattr(nodes, name), named) for name in ("HOLDING", "WORDED")]
+    statements = [(name, getattr(nodes, name), named) for name in ("HOLDING", "WORDED", "ABOVE", "LYING")]
     planned(url, [*statements, *((kind, nodes.lookup(kind), named) for kind in ("concept", "community"))])

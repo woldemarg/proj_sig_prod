@@ -742,6 +742,10 @@ paths:
         community. When the question cannot be embedded, the active topics are ranked by the share of its words that
         their titles and top terms hold, a community by its best topic with `concepts` its topics among the 50
         leading, and `mode_used` says `lexical`. `invalid_request`: a `level` that is not below the `parent`'s.
+        A node comes with the card that the map shows of it (`MapNode`: `lead`, `summary_state`, `entity_counts`,
+        `documents`), with `passages`, the best two of those passages that lie in it, and with `parent`, the
+        community above it by its title, terms and the state of its description. All of it is read for the listed
+        nodes alone, and none of it calls a model.
       security:
         - userId: []
           userRoles: []
@@ -760,7 +764,24 @@ paths:
                 $ref: '#/components/schemas/NodeSearchResponse'
               example:
                 items:
-                  - { ref: 'concept:12', level: 0, title: null, top_terms: [term-a, term-b], size: 38, score: 0.24, community: 'community:31', domain: 'community:7', concepts: null }
+                  - ref: 'concept:12'
+                    level: 0
+                    title: null
+                    lead: null
+                    top_terms: [term-a, term-b]
+                    summary_state: absent
+                    entity_counts: { label-a: { entities: 4, density: 0.2, top: [name-a, name-b] } }
+                    entity_counts_partial: false
+                    documents: [A title]
+                    size: 38
+                    score: 0.24
+                    community: 'community:31'
+                    domain: 'community:7'
+                    concepts: null
+                    passages:
+                      - ref: 'chunk:501'
+                        document: { ref: 'document:00000000-0000-4000-8000-0000000000d1', title: A title, date: null, kind: null }
+                    parent: { ref: 'community:31', title: null, top_terms: [term-a, term-c], summary_state: absent }
                 mode_used: dense
                 total: 17
                 truncated: true
@@ -1769,13 +1790,45 @@ components:
           $ref: '#/components/schemas/ItemLimit'
     NodeMatch:
       type: object
-      required: [ref, level, title, top_terms, size, score, community, domain, concepts]
+      required:
+        - ref
+        - level
+        - title
+        - lead
+        - top_terms
+        - summary_state
+        - entity_counts
+        - entity_counts_partial
+        - documents
+        - size
+        - score
+        - community
+        - domain
+        - concepts
+        - passages
+        - parent
       properties:
         ref:
           $ref: '#/components/schemas/NodeRef'
         level: { type: integer }
         title: { type: [string, 'null'], description: Null until the node is described. }
+        lead: { type: [string, 'null'], description: As in `MapNode`. }
         top_terms:
+          type: array
+          items: { type: string }
+        summary_state:
+          type: string
+          enum: [absent, fresh, stale, generating, failed, closed]
+        entity_counts:
+          description: As in `MapNode`.
+          oneOf:
+            - type: object
+              additionalProperties:
+                $ref: '#/components/schemas/EntityCount'
+            - type: 'null'
+        entity_counts_partial: { type: boolean, description: As in `MapNode`. }
+        documents:
+          description: As in `MapNode`.
           type: array
           items: { type: string }
         size: { type: integer, description: As in `Node`. }
@@ -1799,6 +1852,41 @@ components:
           description: >
             A community's topics that hold one of the question's best passages; by words, its topics among the 50
             leading ones. Null for a topic.
+        passages:
+          description: >
+            The best two of the question's passages that lie in the node, the better first, each with its document;
+            empty by words.
+          type: array
+          items:
+            $ref: '#/components/schemas/NodePassage'
+        parent:
+          description: >
+            The community above the node in the served run, the one that `community` names for a topic and `domain`
+            for a community of level 1; null for a community of level 2 and for a topic that stands in none.
+          anyOf:
+            - $ref: '#/components/schemas/NodeParent'
+            - type: 'null'
+    NodePassage:
+      type: object
+      required: [ref, document]
+      properties:
+        ref:
+          $ref: '#/components/schemas/ChunkRef'
+        document:
+          $ref: '#/components/schemas/DocumentBrief'
+    NodeParent:
+      type: object
+      required: [ref, title, top_terms, summary_state]
+      properties:
+        ref:
+          $ref: '#/components/schemas/CommunityRef'
+        title: { type: [string, 'null'], description: Null until the community is described. }
+        top_terms:
+          type: array
+          items: { type: string }
+        summary_state:
+          type: string
+          enum: [absent, fresh, stale, generating, failed, closed]
     NodeSearchResponse:
       type: object
       required: [items, mode_used, total, truncated, basis]
