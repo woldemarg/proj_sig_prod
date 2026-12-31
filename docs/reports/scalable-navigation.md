@@ -16,6 +16,11 @@ What came of it so far:
   agent sends its things in four such requests at once. Three wordings of a question find no more than one does in
   the agent's mode, so nothing is told to the model about them. The exact scan of the vectors passes 1.0 s with
   eight at once between 30 and 44 thousand passages, so an index is asked for in issue #542.
+- **N2.3.** A note in a search's result of the communities that hold what it found below the passages shown was
+  read without a model and is not built. Followed by a search inside each community named, it finds 0.04 to 0.08
+  less of a narrow subject's sentences than as many further passages of the same ranking, and it comes on 11 to 16
+  of 16 questions of one fact, whose answer the result shows already. The task is left to the owner with the
+  reading.
 
 ## N2.1. `find_nodes` by the passages of a search (issue #514)
 
@@ -150,7 +155,8 @@ the vectors takes most of it. That scan and its index are N2.2's question (#534)
   corpus worst, 0.31. Rule A was written for the made-up corpus's bar and keeps `hybrid`. Which pool serves a real
   corpus better is not settled by 18 questions; it is one constant of `ig_navigation.nodes`.
 - **By itself the locator will change few answers.** In the 86 turns of the recorded passes of today's build
-  `find_nodes` was called once by one model and three times by the other. Its use depends on N2.3.
+  `find_nodes` was called once by one model and three times by the other. N2.3 was to lead a model to it and
+  builds nothing ([below](#n23-the-other-communities-of-a-search-issue-536)).
 - **What the agent's tool says changed with it.** Its description tells what `score` and `concepts` now are, and its
   result gives `total`, the number of nodes that hold one of the passages, which it left out while every node was
   ranked. Both are read in N2.4. The description is 52 characters longer, so the tools and the system text take
@@ -371,3 +377,157 @@ That is under 200 thousand, so an index of the vectors is asked for in issue #54
   defaults but where a row says otherwise. They are told to compare the ways, not as a service's numbers.
 - **Nothing was added to a corpus:** no vector, no index, no column. Migration 0049 replaces one function's body
   and adds one function.
+
+## N2.3. The other communities of a search (issue #536)
+
+### What was asked
+
+A search shows its first passages, 10 unless more are asked for. What it ranked below them lies somewhere on the map.
+The issue asks for a short note in the result: the two or three communities of level 1 that hold those further
+passages, each with its reference, title and count, so that a model goes on there; and no note where they are the
+communities of the passages shown. Before any of it is built, the issue asks for a reading without a model: of the
+communities named, the share that hold a passage of the subject not yet returned, and on how many questions of one
+fact the note comes for nothing.
+
+Only navigation holds the passages below those shown, so the note would be a field of its answer, which the agent's
+`search` passes on. That was settled without a reading.
+
+### The rules
+
+Written before the first number.
+
+**The note as it is read.** A search for one thing without a scope, in `bridge`, the agent's mode, with 20 passages
+shown. The pool is the first 50 passages of the same ranking. Each passage of the pool below the 20 is counted once
+in every community of level 1 that holds it, and up to three communities are named: by that count, then by the place
+of the community's first passage below the 20. Four forms: only communities that hold none of the passages shown
+(`new`) or any (`any`), with at least 2 passages or at least 3.
+
+| Rule | A form holds when |
+|---|---|
+| G (a), the gain | on the 16 sweeps of `dev-cases-2` that name nothing, the 20 shown with one search of 20 inside each community named hold at least 0.05 more of the 344 planted sentences than as many passages of the plain ranking, 20 for each search made |
+| G (b), the places | of the communities named there, at least 0.5 hold a planted sentence that the 20 lack |
+| G (c), the silence | on the 16 questions of one fact, 10 focused and 6 follow-ups, the note comes for nothing on 4 at the most: it comes, and no community named holds the fact or the 20 hold it already |
+| G (d), the real corpus | on the 18 questions of the lifelong corpus, of the passages taken as in (a) the share that lie in the documents of the question's rubrics is no less than that of as many passages of the plain ranking, less 0.02 |
+
+**If no form holds all four, no note is built:** the package ends with the reading, and #536 is left to the owner
+with it. Of the forms that hold, rule F takes the one with the largest gain in (a), and within 0.02 of it the quieter
+one. Two rules were for a build: K, a `POST /search` no more than 0.1 s slower at the median, and S, an answer
+without a note equal in every field to the one before.
+
+Printed beside them, deciding nothing: the pool by the `hybrid` ranking, the one `find_nodes` counts; 10 passages
+shown; a pool of 100; the other families of `dev-cases-2`.
+
+**Why 20, as the review of this reading found it.** The rule took 20 for the size that the models ask for most
+often. That was a miscount: it counted the baselines' searches, and the search that the loop itself opens a turn
+with. Of the 445 searches of the agent in N1's recorded passes over the made-up corpus, 172 are that opening, of 20
+passages, whose result the model is not given: it is given those passages read. Of the models' own 273, the open
+model asks for the default 10 in all 98; Haiku asks for 30 to 100 in 135 of its 175, and by words alone in 141; 159
+of the 273 ask one thing. So the rule's reading is of a turn's opening, and the reading with 10 shown, printed
+beside it, is of the open model's own searches. Both are told below. A note on a search by words alone was not read.
+
+### The reading
+
+Through the running service, 2026-12-30. The searches are the agent's `search`; the communities of a passage are
+read from the contract views as `find_nodes` reads them (active topics, the served run), with an administrator's
+connection and not through a tool. Columns (a) and (b) are of the 16 sweeps that name nothing, (c) of the 16
+questions of one fact, (d) of the 18 questions of the lifelong corpus.
+
+| Form | Sweeps with a note | Communities named | (b) of them holding what the 20 lack | (a) of the planted sentences, with the note | as many of the plain ranking | gain | (c) a note for nothing | (d) with the note | plain ranking | difference |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `new`, 2 | 14 | 34 | 0.41 | 0.183 | 0.267 | -0.084 | 16 | 0.590 | 0.689 | -0.099 |
+| `new`, 3 | 11 | 16 | 0.31 | 0.169 | 0.230 | -0.061 | 11 | 0.653 | 0.706 | -0.053 |
+| `any`, 2 | 16 | 48 | 0.56 | 0.265 | 0.314 | -0.049 | 16 | 0.611 | 0.669 | -0.058 |
+| `any`, 3 | 16 | 45 | 0.58 | 0.265 | 0.302 | -0.038 | 16 | 0.623 | 0.673 | -0.050 |
+| the rule | | | 0.5 | | | +0.05 | 4 | | | -0.02 |
+
+**No form holds, so no note is built.** The gain (a) is a loss in every form: the searches inside the communities
+bring less than the next passages of the list do. The places (b) hold for `any` alone. The silence (c) fails in
+every form: the 20 shown hold the fact on all 16 questions of one fact, and a note comes on 11 of them in the
+quietest form and on all 16 in the others. On the real corpus (d) every form is 0.05 to 0.10 below the plain
+ranking; (b) is 1.00 there in every form and tells nothing, since a rubric's documents fill the communities named.
+
+With 10 passages shown, the size of the open model's own searches, printed and deciding nothing:
+
+| Form | (a) gain | (b) | (c) a note for nothing | (d) difference |
+|---|---|---|---|---|
+| `new`, 2 | -0.087 | 0.46 | 16 | -0.116 |
+| `new`, 3 | -0.064 | 0.47 | 16 | -0.077 |
+| `any`, 2 | -0.020 | 0.62 | 16 | -0.043 |
+| `any`, 3 | -0.020 | 0.62 | 16 | -0.039 |
+
+The other printed readings say the same. On the sweeps that name nothing the gain is -0.03 to -0.07 with the pool by
+`hybrid` and -0.07 to -0.08 with a pool of 100. Of the other families the profiles lose most, 0.20 to 0.28 by the
+rule's reading. The six chains gain 0.07 with the pool by `hybrid` and lose 0.02 to 0.03 by the rule's; no other
+family gains more than 0.02 in any reading, on either corpus.
+
+**The 16 questions of one fact are 12 searches.** The six follow-ups have two texts between them, one a language,
+and the reading asks a follow-up's own words, where the agent searches it with the question before it. On the 10
+focused questions alone the note comes for nothing on 10, 5, 10 and 10.
+
+### Why it fails
+
+Readings added after the first, which decide nothing.
+
+**The control was not too strict.** A search inside a community returns again some of the passages shown, 268 of
+the 960 that the 48 searches of the form `any`, 2 return, so the note's side holds fewer different passages than
+the plain ranking's. Held against as many different passages of the plain ranking, the gain on the sweeps that name
+nothing is -0.084, -0.058, -0.026 and -0.020 in the four forms, and over the 18 questions of the lifelong corpus
+-0.100, -0.055, -0.082 and -0.072. No family gains in any of the four.
+
+**The communities of the passages shown hold more of what a search lacks than the others do.** Of what the 20 lack,
+the planted sentences on the made-up corpus and the passages of the rubrics' documents on the real one, the
+communities named hold:
+
+| | `new`, 2 | `new`, 3 | `any`, 2 | `any`, 3 | Passages in the communities named by `any`, median | Passages of the corpus |
+|---|---|---|---|---|---|---|
+| sweeps that name nothing | 0.08 | 0.03 | 0.45 | 0.44 | 700 and 678 | 3,200 |
+| the lifelong corpus, one rubric | 0.08 | 0.04 | 0.71 | 0.71 | 6,360 and 5,896 | 44,066 |
+| the lifelong corpus, several rubrics | 0.08 | 0.08 | 0.61 | 0.61 | 6,189 | 44,066 |
+
+The shares are over every question; one that gets no note counts as nothing held, which is 2 and 5 of the 16 sweeps
+in the forms `new`, and 5 and 9 of the 18 questions of the lifelong corpus. So a note that is silent where the
+communities are those of the passages shown, as the issue asks, names places that hold little. One that names them
+names large ones, a fifth of the made-up corpus and a seventh of the real one, and still leaves out more than half
+of what the 20 lack on the made-up corpus. A search inside one is close to the plain ranking again: of the plain
+ranking's first 100 passages that lie in a community named by `any`, 2, 20 at the most, the search of 20 inside it
+returns 0.84 (48 searches on the 16 sweeps, in communities of 34 to 487 passages, each answer wholly of the
+community asked for).
+
+**The count parts few broad questions from the narrow ones.** Among the 30 passages below the 20, the largest count
+of one community:
+
+| Questions of `dev-cases-2` | n | Any community: median (least to most) | A community with none of the 20 |
+|---|---|---|---|
+| sweeps that name nothing | 16 | 14.5 (7 to 28) | 3 (1 to 7) |
+| focused, one fact | 10 | 11.5 (8 to 20) | 2.5 (2 to 7) |
+| follow-ups, one fact | 6 | 11.5 (9 to 14) | 3 (3 to 3) |
+
+Eleven of the 16 sweeps have no larger a count than a question of one fact has, 20 at the most. A least count of
+21, which the review found in these numbers after the reading, is silent on all 16 questions of one fact and on
+every other family, and comes on 5 of the 16 sweeps: each time for the same community of 116 passages, in which 15
+to 19 of the 20 shown lie already. Read as the four were, it gains nothing either: -0.017 of the planted sentences
+by the rule's control and -0.003 against as many different passages, and of the 84 planted sentences that the 20
+lack on those five, the community holds 4. On the lifelong corpus it comes on 10 of 18 questions, at +0.013 and
+0.00. It is a form fitted to the questions it is read on, and it was not read anywhere else.
+
+### To know
+
+- **Nothing changes in the product:** no field of an answer, no migration, no word of a tool's description. Rules K
+  and S had nothing to be read on.
+- **#536 is left to the owner:** to close it with this reading, or to ask for another form of the note.
+- **The note would not reach a turn's opening.** There the loop searches by itself and gives the model the 20
+  passages read, not the search's result; a note for the opening would be a change of what a context starts from.
+- **`find_nodes` gives much of what the form `any` would say, when it is asked.** Since N2.1 it counts the first 50
+  passages of a search for the question by node: by the `hybrid` ranking where the note was read by `bridge`, the
+  passages shown with the rest, and by topics unless level 1 is asked. How far the two agree was not read.
+- **One way of following the note was read:** a search of 20 inside each community named, for the same question. The
+  issue names `describe` first; what a model does with a community's description was not read, nor reading a
+  community through, which is 700 passages on the made-up corpus and about 6,000 on the real one. Only a paid
+  reading would tell either.
+- **The sets are small:** 16 sweeps, and 12 different searches for one fact, on one made-up corpus, and 18
+  questions on the real one. The rule is missed by 0.09 to 0.13 in (a) and by 7 to 12 questions in (c), not at its
+  edge.
+- **N2.4's first step has no communities named to follow.** What it asks in their place, and with it whether the
+  full reading is run, is fixed with N2.4's rules, before its first number.
+- **The scripts of the reading and what they printed are not in the repository;** they are in a comment of the
+  issue.

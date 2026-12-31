@@ -24,8 +24,8 @@ with it both models find more of such a subject on the made-up corpora, and on t
 store is not merged ([report](../reports/narrow-subjects.md)). [N2](../plans/scalable-navigation.md), epic #535,
 builds what N1 found that needs no new vector: `find_nodes` now goes by the passages of a search, and finds such a
 subject on the map of a made-up corpus, on a real one a little less well than before
-([report](../reports/scalable-navigation.md)); a search for several things and the other communities of a search are
-to come. What is left is in the
+([report](../reports/scalable-navigation.md)); a `search` for twelve things takes 3 s where it took 14; a note of
+the other communities of a search was read and is not built; one paid reading is to come. What is left is in the
 [Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph
 the agent reads and everything that is built, the agent in [13](../ssd/services/13-agent-ssd.md), and follows its
 conventions.

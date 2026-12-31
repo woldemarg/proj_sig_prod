@@ -1,7 +1,8 @@
 # N2: scalable navigation
 
 **Status: in progress.** N2.1 and N2.2 are read without a model, 2026-12-30
-([report](../reports/scalable-navigation.md)); N2.3 and N2.4 are not begun.
+([report](../reports/scalable-navigation.md)); N2.3 was read the same day and builds
+nothing; N2.4 is not begun.
 
 Milestone N2, epic #535, the one after [N1](narrow-subjects.md). Its structure is the owner's decision of 2026-12-30,
 taken with the decision not to merge N1's store of sentence windows
@@ -42,7 +43,7 @@ first, mutants on every new rule, an independent read-only review, the full `scr
 | N2.1 | #514 | `find_nodes` by the best 50 passages of a search, with no new store; the open question TQ-6 closed | |
 | N2.2 | #534 | a search for several things in one request, within 5 s; several wordings on plain vectors; the size of a corpus from which `chunk_vectors` needs an index | |
 | N2.3 | #536 | a short note in a search's result of the communities that hold what was found beyond the passages shown | N2.1 |
-| N2.4 | #537 | one paid reading of all three on both models | N2.1 to N2.3 |
+| N2.4 | #537 | one paid reading of what was built, on both models | N2.1 to N2.3 |
 
 ### N2.1 `find_nodes` by the passages of a search (#514)
 
@@ -83,6 +84,12 @@ make the note, in navigation's answer or in the agent's catalogue, is chosen in 
 the communities named, the share that hold a passage of the subject not yet returned, and on how many questions about
 one fact the note comes for nothing.
 
+Read on 2026-12-30, by rules written first, in four forms of the note: none holds. With a search inside each
+community named, the 20 passages of a search hold 0.04 to 0.08 less of a narrow subject's sentences than as many
+passages of the plain ranking, where 0.05 more was set, and the note comes on 11 to 16 of the 16 questions of one
+fact, where 4 was set. So no note is built, nothing changes in the product, and #536 is left to the owner with the
+reading.
+
 ### N2.4 The paid reading (#537)
 
 A cheap check first, on `dev-cases-2` and the lifelong corpus: whether the models go into the communities that are
@@ -90,6 +97,9 @@ named. Then one pass of `claude-haiku-5-5` and of `google/gemma-4-26b-a4b-it` ov
 and the 18 of the lifelong corpus, against the recorded passes that N1 was held against, read by
 `tools/agent/paired.py`. The rules are written before the first number, as N1's were. The cap is 6 USD
 (`tools/agent/design.json`, `spend`), over a spend file of its own.
+
+N2.3 built nothing, so the cheap check has no communities named to follow. What it asks in their place, and with it
+whether the full reading is run, is fixed with the package's rules, before its first number.
 
 ## Left out
 

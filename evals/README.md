@@ -271,6 +271,12 @@ by each way that the agent's tools have of finding them, and by about the best t
   corpus they hold 0.78 of a question on all 18 where they held 0.79, and are above the five largest on 10, as
   before. S0b fails on all three still
   ([report](../docs/reports/scalable-navigation.md#n21-find_nodes-by-the-passages-of-a-search-issue-514)).
+- **A note of a search's other communities, read and not built** (2026-12-30). On `dev-cases-2`, over the 16 sweeps
+  that name nothing, the 20 passages of a search with a search of 20 inside each community named hold 0.04 to 0.08
+  less of the planted sentences than as many passages of the plain ranking, and on the 16 questions of one fact the
+  note comes on 11 to 16; over the lifelong corpus the passages so taken lie in the rubrics' documents 0.05 to 0.10
+  less often
+  ([report](../docs/reports/scalable-navigation.md#n23-the-other-communities-of-a-search-issue-536)).
 
 ### Narrow subjects
 
