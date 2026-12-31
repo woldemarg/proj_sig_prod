@@ -329,6 +329,11 @@ communities that its best passages lie in. No model is asked but the embedding o
   `claude-haiku-5-5` and 0.34 to 0.50 on `google/gemma-4-26b-a4b-it`, for no more calls and no more USD; profiles,
   lists and chains hold. Over the lifelong corpus no gain is shown
   ([report](../docs/reports/narrow-subjects.md#the-agents-reading-n15-issue-524)).
+- **The agent with the new `find_nodes`** (2026-12-30), on the 16 sweeps of `dev-cases-2` that name nothing: it is
+  called in no turn of either model in the window of 200,000 tokens, so version 2's 86 questions were not asked. In
+  the window of 64,000 tokens the mean recall is 0.360 where the build before has 0.325 on
+  `google/gemma-4-26b-a4b-it`; on `claude-haiku-5-5` 0.368 where it has 0.464 in one pass of each, p of a loss 0.045,
+  and 0.416 where it has 0.444 over two, p 0.049 ([report](../docs/reports/scalable-navigation.md#in-the-small-window)).
 - **Last timing** (2026-12-30), over the lifelong corpus on one host: the agent's `search` for twelve things takes
   3.1 s, and 3.4 s for 95 calls in 100, where it took 14.2 and 15.3; a `POST /search` 1.2 s and a
   `POST /nodes:search` 1.0 s, and 2.6 s and 3.0 s for 95 in 100 with eight at once
@@ -355,6 +360,9 @@ its answers cite. It says nothing of whether an answer is right.
   ([report](../docs/reports/agent-map-and-cases.md#over-the-lifelong-corpus)): an answer of `claude-haiku-5-5`
   cites 17.3 documents of the subject at the mean and one of `google/gemma-4-26b-a4b-it` 7.9, with 0.79 and 0.78 of
   their marks inside it.
+- **After the change of `find_nodes`** (2026-12-30), one pass of each: 16.9 and 9.6 documents, 0.80 and 0.75 of the
+  marks inside; neither is behind, and neither gain is shown. `find_nodes` is called in 11 and 10 of the 18 turns, as
+  in 11 and 8 before ([report](../docs/reports/scalable-navigation.md#over-the-real-corpus)).
 
 ## A run's record
 
