@@ -21,6 +21,7 @@ from cataloguetest import (
     found,
     hit,
     hits,
+    lain,
     refusal,
     sought,
     texts,
@@ -89,6 +90,89 @@ def test_a_result_past_its_bound_is_cut_at_an_item_and_says_so() -> None:
         assert given == [ref for one in result.excerpts for ref in one["text"]]
         assert said.get("cut", "").startswith(f"{shown} of 30 results fit") == (bound < size)
         assert bound - 500 < len(result.message()) <= bound  # as many as fit
+
+
+# The topic of a passage (docs/plans/graph-exploration.md, N3.5).
+
+LYING = [lain((5, 2), (6, None)), lain((6, None), (5, 2), (7, 3)), [], lain((8, 3), (7, 3))]
+
+
+def test_with_cards_a_passage_says_the_topic_it_lies_in_and_a_result_those_that_hold_the_most() -> None:
+    answer = hits(0, results=[hit(n, topics=topics) for n, topics in enumerate(LYING, 1)])
+    plain, _ = asked(answer, "search", {"query": "q"})
+    assert plain == asked(hits(4), "search", {"query": "q"})[0]  # without them, what it was
+    result, _ = asked(answer, "search", {"query": "q"}, cards=True)
+    said = found(result)
+    assert list(said) == ["mode_used", "topics", "results"]
+    assert said["topics"] == [  # 5 and 6 hold two passages each and 5 is met first; 7 before 8 so
+        {"ref": "concept:5", "community": "community:2"},
+        {"ref": "concept:6"},
+        {"ref": "concept:7", "community": "community:3"},
+    ]
+    assert [one.get("in") for one in said["results"]] == ["concept:5", "concept:6", None, "concept:8"]
+    assert list(said["results"][0]) == ["ref", "rank", "score", "role", "in", "document", "snippet"]
+    assert [{key: one[key] for key in one if key != "in"} for one in said["results"]] == found(plain)["results"]
+    named = [one["ref"] for one in result.refs]
+    assert named == ["chunk:1", "concept:5", "chunk:2", "concept:6", "chunk:3", "chunk:4", "concept:8"] + [
+        "community:2", "concept:7", "community:3"
+    ]  # fmt: skip
+    assert (result.excerpts, result.counts, result.then) == (plain.excerpts, plain.counts, plain.then)
+    for ref in result.refs:
+        valid("agent", "StepRef", ref)
+
+
+def test_the_topics_of_a_search_take_the_room_that_its_passages_leave_and_none_of_theirs() -> None:
+    """Whatever the bound, a result with cards shows the passages that it shows without, and of the topics as much as
+    there is room for beside them: both, the topic of each passage alone, or nothing."""
+    answer = hits(0, results=[hit(n, topics=lain((n % 3 + 1, 9), (4, None))) for n in range(1, 13)])
+    forms = set()
+    for bound in range(LEAST, 4200, 7):
+        plain, _ = asked(answer, "search", {"query": "q", "k": 12}, bound)
+        result, _ = asked(answer, "search", {"query": "q", "k": 12}, bound, cards=True)
+        said, shown = found(result), plain.counts["results"]
+        assert len(result.message()) <= bound and result.counts == plain.counts
+        assert (result.excerpts, result.more_from) == (plain.excerpts, plain.more_from)
+        form = ("topics" in said, any("in" in one for one in said["results"]))
+        forms.add(form)
+        if form == (False, False):
+            assert result == plain
+        else:  # of the passages that are shown, and of no other
+            assert len(said["results"]) == shown and all("in" in one for one in said["results"])
+        if form[0]:
+            held = [one["in"] for one in said["results"]]
+            assert {one["ref"] for one in said["topics"]} <= {*held, "concept:4"} and len(said["topics"]) <= 3
+            assert shown < 2 or said["topics"][0] == {"ref": "concept:4"}  # the one that every passage lies in
+    assert forms == {(True, True), (False, True), (False, False)}
+
+
+def test_with_cards_an_extract_says_the_topic_it_lies_in_within_the_room_that_the_text_leaves() -> None:
+    topics = lain((5, 2), (6, None))
+    reading = lambda body: texts(body, 3, 400, topics)  # noqa: E731
+    plain, _ = asked(reading, "read", {"refs": ["chunk:1", "chunk:2", "chunk:3"]})
+    assert plain == asked(lambda body: texts(body, 3, 400), "read", {"refs": ["chunk:1", "chunk:2", "chunk:3"]})[0]
+    result, _ = asked(reading, "read", {"refs": ["chunk:1", "chunk:2", "chunk:3"]}, cards=True)
+    said = found(result)
+    assert said["topics"] == [{"ref": "concept:5", "community": "community:2"}, {"ref": "concept:6"}]
+    assert [list(one) for one in said["extracts"]] == [["document", "complete", "next", "in", "text"]] * 3
+    assert [one["in"] for one in said["extracts"]] == ["concept:5"] * 3
+    assert [one["ref"] for one in result.refs] == [f"chunk:{n}" for n in (1, 2, 3)] + [
+        "concept:5", "community:2", "concept:6"
+    ]  # fmt: skip
+    assert (result.extracts, result.counts, result.then) == (plain.extracts, plain.counts, plain.then)
+    forms = set()
+    for bound in range(LEAST, 2400, 5):
+        plain, _ = asked(reading, "read", {"refs": ["chunk:1", "chunk:2", "chunk:3"]}, bound)
+        result, sent = asked(reading, "read", {"refs": ["chunk:1", "chunk:2", "chunk:3"]}, bound, cards=True)
+        said = found(result)
+        assert len(result.message()) <= bound
+        assert (result.extracts, result.counts, result.more_from) == (plain.extracts, plain.counts, plain.more_from)
+        form = ("topics" in said, any("in" in one for one in said["extracts"]))
+        forms.add(form)
+        assert form != (False, False) or result == plain
+        assert not form[1] or all("in" in one for one in said["extracts"])
+    assert forms == {(True, True), (False, True), (False, False)}
+    cut, _ = asked(lambda body: texts(body, 1, 5000, topics), "read", {"refs": ["chunk:1"]}, 2000, cards=True)
+    assert list(found(cut)["extracts"][0]) == ["document", "complete", "next", "in", "text", "cut"]
 
 
 def test_each_of_the_things_that_a_query_names_is_searched_for_by_itself() -> None:
@@ -345,7 +429,7 @@ def test_a_reading_gives_its_text_and_marks_its_chunks_as_read() -> None:
 
 def test_a_reading_gives_each_chunk_its_own_part_of_the_text() -> None:
     part = {"document": DOCUMENT, "chunks": ["chunk:4", "chunk:5", "chunk:7"], "starts": [0, 5, 9], "next": None}
-    part |= {"text": "One. Two\n[…]\nThree.", "complete": True}
+    part |= {"text": "One. Two\n[…]\nThree.", "complete": True, "topics": []}
     answer = {"extracts": [part], "chars": 19, "truncated": False, "left": {"documents": 0, "chunks": 0}}
     valid("navigation", "ReadResponse", answer | {"basis": BASIS})
     result, _ = asked(lambda _: httpx.Response(200, json=answer | {"basis": BASIS}), "read", {"refs": ["chunk:4"]})

@@ -401,7 +401,8 @@ def read(turn: Turn, given: dict[str, Any], bound: int, had: Collection[str]) ->
         return failed("not_found", prompt.MADE_UP.format(refs=names), bound)
     said = f"{prompt.LEFT_OUT.format(refs=names)}\n\n" if lost else ""
     room, full = bound - len(said), min(turn.profile.limits.read_chars, shared(turn.profile.limits, 1)[1])
-    found = catalogue.run(turn.navigation, "read", given, turn.corpus, turn.reader, room, had=[*had], full=full)
+    more, cards = (turn.navigation, "read", given, turn.corpus, turn.reader, room), turn.profile.context.cards
+    found = catalogue.run(*more, had=[*had], full=full, cards=cards)
     return replace(found, then=(said + found.then).rstrip())  # what to do next stays the last
 
 

@@ -276,6 +276,17 @@ def shared(url: str) -> SimpleNamespace:
     return SimpleNamespace(**vars(m), doc_a=ids["a"], doc_b=ids["b"])
 
 
+def topic(admin: psycopg.Connection, run: int, ordinal: int, held: dict[int, float]) -> int:
+    """An active topic of the growth run `run`, in no community: it holds each chunk of `held` by its weight."""
+    [(concept,)] = admin.execute(
+        "INSERT INTO graph.concepts (corpus_id, growth_run, run_ordinal, centroid, member_count, created_batch_seq,"
+        " updated_batch_seq, status) VALUES ('c', %s, %s, '[1,0,0,0]', %s, 1, 2, 'active') RETURNING concept_id",
+        (run, ordinal, len(held)),
+    ).fetchall()
+    admin.cursor().executemany(MEMBERSHIP, [(chunk, concept, weight) for chunk, weight in held.items()])
+    return int(concept)
+
+
 def continued(url: str, run: str, epoch: int) -> str:
     """A succeeded run on `epoch` that continues every community of `run` as it was, as analytics writes it: its rows
     and a continuation event each, `run` superseded. Its id."""

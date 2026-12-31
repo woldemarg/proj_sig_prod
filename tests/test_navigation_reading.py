@@ -14,7 +14,7 @@ from ingestiontest import READER, add
 from navigationtest import C, client, corpus, planned
 from pgtest import connect, needs_database, rows
 from psycopg.rows import dict_row
-from scopetest import grown, holding
+from scopetest import grown, holding, lain, topical
 
 URL = f"{C}/chunks:read"
 GAP = "\n[…]\n"
@@ -191,6 +191,22 @@ def test_a_scope_s_documents_come_by_their_share_and_references_in_their_order(u
         merged = read(c, scope={"all": [{"in": [f"concept:{m.k4}"]}]})
         assert merged["resolved"] == [{"from": f"concept:{m.k4}", "to": [f"concept:{m.k1}"]}]
         assert merged["extracts"] == parts["extracts"]
+
+
+@needs_database
+def test_an_extract_comes_with_the_topics_that_hold_the_most_of_its_chunks(url: str) -> None:
+    """By the sums of its chunks' weights, three at the most, each with its community in the served run
+    (docs/plans/graph-exploration.md, N3.5)."""
+    m = topical(url)
+    with client(url) as c:
+        documents = [f"document:{key}" for key in (m.doc_a, m.doc_b, m.doc_lone)]
+        whole, other, lone = read(c, refs=documents)["extracts"]
+        assert whole["chunks"] == refs(m.a0, m.a1, m.a2)
+        assert whole["topics"] == lain((m.k1, m.m1), (m.k8, None), (m.k2, m.m1))  # 1.9, 1.6, 1.25; k9's 0.6 no more
+        assert (other["topics"], lone["topics"]) == (m.lies[m.b0], [])
+        [one] = read(c, refs=refs(m.a1))["extracts"]
+        assert (one["chunks"], one["topics"]) == (refs(m.a1), m.lies[m.a1])
+        assert read(c, refs=documents, scope={"all": [{"text": ["absent"]}]})["extracts"] == []
 
 
 # The budget.

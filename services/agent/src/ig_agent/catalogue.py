@@ -48,7 +48,9 @@ from ig_agent.results import (
     ending,
     failed,
     fitted,
+    given,
     held,
+    leading,
     listed,
     listing,
     named,
@@ -369,7 +371,8 @@ def search(call: Call, asked: Search) -> Result:
     many requests as the client has places, at once and in equal parts, since navigation reads its vectors once for the
     things of a request; each request runs in a copy of the call's context, as the calls of a reply do. Of those that
     were left out it names as many as the query itself has room for: joined words stand in many things, and in one
-    query once."""
+    query once. With cards the topics are told in the room that the passages leave, and take no passage's: each
+    passage's and those that hold the most of them, or each passage's alone."""
     body = asked.model_dump(by_alias=True, exclude_none=True, exclude={"query"})
     named_in = things(asked.query)
     several = len(named_in) > 1
@@ -392,19 +395,30 @@ def search(call: Call, asked: Search) -> Result:
         for thing, one in zip(named_in, at, strict=False):
             if one and one["chunk_id"] not in found:
                 found[one["chunk_id"]] = one | ({"for": thing} if several else {})
-    results = [
-        {"ref": f"chunk:{one['chunk_id']}", "rank": one["rank"], "score": round(one["score"], 3)}
-        | {key: one[key] for key in ("for", "role", "via", "in_scope") if key in one}
-        | {"document": named(one["document"]), "snippet": one["snippet"]}
-        for one in found.values()
-    ]
     ends = accumulate(len(thing) + len(" OR ") for thing in named_in[SOUGHT:])
     fit = SOUGHT + sum(end <= len(asked.query) for end in ends)
     rest = [*named_in[SOUGHT:fit], *([f"… and {len(named_in) - fit} more"] if fit < len(named_in) else [])]
     left: dict[str, Any] = {"not_looked_for": rest} if rest else {}
-    told = listing(call, answers[0], "results", results, then=way_on("chunk", results), **left)
-    of = [{"document": one["document"], "text": {one["ref"]: one["snippet"]}} for one in results]
-    return replace(told, excerpts=of[: told.counts["results"]])
+
+    def told(lain: bool, **more: Any) -> Result:
+        results = [
+            {"ref": f"chunk:{one['chunk_id']}", "rank": one["rank"], "score": round(one["score"], 3)}
+            | {key: one[key] for key in ("for", "role", "via", "in_scope") if key in one}
+            | ({"in": one["topics"][0]["ref"]} if lain and one["topics"] else {})
+            | {"document": named(one["document"]), "snippet": one["snippet"]}
+            for one in found.values()
+        ]
+        result = listing(call, answers[0], "results", results, then=way_on("chunk", results), **left, **more)
+        of = [{"document": one["document"], "text": {one["ref"]: one["snippet"]}} for one in results]
+        return replace(result, excerpts=of[: result.counts["results"]])
+
+    plain = told(False)
+    if not call.cards:
+        return plain
+    shown = plain.counts["results"]
+    topics = {"topics": leading(one["topics"] for one in [*found.values()][:shown])}
+    richer = (told(True, **held(more)) for more in (topics, {}))
+    return next((one for one in richer if one.counts["results"] == shown), plain)
 
 
 def find_entities(call: Call, asked: FindEntities) -> Result:
@@ -462,13 +476,14 @@ def passages(results: Iterable[Result]) -> list[str]:
     return rows
 
 
-def by_chunk(extract: dict[str, Any]) -> dict[str, Any]:
-    """An extract with its text chunk by chunk, so that a statement can be cited by the chunk that makes it."""
+def by_chunk(extract: dict[str, Any], lain: bool = False) -> dict[str, Any]:
+    """An extract with its text chunk by chunk, so that a statement can be cited by the chunk that makes it; `lain`,
+    with the topic that holds the most of it."""
     text, starts = extract["text"], extract["starts"]
     ends = [*starts[1:], len(text)]
     pieces = {ref: text[start:end] for ref, start, end in zip(extract["chunks"], starts, ends, strict=True)}
     head = {"document": named(extract["document"]), "complete": extract["complete"], "next": extract["next"]}
-    return head | {"text": pieces}
+    return head | ({"in": extract["topics"][0]["ref"]} if lain and extract["topics"] else {}) | {"text": pieces}
 
 
 def missed(refs: list[str], extracts: list[dict[str, Any]]) -> bool:
@@ -502,7 +517,7 @@ def read(call: Call, asked: Read) -> Result:
     after it: of the rest of that chunk the result tells by itself, and its extract is marked `cut`. A scope alone is
     read on from call to call: what the context `had` of it is left out, and where that is all of it, the result names
     them as `already_read`. Where the first passage asked for has no room beside what stands around it, it is read
-    without that."""
+    without that. With cards the topics are told in the room that the text leaves, as a search tells them."""
     alone = asked.scope is not None and not asked.refs
     body: dict[str, Any] = {"around": 0 if alone else 3} | asked.model_dump(by_alias=True, exclude_none=True)
     bound, clauses, had = call.bound, body["scope"]["all"] if alone else [], [*call.had] if alone else []
@@ -550,12 +565,21 @@ def read(call: Call, asked: Read) -> Result:
         if (size := len(content) + len(ending(then))) <= bound:
             break
         most = max(1, answer["chars"] * bound * part // (size * 10))
+    topical = list[dict[str, Any]]()
+    if call.cards:
+        marks = [{key: one[key] for key in one if key == "cut"} for one in extracts]
+        lain = [by_chunk(one, True) | cut for one, cut in zip(parts, marks, strict=True)]
+        for more in ({"topics": leading(one["topics"] for one in parts)}, {}):
+            richer = spelt(head | held(more) | {"extracts": lain})
+            if len(richer) + len(ending(then)) <= bound:
+                content, topical = richer, [*given(lain), *given(more)]
+                break
     refs = [listed(ref, one["document"], read=True) for one in parts for ref in one["chunks"]]
     counts |= {"documents": len(parts), "chunks": len(refs), "chars": answer["chars"]}
     counts |= {"left": left} if alone and left else {}
     ahead = [listed(one["next"], one["document"]) for one in parts if one["next"]]
     ahead += [listed(ref) for ref in asked.refs or [] if ref.startswith("chunk:")]  # those that had no room
-    refs = once(refs + ahead + successors)
+    refs = once(refs + ahead + successors + topical)
     return Result(content, counts, refs, answer["basis"], extracts=extracts, more_from=more_from, then=then)
 
 
@@ -651,8 +675,18 @@ def slim(schema: Any) -> Any:
     return kept
 
 
-# The tools that say more where a listed node comes with its card, as a profile's `context.cards` has it.
-CARDED: dict[str, Described] = {"find_nodes": (f"{TOOLS['find_nodes'].does} {CARDS}", FindNodes.model_json_schema())}
+# What the description of a tool that gives passages says of their topics, where a result has them.
+LAIN = (
+    "Where the room holds them, each {part} comes with `in`, the topic that it lies in, and the result with `topics`,"
+    " the three that hold the most of what it shows, each with the community above it."
+)
+# The tools that say more where a listed node comes with its card, and a passage with its topic, as a profile's
+# `context.cards` has it.
+CARDED: dict[str, Described] = {
+    "find_nodes": (f"{TOOLS['find_nodes'].does} {CARDS}", FindNodes.model_json_schema()),
+    "search": (f"{TOOLS['search'].does} {LAIN.format(part='passage')}", Search.model_json_schema()),
+    "read": (f"{TOOLS['read'].does} {LAIN.format(part='extract')}", Read.model_json_schema()),
+}
 
 
 def definitions(names: list[str], more: Mapping[str, Described] = MappingProxyType({})) -> list[dict[str, Any]]:
@@ -763,7 +797,7 @@ def run(
     failure as one, within `bound` characters, which are `LEAST` at the least. `wait` is the seconds that a description
     may take to be written, and `look` is called as it waits: what it raises ends the call. `had` names the chunks whose
     text the model has before it, and `full` is the bound of such a call that shares its step with no other. With
-    `cards` a listed node comes with its card."""
+    `cards` a listed node comes with its card, and a passage with its topic."""
     tool = TOOLS[name]
     try:
         asked = tool.arguments.model_validate(mended(tool.arguments.model_validate, arguments))

@@ -1234,9 +1234,21 @@ components:
         dense: { type: [number, 'null'] }
         lexical: { type: [number, 'null'] }
         bonus: { type: [number, 'null'] }
+    PassageTopic:
+      type: object
+      description: A topic that a passage lies in.
+      required: [ref, community]
+      properties:
+        ref:
+          $ref: '#/components/schemas/NodeRef'
+        community:
+          description: Its community in the served run; null for a topic grown since, or with no served run.
+          anyOf:
+            - $ref: '#/components/schemas/NodeRef'
+            - type: 'null'
     SearchResult:
       type: object
-      required: [chunk_id, score, rank, role, snippet, document]
+      required: [chunk_id, score, rank, role, snippet, document, topics]
       properties:
         chunk_id: { type: integer }
         score: { type: number }
@@ -1251,6 +1263,12 @@ components:
           $ref: '#/components/schemas/Snippet'
         document:
           $ref: '#/components/schemas/DocumentBrief'
+        topics:
+          type: array
+          maxItems: 3
+          description: The active topics that the chunk lies in, the heaviest first; none for a chunk of no topic.
+          items:
+            $ref: '#/components/schemas/PassageTopic'
         in_scope: { type: boolean, description: With a scope only; false for a bridge that lies outside it. }
         scores:
           $ref: '#/components/schemas/SearchScores'
@@ -2046,7 +2064,7 @@ components:
           description: At most `IG_NAVIGATION_MAX_CHARS`, its default; a larger value is taken as that maximum.
     Extract:
       type: object
-      required: [document, chunks, starts, text, complete, next]
+      required: [document, chunks, starts, text, complete, next, topics]
       properties:
         document:
           $ref: '#/components/schemas/DocumentBrief'
@@ -2067,6 +2085,13 @@ components:
           anyOf:
             - $ref: '#/components/schemas/ChunkRef'
             - type: 'null'
+        topics:
+          type: array
+          maxItems: 3
+          description: >
+            The active topics that hold the most of `chunks`, by the sum of their weights in each, the heaviest first.
+          items:
+            $ref: '#/components/schemas/PassageTopic'
     ReadLeft:
       type: object
       description: What was asked for and not reached.

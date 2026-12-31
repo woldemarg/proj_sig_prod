@@ -1,6 +1,12 @@
 """The navigation API's named statements of the served run (07 §6.1, §7.1; PL-59, PL-80, PL-81): what a node's details
-add to its row of `expand.NODES`, a node's children, a run's health report, and the map.
+add to its row of `expand.NODES`, a node's children, a run's health report, the map, and the topics that a passage
+lies in.
 """
+
+import uuid
+from typing import Any
+
+from ig_common.http import Conn
 
 from ig_navigation.expand import topic
 
@@ -153,6 +159,40 @@ LEFT JOIN ingestion_api.batches_v1 b
 LEFT JOIN chosen r ON r.based_on_epoch = e.epoch
 ORDER BY e.epoch DESC
 """
+
+LYING = 3  # of the topics that a passage lies in, those it is given with: the heaviest
+# The active topics of each passage, heaviest first by the sum of its chunks' weights and `most` of them, each with its
+# community in the run: none for a topic grown since. A passage is the chunks that share a place; each is read by key.
+TOPICS = """
+SELECT t.place, 'concept:' || t.concept_id AS ref, 'community:' || u.community_id AS community
+FROM (
+    SELECT x.place, k.concept_id,
+           row_number() OVER (PARTITION BY x.place ORDER BY sum(k.weight) DESC, k.concept_id) AS nth
+    FROM unnest(%(places)s::integer[], %(chunks)s::bigint[]) AS x (place, chunk)
+    CROSS JOIN LATERAL (
+        SELECT m.concept_id, m.weight
+        FROM graph_api.chunk_concepts_v1 m JOIN graph_api.concepts_v1 c USING (corpus_id, concept_id)
+        WHERE m.corpus_id = %(corpus)s AND m.chunk_id = x.chunk AND c.status = 'active' OFFSET 0) k
+    GROUP BY x.place, k.concept_id
+) t
+LEFT JOIN LATERAL (
+    SELECT community_id FROM analytics_api.community_members_v1
+    WHERE run_id = %(run)s AND concept_id = t.concept_id OFFSET 0) u ON true
+WHERE t.nth <= %(most)s
+ORDER BY t.place, t.nth
+"""
+
+
+def topics(conn: Conn, corpus: str, run: uuid.UUID | None, passages: list[list[int]]) -> list[list[dict[str, Any]]]:
+    """The topics in which each of `passages` lies, a passage the chunks of one text: one statement for them all."""
+    places = [place for place, chunks in enumerate(passages) for _ in chunks]
+    named = {"corpus": corpus, "run": run, "places": places, "most": LYING}
+    named |= {"chunks": [chunk for chunks in passages for chunk in chunks]}
+    lying: list[list[dict[str, Any]]] = [[] for _ in passages]
+    for row in conn.execute(TOPICS, named):
+        lying[row.pop("place")].append(row)
+    return lying
+
 
 # The labels of the corpus's bound `extractor` profile, in its order; no row without one (07 §6.1, PL-108).
 ENTITY_TYPES = """

@@ -330,6 +330,13 @@ class SearchScores(BaseModel):
     bonus: float | None
 
 
+class PassageTopic(BaseModel):
+    """A topic that a passage lies in (`served.TOPICS`)."""
+
+    ref: NodeRef
+    community: NodeRef | None
+
+
 class SearchResult(BaseModel):
     chunk_id: int
     score: float
@@ -338,6 +345,7 @@ class SearchResult(BaseModel):
     via: list[NodeRef] | None = None
     snippet: str
     document: DocumentBrief
+    topics: list[PassageTopic]
     in_scope: bool | None = None
     scores: SearchScores | None = None
 
@@ -788,6 +796,9 @@ def searched(request: Request, corpus_id: str, body: Searched, asked: list[str])
         found = search.find_each(
             conn, corpus, asked, body.mode, queries, profile, longest, candidates, body.k, scope, reach
         )
+        every = sorted({hit.chunk_id for hits, _ in found for hit in hits})  # a passage of several answers once
+        lain = served.topics(conn, corpus, basis.run_id, [[chunk] for chunk in every])
+        lying: dict[int, Any] = dict(zip(every, lain, strict=True))
         answers = []
         for text, query, (hits, size) in zip(asked, queries, found, strict=True):
             named = {"corpus": corpus, "chunks": [hit.chunk_id for hit in hits]}
@@ -798,7 +809,8 @@ def searched(request: Request, corpus_id: str, body: Searched, asked: list[str])
             results = []
             for rank, hit in enumerate(hits, 1):
                 passage, snippet = passages[hit.chunk_id], snippets[hit.chunk_id]
-                result = SearchResult(**passage, snippet=snippet, score=hit.score, rank=rank, role=hit.role)
+                placed = {"score": hit.score, "rank": rank, "role": hit.role, "topics": lying[hit.chunk_id]}
+                result = SearchResult(**passage, snippet=snippet, **placed)
                 if hit.via is not None:  # an assigned field is set, and `exclude_unset` keeps it
                     result.via = [f"entity:{entity}" for entity in hit.via]
                 if scope:

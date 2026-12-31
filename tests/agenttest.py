@@ -121,7 +121,7 @@ class Model:
 
 def hit(number: int, **more: Any) -> dict[str, Any]:
     found = {"chunk_id": number, "score": 1 / number, "rank": number, "role": "base", "document": DOCUMENT}
-    return found | {"snippet": f"Snippet {number}. " * 10} | more
+    return found | {"snippet": f"Snippet {number}. " * 10, "topics": []} | more
 
 
 def found(count: int = 2, **more: Any) -> dict[str, Any]:
@@ -136,7 +136,7 @@ SCOPE = {"all": [{"mentions": ["entity:5"], "link": "any"}]}
 def extract(text: str, chunk: int = 1) -> dict[str, Any]:
     """Navigation's answer to a reading of one chunk, whole."""
     one = {"document": DOCUMENT, "chunks": [f"chunk:{chunk}"], "starts": [0], "text": text}
-    one |= {"complete": True, "next": None}
+    one |= {"complete": True, "next": None, "topics": []}
     body = {"extracts": [one], "chars": len(text), "truncated": False, "left": {"documents": 0, "chunks": 0}}
     valid("navigation", "ReadResponse", body | {"basis": BASIS})
     return body | {"basis": BASIS}

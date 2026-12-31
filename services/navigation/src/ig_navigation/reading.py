@@ -20,6 +20,7 @@ from pydantic import Field
 
 from ig_navigation.expand import parsed
 from ig_navigation.scope import BRIEF, CURRENT, DOCUMENTS, OF_CHUNKS, OF_DOCUMENTS, Compiled, current
+from ig_navigation.served import topics
 
 
 class ReadRequest(Strict):
@@ -137,6 +138,7 @@ def read(
         start = row["ordinal"]
     [found] = conn.execute(*statement(corpus, scope, asked, start, most)).fetchall()
     extracts: list[dict[str, Any]] = []
+    passages: list[list[int]] = []
     reached, left, cut = 0, budget, False
     for number, listed in enumerate(found["lists"]):
         chunks, part = listed["chunks"], left // (len(found["lists"]) - number)
@@ -159,7 +161,10 @@ def read(
                 "next": after,
             }
         )
+        passages.append(chunks[:held])
         reached, left = reached + held, left - length
+    for one, lying in zip(extracts, topics(conn, corpus, run, passages), strict=True):
+        one["topics"] = lying
     rest = {"documents": found["documents"] - len(extracts), "chunks": found["chunks"] - reached}
     return {
         "scope_size": found["scope_size"],

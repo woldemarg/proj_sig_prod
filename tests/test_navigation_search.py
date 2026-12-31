@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 import numpy as np
+import psycopg
 import pytest
 import yaml
 from entitytest import IN_ORDER, reference_corpus, settle
@@ -20,7 +21,7 @@ from fastapi.testclient import TestClient
 from graphtest import ABSOLUTE
 from ig_common import gateway
 from ig_common.forms import word_grams
-from ig_navigation import api, preview, search
+from ig_navigation import api, preview, search, served
 from ig_navigation.scope import Scope, compiled
 from ingestiontest import DIMENSIONS, EMBEDDING, FIXTURE, JOURNAL, READER, ROUTED, Gateway, add
 from jsonschema import Draft202012Validator
@@ -28,7 +29,7 @@ from navigationtest import planned
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import PROFILE, bind
 from psycopg.rows import dict_row
-from scopetest import grown, holding, linked, outdated
+from scopetest import grown, holding, lain, linked, outdated, topical
 
 C = "/v1/corpora/c"
 WORDS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
@@ -656,6 +657,38 @@ def test_a_result_names_its_document_and_a_scope_only_adds_to_the_answer(url: st
             answer = c.post(f"{C}/search", json=asks | wrong, headers=READER)
             code = {400: "invalid_request", 404: "not_found"}[status]
             assert (answer.status_code, answer.json()["error"]["code"]) == (status, code), wrong
+
+
+@needs_database
+def test_a_passage_comes_with_the_topics_it_lies_in_and_a_request_reads_them_once(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The active ones, heaviest first and three at the most, each with its community in the served run; those of all
+    the answers of a request from one statement (docs/plans/graph-exploration.md, N3.5)."""
+    m = topical(url)
+    read: list[list[int]] = []
+    execute = psycopg.Connection.execute
+
+    def spied(self: Any, statement: Any, params: Any = None, **more: Any) -> Any:
+        if statement == served.TOPICS:
+            read.append(params["chunks"])
+        return execute(self, statement, params, **more)
+
+    with client(url) as c:
+        monkeypatch.setattr(psycopg.Connection, "execute", spied)
+        both = each(c, ["alpha beta", "alphabet", "beta"], "lexical")
+        assert {r["chunk_id"]: r["topics"] for answer in both for r in answer["results"]} == m.lies
+        assert read == [sorted(m.lies)]  # a passage of two answers once
+        assert asked(c, "alphabet", "lexical")["results"] == both[1]["results"] and read[1:] == [[m.a2]]
+        assert asked(c, "omega", "lexical")["results"] == [] and read[2:] == [[]]
+    with connect(url, "navigation_reader") as conn:
+        conn.row_factory = dict_row
+        whole = [m.a0, m.a1, m.a2]  # of one text: k1 1.9, k8 1.6 and k2 1.25 by the sums, and k9 (0.6) no more
+        unserved = served.topics(conn, "c", None, [whole, [], [m.b0]])
+        assert unserved == [lain((m.k1, None), (m.k8, None), (m.k2, None)), [], lain((m.k1, None))]
+        assert served.topics(conn, "d", m.r1, [whole]) == [[]]  # of another corpus
+    named = {"corpus": "c", "run": m.r1, "places": [0, 0, 1], "chunks": [m.a0, m.a1, m.b0], "most": 3}
+    planned(url, [("TOPICS", served.TOPICS, named)])
 
 
 @needs_database

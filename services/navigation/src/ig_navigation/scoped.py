@@ -16,7 +16,7 @@ from ig_common.scope import ChunkRef, CommunityRef, DocumentRef, EntityRef, Node
 from pydantic import BaseModel, Field
 
 from ig_navigation import entities, expand, facet, nodes, preview, reading
-from ig_navigation.api import Basis, Card, Reader, Snapshot, bound, embedded, place, snapshot
+from ig_navigation.api import Basis, Card, PassageTopic, Reader, Snapshot, bound, embedded, place, snapshot
 from ig_navigation.expand import NodeStatus
 from ig_navigation.scope import CURRENT, DOCUMENTS, DocumentBrief, Resolved, ScopeSize, compiled, shape
 
@@ -178,6 +178,7 @@ class Extract(BaseModel):
     text: str
     complete: bool
     next: ChunkRef | None
+    topics: list[PassageTopic]
 
 
 class ReadLeft(BaseModel):

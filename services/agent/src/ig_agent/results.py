@@ -2,7 +2,8 @@
 counts first and references ready to use, and beside it what the caller keeps of it."""
 
 import json
-from collections.abc import Callable, Collection, Iterator
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from itertools import accumulate
 from typing import Any, Protocol
@@ -12,7 +13,8 @@ RESOLVED = 20  # of the references read as others, how many a result shows, with
 TITLE = 200  # characters of a title or a name in a result
 FEWER = "make fewer calls at once"
 NARROWER = f"ask in a narrower scope, or {FEWER}"
-BARE = ("via", "parent", "community", "domain", "became", "links", "passages")  # keys of references without a name
+BARE = ("via", "parent", "community", "domain", "became", "links", "passages", "in")  # of references without a name
+TOPICS = 3  # of the topics that the passages of a result lie in, those that it names once: which hold the most
 QUIET = ("document", "names")  # keys that hold no reference: a chunk's document, and names by a type of any name
 
 
@@ -61,7 +63,7 @@ class Call:
     look: Callable[[], object] = lambda: None  # called before each reading of that wait: what it raises ends the call
     had: Collection[str] = ()  # the chunks whose text the model has before it
     full: int = 0  # characters that the result of such a call has where no other shares its step
-    cards: bool = False  # a listed node comes with its card (`context.cards` of the profile)
+    cards: bool = False  # a listed node comes with its card, a passage with its topic (the profile's `context.cards`)
 
 
 def listed(ref: str, document: dict[str, Any] | None = None, read: bool = False, title: str | None = None) -> Any:
@@ -107,6 +109,15 @@ def named(document: dict[str, Any]) -> dict[str, Any]:
 def held(item: dict[str, Any]) -> dict[str, Any]:
     """The item less the fields that say nothing; a zero says something."""
     return {key: value for key, value in item.items() if value or type(value) in (int, float)}
+
+
+def leading(lying: Iterable[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Of the topics that passages lie in, `lying` those of each, the `TOPICS` that hold the most passages, of two
+    that hold as many the one met first: each by its reference and by its community's, where it has one."""
+    met = [one for topics in lying for one in topics]
+    above = {one["ref"]: one["community"] for one in met}
+    most = Counter(one["ref"] for one in met).most_common(TOPICS)
+    return [held({"ref": ref, "community": above[ref]}) for ref, _ in most]
 
 
 def spelt(result: Any) -> str:
@@ -172,7 +183,8 @@ def listing(
     documents = {one["document"]["ref"] for one in items[:shown] if "document" in one}
     counts |= {name: shown} | ({"total": answer["total"]} if "total" in answer else {})
     counts |= {"documents": len(documents)} if documents else {}
-    refs, more_from = once([*given(items[:shown]), *others]), call.bound + 1 if shown < len(items) else None
+    refs = once([*given(items[:shown]), *given(more), *others])
+    more_from = call.bound + 1 if shown < len(items) else None
     return Result(content, counts, refs, answer["basis"], more_from=more_from, then=then)
 
 

@@ -24,6 +24,7 @@ from agenttest import (
     calls,
     extract,
     found,
+    hit,
     marks,
     node,
     profile,
@@ -504,8 +505,12 @@ def test_the_card_is_offered_and_given_only_where_a_profile_turns_it_on() -> Non
         {tool["function"]["name"]: tool["function"] for tool in loop.offered(profile("window-64k", context=cards))}
         for cards in ({"cards": True}, {"cards": False})
     )
-    assert {name for name in on if on[name] != off[name]} == {"find_nodes"}
+    assert {name for name in on if on[name] != off[name]} == {"find_nodes", "search", "read"}
     assert on["find_nodes"] == off["find_nodes"] | {"description": f"{off['find_nodes']['description']} {nodes.CARDS}"}
+    for name, part in (("search", "passage"), ("read", "extract")):
+        more = catalogue.LAIN.format(part=part)
+        assert on[name] == off[name] | {"description": f"{catalogue.TOOLS[name].does} {more}"}
+        assert all(word in more for word in ("`in`", "`topics`", part)) and "{" not in more
     assert all(word in nodes.CARDS for word in ("`state`", "`lead`", "`names`", "`passages`", "`absent`", "`describe`"))
     assert off["find_nodes"]["description"] == catalogue.TOOLS["find_nodes"].does
     answer = {"items": [topic(12)], "mode_used": "dense", "total": 1, "truncated": False, "basis": BASIS}
@@ -517,6 +522,21 @@ def test_the_card_is_offered_and_given_only_where_a_profile_turns_it_on() -> Non
         [said] = [m["content"] for m in model.sent[1]["messages"] if m["role"] == "tool"]
         return json.loads(said)["nodes"][0]
 
+    lying = [{"ref": "concept:5", "community": "community:2"}]
+    text = extract("The text.")
+    passages = {"search": found(results=[hit(1, topics=lying)])}
+    passages |= {"chunks:read": text | {"extracts": [text["extracts"][0] | {"topics": lying}]}}
+
+    def shown(cards: bool) -> list[dict[str, Any]]:
+        model = Model(calls(("search", {"query": "q"}), ("read", {"refs": ["chunk:1"]})), says("Nothing."))
+        turned(model, profile("window-64k", context={"cards": cards}), lambda path, _: passages[path])
+        said = [m["content"].partition("\n\n")[0] for m in model.sent[1]["messages"] if m["role"] == "tool"]
+        return [json.loads(one) for one in said]
+
+    (search, read), plain = shown(True), shown(False)
+    assert search["topics"] == read["topics"] == [{"ref": "concept:5", "community": "community:2"}]
+    assert search["results"][0]["in"] == read["extracts"][0]["in"] == "concept:5"
+    assert not any("topics" in one or "concept:5" in spelt(one) for one in plain)
     assert "state" in told(True) and told(True)["community"]["title"] == "A community"
     assert told(False) == {
         "ref": "concept:12", "title": "t0, t1, t2", "terms": ["t0", "t1", "t2", "t3", "t4"], "size": 38,
