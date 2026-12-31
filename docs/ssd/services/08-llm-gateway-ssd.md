@@ -454,7 +454,7 @@ Rules:
 | Caller | Route | Use | When the gateway fails |
 |---|---|---|---|
 | `ingestion-worker` | `embedding` (`passage`) | chunk vectors, in batches | the job retries with back-off; documents stay `processing` |
-| `navigation-api` | `embedding` (`query`; `passage` for topics by subject, PL-154) | one vector per search | lexical fallback |
+| `navigation-api` | `embedding` (`query`) | one vector per search | lexical fallback |
 | `description-worker` | `summary` | pre-warming | the node is skipped and reported |
 | `description-api` | `summary`, streamed | on-demand summaries | the passport is returned with an error |
 

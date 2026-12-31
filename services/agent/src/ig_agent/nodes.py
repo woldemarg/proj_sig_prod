@@ -1,5 +1,5 @@
 """The agent's tools over the nodes of the map (13 §7.1; docs/agent/01-toolset-ssd.md §5.1, §5.2, §5.7, §5.9): a level
-of it, what a node is about, the nodes nearest to a subject, and those that a node is linked to."""
+of it, what a node is about, the nodes where a subject lies, and those that a node is linked to."""
 
 import time
 from collections.abc import Iterator
@@ -183,8 +183,6 @@ def find_nodes(call: Call, asked: FindNodes) -> Result:
         placed(one) | held({"score": round(one["score"], 3)} | {k: one[k] for k in ("community", "domain", "concepts")})
         for one in found["items"]
     ]
-    if found["mode_used"] != "lexical":  # by meaning every node is ranked, and their number says nothing of the subject
-        found = {key: value for key, value in found.items() if key not in ("total", "truncated")}
     return listing(call, found, "nodes", items, f"name a `parent`, or {FEWER}")
 
 

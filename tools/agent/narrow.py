@@ -38,12 +38,13 @@ question, it prints how much of the first 20 and 50 bears on it. `served` reads 
 `nodes` holds each way of grouping the pool to S0b, the planted sentences and the room (D6 of the plan), by the
 functions of `places.py`: a pool of the best so many passages, and a node by its **count** of them, by the **share** of
 the node that they are, or by its **surprise**, the count less what chance would give, in standard deviations. It begins
-with the ranking by the topics' centres, the question embedded as a passage, as it is served, and as a query. Over the
-lifelong corpus, where no sentence is planted, it reads S0b alone, of the questions off the ceiling.
+with what `find_nodes` of the running service gives, which the others are held against. Over the lifelong corpus,
+where no sentence is planted, it reads S0b alone, of the questions off the ceiling.
 
-`timed` asks the set's questions of the running service, 1, 4 and 8 at once: of the two routes that search, and of
-the agent's `search` for twelve things in one call. It prints the seconds and judges nothing; `<folder>` is read for
-the lifelong corpus alone, whose questions lie there.
+`timed` asks the set's questions of the running service, 1, 4 and 8 at once: of the two routes that search, of the
+nodes under the largest community of the map's top level, whose scope is the widest that a `parent` names, and of the
+agent's `search` for twelve things in one call. It prints the seconds and judges nothing; `<folder>` is read for the
+lifelong corpus alone, whose questions lie there.
 """
 
 import atexit
@@ -72,7 +73,7 @@ from ig_agent.loop import NEAREST
 from ig_common import gateway
 from ig_common.forms import word_grams
 from ig_common.http import Conn
-from ig_navigation import nodes, search
+from ig_navigation import search
 from ig_navigation.api import bound
 from planted import DESIGN, stored, told
 from psycopg.rows import dict_row
@@ -85,7 +86,8 @@ Array = np.ndarray[Any, Any]
 FAR = 10**9  # the place of a passage that is not among the candidates
 FIRST = (20, 50, 200)  # of the passages, those that the shares are read in
 FLIGHTS = (1, 4, 8)  # calls at once
-TIMES = {"POST /search": 48, "POST /nodes:search": 48, "a search for 12 things": 8}
+TIMES = {"POST /search": 48, "POST /nodes:search": 48, "POST /nodes:search under a parent": 48}
+TIMES |= {"a search for 12 things": 8}
 MODES = {"bridge": True, "hybrid": False}  # whether the candidates are ranked by the service's bridge query
 AT_ONCE = 8  # requests at the gateway, which its embeddings route takes at once, and questions read at once
 RANKS = 60  # what a place is added to, so that the first does not outweigh the next ones
@@ -529,9 +531,6 @@ class Grouped(places.Placed):
         self.lying = [{node: np.array(sorted(of[node])) for node in sorted(of)} for of in lying]
         self.held = {node: {f"chunk:{ids[one]}" for one in some} for of in self.lying for node, some in of.items()}
 
-    def ranked(self, query: str, level: int) -> list[str]:
-        return []  # `led` puts in what each arm finds
-
     def pooled(self, depth: int, kind: str, query: str, level: int) -> list[str]:
         """The topics or communities by the first `depth` passages of the question's `pool`."""
         return noded(self.lying[level], np.array(self.pool[query][:depth]), kind, len(self.bench.at))
@@ -587,11 +586,11 @@ def grouped(of: str, corpus: str, cache: str, folder: str, opened: str, way: str
         orders = bench.orders(Way.read(way), max(DEPTHS), False)
         map_.pool = dict(zip(bench.questions[: bench.asked], orders, strict=True))
         asked = [some for some in (sentences, papers) if some]
-        base = [places.rows(map_, some) for some in asked]
-        arms: dict[str, Arm] = {f"centres, {how}": partial(centred, bench, how) for how in ("passage", "query")}
-        arms |= {f"{kind} of {depth}": partial(map_.pooled, depth, kind) for depth in DEPTHS for kind in KINDS}
-        found = {name: [map_.led(arm, *some) for some in zip(asked, base, strict=True)] for name, arm in arms.items()}
-    today, holds, lines = [row.ways["ranked"][0] for row in found["centres, passage"][0]], dict[str, bool](), []
+        base = [places.rows(map_, some) for some in asked]  # by `find_nodes` of the running service
+        arms = {f"{kind} of {depth}": partial(map_.pooled, depth, kind) for depth in DEPTHS for kind in KINDS}
+        pooled = {name: [map_.led(arm, *some) for some in zip(asked, base, strict=True)] for name, arm in arms.items()}
+        found = {"served": base} | pooled
+    today, holds, lines = [row.ways["ranked"][0] for row in found["served"][0]], dict[str, bool](), []
     for name, rows in found.items():
         read = rows[0]
         rules = locates(rows[-1], read if sentences else [])
@@ -602,21 +601,8 @@ def grouped(of: str, corpus: str, cache: str, folder: str, opened: str, way: str
         lines.append([name, "yes" if holds[name] else "NO", *said, f"{wins} of {differ}", f"{topics:.2f}"])
     print(f"\n{of}: the pool by {way}, a turn's opening by {opened}\n")
     head = [name for name, _, _ in rules]
-    table(["the nodes by", "holds", *head, "above today's", "the best five topics hold"], lines)
-    return 0 if any(holds[name] for name in found if not name.startswith("centres")) else 1
-
-
-def centred(bench: Bench, input_type: str, query: str, level: int) -> list[str]:
-    """The nodes by the topics' centres, as `find_nodes` ranks them today, for a question embedded as `input_type`."""
-    [vector] = bench.embedded([query], input_type)
-    asked = nodes.NodeSearchRequest(query=query, level=1 if level else 0)
-    with bench.pool.connection() as conn:
-        run = conn.execute(
-            "SELECT run_id FROM analytics_api.runs_v1 WHERE corpus_id = %(corpus)s AND current", bench.named
-        ).fetchone()
-        assert run is not None
-        found = nodes.search(conn, bench.corpus, run["run_id"], asked, vector.tolist(), 5)
-    return [one["ref"] for one in found["items"]]
+    table(["the nodes by", "holds", *head, "above the served", "the best five topics hold"], lines)
+    return 0 if any(holds[name] for name in found if name != "served") else 1
 
 
 def clocked(call: Callable[[int], object], flight: int, times: int) -> list[float]:
@@ -656,8 +642,10 @@ def timed(of: str, corpus: str, folder: str = "") -> int:
             things = [one_thing(asked[(at + more) % len(asked)]) for more in range(12)]
             agents[at % 2].asked("search", query=" OR ".join(things))
 
+        top = client.get(f"/v1/corpora/{corpus}/map").raise_for_status().json()["nodes"]
+        widest = max(top, key=lambda node: node["size"])["node_ref"]
         calls: list[Callable[[int], object]] = [partial(post, "search", mode="bridge", k=20)]
-        calls += [partial(post, "nodes:search", level=1), twelve]
+        calls += [partial(post, "nodes:search", level=1), partial(post, "nodes:search", level=1, parent=widest), twelve]
         lines = []
         for (name, times), call in zip(TIMES.items(), calls, strict=True):
             for flight in FLIGHTS:

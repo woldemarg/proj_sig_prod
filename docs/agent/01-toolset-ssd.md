@@ -226,7 +226,9 @@ profile, go into one `mentions` clause.
 | [`neighbors`](#57-neighbors) | a node's neighbours | `GET /nodes/{node_ref}/neighbors` |
 | [`notes`](#58-notes) | the workspace | the agent's own store ([Memory](03-working-memory-ssd.md)) |
 
-`map`, `describe`, `find_nodes` and `neighbors` take a node or none, not a scope: they read what is stored for nodes.
+`map`, `describe`, `find_nodes` and `neighbors` take a node or none, not a scope: `map`, `describe` and `neighbors`
+read what is stored for nodes, and `find_nodes` makes its own search, of the corpus or of the community that its
+`parent` names.
 The other graph tools take a scope. The tables below give the operation's answer; what the model is shown of it is [13
 §7.1](../ssd/services/13-agent-ssd.md#71-the-tools).
 
@@ -523,33 +525,35 @@ The map by subject. The way in for a question that names no entity: a condition,
 | Input | `query`, `level?` (0, 1 or 2; default 0), `parent?` (a community: only the nodes under it), `limit` |
 | Output | `resolved?` (with a `parent`), `items[]` `{ref, level, title, top_terms, size, score, community, domain, concepts}`, `mode_used`, `total`, `truncated`, `basis` |
 
-A topic is ranked by the cosine of the question's vector to its centroid (`graph_api.concepts_v1`). It is the
-comparison by which the graph assigns a chunk to its topics [Existing]
-([04 §7.2](../ssd/services/04-graph-ssd.md#72-latent-growth)), so the answer is the topics the question would join if
-it were a passage, and no ranking is invented for it. So the question is embedded as a passage is
-(`input_type: passage`, [08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts)), then prepared as
-the active growth run prepares a chunk's vector, its centring by script included
-([04 §3.3](../ssd/services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)). A centroid lies
-among prepared passage vectors, and the means a run centres by are means of passages: a vector embedded as a query
-carries the model's query instruction, which those means do not remove. Search embeds a question as a query because
-it compares the question with single passages, the task the model's two inputs were trained for. Which input serves
-this ranking better is measured before it is relied on (TQ-6, read in part).
+A node is ranked by the passages of a search that lie in it. The question is searched as `search` searches it in
+`hybrid` mode ([07 §7.3](../ssd/services/07-navigation-ssd.md#73-search)), by the same vector, and its 50 best
+passages are counted by the topics that hold them (`graph_api.chunk_concepts_v1`): a topic's `score` is the share of
+those passages, 50 at the most, that lie in it. So the answer is where what answers the question lies. A subject that is a small part of a
+topic is found so, which the topic's centre does not show: [Measured] the first five communities hold 0.83 of such a
+subject's sentences on a made-up corpus, where by the cosine to the topics' centres, the first design, they held
+0.13; on a real corpus they hold 0.61 of a subject's passages where the centres held 0.69 ([report](../reports/scalable-navigation.md#n21-find_nodes-by-the-passages-of-a-search-issue-514),
+TQ-6). The depth of 50 is the best of four that were read: a deeper pool fills with passages that are near any
+question of the field.
 
 A topic comes with its `community` and its `domain`, so one call shows how a subject spreads over the map. With
-`level` 1 or 2 the same ranking is grouped: a community is listed with the score of its best topic and with
-`concepts`, the number of its topics among the 50 leading ones. `parent` keeps the ranking to one community's
-nodes: it is the tool's way to ask "where inside this domain". The 50 are then counted among that community's topics:
-among the corpus's, a small community would show none.
+`level` 1 or 2 the passages are counted by community: one that lies in two topics of a community counts once, and
+`concepts` is the number of the community's topics that hold one. `parent` is the tool's way to ask "where inside
+this domain": the passages are then the 50 best of a search inside that community, counted by the nodes under it. Of
+the corpus's 50 a small community would hold none.
 
-Only active topics are ranked; one left without a chunk is `dormant` [Existing]. A topic grown after the served run is
+Only active topics are listed, and only the nodes that hold one of the passages: `total` is their number. A topic
+left without a chunk is `dormant` [Existing]. A topic grown after the served run is
 in no community yet (section 4.2 reads a concept in the active growth run, a community in the served one): it is listed
 at level 0 with a null `community` and `domain`, and stands in no group and under no `parent`. A scope may name it.
 
-It finds meaning, not words, and so reaches a subject in every language of the corpus, where a `text` clause reaches
-one language's words. The two combine: `find_nodes` for the topics, then `facet` and `read` in a scope of those
-topics, narrowed by a `text` clause where a topic is broader than the subject.
+It goes by meaning and by words, as `hybrid` search does. The vector's part reaches a subject told in another
+language than the question's, where a `text` clause reaches one language's words; how much of the pool it brings
+across languages is not measured, and the question's words decide much of the pool: the 50 by the vector alone share
+13.5 passages with it at the median on a made-up corpus and 18 on a real one. The two combine: `find_nodes` for the
+topics, then `facet` and `read` in a scope of those topics, narrowed by a `text` clause where a topic is broader than
+the subject.
 
-**Nodes by a word.** The ranking is not mixed with a match of the question's words against the nodes' passports and
+**Nodes by a word.** The count is not mixed with a match of the question's words against the nodes' passports and
 titles: a passport holds a handful of terms, and a node has a title only once it is described, so most nodes that
 use a word would not be met. The lexical way to nodes reads every chunk instead: `facet` with a `text` clause, `by:
 concept` or `by: community`, counts where the words occur, exactly. A term of art, a code or a designation is found
@@ -560,11 +564,10 @@ A `level` must be below the `parent`'s; another is `invalid_request`, since noth
 When the question cannot be embedded, the topics are ranked by the share of the question's words that their titles and
 top terms hold, those that hold none left out, and the answer says `mode_used: lexical`, as search does.
 
-Reads [Existing] `graph_api.concepts_v1`, `analytics_api.community_members_v1`, `analytics_api.communities_v1`,
-`description_api.passports_v1`, `description_api.summaries_v1`; and `graph_api.growth_runs_v1`, of which `navigation`
-is a consumer. ponytail: a scan of the corpus's centroids, about a thousand rows on the measured corpus; an index
-when a corpus holds too many topics for that. Whether a question lands where its answer lies is open, most of all for
-a subject without a name (TQ-6).
+Reads [Existing] what `search` reads, and `graph_api.concepts_v1`, `graph_api.chunk_concepts_v1`,
+`analytics_api.community_members_v1`, `analytics_api.communities_v1`, `description_api.passports_v1`,
+`description_api.summaries_v1`. ponytail: a call costs a search, 1.1 s on the measured corpus and 2.7 s with eight at
+once; an index of the vectors when a corpus makes that slow (issue #534).
 
 ---
 
@@ -603,7 +606,6 @@ for `not`. No text of a request reaches a statement. Every view read is one that
 | Contract | Change | For |
 |---|---|---|
 | `ingestion_api.lexical_match_v1(corpus_id, words)` | new function → `chunk_id`: the current chunks that hold a word beginning with one of the words, or a designation written as one of them (section 4.2) | a `text` clause |
-| `graph_api.growth_runs_v1` | `navigation` is a consumer | `find_nodes`: the centring of a question's vector |
 | `ingestion_api.documents_v1` | no column changes; the keys `date` and `kind` of `metadata` are given a meaning ([02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)) | the `dated` and `kind` clauses; a document's date and kind in a result |
 | `ingestion_api.chunks_v1` | unchanged; `ordinal` is read | `read` on from a chunk, and a chunk's neighbours |
 
@@ -778,10 +780,10 @@ languages, with synthetic dates and kinds written on the copy.
 | TQ-3 | Counts by a document's kind or by period. | Not offered; added when the flows show the model guessing at ranges. The filter itself is AG-14 (section 4.2). [Existing] No corpus yet carries the two keys, so the clauses were read at the gate on synthetic values (section 10). |
 | TQ-4 | A path between two nodes. | Not offered, as N-4 of [07 §12](../ssd/services/07-navigation-ssd.md#12-open-questions-and-decisions); two `facet` calls show what two nodes share. |
 | TQ-5 | The bounds: clauses, references and words per clause, `max_chars`, `limit`. | Starting values; set with the first measurements. |
-| TQ-6 | `find_nodes`: does a question's vector land on the topics that hold its answer? | Open in part. [Measured], under a run that centres, a question embedded as a passage: the five topics that lead hold 0.23 and 0.19 of what was planted for a question in 0.09 and 0.11 of the corpus, but of a subject that has no name next to none at the median; five communities, 0.63 and 0.67 in 0.51 and 0.71 of it, little or no better than their size ([report](../reports/agent-service.md#what-the-plan-is-for-a-study-on-two-models-2026-12-29), `tools/agent/places.py`). The planted corpora lay a subject over the trades at random. On a real corpus, whose 18 questions in two languages are counted by every passage of a subject's documents, the five topics that lead hold 0.43 in 0.03 of the corpus at the mean, and five communities 0.74 in 0.22 of it; yet they are above the five largest communities on 10 of the 18 alone, too few for the rule that was set (S0b, [report](../reports/agent-map-and-cases.md#the-map-of-a-real-corpus-a5h2-issue-499)). Where a subject is a sentence in documents that are about something else, version 2 of the planted corpora, its topic is ranked no better than by chance: on `dev-cases-2` the one that holds most of it stands 47.5th of 59 at the median, where chance would put it 30th, since the subject is 0.09 of its passages and the centre is of the rest ([report](../reports/agent-map-and-cases.md#why-find_nodes-cannot)). A question is shorter than a passage, the embedding model treats a query and a passage differently, and the growth run centres by script. Still needed, under a run that centres and one that does not: for each question, the rank of the topics that hold its planted chunks, in each language, with the question embedded as a passage (the design) and as a query. If both rank them low, the fallback reuses the validated ranking: the dense search's leading candidates grouped by topic, bounded by its candidate count. |
+| TQ-6 | `find_nodes`: does a question's vector land on the topics that hold its answer? | **Closed** (PL-202, issue #514): it does not for a subject that is a small part of a topic, and `find_nodes` no longer compares a question with the topics' centres. What was [Measured] of that comparison, under a run that centres, a question embedded as a passage: the five topics that lead hold 0.23 and 0.19 of what was planted for a question in 0.09 and 0.11 of the corpus, but of a subject that has no name next to none at the median; five communities, 0.63 and 0.67 in 0.51 and 0.71 of it, little or no better than their size ([report](../reports/agent-service.md#what-the-plan-is-for-a-study-on-two-models-2026-12-29), `tools/agent/places.py`). The planted corpora lay a subject over the trades at random. On a real corpus, whose 18 questions in two languages are counted by every passage of a subject's documents, the five topics that lead hold 0.43 in 0.03 of the corpus at the mean, and five communities 0.74 in 0.22 of it; yet they are above the five largest communities on 10 of the 18 alone, too few for the rule that was set (S0b, [report](../reports/agent-map-and-cases.md#the-map-of-a-real-corpus-a5h2-issue-499)). Where a subject is a sentence in documents that are about something else, version 2 of the planted corpora, its topic is ranked no better than by chance: on `dev-cases-2` the one that holds most of it stands 47.5th of 59 at the median, where chance would put it 30th, since the subject is 0.09 of its passages and the centre is of the rest ([report](../reports/agent-map-and-cases.md#why-find_nodes-cannot)). Embedded as a query the question did no better: the five communities held 0.15 for 0.13 of such a subject's sentences, and 0.69 for 0.69 on the real corpus. So the fallback that this row named is what is served: the leading passages of the validated search grouped by node. By the first 50 of the `hybrid` ranking the five communities hold 0.83 of the sentences on `dev-cases-2`, 0.50 on `test-cases-2`, which was kept apart and read once, and, on the real corpus, 0.61 of a subject's passages on the 13 questions below the ceiling and 0.78 on all 18. S0b is still missed on all three, so the places of a question are not shown to a model (`context.places` stays off) ([report](../reports/scalable-navigation.md#n21-find_nodes-by-the-passages-of-a-search-issue-514)). |
 | TQ-7 | Inflected forms in a `text` clause. | The beginning of a word meets most endings and no change inside a stem. Lexemes are not stemmed [Existing]; a stemmed column is ingestion's and is asked for only if the planted questions show misses that a stem would have met. |
 | TQ-9 | A designation written in several ways. | Matched as written (section 4.2): the same code with spaces, or with other marks, is another item. No normalisation is offered: which marks are noise depends on the corpus. Reopened if the planted chain questions ([Flows §5.4](05-reference-flows.md#54-chain-from-one-thing-to-what-other-documents-tie-to-its-parts)) miss parts for this reason. |
-| TQ-8 | `find_nodes` mixed with a match of words, or inside a scope of chunks. | Not offered. Words against passports and titles would miss most nodes (section 5.9); `facet` with a `text` clause counts them exactly. A scope is a set of chunks and the tool ranks nodes by what is stored for them: `parent` keeps it to one community, and "which topics do these chunks belong to" is `facet`, `by: concept`. Reopened if the planted questions show a subject that neither way finds. |
+| TQ-8 | `find_nodes` mixed with a match of words, or inside a scope of chunks. | Not offered. Words against passports and titles would miss most nodes (section 5.9); `facet` with a `text` clause counts them exactly. The tool searches the corpus, or one community by its `parent`; "which topics do these chunks belong to" is `facet`, `by: concept`. Reopened if the planted questions show a subject that neither way finds. |
 | TQ-10 | A clause read at the level of a section. | Not offered. [Existing] A section has a heading path (`sections_v1`), and under the `recursive_char` chunking a document is one section, so today a section is the document. With a parser that gives sections ([02 §3](../ssd/services/02-ingestion-ssd.md#3-functional-requirements), ING-4) it is the closer distance for a long document that gathers unrelated texts, and an extract can name the heading it stands under. Added with the first corpus chunked by sections. |
 | TQ-12 | The tools served to outside agents (AG-16). | Foreseen, not built (section 6.1). Open until it is: which corpora are served out, since their text then reaches a model that the gateway does not govern ([ADR 0008](../ssd/adr/0008-llm-gateway.md) covers this system's own calls), so a corpus is served only when it is given that, as a profile is bound; how an outside client proves who it is; whether `describe` may start a model call on an outsider's request; a bound on calls per client. |
 | TQ-11 | A snippet cut around the match. | Decided on 2026-12-26 and built (PL-179, [07 §7.3](../ssd/services/07-navigation-ssd.md#73-search)): a snippet is the 200 characters of a chunk that hold most of the words of the query, the items of the scope's `text` and the names of its `mentions`, and the first 200 where none stands in it. It was reopened by A5's gate, for a reason other than the one foreseen: the flows did not spend their steps on it, they passed such chunks by. Of the 182 planted items that the lists of the synthetic corpus missed on the configured model, 67 had been in a listing whose 200 characters did not show them; about as many, 65, were lost beside the passage that names a roster's subject. On `claude-sonnet-5-5` they were 28 and 79 ([report](../reports/agent-service.md#results-on-test-2026-12-26)). |

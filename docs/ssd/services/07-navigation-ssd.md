@@ -245,7 +245,7 @@ those of the [Toolset §5.6](../../agent/01-toolset-ssd.md); section 7.8 says ho
 request with neither `refs` nor a scope, and `from` without one document alone in `refs`, are `invalid_request`; a
 retired chunk, and a `from` of another document, are `not_found`.
 
-[Proposed, PL-154] `POST /nodes:search` finds topics, or with `level` 1 or 2 the communities that hold them, by subject:
+[Proposed, PL-154, PL-202] `POST /nodes:search` finds topics, or with `level` 1 or 2 the communities that hold them, by subject:
 the way in for a question that names no entity. The answer is at most as many nodes as a facet's page, and has no
 cursor. `parent` keeps it to one community's topics; a merged or split one is read as its successors, which `resolved`
 names, one outside the served run is `not_found`, and a `level` that is not below the parent's is `invalid_request`.
@@ -410,7 +410,7 @@ Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model
 |---|---|---|
 | consumes job | `navigation.build_layout` | scope: run; input `{run_id, based_on_epoch}`; result `{run_id, levels, nodes, layout_profile}` |
 | emits | `navigation.layout.built.v1` | the result, appended in the transaction that sets the layout `ready` and switches `served` |
-| calls | `llm-gateway` `GET /v1/routes` (section 8) and `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query`, and `passage` for topics by subject (section 7.9) | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
+| calls | `llm-gateway` `GET /v1/routes` (section 8) and `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
 | calls | `description-api` | [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) |
 | reads | every `*_api` contract of [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) | |
 
@@ -727,22 +727,33 @@ document when a corpus makes that slow.
 
 ### 7.9 Topics by subject
 
-[Proposed, PL-154] The topics the question would join if it were a passage (`ig_navigation.nodes`).
+[Proposed, PL-154, PL-202] The nodes in which the best passages for a question lie (`ig_navigation.nodes`).
 
-- **The question is prepared as growth prepares a chunk**: embedded with `input_type: passage`, then less the mean of
-  its script that the active growth run centres by, the run's own or else its profile's
-  ([04 §3.3](04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)), through the shared library's
-  `ig_common.centring`. Search (section 7.3) embeds a question as a query, since it compares it with single passages.
-- **The ranking** is the cosine to the centroid of every active topic, ties by reference; a dormant topic, which no
-  chunk holds, is not ranked. A topic grown since the served run comes with a null `community` and `domain`.
-- **Communities** come by their best topic's score. `concepts` counts a community's topics among the 50 leading ones,
-  which a `parent` narrows to its own. A topic in no community counts among the 50 and stands in no group.
-- **Without a vector** (section 8) the same topics are ranked by the share of the question's words, as lemmas
+- **The passages are a search's.** The question is embedded as section 7.3 embeds it, as a query, and ranked in
+  `hybrid` mode over the service's candidates of each list. Its first 50 passages are the pool. Under a `parent` they
+  are the first 50 of the same search in the scope of that community.
+- **The count.** An active topic that holds a passage of the pool is listed with `score`, the share of the pool that
+  lies in it. A node that holds none is not listed, nor is a dormant topic. Ties go to the node that holds the better
+  passage, then by reference. A topic grown since the served run comes with a null `community` and `domain`. A
+  passage sealed after the newest epoch lies in no topic yet: it counts in the pool and in no node.
+- **Communities** are counted the same way, a passage once in a community however many of its topics hold it.
+  `concepts` is the number of a community's topics that hold a passage of the pool. A topic in no community stands in
+  no group.
+- **Without a vector** (section 8) the active topics are ranked by the share of the question's words, as lemmas
   (`ig_common.forms`), that a topic's title and top terms hold; one that holds none is left out, and `mode_used` is
-  `lexical`. The communities are grouped as above.
+  `lexical`. A community comes by its best topic's score, with `concepts` its topics among the 50 leading ones.
 
-ponytail: each search compares the question with every active centroid, about a thousand on the largest corpus so far;
-an index when a corpus holds too many topics for that.
+[Measured] The depth of the pool and its ranking were chosen without a model
+([report](../../reports/scalable-navigation.md), N2.1). Where a subject is a sentence in documents about something
+else, on a made-up corpus, the first five communities hold 0.83 of its sentences; by the cosine to the topics'
+centres, which this replaces, they held 0.13. On the made-up corpus that was kept apart, read once, they hold 0.50
+where the centres held 0.21. On a real corpus of 44,066 chunks they hold 0.61 of a subject's passages where the
+centres held 0.69. A call costs a search: there 1.09 s at the median and 1.26 s for 95 in 100, and 2.70 and 3.15 s
+with eight at once, where it took 0.10 and 0.15 s at the median; under a `parent`, the widest of the map's top
+level, 0.78 and 0.94 s, and 1.24 and 1.71 s with eight at once.
+
+ponytail: the pool comes from the two scans of a search, of the words and of every vector of the corpus, and the count
+itself takes 0.01 s; an index of the vectors when a corpus makes the scans slow (issue #534).
 
 ---
 
@@ -977,8 +988,9 @@ Acceptance criteria:
 10. [Proposed, PL-153] A scoped search in `lexical` mode returns the scope's chunks in the order of their scores in the
     corpus; in the other modes its seeds are the scope's, and with `reach: scope` no result lies outside it. Without a
     scope the answers are those of the release before, but for each result's `document`.
-11. [Proposed, PL-154] A question whose vector, centred as the active growth run centres a chunk's, is a topic's centroid
-    finds that topic first; no dormant topic is found, and with a `parent` none outside it.
+11. [Proposed, PL-202] The nodes come by the number of the question's best passages that they hold, the first of a
+    `hybrid` search for it, a passage once in a community; no dormant topic is found, and with a `parent` the passages
+    are its own and no node is outside it.
 
 Criteria 6 to 10 are tests on the fixture's corpus, and were read on a corpus of 44,066 chunks on 2026-12-25 by
 `tools/compose/scope_gate.py`: every answer holds them, but a facet by entity was now and then cancelled at the timeout

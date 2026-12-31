@@ -21,8 +21,11 @@ places, and the tools do not find a subject that is a small part of one, so none
 [O1](../plans/traces-in-mlflow.md), the traces of a turn and of a written description in MLflow, is built and walked
 live ([report](../reports/traces-in-mlflow.md)). [N1](../plans/narrow-subjects.md) read a search by single sentences:
 with it both models find more of such a subject on the made-up corpora, and on the real one no gain is shown, so its
-store is not merged ([report](../reports/narrow-subjects.md)). `find_nodes` still does not find such a subject on the
-map; the way that N1 found for it, with no new vector, is the work of epic #535. What is left is in the
+store is not merged ([report](../reports/narrow-subjects.md)). [N2](../plans/scalable-navigation.md), epic #535,
+builds what N1 found that needs no new vector: `find_nodes` now goes by the passages of a search, and finds such a
+subject on the map of a made-up corpus, on a real one a little less well than before
+([report](../reports/scalable-navigation.md)); a search for several things and the other communities of a search are
+to come. What is left is in the
 [Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph
 the agent reads and everything that is built, the agent in [13](../ssd/services/13-agent-ssd.md), and follows its
 conventions.

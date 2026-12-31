@@ -90,7 +90,7 @@ of event that no entity type names.
 | Step | Calls | Gives | Written down |
 |---|---|---|---|
 | 0 | opening | the domains | — |
-| 1 | `find_nodes query=S`; `find_nodes query=S, level 2` | the topics nearest S, each with its community and domain; the domains by their best topic | — |
+| 1 | `find_nodes query=S`; `find_nodes query=S, level 2` | the topics in which the best passages for S lie, each with its community and domain; the domains by the passages that they hold | — |
 | 2 | `facet in {the leading topics}, by community, level 2`; `facet in {the leading topics} ∧ text {stems of S}, by document`; `notes str_replace plan.md` | how those topics' chunks spread over the domains; the documents that use S's words inside them | the domains to visit, in order |
 | 3 | `read in community:7 ∧ in {the leading topics}, refs [the leading documents]`; `facet in community:7 ∧ in {the leading topics}, by entity` | the passages; the names that occur there | — |
 | 4 | `notes create findings/…`; `notes str_replace plan.md`; step 3's calls for the next domain | — | what this domain says about S, with chunks; the domain marked |
@@ -99,8 +99,8 @@ of event that no entity type names.
 
 What differs from the sweep by type:
 
-- **The way in is `find_nodes`**, which ranks topics by meaning. It reaches S in every language of the corpus, and
-  most topics hold passages in more than one
+- **The way in is `find_nodes`**, which ranks topics by the best passages of a search for S. A topic that it finds
+  holds passages in more than one language, as most do
   ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)), so the step across languages is
   the graph's, not the model's.
 - **The `text` clause narrows, it does not find.** It keeps the chunks that use S's own words where a topic is
@@ -115,7 +115,7 @@ parts connect?", where Q is a question that no single passage answers and that t
 | Step | Calls | Gives | Written down |
 |---|---|---|---|
 | 0 | opening | the domains, each with what its card says | — |
-| 1 | `find_nodes query=Q, level 2`; `notes str_replace plan.md` | the domains by their best topic for Q | the domains to ask, in order; the others listed as not visited |
+| 1 | `find_nodes query=Q, level 2`; `notes str_replace plan.md` | the domains by the passages for Q that they hold | the domains to ask, in order; the others listed as not visited |
 | 2 | one `search query=Q, mode bridge, scope in community:<d>, reach corpus` for each of the leading domains, all in this step | per domain: its own best chunks for Q; and, marked `in_scope: false`, the chunks elsewhere that its names lead to | — |
 | 3 | `read` the leading chunks of each domain; `facet in {the chunks returned outside their scope}, by community, level 2`; `neighbors community:<d>, BRIDGES` for the domains that answered | the passages; the domains the bridges point into; the domains that border those that answered | — |
 | 4 | `notes create findings/…` per domain; `notes str_replace plan.md`; for a domain that step 3 named and step 1 had not: `describe` it, or `map parent=` it, and `search` in it as in step 2 | what that domain is; its best chunks for Q | what each domain says about Q, with its chunks; what joins two domains, with the chunk that shows it; each domain marked |
@@ -437,7 +437,7 @@ names beside an entity).
 | L6 | A question of time rests on the dates a loader gave the documents. | With them a scope is held to a period and documents come newest first. A document without a date is outside every such scope and is counted apart. A corpus without dates answers "what is current" from what its text says of its own time, and says so. | [Toolset §4.2](01-toolset-ssd.md#42-belonging); section 5.6 |
 | L7 | A description covers three parts of a node. [Measured] A community's hold a median of 49 % of it; 12 of 20 domains are covered whole, and for the others the text says so. | An overview says what it did not describe; the agent must `map` the node to see the rest, or ask `find_nodes` with `parent` for a subject inside it. | decided (NQ-1 of [Descriptions](02-node-descriptions-ssd.md#12-open-questions)); `coverage` of [Toolset §5.2](01-toolset-ssd.md#52-describe) |
 | L8 | A `text` clause matches the beginnings of words, in the language they are written in. | A subject is found across languages by `find_nodes` and `search`; its words only narrow. | [Toolset §4.2](01-toolset-ssd.md#42-belonging) |
-| L9 | `find_nodes` ranks by a question's vector, which does not land where the answer lies for a subject that has no name, on corpora that give such a subject no place of its own. | A subject sweep also runs `search` and compares the domains the two name. | TQ-6 of the [Toolset](01-toolset-ssd.md#12-open-questions) |
+| L9 | `find_nodes` goes by the first 50 passages of a search, so a subject whose passages the search does not put there has no place by it; on a real corpus its five communities hold a little less of a subject than the ranking by centres that it replaced. | A subject sweep also runs `search` and compares the domains the two name. | TQ-6 of the [Toolset](01-toolset-ssd.md#12-open-questions) |
 | L10 | A node described before its parts is written from their passports. | Its text says less about those parts than it would after they are described; it then reads `upgradable`, the next pre-warm rewrites it, and `describe` with `refresh` does so at once. | decided (NQ-10 of [Descriptions](02-node-descriptions-ssd.md#12-open-questions)) |
 | L11 | The entity layer is not the text: mentions are overlooked, and a name's presence in a domain selects little. | A profile checks its entity against the words; a sweep follows names by their counts. Both cost a call, and neither proves completeness. | [Toolset §4.1](01-toolset-ssd.md#41-grammar); sections 3 and 4 |
 | L12 | Two things a document ties together need not share a chunk. | A count of the chunks that hold both misses the pair. The chain counts by document and then looks inside, two calls, and reads before it states the tie. | section 5.4; the system text ([Runtime §7.2](04-agent-runtime-ssd.md#72-the-loop)) |
@@ -506,9 +506,10 @@ their seeds when they are asked for.
 - eight sentences or more tell a kind of fact, where two to eight did.
 
 A subject is one sentence of a document whose text is otherwise about its trade, some 0.09 of the topic that it lies in.
-So `find_nodes`, which ranks by a topic's centre, does not see it there, and does see a subject that whole documents are
-about ([report](../reports/agent-map-and-cases.md#agent-cases-version-2-a5h3-issue-489)): the two corpora tell of the
-two kinds of question.
+So a ranking by a topic's centre, which `find_nodes` was until PL-202, does not see it there, and does see a subject
+that whole documents are about
+([report](../reports/agent-map-and-cases.md#agent-cases-version-2-a5h3-issue-489)): the two corpora tell of the two
+kinds of question.
 
 ### 7.2 Questions and the baseline
 

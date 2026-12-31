@@ -697,14 +697,16 @@ paths:
       operationId: searchNodes
       description: >
         (`reader`) Topics, or the communities that hold them, by subject (docs/agent/01-toolset-ssd.md §5.9). The
-        question is embedded as a passage, prepared as the active growth run prepares a chunk's vector, and the active
-        concepts are ranked by its cosine to their centroids. With `level` 1 or 2 a community is listed with the score
-        of its best topic and with `concepts`, its topics among the 50 leading. `parent` keeps the ranking, and the 50,
-        to one community's topics; a merged or split one is read as its successors, and one outside the served run is
-        `not_found`. A concept the served run does not hold yet is listed at level 0 with a null
-        `community` and `domain`, and stands in no community. When the question cannot be embedded, the topics are
-        ranked by the share of its words that their titles and top terms hold, and `mode_used` says `lexical`.
-        `invalid_request`: a `level` that is not below the `parent`'s.
+        question is searched as `POST /search` searches it in `hybrid` mode, by the same vector over the same
+        candidates, and its best passages, 50 at the most, are counted by the nodes of the asked `level` in which they lie, a
+        passage once a node. The nodes that hold one are listed by `score`, the share of those passages that a node
+        holds, ties by the best passage that it holds. With `level` 1 or 2 a community comes with `concepts`, its
+        topics that hold one. With a `parent` the passages are that community's best and the nodes those under it; a
+        merged or split one is read as its successors, and one outside the served run is `not_found`. A concept the
+        served run does not hold yet is listed at level 0 with a null `community` and `domain`, and stands in no
+        community. When the question cannot be embedded, the active topics are ranked by the share of its words that
+        their titles and top terms hold, a community by its best topic with `concepts` its topics among the 50
+        leading, and `mode_used` says `lexical`. `invalid_request`: a `level` that is not below the `parent`'s.
       security:
         - userId: []
           userRoles: []
@@ -723,9 +725,9 @@ paths:
                 $ref: '#/components/schemas/NodeSearchResponse'
               example:
                 items:
-                  - { ref: 'concept:12', level: 0, title: null, top_terms: [term-a, term-b], size: 38, score: 0.71, community: 'community:31', domain: 'community:7', concepts: null }
+                  - { ref: 'concept:12', level: 0, title: null, top_terms: [term-a, term-b], size: 38, score: 0.24, community: 'community:31', domain: 'community:7', concepts: null }
                 mode_used: dense
-                total: 640
+                total: 17
                 truncated: true
                 basis: { epoch: 7, run_id: 00000000-0000-4000-8000-0000000000aa }
         '400': { $ref: '#/components/responses/Error' }
@@ -1711,7 +1713,11 @@ components:
           type: array
           items: { type: string }
         size: { type: integer, description: As in `Node`. }
-        score: { type: number }
+        score:
+          type: number
+          description: >
+            The share of the question's best passages, 50 at the most, that lie in the node; by words, the share of
+            the question's words that the topic holds, a community's being its best topic's.
         community:
           description: A topic's community of level 1 in the served run; null for a community.
           anyOf:
@@ -1724,7 +1730,9 @@ components:
             - type: 'null'
         concepts:
           type: [integer, 'null']
-          description: A community's topics among the 50 leading ones; null for a topic.
+          description: >
+            A community's topics that hold one of the question's best passages; by words, its topics among the 50
+            leading ones. Null for a topic.
     NodeSearchResponse:
       type: object
       required: [items, mode_used, total, truncated, basis]
@@ -1738,8 +1746,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/NodeMatch'
-        mode_used: { type: string, enum: [dense, lexical] }
-        total: { type: integer, minimum: 0 }
+        mode_used:
+          type: string
+          enum: [dense, lexical]
+          description: >
+            `dense`: by the passages of a `hybrid` search for the question, which was embedded. `lexical`: by the
+            question's words in the topics' titles and top terms, where it was not.
+        total:
+          type: integer
+          minimum: 0
+          description: The nodes that hold one of the passages, or by words one of the question's words.
         truncated: { type: boolean }
         basis:
           $ref: '#/components/schemas/Basis'

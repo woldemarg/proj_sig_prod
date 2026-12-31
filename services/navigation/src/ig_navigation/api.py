@@ -57,8 +57,7 @@ READS = {
     "ingestion_api.batches_v1": "batch_id corpus_id batch_seq state sealed_at chunks_added chunks_retired",
     "entity_api.entities_v1": "entity_id corpus_id canonical_form label status redirect_to resolution_profile",
     "entity_api.forms_v1": "form_words entity_id corpus_id resolution_profile",
-    "graph_api.concepts_v1": "concept_id corpus_id centroid member_count status redirect_to created_batch_seq"
-    " updated_batch_seq",
+    "graph_api.concepts_v1": "concept_id corpus_id member_count status redirect_to created_batch_seq updated_batch_seq",
     "graph_api.chunk_concepts_v1": "chunk_id concept_id corpus_id weight activation assigned_batch_seq",
     "graph_api.concept_related_v1": "concept_lo concept_hi corpus_id weight",
     "graph_api.entity_nodes_v1": "entity_id corpus_id mention_degree name_degree anchor_status name_status specificity"
@@ -67,7 +66,6 @@ READS = {
     "graph_api.entity_comention_v1": "entity_lo entity_hi corpus_id",
     "graph_api.epochs_v1": "epoch corpus_id cause through_batch_seq growth_run structural_profile published_at counts"
     " thresholds",
-    "graph_api.growth_runs_v1": "corpus_id growth_profile script_means",
     "graph_api.concept_redirects_v1": "from_concept_id to_concept_id corpus_id",
     "analytics_api.runs_v1": "run_id corpus_id status based_on_epoch finished_at",
     "analytics_api.communities_v1": "run_id community_id corpus_id level parent_id size memberships status last_run",

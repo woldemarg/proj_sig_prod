@@ -92,10 +92,10 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Version 1 is the
 text that the third gate was read under, and the rule holds from there. Every profile offers `notes`: what a turn leaves
-a context with is in them. The two for the larger windows offer all nine tools, which take 21,338 characters with
-version 3 of the text, or 9,699 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
+a context with is in them. The two for the larger windows offer all nine tools, which take 21,390 characters with
+version 3 of the text, or 9,723 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
 `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,115 characters,
-5,961 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-32k`, 111 tokens, and
+5,961 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-64k`, 95 tokens, and
 past that is paid for with another part. A corpus stays on the profile that it is bound to. One of version 1 fits too,
 and its text is the same to the letter, and its answer is the one that the model ends its look with, as before; the
 tools and the rest of the loop are those of this release, so its turns differ from those of the release before. Version
@@ -196,7 +196,7 @@ same tools for another agent would copy nothing of it.
 | `search` | `POST /search` ([07 §7.3](07-navigation-ssd.md#73-search)), once for each thing that the query names | `mode_used`, `not_looked_for` | `results`: `ref`, `rank`, `score`, `for`, `role`, `via`, `in_scope`, the document, the snippet |
 | `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `chars`, `truncated`, `left` | `extracts`: the document, `complete`, `next`, the text of each chunk under its reference |
 | `find_entities` | `POST /entities:search` | `total` | `entities`: `ref`, `name`, `label`, `match`, `chunks` (in a scope), the two degrees, `anchor_status`; `status` and `became` of one that is not active |
-| `find_nodes` | `POST /nodes:search` | `mode_used`; `total` where it is `lexical`, since by meaning every node is ranked | `nodes`: `ref`, `title`, five leading `terms`, `size`, `score`, `community`, `domain`, `concepts` |
+| `find_nodes` | `POST /nodes:search` | `mode_used`, `total`, `truncated` | `nodes`: `ref`, `title`, five leading `terms`, `size`, `score`, `community`, `domain`, `concepts` |
 | `facet` | `POST /chunks:facet` ([07 §7.6](07-navigation-ssd.md#76-the-facet)), the whole corpus where no scope is given | `total`, `truncated`, `next_cursor` | `items`: `ref` with what it is called, `chunks`, `share`, `of_item`, and what the dimension adds |
 | `map` | `GET /map`; for the top also `GET /status/documents` and `GET /status/entity-types` | `corpus` (the top): its documents, chunks, dates, kinds and types of entity; `left_out`, what a form less than the fullest leaves out | `nodes`, and `borders` between them, the strongest first |
 | `describe` | `POST /nodes/{node_ref}/summary`, then `GET /nodes/{node_ref}` | the node's title, size, place and state | the `text`, its `sources` by the numbers of its marks, `coverage`, `links`; `terms`, `passages` and `entities` of the passport, `at_least` where these are not all |

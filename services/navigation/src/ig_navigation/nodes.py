@@ -1,29 +1,28 @@
 """Topics, and the communities that hold them, by subject (07 §7.9; docs/agent/01-toolset-ssd.md §5.9).
 
-A question is read as growth reads a chunk: embedded as a passage, less the mean of its script that the active growth
-run centres by, and compared by cosine with the centroids of the run's active concepts. So the answer is the topics the
-question would join if it were a passage. A community stands by its best topic. Without a vector the same list is ranked
-by the share of the question's words that a topic's title and top terms hold.
-
-ponytail: each search compares the question with every active centroid of the corpus, about a thousand rows; an index
-when a corpus holds too many topics for that.
+A question is searched as `POST /search` searches it in its `hybrid` mode, by the same vector over the same
+candidates, and the best `POOL` passages are counted by the nodes of the asked level in which they lie, a passage once
+a node. The nodes that hold one come by that count: where what answers the question lies. A subject that fills a small
+part of a topic is found so, which the topic's centre does not show (docs/reports/narrow-subjects.md). Under a
+`parent` the passages are the parent's best. Without a vector the active topics are ranked by the share of the
+question's words that a topic's title and top terms hold, and a community stands by its best topic.
 """
 
 import uuid
 from typing import Annotated, Any, Literal
 
-import numpy as np
 from ig_common import http
-from ig_common.centring import centred
 from ig_common.forms import words
-from ig_common.scope import CommunityRef, Strict, sendable
+from ig_common.scope import CommunityRef, Scope, Strict, sendable
 from pydantic import AfterValidator, Field, StringConstraints
 
 from ig_navigation.expand import parsed, shown
 from ig_navigation.facet import NODE, described
-from ig_navigation.scope import Resolved, current
+from ig_navigation.scope import compiled
+from ig_navigation.search import find
 
-LEADING = 50  # the best topics, among which a community's are counted
+POOL = 50  # the best passages of a search, by whose nodes the map is entered: the depth that was measured
+LEADING = 50  # by words: the best topics, among which a community's are counted
 
 
 class NodeSearchRequest(Strict):
@@ -33,25 +32,23 @@ class NodeSearchRequest(Strict):
     limit: Annotated[int | None, Field(ge=1)] = None
 
 
-# The means the active growth run centres its rows by: its own, else its profile's.
-MEANS = """
-SELECT coalesce(r.script_means, p.config->'script_means') AS means
-FROM graph_api.growth_runs_v1 r JOIN pipeline_api.profiles_v1 p ON p.profile_id = r.growth_profile
-WHERE r.corpus_id = %(corpus)s
-"""
 # The active topics, of the communities `parents` alone where these are given, each with its place in the served run:
-# none for a topic grown since. And what ranks them.
+# none for a topic grown since. And what ranks them: its title and terms, or each chunk of `chunks` that it holds.
 TOPICS = """
 SELECT i.key AS id, u.community_id AS community, u.parent_id AS domain, {measure}
-FROM (SELECT *, concept_id AS key FROM graph_api.concepts_v1) i LEFT JOIN LATERAL (
+FROM (SELECT *, concept_id AS key FROM graph_api.concepts_v1) i {held} LEFT JOIN LATERAL (
     SELECT o.community_id, o.parent_id
     FROM analytics_api.community_members_v1 m JOIN analytics_api.communities_v1 o USING (run_id, community_id)
     WHERE m.run_id = %(run)s AND m.concept_id = i.key OFFSET 0) u ON true
 WHERE i.corpus_id = %(corpus)s AND i.status = 'active'
     AND (%(parents)s::bigint[] IS NULL OR ARRAY[u.community_id, u.parent_id] && %(parents)s::bigint[])
 """
-COSINE = TOPICS.format(measure="1 - (centroid OPERATOR(public.<=>) %(query)s::public.vector) AS score")
-WORDED = TOPICS.format(measure=described("concept"))
+WORDED = TOPICS.format(measure=described("concept"), held="")
+HOLDING = TOPICS.format(
+    measure="k.chunk_id AS chunk",
+    held="JOIN graph_api.chunk_concepts_v1 k ON (k.corpus_id, k.concept_id) = (i.corpus_id, i.key)"
+    " AND k.chunk_id = ANY(%(chunks)s::bigint[])",
+)
 
 
 def lookup(kind: Literal["concept", "community"]) -> str:
@@ -88,32 +85,53 @@ def ranked(topics: list[dict[str, Any]], level: int) -> list[dict[str, Any]]:
     return sorted(groups.values(), key=lambda group: (-group["score"], group["id"]))
 
 
+def counted(held: list[dict[str, Any]], pool: list[int], level: int) -> list[dict[str, Any]]:
+    """The nodes of `level` that hold a chunk of `pool`, the fullest first: each with the share of the pool that lies
+    in it, a chunk once, and a community with the number of its topics that hold one. `held` has a row for each chunk
+    in each topic. Ties by the best chunk that a node holds, then by id."""
+    place = {chunk: at for at, chunk in enumerate(pool)}
+    key = ("id", "community", "domain")[level]
+    nodes: dict[int, dict[str, Any]] = {}
+    for row in held:
+        if row[key] is not None:
+            above = {"community": None if level else row["community"], "domain": None if level == 2 else row["domain"]}
+            node = nodes.setdefault(row[key], {"id": row[key], "chunks": set(), "topics": set()} | above)
+            node["chunks"].add(row["chunk"])
+            node["topics"].add(row["id"])
+    for node in nodes.values():
+        chunks, topics = node.pop("chunks"), node.pop("topics")
+        node |= {"score": len(chunks) / len(pool), "concepts": len(topics) if level else None}
+        node["first"] = min(place[chunk] for chunk in chunks)
+    return sorted(nodes.values(), key=lambda node: (-node["score"], node["first"], node["id"]))
+
+
 def search(
     conn: http.Conn,
     corpus: str,
     run: uuid.UUID | None,
     asked: NodeSearchRequest,
     vector: list[float] | None,
+    profile: str | None,
+    candidates: int,
     limit: int,
 ) -> dict[str, Any]:
-    """The answer to `asked`, but for its basis: `limit` nodes at most. `vector` is the question's, as a passage's,
-    under the corpus's embedding profile; without it the ranking is by words."""
+    """The answer to `asked`, but for its basis: `limit` nodes at most. `vector` is the question's, as a query's, under
+    the corpus's embedding profile `profile`, and `candidates` how many of each list a search takes; without a vector
+    the ranking is by words."""
     named: dict[str, Any] = {"corpus": corpus, "run": run, "parents": None}
-    resolved = None
+    resolved = scope = None
     if asked.parent:
-        read = current(conn, corpus, run, [asked.parent])[asked.parent]
-        resolved = [] if read == [asked.parent] else [Resolved.model_validate({"from": asked.parent, "to": read})]
-        named["parents"] = [ref.partition(":")[2] for ref in read]
-        under = shown(conn, corpus, [parsed(ref) for ref in read], run).values()
+        scope = compiled(conn, corpus, run, Scope.model_validate({"all": [{"in": [asked.parent]}]}))
+        resolved, named["parents"] = scope.resolved, scope.named["community"]
+        under = shown(conn, corpus, [parsed(f"community:{key}") for key in named["parents"]], run).values()
         if any(row["counts"]["level"] <= asked.level for row in under):
             raise http.ApiError("invalid_request", f"no node of level {asked.level} is under {asked.parent}")
     if vector:
-        means = conn.execute(MEANS, named).fetchone()
-        [query] = centred(np.array([vector]), [asked.query], means and means["means"])
-        topics = conn.execute(COSINE, named | {"query": str(query.tolist())}).fetchall()
+        hits, _ = find(conn, corpus, asked.query, "hybrid", vector, profile, None, candidates, POOL, scope)
+        pool = [hit.chunk_id for hit in hits]
+        found = counted(conn.execute(HOLDING, named | {"chunks": pool}).fetchall(), pool, asked.level)
     else:
-        topics = worded(conn.execute(WORDED, named).fetchall(), asked.query)
-    found = ranked(topics, asked.level)
+        found = ranked(worded(conn.execute(WORDED, named).fetchall(), asked.query), asked.level)
     page = found[:limit]
     rows = conn.execute(
         lookup("community" if asked.level else "concept"), named | {"keys": [node["id"] for node in page]}
