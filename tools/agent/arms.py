@@ -5,7 +5,8 @@
     python arms.py paired <run> ...
 
 A `<run>` is the folder of a run of `agent_gate.py` or of `labelled.py`, and each arm in it a pass of one model. The
-passes of one reading are of one profile of the agent: others are refused.
+passes of one reading are of one profile of the agent: others are refused. The cards are those of the branch of N3.5,
+which is not merged: this repository's `find_nodes` gives none.
 
 **`screened`** reads whether a turn that is shown the cards takes a way that a list of nodes without them could not
 give. A turn takes a way where a call of its model names a reference that the way gave and is given by it the text of
@@ -95,7 +96,8 @@ def asks(part: Any) -> set[str]:
 def named(row: Json) -> set[str]:
     """The references that a call names, as the service read it: its arguments with their shapes set right
     (`catalogue.meant`), and the references of a reading told apart where one text holds several. What the service
-    would refuse, and a call of a tool that the catalogue has not, are read as they were written."""
+    would refuse, and a call of a tool that the catalogue has not, are read as they were written. What it does to a
+    reading by what the context knew (`held.grounded`) is not repeated: a record does not keep that apart."""
     given = row["input"]
     read = (meant(row["tool"], given) if row["tool"] in TOOLS else {}) or given
     refs = given.get("refs") if isinstance(given.get("refs"), list) else [given.get("refs")]

@@ -6,7 +6,8 @@ recorded turns, and by its rule no number of empty steps is taken: N3.4 builds n
 lies beside the tool that counts by it (`tools/agent/idle.py`), and not in the agent, whose loop has no call for it.
 
 N3.5 is built behind `context.cards` on the branch of its pull request (#554), and is not merged: the reading of
-N3.6 did not send it for merging. Three things there differ from its text below
+N3.6 did not send it for merging, and the owner, whose decision it then was, keeps it on its branch (2026-12-31).
+Three things there differ from its text below
 ([report](../reports/graph-exploration.md#the-card-of-a-listed-node-and-the-topic-of-a-passage)): a list of
 `find_nodes` has forms of its own and not the map's, whose whole form of ten nodes passes the bound; the size part
 of C3 failed for the legend and for its short form too, so the short form is shown only in the room that a result's

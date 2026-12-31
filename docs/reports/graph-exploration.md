@@ -39,8 +39,8 @@ What came of it:
   claims nothing. Over 360 turns, two passes of each build on both models, **neither model is ahead and neither is
   behind, a turn over the real corpus takes no fewer calls, and no harm fails on Haiku**: its questions of one fact
   took 1.116 times the calls where the rule allows 1.1, all of it in two follow-ups of the 16 questions. **So by the
-  plan's table the card and the topic do not go for merging by the reading, and they are not merged: their branch
-  keeps them.** The models do follow a card: over the real corpus the open model read the passages that a card named in
+  plan's table the card and the topic do not go for merging by the reading, and the owner keeps them on their
+  branch.** The models do follow a card: over the real corpus the open model read the passages that a card named in
   4 and 6 of its 18 turns, and nothing shows that those turns are the better for it. The readings cost 8.64 USD of a
   cap of 12.
 
@@ -236,8 +236,8 @@ record tells the day of the call, and the stand another.
 | Haiku | 106 | 0 | 4 | 102 |
 
 Of 870 listed nodes 804 had no description, and 836 were not touched again. Where a later call lays a scope, it is
-more often in the community beside a listed topic (30 of 523) than in the topic (13 of 870), which is why N3.5
-gives that community a name and a state. The first passage that a call in such a scope gives, a listing's too,
+more often in the community beside a listed topic (30 of 523) than in the topic (13 of 870), which is why N3.5, on its
+branch, gives that community a name and a state. The first passage that a call in such a scope gives, a listing's too,
 comes one to three calls of the model after the listing, by a pass's median. On the made-up corpora `find_nodes` is
 called in 0 to 3 turns of a pass; no listed topic is entered by a scope there, and a community beside one in two
 passes, four times in all.
@@ -275,7 +275,7 @@ N3.5, issue #549. No model was asked: every number is read through the stand's n
 over the lifelong corpus and `dev-cases-2`, by the plan's rules C1 to C3, which were written before them. What is
 built sits behind the profile key `context.cards`, on in `window-64k` alone, on the branch of pull request #554. It
 is not merged, since the paid reading below did not send it for merging (plan, D7): the specifications of this
-repository tell nothing of it, and this section is of that branch.
+repository tell nothing of it, and this section is of that branch, with its profiles, its tests and its build.
 
 ### What is built
 
@@ -328,7 +328,7 @@ node without a description is the state, the names and the passages.
 
 ### What a call costs (C2)
 
-This build's navigation and `develop`'s ran beside each other over one database, and the recorded calls were asked
+That branch's navigation and `develop`'s ran beside each other over one database, and the recorded calls were asked
 of each in turn, the order swapped from one call to the next, in the same minutes and on mains power: alone, then
 four at once. Of `find_nodes` they are the 79 distinct recorded calls; of `search` the first 60 of each corpus,
 as `bridge` for ten passages.
@@ -363,10 +363,10 @@ The bench and the tool differ where two topics hold as many passages. Printed be
 `hybrid` in place of `bridge` A is 0.599 and 0.357; all the topics that the passages of a result name in `in` hold
 0.567 and 0.397. None of the 340 shown passages lies in no topic.
 
-**The size part fails as the plan drew it.** The rule's third part: for 9 of 10 recorded searches the result grows
-by a tenth at the most and loses no passage to the bound. The 962 recorded searches of the `window-64k` passes that answer now were
-asked again at 8,000 characters with the legend as the plan drew it (reference, title or terms, state, and the
-community by its name) and with its short form (reference and community):
+**The size part fails as the plan drew it.** The rule's third part: for 9 of 10 recorded searches the result grows by
+a tenth at the most and loses no passage to the bound. The 962 recorded searches of the `window-64k` passes that
+answer now were asked again at 8,000 characters with the legend as the plan drew it (reference, title or terms, state,
+and the community by its name) and with its short form (reference and community):
 
 | | Holds for | Lose a passage | Longer by more than a tenth |
 |---|---|---|---|
@@ -396,10 +396,10 @@ shows the passages of the one without by how it is made, which tests hold to the
 
 ### The room of the new words
 
-The three descriptions take 801 characters more with their new sentences: 22,191 with version 3 of the system
-text, 10,087 tokens by the profile's estimate, where the tools and the text took 9,723. `window-64k` had 95 tokens
-to spare under its second rule, so by the plan the rest comes off its card of the map: `context.card_chars` is
-10,800 where it was 11,600, and the 95 tokens stand. What that costs the opening, read through the tool `map`:
+The three descriptions take 801 characters more with their new sentences: 22,191 with version 3 of the system text,
+10,087 tokens by the profile's estimate, where the tools and the text took 9,723. `window-64k` had 95 tokens to spare
+under its second rule, so by the plan the rest comes off its card of the map: on that branch `context.card_chars` is
+10,800 where here it is 11,600, and the 95 tokens stand. What that costs the opening, read through the tool `map`:
 
 | The opening's card | At 11,600 | At 10,800 |
 |---|---|---|
@@ -504,10 +504,11 @@ Beside it, deciding nothing, each level and each form alone, against as many pas
 | The first paragraph alone | -0.077 | -0.128 |
 
 No level and no form is ahead of the plain ranking on either corpus. A description is written from what leads its
-node, and a subject that is a small part of a topic is not there. The sources say the same: of the 48 topics listed for
-the made-up questions, three a question, the sources of 9 hold a document of the subject, and of the 54 of the real
-corpus 30 do; a community's sources are its parts and no documents. **So no hint is written:** the description of `describe`
-does not say that a description's names and terms are words to search by, and on these two corpora they are not.
+node, and a subject that is a small part of a topic is not there. The sources say the same: of the 48 topics listed
+for the made-up questions, three a question, the sources of 9 hold a document of the subject, and of the 54 of the
+real corpus 30 do; a community's sources are its parts and no documents. **So no hint is written:** the description
+of `describe` does not say that a description's names and terms are words to search by, and on these two corpora
+they are not.
 
 ### What `describe` keeps within its bound (F)
 
@@ -538,12 +539,15 @@ the broad way, where a record does not tell the plan's words apart:
 - a way is taken by the call that names its reference and is itself given the new text, and not by any later
   reading;
 - "its context had not" is read as "no call of the turn before had been given";
-- the text of a passage is what a reading gives, or the part of it that a search's listing shows. With the tool
-  `read` alone the table below is the same;
+- the text of a passage is what a reading gives, or the part of it that a search's listing shows, both in what a
+  call is given and in what the turn had before it. Were it what the tool `read` gives alone, in both, one lifelong
+  turn of the open model would be counted too, by a card's passage whose document a search had listed: the reading
+  would then be in part on both models, which the plan's table answers alike;
 - a call names what the service read of it: its arguments with their shapes set right, and the references of a
   reading told apart where one text holds several. The review of this task asked for that after the passes; of the
   5,159 recorded calls of the screening and of the two builds, none names another reference so read than as it was
-  written;
+  written. What the service does to a reading by what the turn knew, which a record does not keep apart, is not
+  repeated: a document's reference a digit off set right, and one that the turn had left out beside a scope;
 - a cold node gives its own reference, and the passages and documents that its description was the first to name;
 - a card's passage is one that a list of nodes was the first to name, or its document;
 - a card's entity is one that a call was the first to give, by a name which a list had shown before and the question
@@ -611,9 +615,9 @@ are said to give and in what they give, and in nothing else that a model reads.
 
 ### The two builds read together (P)
 
-"Before" is the head of N3.2 and "now" the head of N3.5's branch, both in `window-64k` with the description service on. By the
-plan's table a screening that holds in part has "now" asked with `context.cards` on; no number of empty steps was
-taken (N3.3), so there is no stopping in it.
+"Before" is the head of N3.2 and "now" the head of N3.5's branch, both in `window-64k` with the description service
+on. By the plan's table a screening that holds in part has "now" asked with `context.cards` on; no number of empty
+steps was taken (N3.3), so there is no stopping in it.
 
 - The 18 questions of the lifelong corpus and the 16 sweeps of `test-cases-2` that name nothing: two passes of each
   build. The set's 16 questions of one fact, ten focused and six follow-ups, each follow-up after the profile that it
@@ -638,8 +642,9 @@ What a turn took, the mean of a build's two passes; the questions of one fact ha
 The rules are the plan's. A question has the mean of its two passes in each build, and "ahead" and "behind" are the
 exact paired test over those means, at 0.05. A model is behind also where the share of its marks inside the subject
 falls by more than 0.05, which on the sweeps is read as the share of its cited passages that hold a planted
-sentence. The reader prints this table, what each pass took and, as `screened` over the same passes, the turns by
-their ways. The other numbers below (what two passes differ by, the turns and calls of the map, the answers read by
+sentence. The reader prints the rules of this table, the recall to two places and the calls as a turn's mean, what each
+pass took and, as `screened` over the same passes, the turns by their ways. The sums and the third places here and
+the other numbers below (what two passes differ by, the turns and calls of the map, the answers read by
 eye, the spend) were counted from the same records by readings that the repository does not keep.
 
 | Rule | Open model | Haiku |
@@ -659,9 +664,9 @@ eye, the spend) were counted from the same records by readings that the reposito
 - **H holds on the open model and fails on Haiku**: its questions of one fact took 1.116 times the calls, where the
   rule allows 1.1, for the same recall.
 
-**So, by the plan's table, the card and the topic do not go for merging by this reading: no harm fails on one
-model.** They are not merged, and their branch keeps them. The plan's further arm is for a
-"now" that held both the exploring and the stopping, which this one did not, so none was asked.
+**So, by the plan's table, the card and the topic do not go for merging by this reading: no harm fails on one model.**
+The plan leaves the decision to the owner then, who keeps them on their branch (2026-12-31). The plan's further arm is
+for a "now" that held both the exploring and the stopping, which this one did not, so none was asked.
 
 ### Where no harm fails
 
@@ -691,8 +696,9 @@ of the open model, 22 are one focused question, which took 27 calls before and 5
 In the documents that an answer cites, on both models, and in Haiku's sweeps, the two builds differ by less than the
 two passes of "before" do: Haiku's two passes of "before" are a whole document apart, and its two builds 0.44. The
 open model's sweeps and calls are not so: its builds are 0.037 of recall apart where its passes of "before" are
-0.015, and 3.0 calls at the median where 1.5. By questions: on the lifelong corpus the open model's "now" cites more on 8 and fewer
-on 8, Haiku's more on 5 and fewer on 10; on the sweeps "now" is ahead on 8 and behind on 5, and on 7 and 5.
+0.015, and 3.0 calls at the median where 1.5. By questions: on the lifelong corpus the open model's "now" cites more
+on 8 and fewer on 8, Haiku's more on 5 and fewer on 10; on the sweeps "now" is ahead on 8 and behind on 5, and on 7
+and 5.
 
 ### How the turns went to the map
 
@@ -714,10 +720,11 @@ Over the lifelong corpus, each build's two passes of 18 turns:
   that a card had named, and was given documents that it had not held; the six questions of the screening had shown
   none. Haiku took such a way in 3 turns and in 1. A list had no passage and no name before, so "before" has none of
   the first two ways by what it is: the count says that the ways are taken, and not that a turn is better for them.
-- With the text of a passage counted only where the tool `read` gave it, and not where a search's listing showed a
-  part of it, the open model's 4 and 6 turns stand and Haiku's 3 and 1 are 1 and 1; the old way then has 1 and 1
-  turns of the open model's "before" and none of Haiku's in either build. The reader's word for a pass, which holds
-  at three counted turns, is the screening's rule of six questions: over a pass of 18 it is not read.
+- The counts lean on what the text of a passage is. Were it what the tool `read` gives alone, and not also the part
+  that a search's listing shows, the turns would be 7 and 9 of the open model's and 2 and 4 of Haiku's, nearly all by
+  a card's passage: a turn then reads more documents that it had only seen listed. With that asked of the call alone,
+  and what the turn had before it left as it is, they are 4 and 6, and 1 and 1. The reader's word for a pass, which
+  holds at three counted turns, is the screening's rule of six questions: over a pass of 18 it is not read.
 - **Whether they are better for them is not shown.** Beside the rules and deciding nothing: the open model's ten
   such turns cite 9.1 documents of the subject where the same questions had 7.5 before, more in seven and fewer in
   two, and its other 26 turns 8.5 where they had 8.8. Haiku's four cite 17.5 where they had 18.2. The turns are
@@ -770,8 +777,8 @@ answered them in its first pass. The answers over the lifelong corpus were not r
 
 ### What it does not tell
 
-- **Anything of another window or another model.** Every number is of `window-64k` on these two models. The other
-  two windows have the key off and their requests unchanged.
+- **Anything of another window or another model.** Every number is of `window-64k` on these two models. On N3.5's
+  branch the other two windows have the key off and their requests unchanged.
 - **Whether the two follow-ups are chance.** No harm was read in one pass, as the plan set it, and its failure lies
   in two turns of 16. A second pass of those questions in both builds would tell; it was not asked, since the plan
   reads the set once.

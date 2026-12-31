@@ -241,8 +241,9 @@ def spent(one: Pass) -> tuple[list[list[Any]], int]:
 def listings(own: list[Json], beside: bool) -> dict[str, Json]:
     """The nodes that the calls of `find_nodes` among a turn's `own` listed, each by the row that named it first and
     with what it is called there; or the communities that those rows named `beside` the nodes. A listing names a node
-    by its title or its terms and a community beside it by its reference alone: so it is in a record made without the
-    profile's `context.cards`, with which the community has a name too and this reading does not tell them apart."""
+    by its title or its terms and a community beside it by its reference alone: so it is in a record of this
+    repository's build. On the branch of N3.5 the community has a name too, and this reading does not tell them
+    apart."""
     first = dict[str, Json]()
     for row in own:
         for ref in row["refs"] if row["tool"] == "find_nodes" else []:

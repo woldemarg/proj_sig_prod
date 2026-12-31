@@ -216,8 +216,9 @@ N3.6 read `describe` on the fly and both models (#550): a node without a descrip
 seconds; the words of a description do not lead a search to a narrow subject, so the tool says nothing new; and over
 two passes of each build neither model is ahead or behind, and a turn over the real corpus takes no fewer calls. The
 rule of no harm fails on one model, whose questions of one fact took 1.116 times the calls where 1.1 is allowed, so
-by the plan's table the card and the topic are not merged, and their branch keeps them. The repository has the
-reader of the passes, `tools/agent/arms.py`, and the report.
+by the plan's table the card and the topic do not go for merging by the reading; the decision was the owner's, who
+keeps them on their branch (2026-12-31). The repository has the reader of the passes, `tools/agent/arms.py`, and the
+report.
 
 **Status on 2026-12-30.**
 

@@ -363,11 +363,11 @@ its answers cite. It says nothing of whether an answer is right.
 - **After the change of `find_nodes`** (2026-12-30), one pass of each: 16.9 and 9.6 documents, 0.80 and 0.75 of the
   marks inside; neither is behind, and neither gain is shown. `find_nodes` is called in 11 and 10 of the 18 turns, as
   in 11 and 8 before ([report](../docs/reports/scalable-navigation.md#over-the-real-corpus)).
-- **With a node's card**, a build that is not merged (2026-12-31), two passes of each build: an answer of `claude-haiku-5-5` cites 15.78 documents
-  where the build before has 16.22 in the same passes, and one of `google/gemma-4-26b-a4b-it` 8.67 where 8.44, with
-  0.81 and 0.78 of their marks inside; neither is ahead and neither behind. `find_nodes` is called in 14 and 15 of
-  Haiku's 18 turns where in 10 and 10, and in 9 and 11 of the other's where in 12 and 9
-  ([report](../docs/reports/graph-exploration.md#how-the-turns-went-to-the-map)).
+- **With a node's card**, a build that is not merged (2026-12-31), two passes of each build: an answer of
+  `claude-haiku-5-5` cites 15.78 documents where the build before has 16.22 in the same passes, and one of
+  `google/gemma-4-26b-a4b-it` 8.67 where 8.44, with 0.81 and 0.78 of their marks inside; neither is ahead and neither
+  behind. `find_nodes` is called in 14 and 15 of Haiku's 18 turns where in 10 and 10, and in 9 and 11 of the other's
+  where in 12 and 9 ([report](../docs/reports/graph-exploration.md#how-the-turns-went-to-the-map)).
 
 ### The steps of recorded turns
 
@@ -398,8 +398,9 @@ after ([plan](../docs/plans/graph-exploration.md), N3.6). No model is asked and 
   the nodes that had a description before a pass, and reads from a run's folder `names.json` where it is there: by
   arm, question and the number of a step's row, the names that a list of nodes showed, which a record does not keep.
   No tool of the repository writes either. The first is the description service's rows of the corpus as they stood
-  before the pass. The second is each recorded call of `find_nodes` asked of navigation again, its names kept only
-  where the record holds a passage of the list, which is where the list's form showed them.
+  before the pass. The second is each recorded call of `find_nodes` asked again of the navigation that gives a node's
+  card, which is that of the branch of N3.5 and not this repository's, its names kept only where the record holds a
+  passage of the list, which is where the list's form showed them.
 - **Command.**
   `uv run python tools/agent/arms.py screened <described.json> evals/runs/<run> ... [--recorded evals/runs/<run> ...]`
   prints each pass's turns by the way that they went into the graph: a node without a description that was
