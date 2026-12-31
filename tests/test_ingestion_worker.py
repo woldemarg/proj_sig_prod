@@ -336,6 +336,58 @@ def test_a_retryable_gateway_failure_is_retried_in_the_job_until_its_deadline_th
     assert run(url, blobs, gateway) and job_state(url)[1] == ("succeeded", 2)
 
 
+def chunk_texts() -> list[str]:
+    text = TEXT.removeprefix("\ufeff").replace("\r\n", "\n")
+    return [piece for piece, _ in splitter.split(text, 40, 8, SPLITTING["separators"])]
+
+
+def test_a_request_the_provider_refuses_is_halved_and_its_document_is_ready(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    body = register(client, "a", TEXT.encode()).json()
+    texts, gateway = chunk_texts(), Gateway()
+    gateway.refuses = lambda sent: {*texts[:2]} <= {*sent}  # the two together, and neither alone
+    assert run(url, blobs, gateway)
+    assert job_state(url) == [("succeeded", 1)]
+    assert gateway.refused == [texts[:2]]
+    # the text that says nothing, once; then the halves, and the other requests whole
+    assert gateway.requests[:4] == [["a"], texts[:1], texts[1:2], texts[2:4]]
+    assert client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["state"] == "ready"
+    assert rows(url, "SELECT count(*) FROM ingestion.chunk_vectors") == [(len(texts),)]
+
+
+def test_a_chunk_the_provider_refuses_by_itself_fails_its_document_and_is_named(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    body = register(client, "a", TEXT.encode()).json()
+    texts, gateway = chunk_texts(), Gateway()
+    gateway.refuses = lambda sent: texts[1] in sent
+    assert run(url, blobs, gateway)
+    assert job_state(url) == [("dead", 1)] and sweep(url) == 1
+    [version] = client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["versions"]
+    [(odd,)] = rows(url, "SELECT chunk_id FROM ingestion.chunks WHERE ordinal = 1")
+    assert (version["state"], version["stage"], version["error"]["code"]) == ("failed", "embed", "upstream_error")
+    assert f"chunk {odd} " in version["error"]["message"]
+    assert rows(url, "SELECT count(*) FROM ingestion.chunk_vectors WHERE chunk_id = %s", odd) == [(0,)]
+    assert not [e for e in logged_events(url) if e["event_type"] == worker.READY]
+    with connect(url, "coordinator") as coordinator:  # the filter's rule mended: the job retried embeds what is missing
+        coordinator.execute("SELECT pipeline.retry_job(job_id) FROM pipeline.jobs")
+    assert run(url, blobs, Gateway())
+    assert client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["state"] == "ready"
+
+
+def test_a_provider_that_refuses_every_text_ends_the_job_after_two_requests(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    register(client, "a", TEXT.encode())
+    texts, gateway = chunk_texts(), Gateway()
+    gateway.refuses = lambda sent: True  # as with a wrong key
+    assert run(url, blobs, gateway)
+    assert gateway.refused == [texts[:2], ["a"]] and not gateway.requests
+    assert job_state(url) == [("dead", 1)] and sweep(url) == 1
+    assert rows(url, "SELECT stage, error->>'code' FROM ingestion.document_versions") == [("embed", "upstream_error")]
+
+
 def test_a_gateway_down_at_the_route_check_is_waited_for_and_hears_the_jobs_correlation(
     client: TestClient, url: str, blobs: Path
 ) -> None:

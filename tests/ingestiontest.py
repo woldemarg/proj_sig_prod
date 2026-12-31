@@ -178,13 +178,16 @@ def embedded(text: str) -> list[float]:
 
 class Gateway:
     """The gateway's routes and embeddings, `vector` a text's vector. `failures` are answered first, one an
-    embeddings request: a response, or an exception raised as the transport's."""
+    embeddings request: a response, or an exception raised as the transport's. A request whose texts it `refuses`, as a
+    filter before the model server does by what it reads in them, is answered as the provider's refusal, and kept."""
 
     def __init__(self) -> None:
         self.route = {"route": ROUTE, "capability": "embeddings", "provider": "stub", "model": MODEL}
         self.route |= {"dimensions": DIMENSIONS, "normalize": True, "query_prefix": "", "passage_prefix": ""}
         self.vector = embedded
         self.failures: list[httpx.Response | Exception] = []
+        self.refuses: Callable[[list[str]], bool] = lambda texts: False
+        self.refused: list[list[str]] = []
         self.requests: list[list[str]] = []
         self.during: Callable[[], None] | None = None  # called once, inside the first embeddings request
         self.down = 0  # requests of any kind refused first, as by a gateway that is not up
@@ -212,6 +215,10 @@ class Gateway:
         if self.during:
             self.during, during = None, self.during
             during()
+        if self.refuses(body["input"]):
+            self.refused.append(body["input"])
+            refusal = {"code": "upstream_error", "message": "the backend refused", "retryable": False}
+            return httpx.Response(502, json={"error": refusal})
         if self.failures:
             failure = self.failures.pop(0)
             if isinstance(failure, Exception):
