@@ -33,7 +33,7 @@ from agenttest import (
     valid,
 )
 from ig_agent import catalogue, held, loop, navigation, nodes, prompt
-from ig_agent.results import LEAST, Result, fitted, given, listed, spelt
+from ig_agent.results import LEAST, Result, fitted, given, listed, progressive, spelt
 from ig_agent.transcript import StepRef, ToolStep
 from ig_navigation.__main__ import Settings
 from ig_navigation.nodes import POOL
@@ -407,6 +407,16 @@ def test_a_community_found_by_subject_names_the_domain_above_it_and_its_topics_t
     assert one["domain"] == {"ref": "community:7", "title": "v0, v1, v2", "state": "absent"} and one["concepts"] == 4
     _, said, _ = called(lambda *_: matches([top]), "find_nodes", query="a subject", level=2)
     assert not {"community", "domain"} & {*said["nodes"][0]}
+    _, said, _ = called(lambda *_: matches([group] * 12), "find_nodes", LEAST, query="a subject", level=1, limit=12)
+    assert said["nodes"][-1]["domain"] == "community:7"  # by its line too
+
+
+def test_as_many_cards_lead_a_list_as_its_room_holds() -> None:
+    cards, lines = [{"n": n, "more": "text"} for n in range(5)], [{"n": n} for n in range(5)]
+    for most in range(6):
+        said = cards[:most] + lines[most:]
+        assert progressive(cards, lines, len(spelt(said))) == (said, most)
+        assert most == 5 or progressive(cards, lines, len(spelt(cards[: most + 1] + lines[most + 1 :])) - 1)[1] == most
 
 
 def nodes_at(answer: dict[str, Any], bound: int, limit: int) -> tuple[Result, list[dict[str, Any]], dict[str, Any]]:
@@ -418,7 +428,7 @@ def nodes_at(answer: dict[str, Any], bound: int, limit: int) -> tuple[Result, li
 def test_the_leading_nodes_of_a_list_keep_their_cards_whole_and_the_others_come_as_lines() -> None:
     answer = matches([topic(n, community=f"community:{n}", **DESCRIBED) for n in range(1, 26)])
     result, whole, said = nodes_at(answer, 40_000, 25)
-    assert "left_out" not in said and "cut" not in said and result.counts["cards"] == 25 and result.more_from is None
+    assert not {"left_out", "cut", "truncated"} & {*said} and result.counts["cards"] == 25 and result.more_from is None
     result, shown, said = nodes_at(answer, 9_000, 25)
     cards = result.counts["cards"]
     assert 8 <= cards < 25 and len(shown) == 25 and "cut" not in said

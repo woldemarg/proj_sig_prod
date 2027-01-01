@@ -100,7 +100,8 @@ def test_a_cited_document_is_told_by_what_first_gave_it() -> None:
     assert by(tool(0, "search", text(1)), finds, said="[chunk:1]") == {"opening": 1}
     assert by(tool(1, "find_nodes", ref("chunk:1", document=PAPER), query="q"), into, said="[chunk:1]") == {"graph": 1}
     bare = tool(1, "find_nodes", ref("chunk:1"), query="q")  # a card that had no room for the document's title
-    assert by(bare, into, said="[chunk:1]") == by(bare, into, said=f"[{PAPER}]") == {"graph": 1}
+    plain = tool(2, "read", text(1), refs=["chunk:1"])
+    assert by(bare, plain, said="[chunk:1]") == by(bare, plain, said=f"[{PAPER}]") == {"graph": 1}
     of = {"scope": {"all": [{"mentions": ["entity:4"]}]}}
     assert by(tool(1, "facet", ref(PAPER), by="document", **of), said=f"[{PAPER}]") == {"entity": 1}
     both = {"scope": {"all": [{"mentions": ["entity:4"]}, {"in": [COLD]}]}}
