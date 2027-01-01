@@ -116,7 +116,7 @@ class State(TypedDict):
     had: Annotated[list[Had], operator.add]  # what stands in the history of the graph's tools
     passages: Annotated[dict[str, bool], met]  # what the turn was given in any context, and whether it read it
     mapped: bool  # it was told of the communities that it passed over
-    first: bool  # this is the turn's first context
+    single: bool  # the turn has had one context, and its answer so far is one reply
     size: int  # tokens of the next request, estimated: the last as the gateway counted, and what was appended since
     cap: int  # `max_tokens` of the next request
     reply: Message  # the last one, with its `finish_reason`
@@ -602,8 +602,8 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     history = [{"role": "user", "content": "\n\n".join([said, *lines])}]
     had = [Had(None, read)] if read else []
     opens = {"history": Overwrite(history), "had": Overwrite(had), "passages": seen(had), "last": ""}
-    opens["first"] = not state["last"]
     return opens | {
+        "single": not state["last"],
         "mapped": state["mapped"] or bool(unopened),
         "offered": False,
         "card": card,
@@ -895,6 +895,7 @@ def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
             return ends
         size = state["size"] + turn.tokens(len(text))  # what may be repaired is the last that the model reads
         return ends | {
+            "single": False,
             "size": size,
             "reply": worded(text),
             "history": Overwrite([*state["history"][:-1], back(worded(text))]),
@@ -923,11 +924,11 @@ def after_model(state: State) -> str:
 
 
 def settled(turn: Turn, state: State) -> bool:
-    """Whether a draft is the answer without a second writing: in a turn of one context, where every mark of it holds
-    and it cites much of what was read (`ledger.settles`)."""
+    """Whether a draft is the answer without a second writing: one reply in a turn of one context, where every mark of
+    it holds and it cites much of what was read (`ledger.settles`)."""
     has, failed = weighed(turn, state["reply"]["content"])
     called, opening = (documents([one for one in state["had"] if bool(one.call) is by]) for by in (True, False))
-    return state["first"] and not failed and settles(has, called, opening)
+    return state["single"] and not failed and settles(has, called, opening)
 
 
 def after_complete(state: State, runtime: Runtime[Turn]) -> str:
@@ -980,7 +981,6 @@ def run(turn: Turn) -> Iterator[Step | TurnDelta | Answer]:
         "had": [],
         "passages": {},
         "mapped": False,
-        "first": True,
         "draft": "",
         "size": 0,
         "cap": turn.profile.limits.output_tokens,

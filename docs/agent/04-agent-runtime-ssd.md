@@ -109,7 +109,7 @@ A new profile kind, `agent`, bound per corpus like the others
 | `context.notes_chars` | the most the turn's notes may hold in the context an answer is written from at a budget's end | 160,000 |
 | `context.recall_chars` | the most the session's earlier turns may hold in an opening, and in the context an answer is written from (section 7.4) | 40,000 |
 | `context.nearest_chars` | the most the passages nearest to the question may hold in the opening of a turn; 0 leaves them out (section 7.4) | 20,000 |
-| `context.rewrite` | whether an answer is written once more in a context of its own (section 7.5); a profile without the key keeps the answer that the look ended with | `true` |
+| `context.rewrite` | whether an answer is written once more in a context of its own (section 7.5), but for a draft that holds as it is; a profile without the key keeps the answer that the look ended with | `true` |
 | `context.look_on` | whether a reply without a call is held against what is left before it ends the look (section 7.2); a profile without the key takes it as it comes | `true` |
 
 ```json
@@ -763,9 +763,9 @@ question already uses.
 
 ### 7.5 The answer and its grounding
 
-**The answer is written apart from the work**, where the profile says so (`context.rewrite`). What the model ends a
-turn with is then a draft, where the turn read passages. The answer is then asked for on a new history without tools:
-the question, the notes, every passage of the context as plain text, each under its reference and those of one document
+**The answer is written apart from the work**, where the profile says so (`context.rewrite`). What the model ends a turn
+with is then a draft, where the turn read passages. The answer is then asked for on a new history without tools: the
+question, the notes, every passage of the context as plain text, each under its reference and those of one document
 together, and the draft. [Measured] At the end of a long context a model of modest size left out much of what it had
 read, and no reminder there changed that; a context that holds the material alone did
 ([report](../reports/agent-service.md)). The draft is kept to for what it has right, since without it the newest of
@@ -775,14 +775,15 @@ sources, those of its included notes among them, as a model does that writes wha
 its document are one source there, and a passage named by its number alone is that passage: the check below has such a
 mark written out, and where that does not come and the text is left with less than half of the draft's sources, the
 draft is the answer after all. So this step adds to an answer and never loses one. It asks for no reasoning: [measured]
-in a long turn that often took the whole reply, and where it did not, the answers told no more for it (PL-209). Its
-repeat is that of section 6.3, and a text that keeps less than the draft is repeated as no answer is. Where a draft
-holds already, which is where every mark of it does and it cites half of the documents that the turn read, it is the
-answer as it is, and this step is left out: [measured] over recorded turns the second writing added nothing to such a
-draft. After a hand-off it never is. An answer after a hand-off is written so too, from the notes, which hold what the
-contexts before it read, and the passages of its own. Where the communities that the turn read in
-and the unopened ones are three or more, the request says in a few lines where on the map it read and what it left, so
-that the answer can say what it covers.
+in a long turn that often took the whole reply, and where it did not, the answers told no more for it on the mean
+(PL-209). Its repeat is that of section 6.3, which here is the same request, after a cut one with a higher cap; a text
+that keeps less than the draft is repeated as no answer is. Where a draft holds already, this step is left out and the
+draft is the answer: it is one reply in a turn of one context, every mark of it holds, and it cites half of the
+documents that the turn read. [Measured] Over recorded turns the second writing added nothing to such a draft on the
+mean. A draft put together of two replies, and one after a hand-off, is always written again. An answer after a hand-off
+is written so too, from the notes, which hold what the contexts before it read, and the passages of its own. Where the
+communities that the turn read in and the unopened ones are three or more, the request says in a few lines where on the
+map it read and what it left, so that the answer can say what it covers.
 
 1. The model's final text cites inline, by reference in navigation's forms: `[chunk:1203]`, `[document:<uuid>]`,
    `[community:7]`. A bracket holds one reference, or several separated by commas or semicolons, each a citation of its

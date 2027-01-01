@@ -28,9 +28,8 @@ def texts(had: list[Had]) -> dict[str, None]:
 
 
 def documents(had: list[Had]) -> dict[str, None]:
-    """The documents of those chunks."""
-    extracts = [extract for one in had for extract in one.result.extracts if "cut" not in extract]
-    return dict.fromkeys(extract["document"]["ref"] for extract in extracts)
+    """The documents that a context was given a text of, if only a part."""
+    return dict.fromkeys(extract["document"]["ref"] for one in had for extract in one.result.extracts)
 
 
 def glimpsed(had: list[Had]) -> dict[str, dict[str, Any]]:

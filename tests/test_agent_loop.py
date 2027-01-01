@@ -818,6 +818,7 @@ def test_an_answer_with_a_mark_that_fails_is_written_once_more() -> None:
     assert answered["content"] == UNREAD["message"]["content"] and line["role"] == "user"
     assert "not read: chunk:9." in line["content"] and "No tool can be called" in line["content"]
     assert asked(model)[-1] == ("none", 16_384)  # the answer may itself have needed the higher cap
+    assert "effort" not in last  # unlike a second writing it may reason: it has to find what each mark is to be
 
 
 def test_a_second_miss_is_stored_without_its_marks() -> None:

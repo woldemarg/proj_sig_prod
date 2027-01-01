@@ -66,6 +66,9 @@ def test_a_call_that_a_text_holds_is_known(text: str) -> None:
         "The page has a <search> box and a <map>{{ rows }}</map> [chunk:8].",
         'Nothing was found.\n\nI looked by `search {"query": "Alpha"}`',
         'Its file opens with {"search": {"fuzzy": 1, "query": "Alpha"}} and no more [chunk:8].',
+        'The file has:\n\n{"map": {"zoom": 4}, "title": "Overview", "query": "Alpha"}\n\n[chunk:8]',
+        'The file has:\n\n{"map": {"name": "base"}}\n\n[chunk:8]',  # another tool's argument
+        'The file has:\n\n{"search": {"fuzzy": true, "in": {"query": "Alpha"}}}\n\n[chunk:8]',
         'Settings:\n\n```json\n{\n  "map": {\n    "zoom": 4\n  },\n  "search": {"fuzzy": true}\n}\n```\n\n[chunk:8]',
         "So I looked:\n\n"
         + workspace.entry(CALLED)

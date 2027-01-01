@@ -378,10 +378,10 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   arguments, a line that begins with an object under a tool's name, or a tag of a tool's name before an object. A tool's
   name in a sentence, a call set as code inside a line, as the log and the headings of results have it, and a function
   of that name with arguments of its own are none; a call set as code that is all of the last line, as a model copies it
-  from there, is one, also with a stray word before it. With tools the model is told so and goes on; without them it is asked once
-  more, and then what stands for an empty reply stands for this one (the draft, the answer not repaired, or the turn's
-  failure). [Measured] Of the 8,669 answers that the runs before 2027 had stored the rule takes seven, each of them such
-  a text.
+  from there, is one, also with a stray word before it. With tools the model is told so and goes on; without them it is
+  asked once more, and then what stands for an empty reply stands for this one (the draft, the answer not repaired, or
+  the turn's failure). [Measured] Of the 8,669 answers that the runs before 2027 had stored the rule takes seven, each
+  of them such a text.
 - **An answer is taken where nothing is left** (`complete`). The loop names what is left by two things. A request with
   the question and the draft alone, without tools or reasoning and not streamed, asks for the parts of the question that
   have no answer; one that is cut or fails names none. And `ig_agent.unread` counts, for each thing that the turn looked
@@ -626,37 +626,39 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
 - **The answer is written in a context of its own**, where the profile's `context.rewrite` is on, as the shipped ones
   have it. Where its context read passages, or began after a hand-off with several notes, of which an opening shows the
   last that fit, the model's answer is a draft (`again`, `reason` `draft`, with the references that it cites and how
-  many of its marks fail, and none of its text): the question, the notes, every passage of
-  its context as plain text, by document and in the document's order, and the draft are sent once more, and that reply
-  is the answer. [Measured] At the end of a long context the model of 26 billion parameters left out what stood far
-  above, whatever it was told there; the draft keeps what it had right, the order of dated values first. The draft stays
-  where the passages do not fit beside it, where the gateway fails or is silent for longer than its client waits, or
-  where, asked for twice, the reply is no answer, cites nothing that holds or keeps less than half of what the draft and
-  its included notes cite: the same model sometimes wrote a call out as text there, which is no answer (section 7.2), or
-  what it would look for next. No such request asks for reasoning. [Measured] Of 17 of long turns that did 13 were cut in
-  the middle of it and 2 brought calls in words; without it all 17 brought an answer
-  ([report](../../reports/agent-service.md)). And of each of two models 40 that had ended by themselves with it were sent
-  again without: what they told of what was asked was 0.54 for 0.52 (the model of 26 billion parameters, in a ninth of
-  the tokens) and 0.56 for 0.56 (`claude-haiku-5-5`), none was cut, and of the passages that they cite the share that
-  bears on the question was 89 % for 92 % and 79 % for 83 %. A passage and its document are one source in that count, whichever of them
-  a text names, and a passage named by its number alone, `[88]`, is that passage where the session read it: such a mark
-  fails the check of section 7.4, which has it written out. (A number that can be a year is text there and here.) Where
-  the repair does not mend them and the text is left with less than half of the draft's sources, the draft is the answer
-  after all. After a hand-off the notes hold what the contexts before it read, and the answer is written from them and
-  the passages at hand. A line of a passage that begins as a title or a reference does there is quoted (`> `), so that
-  no text of a corpus stands as another document's. No passage says where on the map it lies, so where the communities
-  that the turn read in and the unopened ones are three or more together (section 7.2), a block of 600 characters at
-  most does: how many passages it read in the six largest of them, and how many it was given of the unopened ones. It
-  names places by their titles and no source by its reference, and asks for nothing. [Measured] Over recorded turns 60
-  and 63 of 64 wide ones would have it, and 13 and 16 of 32 about one fact, which a search takes over several
-  communities too.
-- **A draft that holds is the answer as it is** (`ledger.settles`), and nothing is written again: in a turn of one
-  context, where each mark of it holds and it cites a document at the least and half of the documents that the turn read.
-  Of the passages that a turn opens with, which no one asked for, those documents count that the draft cites. What such a
-  draft leaves out a second writing left out too: [measured] over the recorded turns of two models it ends 54 of 64 about
-  one fact and 96 of 198 wide ones in the window of 64,000 tokens, and 18 of 32 wide ones in that of 200,000, and no
-  model tells less of what was asked. Any draft whose marks hold would end more, and the model of 26 billion parameters
-  then tells less. After a hand-off the draft is always written again: its context has not read what the notes hold.
+  many of its marks fail, and none of its text): the question, the notes, every passage of its context as plain text, by
+  document and in the document's order, and the draft are sent once more, and that reply is the answer. [Measured] At
+  the end of a long context the model of 26 billion parameters left out what stood far above, whatever it was told
+  there; the draft keeps what it had right, the order of dated values first. The draft stays where the passages do not
+  fit beside it, where the gateway fails or is silent for longer than its client waits, or where, asked for twice, the
+  reply is no answer, cites nothing that holds or keeps less than half of what the draft and its included notes cite:
+  the same model sometimes wrote a call out as text there, which is no answer (section 7.2), or what it would look for
+  next. An answer that is written over a draft is asked for without reasoning, the first time too. [Measured] Of 17 such
+  requests of long turns that asked for it 13 were cut in the middle of it and 2 brought calls in words; without it all
+  17 brought an answer ([report](../../reports/agent-service.md)). And of each of two models 40 that had ended by
+  themselves with it were sent again without: on the mean what they told of what was asked was 0.54 for 0.52 (the model
+  of 26 billion parameters, in a ninth of the tokens) and 0.56 for 0.56 (`claude-haiku-5-5`), none was cut, and of the
+  passages that they cite the share that bears on the question was 89 % for 92 % and 79 % for 83 %. A passage and its
+  document are one source in that count, whichever of them a text names, and a passage named by its number alone,
+  `[88]`, is that passage where the session read it: such a mark fails the check of section 7.4, which has it written
+  out. (A number that can be a year is text there and here.) Where the repair does not mend them and the text is left
+  with less than half of the draft's sources, the draft is the answer after all. After a hand-off the notes hold what
+  the contexts before it read, and the answer is written from them and the passages at hand. A line of a passage that
+  begins as a title or a reference does there is quoted (`> `), so that no text of a corpus stands as another
+  document's. No passage says where on the map it lies, so where the communities that the turn read in and the unopened
+  ones are three or more together (section 7.2), a block of 600 characters at most does: how many passages it read in
+  the six largest of them, and how many it was given of the unopened ones. It names places by their titles and no source
+  by its reference, and asks for nothing. [Measured] Over recorded turns 60 and 63 of 64 wide ones would have it, and 13
+  and 16 of 32 about one fact, which a search takes over several communities too.
+- **A draft that holds is the answer as it is** (`ledger.settles`), and nothing is written again: one reply in a turn of
+  one context, where each mark of it holds and it cites a document at the least and half of the documents that the turn
+  read, if only in part. Of the passages that a turn opens with, which no one asked for, those documents count that the
+  draft cites. What such a draft leaves out a second writing left out too, on the mean: [measured] over the recorded
+  turns of two models it ends 54 of 64 about one fact and 96 of 198 wide ones in the window of 64,000 tokens, and 18 of
+  32 wide ones in that of 200,000, and no model tells less of what was asked. The window of 32,000 was not read. Any
+  draft whose marks hold would end more, and the model of 26 billion parameters then tells less. A draft put together of
+  two replies is always written again, since no model wrote it as one, and so is one after a hand-off: its context has
+  not read what the notes hold.
 - **An answer at a budget's end** is written so too, over a draft only where one was sent back (section 7.2), and from
   as many of the passages as fit. The
   notes stand before them, within `context.notes_chars`: whole, those the turn wrote, the first one first, and after

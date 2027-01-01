@@ -43,7 +43,7 @@ flowchart LR
     CO -->|"something is"| MD
     CO -->|"the context is full"| FD
     CO -->|"nothing is"| RW["rewrite<br/>from the passages and the draft, no tools"]
-    CO -->|"the same, and it<br/>read no passage"| CK
+    CO -->|"the same, and it<br/>read no passage, or<br/>its draft holds"| CK
     RW --> CK["check<br/>the sources, against the ledger"]
     AN --> CK
     CK -->|"a mark fails, once"| RP["repair<br/>the answer again, no tools"]

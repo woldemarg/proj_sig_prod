@@ -606,14 +606,13 @@ OF_B = says("Of B [chunk:2].")
 BOTH = "Of A [chunk:1].\n\nOf B [chunk:2]."
 
 
-@pytest.mark.usefixtures("unsettled")
 def test_what_was_sent_back_stands_beside_what_is_found_after_it() -> None:
     _, kept = turned(model := Model(NAMED, DRAFT, ALL, MORE, OF_B, ALL), on(), having({"A": 3}))
     assert kept.answer and kept.answer.text == BOTH
     assert BOTH in last(model, 5)  # and that is what the check is asked of
     model = Model(NAMED, DRAFT, ALL, READS[0], OF_B, ALL, says("I will look on."))
     _, kept = turned(model, on(context={"rewrite": True}), having({"A": 3}))
-    assert BOTH in last(model, 6) and kept.answer and kept.answer.text == BOTH
+    assert BOTH in last(model, 6) and kept.answer and kept.answer.text == BOTH  # put together, so written once more
 
 
 OF_B_CUT, OF_B_WRITTEN = says("Of B [chunk:2], and", "length"), says('Of B [chunk:2].\n\nsearch {"query": "B"}')

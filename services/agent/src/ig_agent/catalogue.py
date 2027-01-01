@@ -678,7 +678,7 @@ ALONE = re.compile(rf"(?:\w+\s+)?({QUOTED.pattern})")  # a line of it, where one
 def writes(tools: list[dict[str, Any]]) -> Callable[[str], bool]:
     """What tells whether a text writes out a call of one of the `tools`, which nothing runs: a tool's name with an
     argument of its own, a line that begins with a tool's name and an object, an object that names a tool and its
-    arguments, or one that begins a line and has under a tool's name an object with some tool's argument; a tag of a
+    arguments, or one that begins a line and has under a tool's name an object with an argument of that tool; a tag of a
     tool's name that opens an object, and a tag of calls that opens any, since a model makes tools up too. A tool's name
     in a sentence is none, and a call that is set as code inside a line is told of; but one that is the whole of the
     last line, as a model copies it from its log, is written, also where a word strayed before it."""
@@ -688,6 +688,7 @@ def writes(tools: list[dict[str, Any]]) -> Callable[[str], bool]:
         rf"""{name}(?:\(\s*(?:{keys})\s*=|["']?\s*+(?:[:(]\s*+)?\{{\s*["'](?:{keys})["']\s*:)"""
         for name, keys in own.items()
     )
+    under = "|".join(rf"""{name}"\s*+:\s*+\{{(?=[^`{{}}]{{0,400}}?"(?:{keys})"\s*+:)""" for name, keys in own.items())
     forms = (
         rf"(?<![\w.])(?:(?:default_api|functions)\.)?(?:{called})",  # as code of some models has it
         rf"""^[ \t]*+(?:{names})\s*+\{{\s*["']\w+["']\s*:""",  # an argument may be made up where its line is a call
@@ -696,7 +697,7 @@ def writes(tools: list[dict[str, Any]]) -> Callable[[str], bool]:
         rf"\bcall:(?:{names})[({{]",
         rf"""<(?:\w+:)?invoke name=["'](?:{names})\b""",
         rf'"name"\s*:\s*"(?:{names})"\s*,\s*"(?:arguments|parameters|input)"',
-        rf"""^[ \t]*+(?:\[\s*+)?\{{\s*+"(?:{names})"\s*+:\s*+\{{(?=[^`]{{0,400}}?"(?:{some})"\s*+:)""",
+        rf"""^[ \t]*+(?:\[\s*+)?\{{\s*+"(?:{under})""",
     )
     call = re.compile("|".join(forms), re.MULTILINE)
 
