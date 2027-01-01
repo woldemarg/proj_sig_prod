@@ -1,0 +1,10 @@
+[
+  {"id": "overview-1", "kind": "overview", "language": "en", "rubrics": [], "sha256": "f18b5898bcd093d5f491a5c0c3a0f48c21d5cc5415585f2675b4b05db3c69694"},
+  {"id": "overview-2", "kind": "overview", "language": "uk", "rubrics": [], "sha256": "462ff5e16d7df19e2a0dd360c2c86802e4ff3fb90bdaaa6a8f48960965b6e823"},
+  {"id": "overview-3", "kind": "overview", "language": "en", "rubrics": ["g0-t01", "g0-t25"], "sha256": "7291b4b227f5d7fc95b5a2dc5d15f128e06b94ecb409b52ccd0a52a0ba859fea"},
+  {"id": "overview-4", "kind": "overview", "language": "uk", "rubrics": ["g2-t10", "g2-t12", "g2-t15"], "sha256": "e21e675ce1a6fc3f86a7526d587bf06292e8f4ebc0c1ce85183c08cd6a897c06"},
+  {"id": "branches-1", "kind": "multi-branch", "language": "en", "rubrics": ["g0-t06", "g0-t23", "g0-t36"], "sha256": "591ec200c866bded39e3f161f06a65666fbbc803e33ce3d3e5de9c2245218c27"},
+  {"id": "branches-2", "kind": "multi-branch", "language": "uk", "rubrics": ["g0-t14", "g0-t28", "g0-t31"], "sha256": "dae64abda312ea57e177913f8e1541b5369bcc7711aaf4f665cb73fbb510a628"},
+  {"id": "branches-3", "kind": "multi-branch", "language": "en", "rubrics": ["g0-t02", "g0-t22", "g0-t27"], "sha256": "6f0f3281b24121151bccbee06770dc0082f35f7e13d4634bd3d4700fc0742171"},
+  {"id": "branches-4", "kind": "multi-branch", "language": "uk", "rubrics": ["g0-t11", "g0-t15", "g2-t11", "g3-t22"], "sha256": "735b48ec32a22f32472e4e675b2c1cf9abe0e59d0b712d9432550d37346ef825"}
+]

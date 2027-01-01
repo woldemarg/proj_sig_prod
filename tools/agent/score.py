@@ -229,7 +229,7 @@ def looked(question: Json, papers: dict[str, list[str]], where: Where, answer: J
     return {
         "documents": sum(cited.values()),
         "rubrics": [sum(map(bool, cited.values())), len(cited)],
-        "inside": [sum(ref in inside for ref in marks), len(marks)],
+        "inside": [sum(ref in inside for ref in marks), len(marks) if of else 0],  # of no rubric none is asked for
     }
 
 

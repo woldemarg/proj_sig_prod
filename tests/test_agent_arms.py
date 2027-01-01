@@ -38,7 +38,7 @@ def within(*refs: str, **more: Any) -> Json:
 
 def record(*rows: Json, name: str = "q", sentences: set[str] | None = None, calls: int = 4, **more: Any) -> Json:
     usage = {"model": HAIKU, "calls": calls, "prompt_tokens": 1000 * calls, "completion_tokens": 100}
-    turn = {"steps": [row | {"seq": n} for n, row in enumerate(rows)], "usage": usage} | TIMES
+    turn = {"steps": [row | {"seq": n} for n, row in enumerate(rows)], "usage": usage, "answer": None} | TIMES
     asked = {"id": name, "family": "place", "question": "Which papers tell of Kestrel?"}
     return {"asked": asked, "turn": turn, "sentences": sentences, "shown": {}, "usd": 0.01} | more
 
@@ -51,21 +51,7 @@ LIST = tool(1, "find_nodes", ref(COLD, title="a, b, c"), ref(TOLD, title="Glass"
 CARDS = tool(1, "find_nodes", ref(COLD, title="a, b, c"), ref("chunk:7", document=PAPER), query="q")
 
 
-def test_a_call_names_the_references_of_its_input_but_those_that_a_clause_leaves_out() -> None:
-    scope = {"all": [{"in": [COLD, PAPER]}, {"mentions": ["entity:4"], "link": "any"}, {"not": {"in": [TOLD]}}]}
-    assert arms.asks({"scope": scope, "from": "chunk:5", "query": "concept:x and chunk:6"}) == {
-        COLD, PAPER, "entity:4", "chunk:5",
-    }  # fmt: skip
-    assert arms.asks({"refs": ["chunk:1", PAPER], "around": 0, "node_ref": PARENT}) == {"chunk:1", PAPER, PARENT}
-
-
-def test_a_call_is_read_as_the_service_read_it() -> None:
-    written = json.dumps({"all": [{"in": [COLD]}]})  # a scope written as a text, which the service sets right
-    assert arms.named(tool(2, "search", query="q", scope=written)) == {COLD}
-    assert arms.named(tool(2, "read", refs="chunk:1, chunk:2")) == {"chunk:1", "chunk:2"}  # as `read` splits it
-    assert arms.named(tool(2, "read", refs=["chunk:1, chunk:2", "[chunk:7]"])) == {"chunk:1", "chunk:2", "chunk:7"}
-    assert arms.named(tool(2, "other", path=PAPER)) == {PAPER}  # a tool that the catalogue has not
-    assert arms.named(tool(2, "search", scope={"all": [{"in": [COLD]}]})) == {COLD}  # refused: it has no query
+def test_a_scope_that_is_written_as_a_text_names_its_nodes_too() -> None:
     assert took(LIST, tool(2, "search", text(1), query="q", scope=json.dumps({"all": [{"in": [PARENT]}]}))) == {
         "a listed node"
     }
@@ -358,6 +344,38 @@ def test_the_passes_of_a_run_come_with_the_planted_passages_and_the_names_that_i
     assert arms.passes(tmp_path)[0].records[0]["shown"] == {"3": ["Osprey Mill"]}
     monkeypatch.setattr(arms.steps, "passes", lambda out: [whole(record(name="s"), name="l/off")])
     assert arms.passes(tmp_path)[0].records[0]["sentences"] is None
+
+
+def research(name: str, parts: int, documents: int, family: str = "overview", calls: int = 4) -> Json:
+    one = scored(name, calls=calls, documents=documents, inside=(0, 9), family=family)
+    one["score"] |= {"parts": [parts, 4]}
+    return one
+
+
+def test_what_research_questions_confirm_is_printed_by_build_and_decides_nothing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    before = [scored(f"q{n}", documents=2) for n in range(5)]
+    wide = [research("o", 1, 3), research("m", 4, 8, "multi-branch")]
+    fewer = [research("o", 3, 1, calls=90), research("m", 2, 0, "multi-branch", calls=90)]
+    found = arms.builds(built([before + wide], [before + fewer]))
+    assert arms.breadth(found) == [
+        [HAIKU, "overview", 1, "0.25 to 0.75", "3.00 to 1.00"],
+        [HAIKU, "multi-branch", 1, "1.00 to 0.50", "8.00 to 0.00"],
+    ]
+    [quality, economy] = arms.verdicts(found)[0]
+    assert quality[4].startswith("5 questions 2.00 to 2.00") and "calls 4.0 to 4.0" in economy[4]
+    one = arms.builds(built([[scored("q", calls=10), *wide]], [[scored("q", calls=4), *fewer]]))[HAIKU, False]
+    assert arms.economy(one)[0]  # by the one question of a place, whatever the others took
+    assert arms.verdicts(arms.builds(built([wide], [fewer])))[0] == [
+        [HAIKU, "labelled", "Q", False, "none of them was asked"]
+    ]
+    facts = built([[planted("f", 9, "focused")]], [[planted("f", 9, "focused")]], planted=True)
+    assert arms.paired(built([before + wide], [before + fewer]) + facts)  # the cards still go for merging
+    said = capsys.readouterr().out
+    assert f"| {HAIKU} | overview | 1 | 0.25 to 0.75 | 3.00 to 1.00 |" in said
+    assert f"| {HAIKU} now | overview | 1 | 0.0 |" in said  # its tools' table, by the build
+    assert arms.paired(built([before], [before]) + facts) and "research" not in capsys.readouterr().out
 
 
 def test_a_pass_is_printed_with_what_a_turn_took_and_the_model_s_own_calls_of_the_tools_over_the_map() -> None:

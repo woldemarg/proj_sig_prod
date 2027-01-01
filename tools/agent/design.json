@@ -45,8 +45,9 @@
   },
   "steps": {"ks": [2, 3, 4], "saved": 0.1, "lost": 0.02, "recall": 0.01, "ending": 2},
   "arms": {"turns": 3, "saved": 0.15, "dearer": 1.1},
+  "research": {"part": 0.05, "home": 0.2, "communities": 3},
   "spend": {
-    "package": "N3", "cap": 12,
+    "package": "N4", "cap": 10,
     "first": {
       "claude-haiku-5-5": {"agent": 0.02, "baseline": 0.003},
       "claude-sonnet-5-5": {"agent": 0.08, "baseline": 0.05},

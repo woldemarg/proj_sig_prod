@@ -38,6 +38,7 @@ a paid model), how long and how much the last one took, and its last result with
 | Places | do a few nodes of the map hold what a question asks for, and can the agent's tools name them | `demos/lifelong` with `suites/lifelong-places`; `suites/agent-cases`; `suites/agent-cases-2` | [below](#places) |
 | Narrow subjects | does a way of search find what is told in other words, and lead to its places on the map | `suites/agent-cases-2`; `demos/lifelong` with `suites/lifelong-places` | [below](#narrow-subjects) |
 | The agent over a real corpus | where do its answers look: do they cite the documents of the subject that is asked about | `demos/lifelong` with `suites/lifelong-places` | [below](#the-agent-over-a-real-corpus) |
+| Research over a real corpus | do its answers to wide questions confirm the parts of the map that the questions are about | `demos/lifelong` with `suites/lifelong-research` | [below](#research-over-a-real-corpus) |
 
 These stay beside their programs, with data and rules of their own, and get this line in place of a card:
 
@@ -349,7 +350,7 @@ its answers cite. It says nothing of whether an answer is right.
 
   ```text
   IG_ADMIN_DATABASE_URL=<administrator> \
-      uv run python tools/agent/labelled.py begin <corpus> evals/demos/lifelong/set evals/runs/<run>
+      uv run python tools/agent/labelled.py begin <corpus> evals/demos/lifelong/set evals/runs/<run> [<suite>]
   uv run python tools/agent/labelled.py run <corpus> <model> <spend.csv> evals/runs/<run> <arm>
   uv run python tools/agent/labelled.py read evals/runs/<run>
   ```
@@ -369,6 +370,29 @@ its answers cite. It says nothing of whether an answer is right.
   behind. `find_nodes` is called in 14 and 15 of Haiku's 18 turns where in 10 and 10, and in 9 and 11 of the other's
   where in 12 and 9 ([report](../docs/reports/graph-exploration.md#how-the-turns-went-to-the-map)).
 
+### Research over a real corpus
+
+Whether the agent explores the map by itself: wide questions, whose answers are held against the parts of the map that
+was served when the run began ([plan](../docs/plans/graph-navigation.md), N4.1). It says nothing of whether an answer
+is right.
+
+- **Data.** Eight questions, half of them in Ukrainian, kept as those of [Places](#places) are: the codes, the kind and
+  the text's hash in `suites/lifelong-research/questions.json`, the texts beside the ignored set. Four **overviews** ask
+  what the large parts of the collection, or of one area of it, are and what the documents of each tell. Four
+  **multi-branch** questions ask of three or four rubrics at once, whose documents lie in three communities at the
+  least.
+- **What is counted.** The parts that a question looks for are taken from the served map as the run begins, by
+  `design.json`'s `research`: the domains, or an area's communities, that hold 5 in 100 of the passages, and the
+  communities in which a fifth of a rubric's documents lie. An answer confirms a part where it cites a passage or a
+  document that lies there; a part that it only names is counted apart, since the map that opens a turn names every
+  domain. Beside them: the documents of the rubrics that it cites, and how the model went over the map, which are the
+  nodes that it entered by a list, went down, up or sideways to from another, and read passages by.
+- **Commands.** Those of [the agent over a real corpus](#the-agent-over-a-real-corpus), with `lifelong-research` for
+  `<suite>`. The run's folder gains `map.json`, where each passage and document lies.
+- **Without the entity layer.** Two questions of each kind, those with the smallest hashes, are asked of a copy of the
+  corpus in which there are no entities, as where an extractor found none: the nodes of the map, their sizes, borders
+  and descriptions are the same, and no card, search or facet has a name.
+
 ### The steps of recorded turns
 
 What the turns of earlier runs did, counted ([plan](../docs/plans/graph-exploration.md), N3.3). No model is asked
@@ -379,8 +403,9 @@ and nothing is written.
   `uv run python tools/agent/steps.py evals/runs/<run> ... --checked evals/runs/<run> ... [--beside evals/runs/<run> ...] [--counted evals/runs/<run> ...] [--twice evals/runs/<run> evals/runs/<run>]`.
   It prints what each call of the model was; how the nodes that `find_nodes` listed were entered; the steps that gave
   their context nothing (`tools/agent/idle.py`); what ending a look after two, three or four of them running would
-  save and lose; and what two passes of one build differ by. It ends with 0 where such a number holds on the first
-  runs and on those after `--checked`, by `design.json`'s `steps`. The runs after `--beside` decide nothing, and
+  save and lose; what two passes of one build differ by; and how the model worked with its tools, as
+  [below](#two-builds-read-together). It ends with 0 where such a number holds on the first runs and on those after
+  `--checked`, by `design.json`'s `steps`. The runs after `--beside` decide nothing, and
   those after `--counted` are left out of what ending a look would cost.
 - **Cost and time.** Seconds, 0 USD.
 - **Last result** (2026-12-31, the recorded passes of A5H, N1 and N2 on both models): no number holds. In
@@ -414,6 +439,12 @@ after ([plan](../docs/plans/graph-exploration.md), N3.6). No model is asked and 
   with labels down by 15 in 100, for no more tokens) and no harm (on the questions of one fact, recall no more than
   0.03 lower and the model's calls no more than 1.1 times what they were). It ends with 0 where no harm holds on every
   model and none is behind.
+- **The tools, by both programs** (`tools/agent/telemetry.py`). By model and family of questions, of each tool: the
+  share of the turns in which the model calls it and its calls a turn; the shares of calls refused and repeated; and
+  the share that came to something, which is a later call that reads a passage by what a tool over the graph gave, or
+  an answer or a note that cites what a search or a reading gave first. And of the documents that the answers cite, the
+  share that the turn's opening, a plain search, the graph, an entity or the session's earlier turns gave first. They
+  decide nothing, and no number of calls is asked of a model.
 - **Cost and time.** Seconds, 0 USD. The 360 turns that it read last cost 7.80 USD.
 - **Last result** (2026-12-31), the build before a node's card and the one with it, which is on a branch and not
   merged, two passes of each on both models
