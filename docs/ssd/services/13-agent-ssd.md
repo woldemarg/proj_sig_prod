@@ -92,12 +92,12 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Version 1 is the
 text that the third gate was read under, and the rule holds from there. Every profile offers `notes`: what a turn leaves
-a context with is in them. The two for the larger windows offer all nine tools, which take 21,492 characters with
-version 3 of the text, or 9,769 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
+a context with is in them. The two for the larger windows offer all nine tools, which take 21,502 characters with
+version 3 of the text, or 9,774 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
 `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,115 characters,
-5,961 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-64k`, 49 tokens. A
+5,961 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-64k`, 45 tokens. A
 corpus stays on the profile that it is bound to, whose turns have the tools of this release: so a longer tool has the
-least room of any profile that was shipped, 6 tokens under version 2 of `window-64k`, and past that a corpus on that
+least room of any profile that was shipped, 2 tokens under version 2 of `window-64k`, and past that a corpus on that
 profile would be refused its turns until it is bound anew. That is so of version 1 of `window-32k`, whose opening map was
 of 3,000 characters. In the larger windows one of version 1 fits too, and its text is the same to the letter, and its answer is the one that the model ends its look with, as before; the
 tools and the rest of the loop are those of this release, so its turns differ from those of the release before. Version
@@ -200,9 +200,9 @@ same tools for another agent would copy nothing of it.
 | `find_entities` | `POST /entities:search` | `total` | `entities`: `ref`, `name`, `label`, `match`, `chunks` (in a scope), the two degrees, `anchor_status`; `status` and `became` of one that is not active |
 | `find_nodes` | `POST /nodes:search` | `mode_used`, `total`, `truncated`, `left_out` | `nodes`: the leading ones by their cards, `ref`, `title`, five leading `terms`, `size`, `state`, `lead`, `names`, `score`, `community`, `domain`, `concepts`, `passages`; the others by a line, `ref`, `title`, `size`, `score` and the community next above |
 | `facet` | `POST /chunks:facet` ([07 §7.6](07-navigation-ssd.md#76-the-facet)), the whole corpus where no scope is given | `total`, `truncated`, `next_cursor` | `items`: `ref` with what it is called, `chunks`, `share`, `of_item`, and what the dimension adds |
-| `map` | `GET /map`; for the top also `GET /status/documents` and `GET /status/entity-types` | `corpus` (the top): its documents, chunks, dates, kinds and types of entity; `left_out`, what a form less than the fullest leaves out | `nodes`, and `borders` between them, the strongest first |
+| `map` | `GET /map`; for the top also `GET /status/documents` and `GET /status/entity-types` | `corpus` (the top): its documents, chunks, dates, kinds and types of entity; `left_out`, which nodes come without their cards | `nodes`, whole, by cards or by lines, and `borders` between them, the strongest first |
 | `describe` | `POST /nodes/{node_ref}/summary`, then `GET /nodes/{node_ref}` | the node's title, size, place and state | the `text`, its `sources` by the numbers of its marks, `coverage`, `links`; `terms`, `passages` and `entities` of the passport, `at_least` where these are not all |
-| `neighbors` | `GET /nodes/{node_ref}/neighbors` | `relation` | `nodes`: `ref`, `title`, `size`, `weight` |
+| `neighbors` | `GET /nodes/{node_ref}/neighbors` ([07 §7.4](07-navigation-ssd.md#74-bounded-expansion)) | `relation`, `left_out` | `nodes`: as those of `find_nodes`, with the `weight` of the tie in the place of `score`, `domain` and `concepts`, and without `names`; of an entity's, `ref`, `title` and `size` |
 
 `scope_size` and `resolved` come first wherever a scope or a `parent` is given. An item names itself in `ref`, and what
 a node is called is its title or, without one, its three leading terms.
@@ -226,6 +226,15 @@ a node is called is its title or, without one, its three leading terms.
   first eight where there are others to take the places; the rest follow in their order. [Measured] On the lists above the first eight topics lie in 4.5
   communities at the mean and not in 3.8. Communities and domains, which lie in none, and the topics of one community
   keep their order.
+- **A node's neighbours and a level of the map by the same rule** (PL-207). `neighbors` lists topics and communities as
+  `find_nodes` does, the strongest ties first. `map` gives all its nodes whole where they fit beside the ten strongest
+  of the borders; else the largest come by a brief card each, as many as fit, and every other by a line, and then as
+  many more borders as there is room for. A brief card is that of a list, with the titles of two of the node's documents
+  for the passages, which the map does not have. Where not even the lines fit, the largest nodes are given. [Measured]
+  Over the 25 domains of a real corpus and 217 borders: at the 11,600 characters that open a turn of `window-64k`, 17
+  domains come by cards and 8 by lines beside 15 borders, where one form for all gave each a line and the borders three
+  quarters of the room. At 8,000 characters each of its 62 communities shows eight topics or more by cards, or all that
+  it has; 26 had none.
 - **The passages on a card are samples.** They are references that the result gave, so that the model may read them, and
   the description of the tool says that they are two to enter by. A call that repeats a list of nodes is told to ask in
   other words and not to read them.
@@ -312,18 +321,18 @@ a node is called is its title or, without one, its three leading terms.
 - **The bound.** A result, a failure among them, is one line of JSON, and that line after it, of at most the characters
   it is called with, which are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many
   items fit and what makes room; a page of `facet` is asked for again as long as what fits, three times at most, so that
-  its cursor goes on from the last item shown, and where not one fits it gives none. `map` comes in the fullest of three
-  forms that fits, and a description loses the names of its entities first, then its passages and entities, then all but
-  its text, and only then a part of that. Of the references read as others, each with all it became, a result shows the
-  first ones, at most twenty and at most a quarter of its bound, and their number; a document's title is cut at 200
-  characters. A reading is not cut: navigation is asked for nine tenths of the bound, the rest being for the JSON around
-  the text, and where that takes more, as around many short extracts, for less, three times at most and the last time
-  for less than half in proportion, since the JSON around one text does not shrink with it (`too_large` where even that
-  does not fit). So `left` and `next` say where to read on, and where the room and not the model's own `max_chars` ended
-  the reading, `cut` says that fewer references or calls leave more for each. In one case the rest of a text is not reached so: navigation cuts
-  a first chunk that is longer than the whole budget and goes on after it ([07 §7.8](07-navigation-ssd.md#78-reading)).
-  There `cut` says that the chunk is to be read alone with more room. A chunk that was asked for and had no room is among
-  the references that the result gave, unread.
+  its cursor goes on from the last item shown, and where not one fits it gives none. Of the map's nodes cards go before
+  a node does, as above, and a description loses the names of its entities first, then its passages and entities, then
+  all but its text, and only then a part of that. Of the references read as others, each with all it became, a result
+  shows the first ones, at most twenty and at most a quarter of its bound, and their number; a document's title is cut
+  at 200 characters. A reading is not cut: navigation is asked for nine tenths of the bound, the rest being for the JSON
+  around the text, and where that takes more, as around many short extracts, for less, three times at most and the last
+  time for less than half in proportion, since the JSON around one text does not shrink with it (`too_large` where even
+  that does not fit). So `left` and `next` say where to read on, and where the room and not the model's own `max_chars`
+  ended the reading, `cut` says that fewer references or calls leave more for each. In one case the rest of a text is
+  not reached so: navigation cuts a first chunk that is longer than the whole budget and goes on after it ([07
+  §7.8](07-navigation-ssd.md#78-reading)). There `cut` says that the chunk is to be read alone with more room. A chunk
+  that was asked for and had no room is among the references that the result gave, unread.
 - **A description that is not there is written on request**, and the tool waits for it: it reads the node again every
   two seconds, for as long as `limits.describe_seconds` and the turn's time allow, or until the turn is cancelled. Then
   the node answers by its passport with `state: generating`, and so does one whose text cannot be written: with `why`

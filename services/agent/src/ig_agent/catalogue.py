@@ -608,10 +608,10 @@ TOOLS = {
     ),
     "map": Tool(
         Map,
-        "Show the top of the collection's map, or with `parent` the parts of a community: of each its size, title,"
-        " leading terms, and its entities by type with their `density`, the mentions a chunk; `left_out` says what a"
-        " short room left no place for. `borders` are the ties between those shown, the strongest first. The numbers of"
-        " a community count a passage once for each of its topics that holds it: `facet` counts passages.",
+        "Show the top of the collection's map, or with `parent` the parts of a community: what each is about, its size"
+        " and its entities by type, `density` being their mentions a chunk; the smaller come by a line where `left_out`"
+        " says so. `borders` are the ties between those shown, the strongest first. The numbers of a community count a"
+        " passage once for each of its topics that holds it: `facet` counts passages.",
         map_,
     ),
     "describe": Tool(
@@ -625,8 +625,8 @@ TOOLS = {
     "neighbors": Tool(
         Neighbors,
         "List what a node is tied to: the communities that border a community and the topics near a topic, the closest"
-        " first; the entities named together with an entity, in no order: which of them matter most, `facet` by"
-        " `entity` tells in a scope that mentions it.",
+        " first, `passages` being two samples of each; the entities named together with an entity, in no order: `facet`"
+        " by `entity` in a scope that mentions it tells which matter.",
         neighbors,
     ),
 }

@@ -190,10 +190,10 @@ first answered the questions of the second and the third inner gate, the two oth
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
 | tokens to spare under rule 1 | 8,182 | 545 | 27 |
-| `F`: the tools and the system text, in tokens | 9,769 | 9,769 | 5,961, with four tools of the nine |
-| tokens to spare under rule 2 | 39,958 | 49 | 111 |
-| tokens to spare under rule 3 | 68,685 | 6,595 | 1,766 |
-| the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
+| `F`: the tools and the system text, in tokens | 9,774 | 9,774 | 5,961, with four tools of the nine |
+| tokens to spare under rule 2 | 39,954 | 45 | 111 |
+| tokens to spare under rule 3 | 68,681 | 6,590 | 1,766 |
+| the card of 25 domains (section 7.4) | whole, its edges cut | 17 by cards, 8 by lines | the 21 largest by lines |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full
   step.
@@ -644,23 +644,25 @@ What the model has in front of it at any step:
 **The opening is bounded.** [Measured] On the corpus of the lifelong demo, read on 2026-12-24 with 17 of its 20 domains
 described, the card of a domain is 1,111 characters at the median as compact JSON, a lead of 277 and entity counts of
 491 among them. The 20 domains hold 21,500 characters and the 114 edges between them 11,300: 32,800 together, some
-15,000 tokens before the first step at the starting `chars_per_token`. So the card comes in the fullest of three forms
-that fits `context.card_chars`:
+15,000 tokens before the first step at the starting `chars_per_token`. So each domain comes as fully as
+`context.card_chars` allows (PL-207):
 
-- **whole**: of each node its reference, size, title, terms, entity counts with their leading names, lead, document
-  titles and state;
-- **brief**: the same without the names, the lead, the document titles and the state: about 600 characters a domain,
-  11,400 for the 20;
-- **a list**: each node's reference, size and title: about 110 (computed).
+- **whole**, where all do: of each node its reference, size, title, terms, entity counts with their leading names, lead,
+  document titles and state;
+- else **by a card**, the largest domains, as many as fit: reference, title, five terms, size, state, the lead cut to
+  160 characters, the leading names of the leading types and the titles of two documents: about 560 characters a domain;
+- and **by a line** each of the others: reference, size and title, about 90.
 
-With each form come the strongest of the borders that still fit, and how many there are. A title is a node's own or,
-without one, its three leading terms. If the list does not fit either, the largest nodes that fit are given with their
-number of all, and `left_out` names the borders too. The card is the result of the tool `map` for the top, cut to the
-card's bound. A result of `map` has a bound of its own, so where the card is the larger of the two `map` gives no more
-of the top, and what a form left out comes from `describe`. A turn reads the card once. A fresh context after a hand-off
-opens with the same one, where it fits beside the notes, and, where the graph has moved since it was read, the line that
-says so. The index comes as its newest lines within `context.index_chars`, with a count of the older notes by folder;
-`notes` shows it whole and searches it.
+Room is kept first for the ten strongest borders, and what is left at the end goes to more of them, with how many there
+are. [Measured] Of the 217 borders of a corpus of 25 domains the ten strongest hold a third of the weight in 610
+characters; 29,800 characters hold all 25 whole, and 11,600 hold 17 by cards. A title is a node's own or, without one,
+its three leading terms. If the lines do not fit either, the largest nodes that fit are given with their number of all,
+and `left_out` names the borders too. The card is the result of the tool `map` for the top, cut to the card's bound. A
+result of `map` has a bound of its own, so where the card is the larger of the two `map` gives no more of the top, and
+what a card or a line left out comes from `describe`. A turn reads the card once. A fresh context after a hand-off opens
+with the same one, where it fits beside the notes, and, where the graph has moved since it was read, the line that says
+so. The index comes as its newest lines within `context.index_chars`, with a count of the older notes by folder; `notes`
+shows it whole and searches it.
 
 **A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`, by their numbers and in the
 order they were asked. The last that was answered comes with its answer, cut at half of the bound; of the others there

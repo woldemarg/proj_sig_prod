@@ -137,6 +137,10 @@ def sized(answer: dict[str, Any], bound: int) -> tuple[dict[str, Any], dict[str,
     return head, {f"scope_{name}": count for name, count in size.items()}, others
 
 
+def cut(shown: int, every: int, name: str, more: str) -> str:
+    return f"{shown} of {every} {name} fit: {more}"
+
+
 def fitted(
     head: dict[str, Any], name: str, items: list[dict[str, Any]], bound: int, more: str = NARROWER
 ) -> tuple[str, int]:
@@ -147,7 +151,7 @@ def fitted(
         return whole, len(items)
 
     def first(shown: int) -> str:
-        return spelt(head | {"cut": f"{shown} of {len(items)} {name} fit: {more}", name: items[:shown]})
+        return spelt(head | {"cut": cut(shown, len(items), name, more), name: items[:shown]})
 
     room = bound - len(first(0)) - len(str(len(items)))  # what the number of those shown may take
     shown = sum(end <= room for end in accumulate(len(spelt(one)) + 1 for one in items))

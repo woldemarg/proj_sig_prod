@@ -252,10 +252,12 @@ Orientation. The top of the hierarchy, or the parts of one node.
 
 [Existing] `GET /map` gives all of it but `corpus`, and [07
 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy) defines the fields;
-the tool sends no `bbox` and no `limit`: the bound of its result chooses among three forms, as for the card. How the
-model reads them: `entity_counts` answers "where are the entities of this type concentrated" for a whole level in one
-call; `entities` grows with a node, and `density`, the type's mentions per chunk of the node, is the figure to compare
-nodes by; `edges` are `BRIDGES` between the returned nodes, heaviest first.
+the tool sends no `bbox` and no `limit`: the bound of its result says how many of the nodes come whole, by a card and by
+a line, as for the card that opens a turn. A level needs no pages: [measured] the largest community of a real corpus has
+49 topics, and the bound of one call holds a line for each beside the cards. How the model reads the fields:
+`entity_counts` answers "where are the entities of this type concentrated" for a whole level in one call; `entities`
+grows with a node, and `density`, the type's mentions per chunk of the node, is the figure to compare nodes by; `edges`
+are `BRIDGES` between the returned nodes, heaviest first.
 
 **A map without descriptions.** [Existing] A node has a `title` and a `lead` only once it is described: by default the
 domains are, in advance, and nothing below them; under a profile of version 2, or a corpus that binds none, there is no
@@ -271,7 +273,7 @@ extractor marks ([Existing] `GET /status/entity-types`; a corpus may have types 
 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile)). A kind of thing that has no type among them has no
 entities: it is found by its subject and its words, and listed by reading: `find_nodes`, then `read` in the leading
 topics, on with `from`. `kinds` holds the twelve kinds with most documents and `other_kinds` the number of the rest, so
-the line is bounded whatever a loader wrote. In a card the facts are one line, kept in each of its forms.
+the line is bounded whatever a loader wrote. In the card that opens a turn the facts are one line, always kept.
 
 The document facts are read from `GET /status/documents`, an operation beside `GET /status/entity-types`.
 [Existing] The page polls `GET /status` for progress ([07
@@ -282,7 +284,7 @@ does. The documents counted are those that hold a current chunk, the ones an emp
 with no index and no stored count ([Measured] 0.06 s over 44,000 chunks); kept beside the watermarks when a corpus makes
 the count slow.
 
-The card a turn opens with is this result for the top level, in the fullest form the profile's
+The card a turn opens with is this result for the top level, as full as the profile's
 `context.card_chars` allows ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)).
 
 ### 5.2 `describe`
@@ -516,9 +518,11 @@ A node's links in the graph.
 [Existing] as built ([07 §7.4](../ssd/services/07-navigation-ssd.md#74-bounded-expansion)). The node's kind says which
 link is meant: `BRIDGES` from a community, to learn which ones border it; `RELATED_TO` from a concept; `CO_MENTIONED`
 from an entity, which has no weight, so `facet` by `entity` over the entity's chunks is the weighted form of the same
-question. Each node's title or name comes with the answer, as its `label` (T5). A walk over other links or of more than
-one step (`GET /subgraph`) is not offered: `facet` in a scope and `read` lead from a node to its entities, documents and
-text.
+question. Each node's title or name comes with the answer, as its `label` (T5). A topic or a community among the
+neighbours comes with its `card` as well: what `find_nodes` shows of a node, two passages to enter it by among it, less
+the names of entities (PL-207). So the model goes from a node to one beside it and on to its texts by what they are
+about, also where an extractor found no entity. A walk over other links or of more than one step (`GET /subgraph`) is
+not offered: `facet` in a scope and `read` lead from a node to its entities, documents and text.
 
 ### 5.8 `notes`
 

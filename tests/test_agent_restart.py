@@ -94,7 +94,7 @@ def test_a_model_that_writes_no_note_goes_on_from_what_it_read() -> None:
     assert [line.split(" ", 3)[3] for line in log] == [
         f'`notes {{"command":"create","path":"findings/read-1.md"}}`: {len(KEPT)} chars, 1 sources',
         *(f'`read {{"refs":["chunk:1"],"around":{n}}}`: 1 documents, 1 chunks, 13000 chars' for n in (2, 1)),
-        "`map {}`: 2 nodes, 14 documents, 210 chunks",
+        "`map {}`: 2 nodes, 2 cards, 14 documents, 210 chunks",
     ]
     [mark] = marks(kept)
     assert mark[:2] == (3, "handoff") and mark[2]["tokens"] > 20_000

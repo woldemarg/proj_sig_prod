@@ -121,43 +121,70 @@ def test_the_top_of_the_map_opens_with_the_corpus_and_gives_each_node_whole() ->
     assert said["borders"] == [{"between": ["community:1", "community:2"], "weight": 0.123}]
     assert refs(result) == [("community:1", "Topic 1"), ("community:2", "one, two, six")]
     assert [one["read"] for one in result.refs] == [True, False]  # of the first its lead was given
-    assert result.counts == {"nodes": 2, "documents": 14, "chunks": 210} and result.basis == BASIS
+    assert result.counts == {"nodes": 2, "cards": 2, "documents": 14, "chunks": 210} and result.basis == BASIS
 
 
 def test_the_parts_of_a_community_come_without_the_corpus() -> None:
     part = node(3, level=1, entity_counts_partial=True)
     result, said, sent = called(over(top(part)), "map", parent="community:1")
     assert sent == [("GET", "map", {"parent": "community:1"})] and "corpus" not in said
-    assert said["nodes"][0]["at_least"] is True and result.counts == {"nodes": 1} and "truncated" not in said
+    assert said["nodes"][0]["at_least"] is True and result.counts == {"nodes": 1, "cards": 1}
+    assert "truncated" not in said
     _, said, _ = called(over(top(part) | {"map": top(part)["map"] | {"truncated": True}}), "map", parent="community:1")
     assert said["truncated"] is True
 
 
-def test_the_map_comes_in_the_fullest_form_that_its_bound_holds() -> None:
-    names = {"some": {"entities": 3, "density": 0.2, "top": ["A Long Name"] * 9}}
-    many = [node(n, lead="l" * 300, entity_counts=names, documents=["d" * 90] * 3) for n in range(1, 21)]
+def test_a_level_of_the_map_gives_its_largest_nodes_their_cards_beside_its_strongest_borders() -> None:
+    names = {"some": {"entities": 3, "density": 0.2, "top": ["A Long Name"] * 3}}
+    terms = [f"term {n}" for n in range(9)]
+    many = [
+        node(n, lead="l" * 300, entity_counts=names, documents=["d" * 90] * 3, top_terms=terms) for n in range(1, 21)
+    ]
     card = top(*many, edges=[edge(1, n, 1 / n) for n in range(2, 21)])
 
     def at(bound: int) -> tuple[Result, dict[str, Any], set[str]]:
         result, said, _ = called(over(card), "map", bound)
         return result, said, set().union(*said["nodes"])
 
-    _, said, keys = at(30_000)
-    assert "lead" in keys and len(said["borders"]) == 19 and not {"cut", "left_out"} & {*said}
-    _, said, keys = at(18_500)  # the heaviest borders that fit
-    assert "lead" in keys and 0 < len(said["borders"]) < 19 and said["borders"][0]["weight"] == 0.5
-    assert said["cut"] == f"{len(said['borders'])} of 19 borders fit: the strongest" and "left_out" not in said
-    result, said, keys = at(8000)
-    assert keys == {"ref", "size", "title", "terms", "entities"} and "top" not in said["nodes"][0]["entities"]["some"]
-    assert said["left_out"].startswith("leads, ") and not any(one["read"] for one in result.refs)
+    result, said, _ = at(30_000)  # all of them whole, and all the borders
+    assert {len(one["lead"]) for one in said["nodes"]} == {300} and len(said["nodes"][0]["documents"]) == 3
+    assert said["nodes"][0]["entities"]["some"]["density"] == 0.2 and len(said["borders"]) == 19
+    assert not {"cut", "left_out"} & {*said} and result.counts["cards"] == 20 and result.more_from is None
+    short = len(result.content) - 1
+    result, said, _ = at(short)  # all of them whole, and not all the borders
+    assert {len(one["lead"]) for one in said["nodes"]} == {300} and said["cut"].startswith("18 of 19 borders fit")
+    assert "left_out" not in said and result.more_from == short + 1
+    lines = [{"ref": f"community:{n}", "size": 1000 - n, "title": f"Topic {n}"} for n in range(1, 21)]
+    before = 0
+    for bound in itertools.count(3_000, 100):
+        result, said, _ = at(bound)
+        cards, borders = result.counts["cards"], said["borders"]
+        if cards == 20:
+            break
+        assert before <= cards and said["nodes"][cards:] == lines[cards:]  # no node is lost, and none is cut
+        assert said["left_out"] == nodes.missing(cards) and result.more_from == bound + 1
+        assert len(borders) >= nodes.BORDERS and borders[0]["weight"] == 0.5  # these never give way to a card
+        assert borders == sorted(borders, key=lambda one: -one["weight"])
+        assert ("cut" in said) is (len(borders) < 19)
+        before = cards
+    assert "left_out" not in said and result.more_from == bound + 1  # of a wider room they come whole
+    result, said, _ = at(bound - 100)
+    assert before >= 12 and {one["ref"] for one in result.refs if one["read"]} == {n["ref"] for n in lines[:before]}
+    assert said["nodes"][0] == {
+        "ref": "community:1", "title": "Topic 1", "terms": terms[:5], "size": 999, "state": "fresh",
+        "lead": "l" * 159 + "…", "names": {"some": ["A Long Name"] * 3}, "documents": ["d" * 79 + "…"] * 2,
+    }  # fmt: skip
+    more = len(spelt(said["nodes"][0])) - len(spelt(lines[before]))
+    bare = len(spelt(said | {"borders": said["borders"][: nodes.BORDERS]}))  # with the borders that are kept alone
+    assert at(bare + more + 20)[0].counts["cards"] == before + 1  # another card comes before another border
     result, said, keys = at(2400)
     assert keys == {"ref", "size", "title"} and len(said["nodes"]) == 20 == result.counts["nodes"]
-    assert said["left_out"].startswith("terms, entities, ")  # which else would look like a part without any
+    assert said["left_out"] == nodes.missing(0)  # which else would look like parts without any
     result, said, keys = at(1200)  # the largest of them
     shown = len(said["nodes"])
     assert 0 < shown < 20 and said["cut"] == f"{shown} of 20 nodes fit: the largest" and "borders" not in said
-    assert said["left_out"].endswith(", states, borders")  # which would look like domains that do not touch
-    assert called(over(top(*many)), "map", 1200)[1]["left_out"].endswith(", states")
+    assert said["left_out"] == nodes.missing(0) + ", borders"  # which would look like domains that do not touch
+    assert called(over(top(*many)), "map", 1200)[1]["left_out"] == nodes.missing(0)
     assert [ref for ref, _ in refs(result)] == [f"community:{n}" for n in range(1, shown + 1)]
 
 
@@ -348,7 +375,8 @@ def topic(number: int, **more: Any) -> dict[str, Any]:
     kinds |= {"place": {"entities": 2, "density": 0.1, "top": []}}
     one |= {"lead": None, "summary_state": "absent", "entity_counts": kinds, "entity_counts_partial": False}
     passages = [{"ref": f"chunk:{number * 10 + n}", "document": DOCUMENT} for n in (1, 2)]
-    above = {"ref": "community:31", "title": "A community", "top_terms": ["u0", "u1"], "summary_state": "fresh"}
+    above = {"ref": more.get("community") or "community:31", "title": "A community", "top_terms": ["u0", "u1"]}
+    above |= {"summary_state": "fresh"}
     return one | {"documents": ["Notes A"], "passages": passages, "parent": above} | more
 
 
@@ -612,27 +640,67 @@ def test_a_page_of_a_facet_that_does_not_fit_is_asked_for_again_as_long_as_what_
     assert 0 < result.counts["items"] < 30 and result.counts["documents"] == len(said["items"])  # of what is shown
 
 
-@pytest.mark.parametrize(
-    ("kind", "relation", "weight"),
-    [("community", "BRIDGES", 0.25), ("concept", "RELATED_TO", 0.5), ("entity", "CO_MENTIONED", None)],
-)
-def test_a_node_s_neighbours_come_by_the_link_of_its_kind(kind: str, relation: str, weight: float | None) -> None:
-    def one(number: int) -> dict[str, Any]:
-        return {"node_ref": f"{kind}:{number}", "type": kind, "status": "active", "label": f"N{number}", "size": number}
+def near(number: int, kind: str, **more: Any) -> dict[str, Any]:
+    """A neighbour of `kind` as navigation gives it: a node of the map with the card that `topic` has."""
+    one = {"node_ref": f"{kind}:{number}", "type": kind, "status": "active", "label": f"N{number}", "size": number}
+    keys = ("title", "lead", "top_terms", "summary_state", "entity_counts", "entity_counts_partial", "documents")
+    of = topic(number) | more
+    return one | {"card": {key: of[key] for key in (*keys, "passages", "parent")} if kind != "entity" else None}
 
-    edges = [{"relation": relation, "source": f"{kind}:{a}", "target": f"{kind}:{b}", "weight": weight}
-             for a, b in ((7, 8), (6, 7))]  # fmt: skip
-    answer = {"nodes": [one(8), one(6)], "edges": edges, "truncated": True, "basis": BASIS}
-    valid("navigation", "Graph", answer)
+
+def neighbours(kind: str, *numbers: int, weight: float | None, **more: Any) -> dict[str, Any]:
+    relation = nodes.RELATIONS[kind]
+    edges = [{"relation": relation, "source": f"{kind}:{min(n, 7)}", "target": f"{kind}:{max(n, 7)}", "weight": weight}
+             for n in numbers]  # fmt: skip
+    answer = {"nodes": [near(n, kind, **more) for n in numbers], "edges": edges, "truncated": True, "basis": BASIS}
+    valid("navigation", "Neighbors", answer)
+    return answer
+
+
+def test_an_entity_s_neighbours_come_by_their_names_alone() -> None:
+    answer = neighbours("entity", 8, 6, weight=None)
+    result, said, sent = called(lambda *_: answer, "neighbors", node_ref="entity:7", limit=2)
+    assert sent == [("GET", "nodes/entity:7/neighbors", {"relation": "CO_MENTIONED", "limit": "2"})]
+    listed = [{"ref": f"entity:{n}", "title": f"N{n}", "size": n} for n in (8, 6)]
+    assert said == {"truncated": True, "relation": "CO_MENTIONED", "nodes": listed}
+    assert refs(result) == [("entity:8", "N8"), ("entity:6", "N6")] and result.counts == {"nodes": 2}
+
+
+@pytest.mark.parametrize(
+    ("kind", "relation", "above"), [("community", "BRIDGES", "domain"), ("concept", "RELATED_TO", "community")]
+)
+def test_a_node_s_neighbours_on_the_map_come_with_their_cards(kind: str, relation: str, above: str) -> None:
+    answer = neighbours(kind, 8, 6, weight=0.12345, **DESCRIBED)
     result, said, sent = called(lambda *_: answer, "neighbors", node_ref=f"{kind}:7", limit=2)
     assert sent == [("GET", f"nodes/{kind}:7/neighbors", {"relation": relation, "limit": "2"})]
-    of = {} if weight is None else {"weight": weight}
-    assert said == {
-        "truncated": True,
-        "relation": relation,
-        "nodes": [{"ref": f"{kind}:{n}", "title": f"N{n}", "size": n} | of for n in (8, 6)],
+    assert [*said] == ["truncated", "relation", "nodes"] and result.counts == {"nodes": 2, "cards": 2}
+    assert said["nodes"][0] == {  # no name of an entity: the map leads on where an extractor found none
+        "ref": f"{kind}:8", "title": "t0, t1, t2", "terms": ["t0", "t1", "t2", "t3", "t4"], "size": 8,
+        "state": "fresh", "lead": DESCRIBED["lead"][:159] + "…", "weight": 0.123,
+        above: {"ref": "community:31", "title": "A community", "state": "fresh"},
+        "passages": [{"ref": "chunk:81", "document": PAPER}, {"ref": "chunk:82", "document": PAPER}],
+    }  # fmt: skip
+    assert refs(result)[:3] == [
+        (f"{kind}:8", "t0, t1, t2"),
+        ("community:31", None),
+        ("chunk:81", DOCUMENT["title"]),
+    ]
+    result, said, _ = called(
+        lambda *_: neighbours(kind, *range(8, 28), weight=0.5), "neighbors", 6_000, node_ref=f"{kind}:7"
+    )
+    cards = result.counts["cards"]
+    assert 8 <= cards < 20 == len(said["nodes"]) and said["left_out"] == nodes.missing(cards)
+    assert said["nodes"][-1] == {
+        "ref": f"{kind}:27",
+        "title": "t0, t1, t2",
+        "size": 27,
+        "weight": 0.5,
+        above: "community:31",
     }
-    assert refs(result) == [(f"{kind}:8", "N8"), (f"{kind}:6", "N6")] and result.counts == {"nodes": 2}
+    result, said, _ = called(
+        lambda *_: neighbours(kind, *range(8, 28), weight=0.5), "neighbors", 4_000, node_ref=f"{kind}:7"
+    )
+    assert result.counts["cards"] >= 8 and said["nodes"][0]["passages"] == ["chunk:81", "chunk:82"]  # titles go first
 
 
 # The definitions.
@@ -712,7 +780,7 @@ def test_a_turn_opens_with_the_top_of_the_map_as_its_first_call() -> None:
     said = model.sent[0]["messages"][1]["content"]
     shown = said.split("# The top of the map\n\n")[1].partition("\n\n# ")[0]
     assert len(shown) == card.result_chars and json.loads(shown)["nodes"][0]["title"] == "Topic 1"
-    assert card.counts == {"nodes": 2, "documents": 14, "chunks": 210}
+    assert card.counts == {"nodes": 2, "cards": 2, "documents": 14, "chunks": 210}
     answer = kept.answer  # what the opening showed may be cited
     assert (
         answer

@@ -230,7 +230,8 @@ cites, so that a later rule about drafts can be read from recorded turns. A sign
 and terms in the ranking of `find_nodes` was measured for the plan in four forms and helps in none: it is deferred
 until the topics have descriptions, which 4 of 1,222 have on the lifelong corpus, or a hierarchy outgrows the map.
 N4.2 (#558) gives a listed node its card, two passages and the community above it, whole for the nodes that lead a list
-and a line for each other (PL-206); it waits for the reading of N4.6.
+and a line for each other (PL-206). N4.3 (#559) gives a node's neighbours the same cards, and the map's nodes theirs
+before the borders between them (PL-207). Both wait for the reading of N4.6.
 
 **Status on 2027-01-01.**
 

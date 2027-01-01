@@ -111,10 +111,10 @@ def test_the_map_and_its_nodes_come_as_the_corpus_has_them(url: str, graph: navi
     _, said = called(graph, "describe", node_ref=f"concept:{m.k5}")
     assert (said["status"], said["became"]) == ("split", [k2, f"concept:{m.k3}"])
 
-    above = {"ref": m1, "title": "A title", "state": "fresh"}
+    above, over = {"ref": m1, "title": "A title", "state": "fresh"}, {"ref": t1, "state": "absent"}
     for level, first in (  # by words, and so without passages
         (0, {"ref": k1, "title": "t", "size": 3, "state": "absent", "community": above, "domain": t1}),
-        (1, above | {"size": 4, "domain": {"ref": t1, "state": "absent"}, "concepts": 1}),
+        (1, above | {"size": 4, "domain": over, "concepts": 1}),
         (2, {"ref": t1, "size": 6, "state": "absent", "concepts": 1}),
     ):
         _, said = called(graph, "find_nodes", query="t", level=level)
@@ -124,8 +124,8 @@ def test_the_map_and_its_nodes_come_as_the_corpus_has_them(url: str, graph: navi
     assert said["nodes"] == []
 
     for node, relation, near in (
-        (k1, "RELATED_TO", {"ref": k2, "size": 1, "weight": 0.7}),
-        (m1, "BRIDGES", {"ref": m2, "size": 2, "weight": 0.3}),
+        (k1, "RELATED_TO", {"ref": k2, "size": 1, "state": "absent", "weight": 0.7, "community": above}),
+        (m1, "BRIDGES", {"ref": m2, "size": 2, "state": "absent", "weight": 0.3, "domain": over}),
         (f"entity:{m.ada}", "CO_MENTIONED", {"ref": f"entity:{m.bo}", "title": "Bo", "size": 3}),
     ):
         _, said = called(graph, "neighbors", node_ref=node)
