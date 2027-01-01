@@ -52,7 +52,7 @@ import httpx
 from ig_agent import prompt
 from ig_agent.catalogue import SIGNS, TOOLS, meant
 from ig_agent.ledger import Ledger
-from ig_agent.loop import writes
+from ig_agent.replies import writes
 from ig_agent.transcript import StepRef
 from planted import DESIGN, dataset, stored, told
 from score import ahead, folded, refs, score, share, whole

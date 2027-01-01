@@ -24,7 +24,7 @@ from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 from pydantic import BaseModel
 
-from ig_agent import catalogue, loop, navigation, prompt, turns
+from ig_agent import catalogue, loop, navigation, prompt, replies, turns
 from ig_agent.__main__ import Settings
 from ig_agent.ledger import Ledger, bracketed
 from ig_agent.navigation import Navigation, Reader
@@ -111,8 +111,8 @@ class Asked:
         messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "\n\n".join(said)}]
         for cap in (OUTPUT, 2 * OUTPUT):
             told = self.ask({"model": ROUTE, "max_tokens": cap, "messages": messages})
-            self.usage, [first] = loop.counted(self.usage, told), told["choices"]
-            if loop.answers(first["message"] | {"finish_reason": first["finish_reason"]}):
+            self.usage, [first] = replies.counted(self.usage, told), told["choices"]
+            if replies.answers(first["message"] | {"finish_reason": first["finish_reason"]}):
                 break
         else:
             raise loop.no_answer()

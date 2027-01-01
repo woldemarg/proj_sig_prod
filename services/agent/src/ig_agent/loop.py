@@ -32,6 +32,22 @@ from ig_agent.ledger import Checked, Ledger, Sources, bracketed, stands
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.opening import LAST, TITLED, closing, first, noting, opening, reopening
 from ig_agent.profile import QUESTION, REPAIR, Limits, Profile
+from ig_agent.replies import (
+    NOTES,
+    Message,
+    answers,
+    back,
+    called,
+    counted,
+    ending,
+    looked,
+    nothing,
+    of_notes,
+    parsed,
+    told,
+    why,
+    worded,
+)
 from ig_agent.results import LEAST, Result, clipped, failed
 from ig_agent.transcript import (
     Answer,
@@ -48,7 +64,6 @@ from ig_agent.transcript import (
 )
 from ig_agent.unread import COUNTED, ENTITY, Left, Place, follows, parts_in, sought, telling, unread, untouched
 
-Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
 KEPT = 2  # of `budget.steps`, the calls that a turn keeps for its end: what it read written down, and the answer
 log = logging.getLogger("ig_agent.loop")
@@ -60,8 +75,6 @@ WORDS = 200  # characters of a context's first message beside its parts: what is
 FRAME = 120  # characters around a result's content: its role, the id of its call
 NEAREST = 20  # passages that a turn opens with, as many as fit: what the plain retrieval that it is held against reads
 LOGGED = 200  # calls that `log.md` shows
-NOTES = {"notes": workspace.tool()}  # the one tool that is not over the graph
-writes = catalogue.writes(catalogue.definitions([*catalogue.TOOLS, *NOTES], NOTES))  # whether a text writes out a call
 NOT_RUN = Result('{"error":{"code":"not_run"}}', error={"code": "not_run", "message": "the call was not run"})
 clock = time.monotonic
 
@@ -210,35 +223,6 @@ def fixed(profile: Profile) -> int:
     return len(system(profile)) + len(tools) + WORDS
 
 
-def answers(reply: Message) -> bool:
-    """Whether the reply ended by itself with a text, and none that writes out a call."""
-    return bool(reply["finish_reason"] == "stop" and reply["content"].strip() and not writes(reply["content"]))
-
-
-def nothing(reply: Message) -> bool:
-    """Whether the reply neither answers nor calls."""
-    return not answers(reply) and not reply.get("tool_calls")
-
-
-def why(reply: Message) -> str:
-    """Why a reply is nothing: the cap cut it, it calls for more than a step can answer, it wrote a call as text, or it
-    is empty."""
-    ended = "written" if writes(reply["content"]) else "empty"
-    return {"length": "cut", "crowded": "crowded"}.get(reply["finish_reason"], ended)
-
-
-def counted(usage: Usage, told: dict[str, Any]) -> Usage:
-    """`usage` with a call of the model, as the gateway answered it."""
-    took = told["usage"]
-    return Usage(
-        model=told["model"],
-        calls=usage.calls + 1,
-        prompt_tokens=usage.prompt_tokens + took["prompt_tokens"],
-        cached_prompt_tokens=usage.cached_prompt_tokens + (took.get("cached_prompt_tokens") or 0),
-        completion_tokens=usage.completion_tokens + took["completion_tokens"],
-    )
-
-
 def keep(runtime: Runtime[Turn], usage: Usage, basis: Basis | None, *steps: Step) -> None:
     turn = runtime.context
     turn.store.put([*steps], usage, basis, turn.notes.taken())
@@ -324,16 +308,6 @@ def longer(turn: Turn, size: int, kept: int) -> int:
     return max(turn.profile.limits.output_tokens, min(turn.most, turn.window - size - kept))
 
 
-def worded(text: str) -> Message:
-    """A `text` as a reply that came to its end."""
-    return {"role": "assistant", "content": text, "finish_reason": "stop"}
-
-
-def back(reply: Message) -> Message:
-    """A reply as it goes back: as it came, but for the reasoning, which is a reader's."""
-    return {key: reply[key] for key in ("role", "content", "tool_calls", "replay") if reply.get(key) is not None}
-
-
 def final(
     runtime: Runtime[Turn],
     state: State,
@@ -367,12 +341,6 @@ def final(
         return {"usage": usage, "reply": worded("")}
 
 
-def parsed(call: Message) -> dict[str, Any] | None:
-    """A call's arguments as they are kept, or None where they are no JSON object that can be."""
-    given = catalogue.meaning(call["function"]["arguments"])
-    return given if isinstance(given, dict) else None
-
-
 def begun(turn: Turn, reply: Message, number: int) -> list[ToolStep]:
     return [
         ToolStep(seq=next(turn.seq), call=number, tool=call["function"]["name"], input=parsed(call) or {})
@@ -384,10 +352,6 @@ def ended(step: ToolStep, result: Result, took: int = 0) -> ToolStep:
     told = {"error": result.error, "counts": result.counts, "refs": result.refs, "result_chars": len(result.message())}
     outcome = "error" if result.error else "ok"
     return ToolStep.model_validate(step.model_dump() | told | {"outcome": outcome, "duration_ms": took})
-
-
-def of_notes(call: Message) -> bool:
-    return bool(call["function"]["name"] == "notes")
 
 
 def read(turn: Turn, given: dict[str, Any], bound: int, had: Collection[str]) -> Result:
@@ -403,16 +367,6 @@ def read(turn: Turn, given: dict[str, Any], bound: int, had: Collection[str]) ->
     room, full = bound - len(said), min(turn.profile.limits.read_chars, shared(turn.profile.limits, 1)[1])
     found = catalogue.run(turn.navigation, "read", given, turn.corpus, turn.reader, room, had=[*had], full=full)
     return replace(found, then=(said + found.then).rstrip())  # what to do next stays the last
-
-
-def looked(history: list[Message]) -> bool:
-    """Whether the model has looked for anything itself, beyond what the turn opened with."""
-    return any(not of_notes(call) for one in history for call in one.get("tool_calls") or [])
-
-
-def called(call: Message) -> tuple[str, Any]:
-    """The tool that a call names, and its arguments, as the text they are where they are no object."""
-    return call["function"]["name"], parsed(call) or call["function"]["arguments"]
 
 
 @traced.tool(called)
@@ -486,19 +440,6 @@ def unkept(turn: Turn, history: list[Message]) -> bool:
     """Whether the last reply of a context is the second that reads, while the turn has written no note but its plan."""
     reads = ["read" in [call["function"]["name"] for call in said.get("tool_calls") or []] for said in history]
     return reads[-1] and sum(reads) == 2 and not {*turn.notes.wrote} - {workspace.PLAN}
-
-
-def told(call: Message, result: Result) -> Message:
-    failed = result.error is not None
-    return {"role": "tool", "tool_call_id": call["id"], "content": result.message(), "is_error": failed}
-
-
-def ending(messages: list[Message], said: str) -> list[Message]:
-    """`said` after the last of the `messages`: a message of its own after the results would teach the model to end its
-    turn there (§6.3)."""
-    if messages and messages[-1]["role"] == "tool":
-        return [*messages[:-1], messages[-1] | {"content": f"{messages[-1]['content']}\n\n{said}"}]
-    return [*messages, {"role": "user", "content": said}]
 
 
 def onward(state: State, runtime: Runtime[Turn], more: list[Message], lines: list[str]) -> dict[str, Any]:

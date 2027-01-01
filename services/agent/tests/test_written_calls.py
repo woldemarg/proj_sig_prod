@@ -4,7 +4,7 @@ of a tool or quote code."""
 import time
 
 import pytest
-from ig_agent import held, loop, workspace
+from ig_agent import held, replies, workspace
 from ig_agent.results import Result
 from ig_agent.transcript import ToolStep
 
@@ -39,7 +39,7 @@ FACETED = held.Had(("facet", '{"by":"entity"}'), Result('{"groups":[]}'))
     ],
 )
 def test_a_call_that_a_text_holds_is_known(text: str) -> None:
-    assert loop.writes(text)
+    assert replies.writes(text)
 
 
 @pytest.mark.parametrize(
@@ -66,10 +66,10 @@ def test_a_call_that_a_text_holds_is_known(text: str) -> None:
     ],
 )
 def test_a_text_that_names_a_tool_or_quotes_code_holds_no_call(text: str) -> None:
-    assert not loop.writes(text)
+    assert not replies.writes(text)
 
 
 def test_a_long_run_of_blanks_or_of_empty_lines_costs_no_time() -> None:
     for run in ("search" + " " * 40_000 + "x", "a" + " \n\n" * 13_000, "\n" * 40_000):
         began = time.perf_counter()
-        assert not loop.writes(run) and time.perf_counter() - began < 1
+        assert not replies.writes(run) and time.perf_counter() - began < 1
