@@ -30,6 +30,7 @@ from statistics import mean
 import labelled
 from agent_gate import Json, Records, Refused, Rule, complete, number, recall, rules, scored, sentences, table, tools
 from narrow import stems
+from places import nameless
 from score import ahead, gained, share
 
 Pair = tuple[Json, Json]  # a question's records, the earlier one first
@@ -135,7 +136,7 @@ def main(of: str, *outs: str) -> int:
     table(["2 other words", *(f"{words}, {how}" for words in WORDS for how in HOWS)], rows)
     agents = was["agent"], now["agent"]
     judged = [
-        unnamed(both(*agents, lambda one: one["family"] == "sweep" and one["by"] in ("subject", "question"))),
+        unnamed(both(*agents, nameless)),
         harmless(both(*agents, lambda one: one["family"] in ("profile", "roster", "chain")), gates),
         cost(both(*agents)),
     ]

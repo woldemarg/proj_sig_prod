@@ -1,9 +1,37 @@
 # N3: graph exploration on the fly (`find_nodes` + `describe`) and fewer agent steps
 
-**Status: in progress.** N3.1 and N3.2 are built. N3.3 read the recorded turns, and by its rule no number of empty
-steps is taken: N3.4 builds nothing ([report](../reports/graph-exploration.md#the-audit-of-recorded-turns)). The
-predicate of an empty step therefore lies beside the tool that counts by it (`tools/agent/idle.py`), and not in the
-agent, whose loop has no call for it.
+**Status: done, 2026-12-31; the card and the topic of N3.5 are not merged.** N3.1 and N3.2 are built. N3.3 read the
+recorded turns, and by its rule no number of empty steps is taken: N3.4 builds nothing
+([report](../reports/graph-exploration.md#the-audit-of-recorded-turns)). The predicate of an empty step therefore
+lies beside the tool that counts by it (`tools/agent/idle.py`), and not in the agent, whose loop has no call for it.
+
+N3.5 is built behind `context.cards` on the branch of its pull request (#554), and is not merged: the reading of
+N3.6 did not send it for merging, and the owner, whose decision it then was, keeps it on its branch (2026-12-31).
+Three things there differ from its text below
+([report](../reports/graph-exploration.md#the-card-of-a-listed-node-and-the-topic-of-a-passage)): a list of
+`find_nodes` has forms of its own and not the map's, whose whole form of ten nodes passes the bound; the size part
+of C3 failed for the legend and for its short form too, so the short form is shown only in the room that a result's
+passages leave, which holds the part; and the sentence of fact says that an undescribed node "has raw terms, no
+text" where the text below has "has only its raw terms", which the names and passages of the same card would
+contradict.
+
+N3.6 is read ([report](../reports/graph-exploration.md#descriptions-on-the-fly-and-the-reading-of-two-builds)): D1 and
+F hold and D2 fails, so `describe` gains no hint and loses no form. S held in part, on one model, so P was asked with
+the cards on; by its table the card and the topic do not go for merging by the reading, since H fails on one model.
+Of N3.6 the repository has the reader of the passes and the report. These things differ from the text below:
+
+- D2's union of passages is held at 100, the most that the service ranks.
+- S's "by it" is read the narrow way: a way is taken by the call that names its reference and is itself given the
+  new text, and not by any later reading; and "the context had not held" is read as "no call of the turn before had
+  been given".
+- What a way gives is read the broad way. A linked node is one that a description was the first to name, and not the
+  only one to: its links, the node above it and the one that it became, and of a community the nodes of its sources,
+  which a record does not tell from links. A cold node gives the documents that its description named as well as the
+  passages. The text of a passage is what a reading gives, or the part that a search's listing shows.
+- A record keeps no name of a card, so each recorded list was asked again for its names.
+- D6's share of marks inside the subject is read, on the sweeps, as the share of the cited passages that hold a
+  planted sentence.
+- The twenty answers of each model that were read by eye are of the made-up corpus.
 
 Milestone N3, epic #546, the one after [N2](scalable-navigation.md): the plan of the owner's brief of 2026-12-31, with
 issues #538 and #539 included, approved on 2026-12-31 as its fifth revision after the owner's four reviews. What
