@@ -315,7 +315,7 @@ whose current version has no dead or cancelled job to retry; deletion of a docum
 
 | API | Use | Failure handling |
 |---|---|---|
-| `llm-gateway` `POST /v1/embeddings` with `input_type = passage` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)) | embed chunk texts in request batches of at most `IG_INGESTION_EMBED_REQUEST_TEXTS` texts and the route's `max_batch` | `retryable` errors: retry inside the job within its deadline, then fail the job for a queue retry; any other error, and vectors of another dimension (`profile_mismatch`): fail without retry. [Proposed, PL-96] After the deadline, `dependency_unavailable` (the gateway or the route's backend cannot be reached) is no queue retry: the job is released with its attempt unspent (`release_job`; section 7.2); only a time-out, a failure the backend answers or an answer of another shape fails it for a queue retry |
+| `llm-gateway` `POST /v1/embeddings` with `input_type = passage` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)) | embed chunk texts in request batches of at most `IG_INGESTION_EMBED_REQUEST_TEXTS` texts and the route's `max_batch` | `retryable` errors: retry inside the job within its deadline, then fail the job for a queue retry; any other error, and vectors of another dimension (`profile_mismatch`): fail without retry. [Proposed, PL-96] After the deadline, `dependency_unavailable` (the gateway or the route's backend cannot be reached) is no queue retry: the job is released with its attempt unspent (`release_job`; section 7.2); only a time-out, a failure the backend answers or an answer of another shape fails it for a queue retry. [Proposed, PL-204] A request that the gateway answers with `upstream_error`, not retryable, is halved down to the chunk that is refused by itself, which fails the job without retry and is named (section 7.2, a refused request) |
 | `llm-gateway` `GET /v1/routes` | start-up and per-job check of the route against the profile: model label, dimension, normalisation, prefixes. [Proposed] The route's `model` is compared, not an embeddings response's, which names the provider's model and may be more precise | not ready until it succeeds; a job whose route differs fails at `embed` with `profile_mismatch`, not retryable |
 | blob store | read source files; write uploads | retryable; a source missing from it is `not_found`, not retryable |
 
@@ -454,6 +454,20 @@ none) and the job's `error`, every version still `registered` or `processing` wh
 `pipeline_api.jobs_v1`, and appends `ingestion.document.failed.v1`, in one transaction a version. A dead job is the
 one sign of a final failure, whatever the cause (not retryable, last attempt, lease lost), so an attempt that an
 operator cancelled cannot fail a version that a retry has queued again (IM-28).
+
+**A refused request.** [Proposed, PL-204] An embeddings request that the gateway answers with `upstream_error`, not
+retryable, is read as a refusal of what the request holds: a filter before the model server reads the bodies of
+requests and refuses some, and the same texts pass in smaller requests. Such a request is halved down to the chunk
+that is refused by itself (`ig_common.gateway.vectors_or_none`). Before the first halving the provider is asked for a
+text that says nothing, and one that refuses that too, as with a wrong key, fails the job after those two requests.
+A chunk that is refused by itself fails the job without retry, with `upstream_error` and its id in the message. The
+gateway gives the same answer for a text whose vector has no direction on a route that normalises, and such a chunk
+ends the same way: the message says which chunk, not why. The failure names the chunks of the first request that
+holds one: no vector of that request is stored and the requests after it are not sent, while those before it keep
+their vectors. A retry of the job, once the chunk passes, embeds what is missing, and fails again at the next such
+request where the document has one. The lease is looked at before each request, so a job that was cancelled or
+reclaimed in the middle of a halving asks no further. A request is halved into at most twice as many requests as it
+holds texts.
 
 **The route away.** [Proposed, PL-96] An embed step whose gateway call fails, once its deadline has passed, because
 the gateway or the route's backend cannot be reached (`dependency_unavailable`: from the gateway's client when the
@@ -676,7 +690,7 @@ folder.
 | With | Interaction | Failure scenario and behaviour |
 |---|---|---|
 | `coordinator` | enqueues `process_document`; claims and completes jobs; publishes events | database unavailable: the API returns `dependency_unavailable`; nothing is half-registered because registration and enqueue are one transaction |
-| `llm-gateway` | embeddings | down or rate-limited: jobs retry with back-off; documents stay `processing`; other documents are unaffected |
+| `llm-gateway` | embeddings | down or rate-limited: jobs retry with back-off; documents stay `processing`; other documents are unaffected. A request that is refused for what it holds: halved, so a document does not fail for how its chunks fell into one request; a chunk refused by itself fails its document, and the error names it (section 7.2, PL-204) |
 | blob store | source files | unavailable: fetch fails retryably; a source missing: fetch fails, not retryably |
 | `entity`, `graph` | they read sealed batches | none at run time; ingestion does not know its consumers |
 

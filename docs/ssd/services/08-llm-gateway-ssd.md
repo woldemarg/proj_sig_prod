@@ -364,7 +364,9 @@ not by status alone, since an error inside a stream carries no useful status: a 
 `upstream_timeout`; a connection failure and any other 5xx, an overload included, are `upstream_error`; 401, 402, 403
 and 404 are `upstream_error`, not retryable, since they concern the gateway's configuration, not the caller's request;
 400 and 413 are `invalid_request`; 429 is `rate_limited`, not retryable when the provider's error says a spend limit
-is reached. A wrong key thus surfaces as a non-retryable `upstream_error` on the first request (PL-62). The SDK does
+is reached. On an embeddings route a 403 may also come from a filter before the model server that refuses the texts
+of one request and not the key: a caller that embeds many texts reads it so
+([02 §7.2](02-ingestion-ssd.md#72-ingestionprocess_document), [07 §8](07-navigation-ssd.md#8-integration-requirements)). A wrong key thus surfaces as a non-retryable `upstream_error` on the first request (PL-62). The SDK does
 not check an answer's shape, so an answer that is no message, a body that is no JSON or JSON without a message's
 fields, is `upstream_error` too, and the route's fallback may answer (PL-86). [Proposed, PL-96] On an embedding
 route a connection failure is `dependency_unavailable`, not `upstream_error`, so that a caller can tell a backend
