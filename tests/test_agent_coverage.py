@@ -115,6 +115,29 @@ def test_the_passages_of_a_long_turn_are_counted_whole_and_each_in_all_its_commu
     assert few[0].ref == "community:51" and few[0].read == 0  # of two of them, though nothing was read there
 
 
+def test_a_passage_that_was_retired_since_is_left_out_of_the_count() -> None:
+    gone = {"chunk:12", "chunk:20"}
+
+    def answer(path: str, body: Json) -> Json:
+        if lost := sorted(gone.intersection(body["scope"]["all"][0]["in"])):
+            raise ApiError("not_found", "no such passage", {"refs": lost})
+        return placing(tens, sent)(path, body)
+
+    sent = list[Json]()
+    client = navigation.Navigation(graph(answer))
+    passages = {"chunk:11": False, "chunk:12": True, "chunk:20": False, "chunk:21": False}  # the one that was read too
+    areas = coverage.covers(client, "c", READER, passages)
+    assert [(one.ref, one.listed, one.read) for one in areas] == [("community:1", 1, 0), ("community:2", 1, 0)]
+    assert [one["scope"] for one in sent] == [{"all": [{"in": ["chunk:11", "chunk:21"]}]}]  # and none for no passage
+    for failure in ApiError("not_found", "no such corpus"), ApiError("conflict", "no", {"refs": [*passages]}):
+
+        def fails(path: str, body: Json, failure: ApiError = failure) -> Json:
+            raise failure
+
+        with pytest.raises(ApiError):  # another failure, whatever it names
+            coverage.covers(navigation.Navigation(graph(fails)), "c", READER, passages)
+
+
 def area(number: int, listed: int, read: int = 0) -> Covered:
     return Covered(ref=f"community:{number}", title=f"Part {number}", listed=listed, read=read)
 
@@ -149,6 +172,33 @@ def test_it_is_told_of_them_once_in_a_turn() -> None:
     assert [UNOPENED in one for one in said] == [False, True, False]
 
 
+def test_a_mark_names_what_the_model_was_told_of_and_no_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    draft, noted = says("A [chunk:10]."), says("- A [chunk:10]")
+    script = calls(WIDE), calls(read(10)), draft, LACKS, noted, draft, ALL
+    turned(probe := Model(*script), on(), placing(tens), question=ASKED)
+    full, ways = probe(probe.sent[2])["usage"]["prompt_tokens"], set[str]()  # which the draft passes
+    for most in range(full + 40, full + 60):
+        given = on(context={"handoff_tokens": most})
+        _, kept = turned(model := Model(*script), given, placing(tens), question=ASKED)
+        told = [code for _, code, details in marks(kept) if "unopened" in details]
+        assert told == [marks(kept)[-1][1]]  # the hand-off where there is one, else the draft's
+        assert [n for n, one in enumerate(model.sent) if UNOPENED in str(one)][0] == (5 if told == ["handoff"] else 4)
+        ways |= {*told}
+    assert ways == {"again", "handoff"}
+
+    now = [0.0]
+    monkeypatch.setattr(loop, "clock", lambda: now[0])
+
+    def slow(path: str, body: Json) -> Json:
+        now[0] += 1000 if path == "entities:search" else 0
+        return placing(tens)(path, body)
+
+    model = Model(calls(WIDE), calls(read(10)), draft, LACKS, draft)
+    _, kept = turned(model, on(budget={"seconds": 900}), slow, question=ASKED)
+    assert [(code, "unopened" in details) for _, code, details in marks(kept)] == [("again", False), ("budget", False)]
+    assert not any(UNOPENED in str(one) for one in model.sent)
+
+
 def test_nor_twice_over_its_contexts() -> None:
     wide, draft, noted = [calls(WIDE), calls(read(10))], says("A [chunk:10]."), says("- A [chunk:10]")
     lacks, asked = says("- who keeps B\n- who keeps C"), f"{ASKED} And who keeps C?"
@@ -179,24 +229,30 @@ def test_no_draft_goes_back_for_a_community_alone() -> None:
 
 
 def test_a_turn_about_one_thing_is_told_of_no_community() -> None:
-    near = search(
-        *range(10, 20), *range(20, 24)
-    )  # one other community, and the draft cites one: two are no wide answer
-    model = Model(calls(near), calls(read(10)), says("A [chunk:10]."), LACKS, says("A [chunk:10]."), ALL)
-    _, kept = turned(model, on(), placing(tens), question=ASKED)
-    assert UNOPENED not in last(model, 4) and "unopened" not in marks(kept)[0][2]
+    near = search(*range(10, 20), *range(20, 24))  # one other community, and two are no wide question
+    for draft in says("A [chunk:10]."), says("A [chunk:10] [chunk:20]."):  # also where it cites what was only listed
+        model = Model(calls(near), calls(read(10)), draft, LACKS, draft, ALL)
+        _, kept = turned(model, on(), placing(tens), question=ASKED)
+        assert UNOPENED not in last(model, 4) and "unopened" not in marks(kept)[0][2]
 
 
 def test_a_document_that_a_draft_cites_stands_for_what_was_read_of_it() -> None:
-    def told(draft: str, *chunks: int) -> bool:
+    def answer(path: str, body: Json) -> Json:
+        if body.get("refs") == ["chunk:12", "chunk:30"]:  # the second of which has no room
+            return part(12, left=1)
+        return placing(tens)(path, body)
+
+    def told(draft: str, *chunks: int, then: tuple[int, ...] = ()) -> bool:
         listed = search(*range(10, 16), *range(20, 26), 30)
-        model = Model(calls(listed), calls(read(*chunks)), says(draft), LACKS, says(draft), ALL)
-        turned(model, on(), placing(tens), question=ASKED)
-        return UNOPENED in last(model, 4)
+        reads = [calls(read(*some)) for some in (chunks, then) if some]
+        model = Model(calls(listed), *reads, says(draft), LACKS, says(draft), ALL)
+        turned(model, on(), answer, question=ASKED)
+        return UNOPENED in last(model, 3 + len(reads))
 
     assert told("A [chunk:10] [chunk:30].", 10, 30) and not told("A [chunk:10].", 10, 30)
     assert told(f"A [{DOCUMENT['ref']}].", 10, 30)  # of which passages of two communities were read
     assert not told(f"A [{DOCUMENT['ref']}].", 10)  # and what was listed of it alone is not
+    assert told(f"A [{DOCUMENT['ref']}].", 10, 30, then=(12, 30))  # also where a later result names it alone
 
 
 REWRITES = {"rewrite": True}
@@ -297,12 +353,25 @@ def test_a_context_that_goes_on_is_told_of_what_lies_unopened() -> None:
     )))  # fmt: skip
 
 
-def test_an_answer_does_not_wait_for_a_navigation_that_fails() -> None:
-    def answer(path: str, body: Json) -> Json:
-        if path == "chunks:facet":
-            raise ApiError("dependency_unavailable", "gone", retryable=True)
-        return placing(tens)(path, body)
+def test_what_it_is_told_of_them_leaves_its_notes_so_much_less_room(monkeypatch: pytest.MonkeyPatch) -> None:
+    rooms, whole = list[int](), loop.reopening
 
+    def reopening(*args: Any) -> str:
+        rooms.append(args[-1])
+        return whole(*args)
+
+    monkeypatch.setattr(loop, "reopening", reopening)
+    script = calls(WIDE), calls(read(10)), says("- A [chunk:10]"), says("A [chunk:10]."), ALL
+    turned(probe := Model(*script), on(), placing(tens), question=ASKED)
+    tight = {"handoff_tokens": probe(probe.sent[1])["usage"]["prompt_tokens"] + 20}
+    for lies in tens, lambda _: []:  # the second corpus has no map yet
+        turned(model := Model(*script), on(context=tight), placing(lies), question=ASKED)
+        said = last(model, 3).partition(UNOPENED)
+        rooms.append(len("".join(said[1:])))
+    assert rooms[1] and not rooms[3] and rooms[2] - rooms[0] == rooms[1]
+
+
+def test_an_answer_does_not_wait_for_a_navigation_that_fails() -> None:
     asked = list[str]()
 
     class Fails(navigation.Navigation):
@@ -312,7 +381,7 @@ def test_an_answer_does_not_wait_for_a_navigation_that_fails() -> None:
                 raise ApiError("dependency_unavailable", "gone", retryable=True)
             return super().ask(corpus, reader, path, *args, **more)
 
-    client = Fails(graph(answer))
+    client = Fails(graph(placing(tens)))
     passages = {"chunk:10": True, "chunk:20": False}
     with pytest.raises(ApiError):
         coverage.covers(client, "c", READER, passages)
@@ -323,8 +392,10 @@ def test_an_answer_does_not_wait_for_a_navigation_that_fails() -> None:
     assert store.answer and store.answer.coverage == [] and asked.count("chunks:facet") == 1
     near = {"nearest_chars": SHIPPED["window-200k"]["context"]["nearest_chars"]}
     model, store = Model(says("A [chunk:10].")), Kept()
+    asked.clear()
     [*_] = loop.run(loop.Turn("10 20", "c", READER, "a@1", on(context=near), 200_000, 16_384, model, client, store))
     assert store.answer and last(model, 0).endswith(prompt.BEYOND) and "these communities" not in last(model, 0)
+    assert store.answer.coverage == [] and asked.count("chunks:facet") == 1  # nor at the turn's end for the same again
 
 
 def test_a_profile_without_the_map_asks_for_nothing_and_says_nothing_of_it() -> None:

@@ -806,8 +806,8 @@ def test_what_the_mark_of_a_draft_tells_is_sent_to_no_model(monkeypatch: pytest.
         assert len(marks(kept)) == 2
         return re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", "", json.dumps(model.sent))  # its last calls bear their time
 
-    now = sent()
-    monkeypatch.setattr(loop, "drafted", lambda turn, reason, text: {"reason": reason})
+    now, mark = sent(), loop.Turn.mark
+    monkeypatch.setattr(loop.Turn, "mark", lambda turn, usage, code, _: mark(turn, usage, code, {}))
     assert sent() == now
 
 

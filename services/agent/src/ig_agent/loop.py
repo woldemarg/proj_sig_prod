@@ -108,13 +108,13 @@ class Store(Protocol):
 
 
 def met(before: dict[str, bool], now: dict[str, bool]) -> dict[str, bool]:
-    return before | {ref: whole or before.get(ref, False) for ref, whole in now.items()}
+    return before | {ref: was_read or before.get(ref, False) for ref, was_read in now.items()}
 
 
 class State(TypedDict):
     history: Annotated[list[Message], operator.add]
     had: Annotated[list[Had], operator.add]  # what stands in the history of the graph's tools
-    passages: Annotated[dict[str, bool], met]  # what the turn was given in any context, and whether whole
+    passages: Annotated[dict[str, bool], met]  # what the turn was given in any context, and whether it read it
     mapped: bool  # it was told of the communities that it passed over
     size: int  # tokens of the next request, estimated: the last as the gateway counted, and what was appended since
     cap: int  # `max_tokens` of the next request
@@ -537,13 +537,14 @@ def lying(runtime: Runtime[Turn], usage: Usage, read: Result) -> list[str]:
         return []
     asked = {"scope": {"all": [{"in": refs}]}, "by": "community", "level": 1, "limit": coverage.LYING}
     found = of_itself(runtime, usage, "facet", asked, turn.profile.limits.result_chars)
+    turn.chart.on = not found.error
     return [] if found.error else coverage.lying(json.loads(found.content)["items"])
 
 
-def cites(turn: Turn, state: State, text: str) -> list[str]:
-    """The passages that a `text` cites, and of a document that it cites those that the turn read."""
-    cited, of = sources(turn, text), {one.ref: one.document for one in turn.store.refs()}
-    return [ref for ref, whole in state["passages"].items() if ref in cited or (whole and of.get(ref) in cited)]
+def cites(turn: Turn, state: State, cited: list[str]) -> list[str]:
+    """The passages among what a draft `cited`, and of a document among it those that the turn read."""
+    of = {one.ref: one.document for one in turn.store.refs() if one.document}  # a later result may not tell it
+    return [ref for ref, was_read in state["passages"].items() if ref in cited or (was_read and of.get(ref) in cited)]
 
 
 def mentioned(turn: Turn, state: State) -> Left:
@@ -892,13 +893,15 @@ def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
             "history": Overwrite([*state["history"][:-1], back(worded(text))]),
         }
     lines = [prompt.LACKING.format(parts="\n".join(f"- {one}" for one in parts))] if parts else []
-    unopened = [] if state["mapped"] else turn.chart.left(state["passages"], cites(turn, state, text))
-    details = drafted(turn, "unfinished", text) | passed(unopened)
-    keep(runtime, usage, state["basis"], turn.mark(usage, "again", details))
+    details, unopened = drafted(turn, "unfinished", text), list[Covered]()
+    goes_on = not turn.over(usage) and state["size"] <= turn.profile.context.handoff_tokens  # as `onward` will find
+    if goes_on and not state["mapped"]:
+        unopened = turn.chart.left(state["passages"], cites(turn, state, details["cited"]))
+    keep(runtime, usage, state["basis"], turn.mark(usage, "again", details | passed(unopened)))
     lines += [*telling(things, turn.profile.limits), *coverage.telling(unopened)]
     said = prompt.UNFINISHED.format(left="\n\n".join(lines))
     change = onward(state | {"usage": usage}, runtime, [], [said]) | {"usage": usage}
-    change |= {"draft": text if not parts or sources(turn, text) else ""}
+    change |= {"draft": text if not parts or details["cited"] else ""}
     if "last" in change:  # the next context has not been told
         return change
     lacking = len(parts) or state["lacking"]

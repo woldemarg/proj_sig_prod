@@ -1,10 +1,10 @@
 """Where the passages of a turn lie on the map (docs/agent/04 §7.2): of each community how many the turn was given and
-how many of those it read whole, the communities that it read nothing of, and what the model is told of both. Navigation
+how many of those it read, the communities that it read nothing of, and what the model is told of both. Navigation
 counts them, by the facet that the model has too: a passage counts in each community that one of its topics lies in."""
 
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import batched
 from typing import Any
@@ -25,27 +25,40 @@ WIDE = 3  # communities, those of a draft or a turn and the unopened ones togeth
 NAMED = 6  # communities that the writer of an answer is told of, of those that the turn read in
 LYING = 5  # and a turn that opens with passages, of those that they lie in
 CALLED = 40  # characters of a community's title
-PLACES = 600  # characters that any of what is told of them takes
+PLACES = 600  # characters that the writer's block takes at the most, and the line of a turn that opens with passages
 PAGE = 100  # communities that a request lists
 log = logging.getLogger("ig_agent.coverage")
-Passages = Mapping[str, bool]  # each with whether its text was given whole
+Passages = Mapping[str, bool]  # each with whether it was read, and not listed alone
+
+
+def among(graph: Navigation, corpus: str, reader: Reader, refs: list[str]) -> Iterator[dict[str, Any]]:
+    """The communities that these passages lie in, as a facet counts them, without those of the passages that were
+    retired since, which no scope takes."""
+    asked: dict[str, Any] = {"by": "community", "level": 1, "limit": PAGE}
+    while refs:
+        try:
+            answer = graph.ask(corpus, reader, "chunks:facet", asked | {"scope": {"all": [{"in": refs}]}})
+        except ApiError as failure:
+            left = [ref for ref in refs if ref not in (failure.details or {}).get("refs", [])]
+            if failure.code != "not_found" or left == refs:
+                raise
+            refs = left
+            continue
+        yield from answer["items"]
+        if not answer["next_cursor"]:
+            return
+        asked["cursor"] = answer["next_cursor"]
 
 
 def covers(graph: Navigation, corpus: str, reader: Reader, passages: Passages) -> list[Covered]:
     """The communities that the `passages` lie in, those of the most first."""
     listed, read, titles = defaultdict[str, int](int), defaultdict[str, int](int), dict[str, str | None]()
-    for whole in (True, False):
-        for some in batched((ref for ref, got in passages.items() if got == whole), REFERENCES, strict=False):
-            asked: dict[str, Any] = {"scope": {"all": [{"in": some}]}, "by": "community", "level": 1, "limit": PAGE}
-            while True:
-                answer = graph.ask(corpus, reader, "chunks:facet", asked)
-                for one in answer["items"]:
-                    titles[one["ref"]] = called(one)
-                    listed[one["ref"]] += one["chunks"]
-                    read[one["ref"]] += one["chunks"] * whole
-                if not answer["next_cursor"]:
-                    break
-                asked["cursor"] = answer["next_cursor"]
+    for was_read in (True, False):
+        for refs in batched((ref for ref, was in passages.items() if was == was_read), REFERENCES, strict=False):
+            for one in among(graph, corpus, reader, [*refs]):
+                titles[one["ref"]] = called(one)
+                listed[one["ref"]] += one["chunks"]
+                read[one["ref"]] += one["chunks"] * was_read
     areas = [Covered(ref=ref, title=titles[ref], listed=count, read=read[ref]) for ref, count in listed.items()]
     return sorted(areas, key=lambda one: -one.listed)
 
@@ -113,7 +126,7 @@ class Chart:
         if not (left := unopened(areas, len(passages))):
             return []
         beside = [one for one in areas if one.read] if cited is None else self.areas(dict.fromkeys(cited, True))
-        return left if len(left) + len(beside) >= WIDE else []
+        return left if len({one.ref for one in [*left, *beside]}) >= WIDE else []
 
     def standing(self, passages: Passages) -> str:
         areas = self.areas(passages)

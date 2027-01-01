@@ -38,8 +38,9 @@ def glimpsed(had: list[Had]) -> dict[str, dict[str, Any]]:
 
 
 def seen(had: list[Had]) -> dict[str, bool]:
-    """The chunks that the tools gave, each with whether its text was given whole."""
-    return dict.fromkeys(glimpsed(had), False) | dict.fromkeys(texts(had), True)
+    """The chunks that searches listed and readings gave, each with whether it was read, if only in part."""
+    read = [ref for one in had for extract in one.result.extracts for ref in extract["text"]]
+    return dict.fromkeys(glimpsed(had), False) | dict.fromkeys(read, True)
 
 
 def material(had: list[Had]) -> str:

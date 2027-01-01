@@ -585,11 +585,12 @@ the same list of passages, of whatever the turn has looked for.
 
 **It is told which parts of the map it passed over** (PL-208). A search lists passages from several communities, and a
 model that reads in one of them has no word of the others. The loop counts where the turn's passages lie, by the facet
-that the model has too, and where a question is a wide one it adds the communities that much was listed of and nothing
-read to what a draft goes back with, and to the opening after a hand-off: each with its scope, three at most, once a
-turn. They send no draft back by themselves: [measured] over recorded turns that would have sent back 27 drafts of 64
-more on wide questions, and 10 of the 75 communities told of held what the question asked about. The whole count stays
-with the answer, as data. It needs the tools of the map, so `window-32k` has none of it.
+that the model has too, and where the communities that a draft cites and those that much was listed of and nothing read
+are three or more in all, it adds the second to what the draft goes back with, and to the opening after a hand-off: each
+with its scope, three at most, once a turn. They send no draft back by themselves: [measured] over recorded turns on
+wide questions that would have sent back 55 more first drafts of 128 of `claude-haiku-5-5`, and 10 of the 75 communities
+that they were told of held what the question asked about; of the open model it would have sent back 4 more of 96. The
+whole count stays with the answer, as data. It needs the tools of the map, so `window-32k` has none of it.
 
 **The system text** is the service's own, held by version (`ig_agent.prompt`). Its paragraphs on the map, the ways in
 and the tools are the tool catalogue's, and those on notes, sources and the answer are the loop's ([Toolset
@@ -687,9 +688,9 @@ The citations of an earlier answer are valid in this one, since the ledger is th
 **A turn begins where plain retrieval would end.** Its opening holds the passages nearest to the question, whole, within
 `context.nearest_chars`, which the loop searches for and reads before the model is asked. [Measured] Left to begin by
 itself, a model of modest size told less with nine tools than of those passages alone
-([report](../reports/agent-service.md)). The model's way from there is its own: the same tools, the same budget, and
-one line that says where more may stand. What it costs a larger model, or gives it, is not measured (AG-9): it is
-read there with this key and that of section 7.5 on and off.
+([report](../reports/agent-service.md)). The model's way from there is its own: the same tools, the same budget, and a
+line on the communities of the map that those passages lie in, and one that says where more may stand. What it costs a
+larger model, or gives it, is not measured (AG-9): it is read there with this key and that of section 7.5 on and off.
 
 Four things keep the rest small, in this order:
 
@@ -775,8 +776,9 @@ mark written out, and where that does not come and the text is left with less th
 draft is the answer after all. So this step adds to an answer and never loses one. Its repeat is that of section 6.3,
 without reasoning, and a text that keeps less than the draft is repeated as no answer is: [measured] in a long turn the
 reasoning often took the whole reply. An answer after a hand-off is written so too, from the notes, which hold what the
-contexts before it read, and the passages of its own. On a wide question the request says where on the map the turn read
-and what it left unopened, in a few lines, so that the answer can say what it covers.
+contexts before it read, and the passages of its own. Where the communities that the turn read in and the unopened ones
+are three or more, the request says in a few lines where on the map it read and what it left, so that the answer can say
+what it covers.
 
 1. The model's final text cites inline, by reference in navigation's forms: `[chunk:1203]`, `[document:<uuid>]`,
    `[community:7]`. A bracket holds one reference, or several separated by commas or semicolons, each a citation of its

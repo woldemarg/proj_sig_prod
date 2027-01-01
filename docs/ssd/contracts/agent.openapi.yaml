@@ -664,7 +664,7 @@ components:
         note's path in double square brackets stands for the copies of `inclusions` from that path on. `grounded` is
         false when marks that failed the check were removed, `removed` of them; `partial` says that the
         look was ended for the model, by a budget or after two replies in a row that were no answer.
-      required: [text, citations, inclusions, notes, grounded, removed, partial]
+      required: [text, citations, inclusions, notes, grounded, removed, partial, coverage]
       properties:
         text: { type: string }
         citations:
@@ -686,15 +686,16 @@ components:
         coverage:
           type: array
           description: >
-            The communities of level 1 in which the passages lie that the turn was given, those of the most first.
-            None where the profile has no tool of the map, or where navigation did not count them.
+            The communities of level 1 in which the passages lie that searches of the turn listed and readings gave,
+            those of the most first. None where the profile has no `look_on` or no tool of the map, or where navigation
+            did not count them.
           items:
             $ref: '#/components/schemas/Covered'
     Covered:
       type: object
       description: >
         A community by how many of the passages that the turn was given lie in it (`listed`), and how many of those the
-        turn read whole (`read`). A passage counts in each community that one of its topics lies in.
+        turn read, if only in part (`read`). A passage counts in each community that one of its topics lies in.
       required: [ref, title, listed, read]
       properties:
         ref:

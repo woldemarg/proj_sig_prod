@@ -418,19 +418,21 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   looked for, where `context.look_on` is on. The notes take that much less. An answer that comes there still goes back
   for what no `read` has asked for yet.
 - **What the turn has of the map is counted** (`ig_agent.coverage`, PL-208), where `context.look_on` is on and the
-  profile has `map` and `facet`: of each community how many passages the tools gave in any context of the turn, and how
-  many of those with their whole text. Navigation counts them, `POST /chunks:facet` by community over 200 references at
-  most at a time, and no model is asked. A community is *unopened* where four of those passages or more lie in it, a
-  fifth of them all or more, and none was read. A draft that goes back for another reason is told of them, three at most,
-  each by its title, its count and the scope that reads on there, where they and the communities that the draft cites are
-  three or more together: a question about one thing has no use for it. A context after a hand-off is told the same, by
-  the communities that the turn read in. Both happen once a turn, the mark names them (`unopened`), and no draft goes
-  back for them alone. The answer keeps the whole count (`coverage`). Where navigation does not answer, the turn goes on
-  without it. [Measured] Over recorded turns, as of the first draft of each, 3 and 1 of 32 turns about one fact would be
-  told (`claude-haiku-5-5` and the open model of 26 billion parameters), and 27 of 128 and 12 of 96 wide ones. Over a
-  corpus of 44 thousand passages a request for 20 of them takes 0.3 s at the median and one for 200 takes 0.45 s, the
-  same with four at once; an answer needs two, for those it read and the others, and a draft that goes back up to three
-  more.
+  profile has `map` and `facet`: of each community how many passages `search` listed and `read` gave in any context of
+  the turn, and how many of those were read, if only in part. Navigation counts them, `POST /chunks:facet` by community
+  over 200 references at most at a time, and no model is asked. A community is *unopened* where four of those passages
+  or more lie in it, a fifth of them all or more, and none was read. A draft that goes back for another reason is told
+  of them, three at most, each by its title, its count and the scope that reads on there, where they and the communities
+  in which the passages that the draft cites lie are three or more in all: a question about one thing has no use for it.
+  A context after a hand-off is told the same, by the communities that the turn read in. It happens once a turn, the
+  mark of it names them (`unopened`), and no draft goes back for them alone. The answer keeps the whole count
+  (`coverage`). A passage that was retired since is left out of the count. Where navigation does not answer, the turn
+  goes on without it and asks for it no more: a navigation that is silent holds a turn up by a minute, its request and
+  one repeat. It is counted after the turn's time too, for the writer of the answer. [Measured] Over recorded turns, as
+  of the first draft of each, 3 and 1 of 32 turns about one fact would be told (`claude-haiku-5-5` and the open model of
+  26 billion parameters), and 26 of 128 and 11 of 96 wide ones. Over a corpus of 44 thousand passages a request for 20
+  of them takes 0.3 s at the median and one for 200 takes 0.45 s, the same with four at once; an answer needs two, for
+  those it read and the others, and a draft that goes back up to three more.
 - **What the model is sent** begins with the tools and the system text, the same bytes in every request, and after them
   grows and is never edited, so that a provider's cache holds it. A reply goes back as it came, with its `replay` and
   without its `reasoning`, which is a reader's. Of a reply's text a line that stands three times or more running is
@@ -640,8 +642,10 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   the passages at hand. A line of a passage that begins as a title or a reference does there is quoted (`> `), so that
   no text of a corpus stands as another document's. No passage says where on the map it lies, so where the communities
   that the turn read in and the unopened ones are three or more together (section 7.2), a block of 600 characters at
-  most does: how many passages it read in the six largest of them, and what it was given of the others. It names places
-  by their titles and no source by its reference, and asks for nothing.
+  most does: how many passages it read in the six largest of them, and how many it was given of the unopened ones. It
+  names places by their titles and no source by its reference, and asks for nothing. [Measured] Over recorded turns 60
+  and 63 of 64 wide ones would have it, and 13 and 16 of 32 about one fact, which a search takes over several
+  communities too.
 - **An answer at a budget's end** is written so too, over a draft only where one was sent back (section 7.2), and from
   as many of the passages as fit. The
   notes stand before them, within `context.notes_chars`: whole, those the turn wrote, the first one first, and after
