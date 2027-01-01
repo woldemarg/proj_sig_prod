@@ -35,6 +35,7 @@ FULL = 8  # of a list of nodes, those that are to have their cards before the ca
 BORDERS = 10  # of a level's borders, the strongest, for which it keeps room before its nodes have their cards
 STRONGEST = "the strongest"
 PAPERS, PAPER = 2, 80  # titles of documents on a card of the map, and the characters of one
+LESS = "a part of each node's terms, lead and documents, and the names of its entities"  # by such a card
 APART = 3  # topics of one community at the most among the first `FULL`
 RELATIONS = {"community": "BRIDGES", "concept": "RELATED_TO", "entity": "CO_MENTIONED"}  # 10 §2.1, of nodes of one kind
 clock = time.monotonic
@@ -107,9 +108,13 @@ def whole(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def brief(node: dict[str, Any]) -> dict[str, Any]:
-    """A node of the map as the card that it has where not all of a level come whole."""
+    """A node of the map as the card that it has where not all of a level come whole. Of its entities it says how dense
+    each type is, by which the nodes of a level are compared, and not who they are."""
     papers = [clipped(title, PAPER) for title in node["documents"][:PAPERS]]
-    return told(node | {"ref": node["node_ref"]}) | held({"documents": papers})
+    kinds = {label: {"density": round(of["density"], 3)} for label, of in (node["entity_counts"] or {}).items()}
+    return told(node | {"ref": node["node_ref"], "entity_counts": None}) | held(
+        {"entities": kinds, "documents": papers}
+    )
 
 
 def map_(call: Call, asked: Map) -> Result:
@@ -124,19 +129,23 @@ def map_(call: Call, asked: Map) -> Result:
         counts = {"documents": facts["documents"], "chunks": facts["chunks"]}
     borders = [{"between": [one["source"], one["target"]], "weight": round(one["weight"], 3)} for one in found["edges"]]
     every, lines = len(borders), [line(node) for node in nodes]
-    frame = head | {"left_out": missing(len(nodes)), "cut": cut(every, every, "borders", STRONGEST)}
+    left = max(LESS, missing(len(nodes)), key=len)
+    frame = head | {"left_out": left, "cut": cut(every, every, "borders", STRONGEST)}
     room = call.bound - len(spelt(frame | {"nodes": [], "borders": borders[:BORDERS]}))
-    forms = [[form(node) for node in nodes] for form in (whole, brief)]
-    items, cards = max((progressive(one, lines, room) for one in forms), key=lambda one: one[1])
+    items, cards = progressive([whole(node) for node in nodes], lines, room)
     if cards < len(nodes):
-        head |= {"left_out": missing(cards)}
+        items, cards = progressive([brief(node) for node in nodes], lines, room)
+        head |= {"left_out": missing(cards) if cards < len(nodes) else LESS}
     content, drawn = fitted(head | {"nodes": items}, "borders", borders, call.bound, STRONGEST)
     shown = len(nodes)
     if len(content) > call.bound:
         head |= {"left_out": f"{missing(0)}, borders"} if borders else {}
         content, shown = fitted(head, "nodes", items, call.bound, "the largest")
-    refs = [listed(one["ref"], read="lead" in one, title=one.get("title")) for one in items[:shown]]
-    more_from = None if items == forms[0] and drawn == every else call.bound + 1
+    refs = [
+        listed(one["ref"], read="lead" in one and one["lead"] == node["lead"], title=one.get("title"))
+        for one, node in zip(items[:shown], nodes, strict=False)
+    ]
+    more_from = call.bound + 1 if "left_out" in head or drawn < every else None
     return Result(content, {"nodes": shown, "cards": cards} | counts, refs, found["basis"], more_from=more_from)
 
 

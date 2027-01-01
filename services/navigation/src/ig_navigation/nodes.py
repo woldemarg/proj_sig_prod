@@ -82,15 +82,14 @@ CROSS JOIN LATERAL (SELECT {BRIEF} AS document FROM {DOCUMENTS} d WHERE document
 
 
 def lookup(kind: Kind) -> str:
-    """The statement of the nodes `keys`, in their order: each by its level and size, with the map's card of it."""
+    """The statement of the nodes `keys`: each by its level and size, with the map's card of it."""
     columns, source = NODE[kind]
     of = OF_NODE.format(ref=f"'{kind}:' || i.key")
     return f"""SELECT '{kind}:' || i.key AS ref, n.level, n.size, {CARD}
-        FROM unnest(%(keys)s::bigint[]) WITH ORDINALITY AS i (key, place)
+        FROM unnest(%(keys)s::bigint[]) AS i (key)
         CROSS JOIN LATERAL (SELECT {columns} FROM {source} OFFSET 0) n
         LEFT JOIN LATERAL (SELECT * FROM description_api.passports_v1 {of}) p ON true
-        LEFT JOIN LATERAL (SELECT * FROM description_api.summaries_v1 {of}) s ON true
-        ORDER BY i.place"""
+        LEFT JOIN LATERAL (SELECT * FROM description_api.summaries_v1 {of}) s ON true"""
 
 
 OVER: dict[Kind, str] = {  # where a node's place in the served run says which community is next above it

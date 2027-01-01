@@ -255,8 +255,9 @@ Orientation. The top of the hierarchy, or the parts of one node.
 the tool sends no `bbox` and no `limit`: the bound of its result says how many of the nodes come whole, by a card and by
 a line, as for the card that opens a turn. A level needs no pages: [measured] the largest community of a real corpus has
 49 topics, and the bound of one call holds a line for each beside the cards. How the model reads the fields:
-`entity_counts` answers "where are the entities of this type concentrated" for a whole level in one call; `entities`
-grows with a node, and `density`, the type's mentions per chunk of the node, is the figure to compare nodes by; `edges`
+`entity_counts` answers "where are the entities of this type concentrated" for a level in one call, the nodes that come
+by a line excepted; `entities` grows with a node and is there where the level comes whole, and `density`, the type's
+mentions per chunk of the node, is the figure to compare nodes by, on a card too; `edges`
 are `BRIDGES` between the returned nodes, heaviest first.
 
 **A map without descriptions.** [Existing] A node has a `title` and a `lead` only once it is described: by default the

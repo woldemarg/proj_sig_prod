@@ -150,6 +150,7 @@ def test_a_level_of_the_map_gives_its_largest_nodes_their_cards_beside_its_stron
     assert {len(one["lead"]) for one in said["nodes"]} == {300} and len(said["nodes"][0]["documents"]) == 3
     assert said["nodes"][0]["entities"]["some"]["density"] == 0.2 and len(said["borders"]) == 19
     assert not {"cut", "left_out"} & {*said} and result.counts["cards"] == 20 and result.more_from is None
+    assert all(one["read"] for one in result.refs)
     short = len(result.content) - 1
     result, said, _ = at(short)  # all of them whole, and not all the borders
     assert {len(one["lead"]) for one in said["nodes"]} == {300} and said["cut"].startswith("18 of 19 borders fit")
@@ -162,21 +163,21 @@ def test_a_level_of_the_map_gives_its_largest_nodes_their_cards_beside_its_stron
         if cards == 20:
             break
         assert before <= cards and said["nodes"][cards:] == lines[cards:]  # no node is lost, and none is cut
+        assert all(one["entities"] == {"some": {"density": 0.2}} for one in said["nodes"][:cards])  # one form for all
         assert said["left_out"] == nodes.missing(cards) and result.more_from == bound + 1
         assert len(borders) >= nodes.BORDERS and borders[0]["weight"] == 0.5  # these never give way to a card
         assert borders == sorted(borders, key=lambda one: -one["weight"])
         assert ("cut" in said) is (len(borders) < 19)
+        kept = len(spelt(said | {"borders": borders[: nodes.BORDERS]}))  # with the borders that are kept alone
+        assert not cards or bound - kept < len(spelt(said["nodes"][0])) + 60  # a card comes before more borders
         before = cards
-    assert "left_out" not in said and result.more_from == bound + 1  # of a wider room they come whole
+    assert said["left_out"] == nodes.LESS and result.more_from == bound + 1  # of a wider room they come whole
     result, said, _ = at(bound - 100)
-    assert before >= 12 and {one["ref"] for one in result.refs if one["read"]} == {n["ref"] for n in lines[:before]}
+    assert before >= 12 and not any(one["read"] for one in result.refs)  # no lead of them came whole
     assert said["nodes"][0] == {
         "ref": "community:1", "title": "Topic 1", "terms": terms[:5], "size": 999, "state": "fresh",
-        "lead": "l" * 159 + "…", "names": {"some": ["A Long Name"] * 3}, "documents": ["d" * 79 + "…"] * 2,
+        "lead": "l" * 159 + "…", "entities": {"some": {"density": 0.2}}, "documents": ["d" * 79 + "…"] * 2,
     }  # fmt: skip
-    more = len(spelt(said["nodes"][0])) - len(spelt(lines[before]))
-    bare = len(spelt(said | {"borders": said["borders"][: nodes.BORDERS]}))  # with the borders that are kept alone
-    assert at(bare + more + 20)[0].counts["cards"] == before + 1  # another card comes before another border
     result, said, keys = at(2400)
     assert keys == {"ref", "size", "title"} and len(said["nodes"]) == 20 == result.counts["nodes"]
     assert said["left_out"] == nodes.missing(0)  # which else would look like parts without any

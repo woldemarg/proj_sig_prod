@@ -193,7 +193,7 @@ first answered the questions of the second and the third inner gate, the two oth
 | `F`: the tools and the system text, in tokens | 9,774 | 9,774 | 5,961, with four tools of the nine |
 | tokens to spare under rule 2 | 39,954 | 45 | 111 |
 | tokens to spare under rule 3 | 68,681 | 6,590 | 1,766 |
-| the card of 25 domains (section 7.4) | whole, its edges cut | 17 by cards, 8 by lines | the 21 largest by lines |
+| the card of 25 domains (section 7.4) | whole, its edges cut | 16 by cards, 9 by lines | the 21 largest by lines |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full
   step.
@@ -650,12 +650,12 @@ described, the card of a domain is 1,111 characters at the median as compact JSO
 - **whole**, where all do: of each node its reference, size, title, terms, entity counts with their leading names, lead,
   document titles and state;
 - else **by a card**, the largest domains, as many as fit: reference, title, five terms, size, state, the lead cut to
-  160 characters, the leading names of the leading types and the titles of two documents: about 560 characters a domain;
+  160 characters, the density of each type of entity and the titles of two documents: about 570 characters a domain;
 - and **by a line** each of the others: reference, size and title, about 90.
 
 Room is kept first for the ten strongest borders, and what is left at the end goes to more of them, with how many there
 are. [Measured] Of the 217 borders of a corpus of 25 domains the ten strongest hold a third of the weight in 610
-characters; 29,800 characters hold all 25 whole, and 11,600 hold 17 by cards. A title is a node's own or, without one,
+characters; 29,800 characters hold all 25 whole, and 11,600 hold 16 by cards. A title is a node's own or, without one,
 its three leading terms. If the lines do not fit either, the largest nodes that fit are given with their number of all,
 and `left_out` names the borders too. The card is the result of the tool `map` for the top, cut to the card's bound. A
 result of `map` has a bound of its own, so where the card is the larger of the two `map` gives no more of the top, and

@@ -605,7 +605,9 @@ representative chunks that are current still, since no search was made. So a nod
 extractor found. `card` is null for an entity and a chunk, which are not on the map; a topic that grew since the served
 run has a card, and no community above it. The cards are read for the neighbours that the answer holds, each by its key,
 and not at all where none is on the map: [Measured] over 44,000 chunks 20 neighbours take 27 ms at the median and took
-18 without cards, 43 and 27 with four asked at once. `GET /subgraph` gives its nodes without them.
+18 without cards, 43 and 27 with four asked at once. `GET /subgraph` gives its nodes without them. The title, date and
+kind of a passage's document change at its registration and the `ETag` with the next seal, as for the titles that `GET
+/map` shows.
 
 [Proposed] As built in release v0 (PL-44), one recursive statement serves both endpoints, for one hop or two:
 

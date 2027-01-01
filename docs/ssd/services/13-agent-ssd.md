@@ -202,7 +202,7 @@ same tools for another agent would copy nothing of it.
 | `facet` | `POST /chunks:facet` ([07 §7.6](07-navigation-ssd.md#76-the-facet)), the whole corpus where no scope is given | `total`, `truncated`, `next_cursor` | `items`: `ref` with what it is called, `chunks`, `share`, `of_item`, and what the dimension adds |
 | `map` | `GET /map`; for the top also `GET /status/documents` and `GET /status/entity-types` | `corpus` (the top): its documents, chunks, dates, kinds and types of entity; `left_out`, which nodes come without their cards | `nodes`, whole, by cards or by lines, and `borders` between them, the strongest first |
 | `describe` | `POST /nodes/{node_ref}/summary`, then `GET /nodes/{node_ref}` | the node's title, size, place and state | the `text`, its `sources` by the numbers of its marks, `coverage`, `links`; `terms`, `passages` and `entities` of the passport, `at_least` where these are not all |
-| `neighbors` | `GET /nodes/{node_ref}/neighbors` ([07 §7.4](07-navigation-ssd.md#74-bounded-expansion)) | `relation`, `left_out` | `nodes`: as those of `find_nodes`, with the `weight` of the tie in the place of `score`, `domain` and `concepts`, and without `names`; of an entity's, `ref`, `title` and `size` |
+| `neighbors` | `GET /nodes/{node_ref}/neighbors` ([07 §7.4](07-navigation-ssd.md#74-bounded-expansion)) | `relation`, `left_out` | `nodes`: as those of `find_nodes`, with the `weight` of the tie in the place of `score`, without `names` and `concepts`, and of the communities above only the next; of an entity's, `ref`, `title` and `size` |
 
 `scope_size` and `resolved` come first wherever a scope or a `parent` is given. An item names itself in `ref`, and what
 a node is called is its title or, without one, its three leading terms.
@@ -230,9 +230,11 @@ a node is called is its title or, without one, its three leading terms.
   `find_nodes` does, the strongest ties first. `map` gives all its nodes whole where they fit beside the ten strongest
   of the borders; else the largest come by a brief card each, as many as fit, and every other by a line, and then as
   many more borders as there is room for. A brief card is that of a list, with the titles of two of the node's documents
-  for the passages, which the map does not have. Where not even the lines fit, the largest nodes are given. [Measured]
-  Over the 25 domains of a real corpus and 217 borders: at the 11,600 characters that open a turn of `window-64k`, 17
-  domains come by cards and 8 by lines beside 15 borders, where one form for all gave each a line and the borders three
+  for the passages, which the map does not have, and with the density of each type of its entities for their names, since
+  the nodes of a level are compared by it. `left_out` says what such cards lack. A node is taken as read where its lead
+  came uncut. Where not even the lines fit, the largest nodes are given. [Measured]
+  Over the 25 domains of a real corpus and 217 borders: at the 11,600 characters that open a turn of `window-64k`, 16
+  domains come by cards and 9 by lines beside 15 borders, where one form for all gave each a line and the borders three
   quarters of the room. At 8,000 characters each of its 62 communities shows eight topics or more by cards, or all that
   it has; 26 had none.
 - **The passages on a card are samples.** They are references that the result gave, so that the model may read them, and

@@ -22,7 +22,8 @@ what each gives:
   and the question does not hold. A record keeps references, and a name of a card is none: `names.json` in the run's
   folder has, for an arm and a question, the names that a call of `find_nodes` showed, by its `seq`. Without that
   file no turn takes this way;
-- *a card's passage*: a passage, or the document of one, that a list of nodes was the first to name;
+- *a card's passage*: a passage, or the document of one, that a list of nodes was the first to name (by `find_nodes`:
+  one that a neighbour's card named first is counted under no way);
 - *a linked node*: a node that the description of another was the first to name, and the passages and documents
   that its own description was. A record does not tell a description's links from the other nodes that it names: the
   sources of a community's, the node above, the one that it became.
