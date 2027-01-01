@@ -569,7 +569,8 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   told less than the same model did of those passages alone ([report](../../reports/agent-service.md)).
 - **The answer is written in a context of its own**, where the profile's `context.rewrite` is on, as the shipped ones
   have it. Where its context read passages, or began after a hand-off with several notes, of which an opening shows the
-  last that fit, the model's answer is a draft (`again`, `reason` `draft`): the question, the notes, every passage of
+  last that fit, the model's answer is a draft (`again`, `reason` `draft`, with the references that it cites and how
+  many of its marks fail, and none of its text): the question, the notes, every passage of
   its context as plain text, by document and in the document's order, and the draft are sent once more, and that reply
   is the answer. [Measured] At the end of a long context the model of 26 billion parameters left out what stood far
   above, whatever it was told there; the draft keeps what it had right, the order of dated values first. The draft stays

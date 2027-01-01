@@ -43,6 +43,7 @@ from ig_common.worker import JobFailed
 LOOKS = {"look_on": True, "rewrite": False}
 NAMED, NAMED_A = calls(("search", {"query": "A OR B"})), calls(("search", {"query": "A"}))
 DRAFT, ALL = says("Of A [chunk:1]."), says("None.")
+SENT_BACK = {"reason": "unfinished", "cited": ["chunk:1"], "failed": 0}  # `DRAFT`, as its mark tells of it
 Answer = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 
@@ -381,7 +382,7 @@ def test_a_thing_is_counted_on_by_the_link_that_it_was_told_by() -> None:
     once = calls(("read", {"scope": json.loads(narrow)}))
     answer = having({"A": 3}, stands={"A": WHOLE - 2})
     _, kept = turned(Model(NAMED_A, DRAFT, ALL, once, DRAFT, ALL), on(), answer)
-    assert marks(kept) == [(3, "again", {"reason": "unfinished"})]
+    assert marks(kept) == [(3, "again", SENT_BACK)]
 
 
 @pytest.mark.parametrize(("at", "of_b"), [("entities:search", "A"), ("chunks:read", "entity:1")])
@@ -423,7 +424,7 @@ def test_an_answer_that_leaves_something_out_goes_back_with_what_is_left() -> No
     things = told_of(f"- A, {A}: 3", A)
     assert last(model, 3) == prompt.UNFINISHED.format(left=f"{parts}\n\n{things}")
     assert back["messages"][:-1] == [*before["messages"], {"role": "assistant", "content": "Of A [chunk:1]."}]
-    assert marks(kept) == [(3, "again", {"reason": "unfinished"})] and kept.usage.calls == 4
+    assert marks(kept) == [(3, "again", SENT_BACK)] and kept.usage.calls == 4
     assert kept.answer and kept.answer.text.startswith("Of A and of B")
 
 
@@ -775,8 +776,17 @@ def test_a_look_at_what_is_unread_ends_with_the_turn_and_with_its_time(monkeypat
 def test_a_look_that_goes_on_is_written_from_all_that_it_read() -> None:
     model = Model(NAMED, DRAFT, ALL, READS[0], says("Of A, more [chunk:1]."), ALL, says("The answer [chunk:1]."))
     _, kept = turned(model, on(context={"rewrite": True}), having({"A": 3}))
-    assert [reason for _, _, reason in marks(kept)] == [{"reason": "unfinished"}, {"reason": "draft"}]
+    assert [told for _, _, told in marks(kept)] == [SENT_BACK, SENT_BACK | {"reason": "draft"}]
     assert "Of A, more" in last(model, 6) and kept.answer and kept.answer.text.startswith("The answer")
+
+
+def test_the_mark_of_a_draft_tells_what_it_cites_and_what_of_it_fails() -> None:
+    draft = says("A [chunk:1], B [chunk:9], C (chunk:8).")  # the last a source without its mark, which fails too
+    model = Model(NAMED, draft, ALL, READS[0], says("It is so."), ALL, says("A [chunk:1]."))
+    _, kept = turned(model, on(context={"rewrite": True}), having({"A": 3}))
+    told = {"cited": ["chunk:1"], "failed": 2}  # of both: the second adds no source, so the first is the draft
+    assert [one for _, _, one in marks(kept)] == [{"reason": "unfinished"} | told, {"reason": "draft"} | told]
+    assert not any('"cited"' in json.dumps(body) for body in model.sent)  # the model is told nothing of the row
 
 
 def test_a_budget_that_is_spent_takes_the_answer_as_it_is() -> None:

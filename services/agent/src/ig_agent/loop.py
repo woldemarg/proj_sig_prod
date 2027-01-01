@@ -740,6 +740,12 @@ def sources(turn: Turn, text: str) -> Sources:
     return {ref: one.document if (one := ledger.read.get(ref)) else None for ref in cited}
 
 
+def drafted(turn: Turn, reason: str, text: str) -> dict[str, Any]:
+    """What the mark of a draft tells of it: what it cites and how many of its marks fail. None of its text is kept."""
+    found, _ = turn.notes.checked(bracketed(text), Ledger(turn.store.refs()))
+    return {"reason": reason, "cited": [*sources(turn, text)], "failed": len(found.failed)}
+
+
 def joined(turn: Turn, before: str, now: str) -> str:
     """What a turn answers by the answer it had `before` and the one that came `now` (`ledger.stands`)."""
     which = stands(sources(turn, before), sources(turn, now)) if before else "later"
@@ -776,7 +782,7 @@ def rewrite(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     history, whole = apart(turn, catalogue.passages(one.result for one in state["had"]), draft)
     if not whole:
         return {}
-    keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "again", {"reason": "draft"}))
+    keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "again", drafted(turn, "draft", draft)))
     return over(state, runtime, history, draft)
 
 
@@ -896,7 +902,7 @@ def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
             "history": Overwrite([*state["history"][:-1], back(worded(text))]),
         }
     lines = [prompt.LACKING.format(parts="\n".join(f"- {one}" for one in parts))] if parts else []
-    keep(runtime, usage, state["basis"], turn.mark(usage, "again", {"reason": "unfinished"}))
+    keep(runtime, usage, state["basis"], turn.mark(usage, "again", drafted(turn, "unfinished", text)))
     said = prompt.UNFINISHED.format(left="\n\n".join([*lines, *telling(things, turn.profile.limits)]))
     change = onward(state | {"usage": usage}, runtime, [], [said]) | {"usage": usage}
     change |= {"draft": text if not parts or sources(turn, text) else ""}
