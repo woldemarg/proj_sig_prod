@@ -252,7 +252,7 @@ cursor. `parent` keeps it to one community's topics; a merged or split one is re
 names, one outside the served run is `not_found`, and a `level` that is not below the parent's is `invalid_request`.
 The rules are those of the [Toolset §5.9](../../agent/01-toolset-ssd.md); section 7.9 says how the question is read.
 [Proposed, PL-206] A node that it lists comes with what the map shows of it without a model, with the best two passages
-of its count and with the community next above it by its name, so the way from the map to the text needs no second call.
+of its count and with the community next above it by its name, so a listed node names the passages to read.
 No model is called for it, and nothing is stored.
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with

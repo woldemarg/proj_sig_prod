@@ -593,9 +593,8 @@ TOOLS = {
         "Find the topics (concepts) in which the best passages for a subject lie, or with `level` 1 or 2 the"
         " communities that hold them: the way in for a subject that has no name. Use what it gives in the `in` clause"
         " of a scope. `score` is a node's share of the best passages, 50 at the most; `concepts` counts a"
-        " community's topics that hold one. The first nodes have also the `state` and `lead` of their description,"
-        " `names` of entities, and `passages`: two samples to enter by, not all they hold. Where a term is used,"
-        " `facet` counts under a `text` clause.",
+        " community's topics that hold one. `passages` are two samples to enter a node by, not all it holds. Where a"
+        " term is used, `facet` counts under a `text` clause.",
         find_nodes,
     ),
     "facet": Tool(
@@ -618,9 +617,9 @@ TOOLS = {
     "describe": Tool(
         Describe,
         "Say what a topic or a community is about: a text written from its `sources`, whose marks `[n]` number them,"
-        " and its links, leading terms, passages and entities. Where the text is `absent` it is written, which may"
-        " take a while; one that comes back `generating` has it later. `map` lists a community's parts. It is a"
-        " summary: for what the documents say, read them.",
+        " and its links, leading terms, passages and entities. The first call writes it and may take a while; one that"
+        " comes back `generating` has it later. `map` lists a community's parts. It is a summary: for what the"
+        " documents say, read them.",
         describe,
     ),
     "neighbors": Tool(

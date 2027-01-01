@@ -383,7 +383,7 @@ def test_nodes_by_subject_come_with_where_they_lie_and_what_is_in_them() -> None
     assert (second["title"], second["state"]) == ("A topic", "fresh") and not {"community", "domain"} & {*second}
     assert second["lead"] == DESCRIBED["lead"][:159] + "…"
     assert refs(result) == [
-        ("concept:12", "t0, t1, t2"), ("community:31", "A community"), ("community:7", None),
+        ("concept:12", "t0, t1, t2"), ("community:31", None), ("community:7", None),
         ("chunk:121", DOCUMENT["title"]), ("chunk:122", DOCUMENT["title"]),
         ("concept:13", "A topic"), ("chunk:131", DOCUMENT["title"]), ("chunk:132", DOCUMENT["title"]),
     ]  # fmt: skip
@@ -423,11 +423,12 @@ def test_the_leading_nodes_of_a_list_keep_their_cards_whole_and_the_others_come_
     cards = result.counts["cards"]
     assert 8 <= cards < 25 and len(shown) == 25 and "cut" not in said
     assert shown[:cards] == whole[:cards]  # no card is cut for the sake of a node further down
+    assert nodes.missing(0) == "the cards of the nodes" and nodes.missing(3).startswith(f"{nodes.missing(0)} after ")
     assert shown[cards:] == [
         {"ref": f"concept:{n}", "title": "t0, t1, t2", "size": 38, "score": 0.712, "community": f"community:{n}"}
         for n in range(cards + 1, 26)
     ]
-    assert said["left_out"] == nodes.LEFT.format(cards) and result.more_from == 9_001
+    assert said["left_out"] == nodes.missing(cards) and result.more_from == 9_001
     more = len(spelt(whole[cards])) - len(spelt(shown[cards]))
     taken = len(result.content)  # one card more is there as soon as the bound has the room for it, and not before
     assert nodes_at(answer, taken + more + 2, 25)[0].counts["cards"] == cards + 1
@@ -451,7 +452,7 @@ def test_the_titles_of_the_passages_documents_give_way_to_the_eighth_card_alone(
     assert result.counts["cards"] == 3  # of a list of three, the third is the last to give way to
 
 
-@pytest.mark.parametrize("limit", [10, 50])
+@pytest.mark.parametrize("limit", [12, 50])
 def test_a_card_costs_a_list_no_node(limit: int) -> None:
     answer = matches([topic(n, **DESCRIBED) for n in range(1, limit + 1)])
     line = len(spelt(nodes.row(answer["items"][-1]))) + 1
@@ -489,7 +490,7 @@ def test_the_references_of_a_result_are_those_of_its_items_and_of_the_keys_that_
     item |= {"names": {"community": ["chunk:6"], "via": "chunk:7"}, "terms": ["chunk:8"], "parent": []}
     assert [*given([item, {"via": ["entity:9"], "became": "concept:10", "snippet": "…", "ref": "chunk:11"}])] == [
         listed("concept:1", title="A topic"),
-        listed("community:2", title="Above"),
+        listed("community:2"),  # as where a line names it: what a list lists is told by its title
         listed("community:3"),
         listed("chunk:4", PAPER),
         listed("chunk:5"),

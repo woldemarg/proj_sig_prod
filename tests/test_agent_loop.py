@@ -828,12 +828,21 @@ def test_what_a_repair_is_told_of_is_bounded() -> None:
 # The window (§3.2).
 
 
-@pytest.mark.parametrize("version", prompt.SYSTEM)  # a corpus stays bound to the one it was given
-@pytest.mark.parametrize("name", WINDOWS)
-def test_each_shipped_profile_fits_its_window_with_the_tools_under_every_version_of_the_text(
-    name: str, version: int
+# The text and the opening map of each profile that was shipped and is not refused: a corpus stays bound to the one it
+# was given, and its turns have the tools of this release.
+BOUND = {"window-200k": ((1, 30_000), (2, 30_000), (3, 30_000)), "window-64k": ((1, 12_000), (2, 11_600), (3, 11_600))}
+BOUND |= {"window-32k": ((1, 2_380), (2, 2_380), (3, 2_380))}
+
+
+@pytest.mark.parametrize(("name", "version", "card"), [(name, *one) for name in WINDOWS for one in BOUND[name]])
+def test_every_profile_that_a_corpus_may_be_bound_to_fits_its_window_with_the_tools(
+    name: str, version: int, card: int
 ) -> None:
-    given = Profile.model_validate(SHIPPED[name] | {"prompt": {"version": version}})
+    config = SHIPPED[name]
+    assert (config["prompt"]["version"], config["context"]["card_chars"]) in BOUND[name]
+    given = Profile.model_validate(
+        config | {"prompt": {"version": version}, "context": config["context"] | {"card_chars": card}}
+    )
     assert given.unfit(WINDOWS[name], MOST, loop.fixed(given)) is None
     assert "footnote" in loop.system(given)  # an answer may hold none, and a note that is opened shows its own
 

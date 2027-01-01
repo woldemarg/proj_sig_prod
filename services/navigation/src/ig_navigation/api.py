@@ -164,13 +164,16 @@ class EntityCount(BaseModel):
     top: list[str]
 
 
+SummaryState = Literal["absent", "fresh", "stale", "generating", "failed", "closed"]
+
+
 class Card(BaseModel):
     """A node's card without a model (`served.CARD`)."""
 
     title: str | None
     lead: str | None
     top_terms: list[str]
-    summary_state: Literal["absent", "fresh", "stale", "generating", "failed", "closed"]
+    summary_state: SummaryState
     entity_counts: dict[str, EntityCount] | None
     entity_counts_partial: bool
     documents: list[str]

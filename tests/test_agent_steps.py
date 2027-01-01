@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 import steps
 from gatetest import HAIKU, SIZE, TOOK
+from ig_agent.results import given
 
 Json = dict[str, Any]
 TIMES = {"started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:00:10Z"}
@@ -184,6 +185,15 @@ def test_a_listed_node_is_followed_to_its_description_its_scope_and_its_first_pa
     assert steps.entered(one, beside=True) == [1, 0, 0, 1, 0, ""]  # the community that the nodes were asked of
     refused = [tool(1, "find_nodes", *nodes, failed="invalid_arguments"), tool(0, "find_nodes", *nodes)]
     assert steps.entered(whole(record(turn(1, *refused)))) == [0, 0, 0, 0, 0, ""]  # nor the loop's own
+
+
+def test_a_community_that_a_card_names_is_beside_the_nodes_as_one_that_a_line_names_is() -> None:
+    """The references that the tool's own result leaves in the record: a card says what its community is called."""
+    above = {"ref": "community:9", "title": "A community", "state": "fresh"}
+    card = {"ref": "concept:1", "title": "alp, bet, gam", "community": above, "domain": "community:7"}
+    line = {"ref": "concept:2", "title": "A title", "community": "community:8"}
+    one = whole(record(turn(2, tool(1, "find_nodes", *given([card, line])))))
+    assert steps.entered(one)[:2] == [2, 1] and steps.entered(one, beside=True)[:2] == [3, 0]
 
 
 def test_the_empty_steps_of_a_pass_are_counted_by_why_and_the_runs_of_them_by_turn() -> None:

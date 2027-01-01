@@ -6,7 +6,7 @@
 
 A `<run>` is the folder of a run of `agent_gate.py` or of `labelled.py`, and each arm in it a pass of one model. The
 passes of one reading are of one profile of the agent: others are refused. The cards are those of the branch of N3.5,
-which is not merged: this repository's `find_nodes` gives none.
+which is not merged, and those that `find_nodes` gives since N4.2: both name a node's best passages.
 
 **`screened`** reads whether a turn that is shown the cards takes a way that a list of nodes without them could not
 give. A turn takes a way where a call of its model names a reference that the way gave and is given by it the text of

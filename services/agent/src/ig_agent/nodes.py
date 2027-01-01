@@ -32,7 +32,6 @@ TERMS = 5  # of a node in a list
 LEAD = 160  # characters of a description's first paragraph in a list
 FULL = 8  # of a list of nodes, those that are to have their cards before the cards say more
 APART = 3  # topics of one community at the most among the first `FULL`
-LEFT = "the cards of the nodes after the first {}"
 RELATIONS = {"community": "BRIDGES", "concept": "RELATED_TO", "entity": "CO_MENTIONED"}  # 10 §2.1, of nodes of one kind
 clock = time.monotonic
 
@@ -227,7 +226,8 @@ def entry(passage: dict[str, Any]) -> dict[str, Any]:
 
 
 def spread(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The nodes in their order, but that a community has `APART` of the first `FULL` at the most: its others follow."""
+    """The nodes in their order, but that a community has `APART` of the first `FULL` at the most, where there are
+    others to take the places: the rest of its own follow."""
     first, after, of = list[dict[str, Any]](), list[dict[str, Any]](), Counter[str]()
     for node in nodes:
         above = node["community"]
@@ -239,16 +239,21 @@ def spread(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return first + after
 
 
+def missing(whole: int) -> str:
+    """What a list leaves out of which the first `whole` nodes have their cards."""
+    return "the cards of the nodes" + (f" after the first {whole}" if whole else "")
+
+
 def carded(
     call: Call, answer: dict[str, Any], forms: list[list[dict[str, Any]]], lines: list[dict[str, Any]], advice: str
 ) -> Result:
     """The list of nodes that `answer` holds, the leading ones by their cards and every other by its line. `forms` are
     the cards, those that say more first: the first form of which the bound holds `FULL`, else the one it holds most
     of."""
-    frame = len(listing(call, answer, "nodes", [], advice, left_out=LEFT.format(len(lines))).content) - len("[]")
+    frame = len(listing(call, answer, "nodes", [], advice, left_out=missing(len(lines))).content) - len("[]")
     tried = (progressive(cards, lines, call.bound - frame) for cards in forms)
     items, whole = max(tried, key=lambda one: min(one[1], FULL))
-    left = {"left_out": LEFT.format(whole)} if whole < len(lines) else {}
+    left = {"left_out": missing(whole)} if whole < len(lines) else {}
     result = listing(call, answer, "nodes", items, advice, **left)
     more_from = None if items == forms[0] else call.bound + 1
     return dataclasses.replace(result, counts=result.counts | {"cards": whole}, more_from=more_from)

@@ -16,7 +16,7 @@ from ig_common.scope import ChunkRef, CommunityRef, DocumentRef, EntityRef, Node
 from pydantic import BaseModel, Field
 
 from ig_navigation import entities, expand, facet, nodes, preview, reading
-from ig_navigation.api import Basis, Card, Reader, Snapshot, bound, embedded, place, snapshot
+from ig_navigation.api import Basis, Card, Reader, Snapshot, SummaryState, bound, embedded, place, snapshot
 from ig_navigation.expand import NodeStatus
 from ig_navigation.scope import CURRENT, DOCUMENTS, DocumentBrief, Resolved, ScopeSize, compiled, shape
 
@@ -147,7 +147,7 @@ class NodeParent(BaseModel):
     ref: CommunityRef
     title: str | None
     top_terms: list[str]
-    summary_state: Literal["absent", "fresh", "stale", "generating", "failed", "closed"]
+    summary_state: SummaryState
 
 
 class NodeMatch(Card):

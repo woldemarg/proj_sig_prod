@@ -71,11 +71,13 @@ def listed(ref: str, document: dict[str, Any] | None = None, read: bool = False,
 
 
 def given(part: Any, bare: bool = False) -> Iterator[dict[str, Any]]:
-    """The references that a part of a result names, in their order: the `ref` of an item, a chunk's with its document
-    and as read where its snippet is, and under the keys `BARE` one that stands by itself, as `bare` says of `part`."""
+    """The references that a part of a result names, in their order: the `ref` of an item, by its name, a chunk's with
+    its document and as read where its snippet is; and under the keys `BARE`, as `bare` says of `part`, one that stands
+    by itself, or an item without its name, since what a result lists is told by that from what it names beside it."""
     if isinstance(part, dict):
         if "ref" in part:
-            yield listed(part["ref"], part.get("document"), "snippet" in part, part.get("title") or part.get("name"))
+            name = None if bare else part.get("title") or part.get("name")
+            yield listed(part["ref"], part.get("document"), "snippet" in part, name)
         for key, value in part.items():
             if key not in QUIET:
                 yield from given(value, key in BARE)

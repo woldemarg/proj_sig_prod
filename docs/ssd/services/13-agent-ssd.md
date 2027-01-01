@@ -92,13 +92,14 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Version 1 is the
 text that the third gate was read under, and the rule holds from there. Every profile offers `notes`: what a turn leaves
-a context with is in them. The two for the larger windows offer all nine tools, which take 21,598 characters with
-version 3 of the text, or 9,817 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
+a context with is in them. The two for the larger windows offer all nine tools, which take 21,492 characters with
+version 3 of the text, or 9,769 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
 `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,115 characters,
-5,961 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-64k`, 46 tokens, and 4
-with version 2, and past that is paid for with another part, as the words on a node's card were with 100 characters of
-the map that opens a context (PL-206). A corpus stays on the profile that it is bound to. One of version 1 fits too,
-and its text is the same to the letter, and its answer is the one that the model ends its look with, as before; the
+5,961 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-64k`, 49 tokens. A
+corpus stays on the profile that it is bound to, whose turns have the tools of this release: so a longer tool has the
+least room of any profile that was shipped, 6 tokens under version 2 of `window-64k`, and past that a corpus on that
+profile would be refused its turns until it is bound anew. That is so of version 1 of `window-32k`, whose opening map was
+of 3,000 characters. In the larger windows one of version 1 fits too, and its text is the same to the letter, and its answer is the one that the model ends its look with, as before; the
 tools and the rest of the loop are those of this release, so its turns differ from those of the release before. Version
 2 is written for models of modest size too, and `window-200k` alone opens a turn with the passages nearest to its
 question (section 7.5): the two others have no room for them. Version 3 is version 2 without the plan: it does not ask
@@ -222,7 +223,7 @@ a node is called is its title or, without one, its three leading terms.
   eight cards are there in 9 of 10 up to 15 nodes.
 - **The first nodes lie apart.** Navigation ranks by passages alone, and one community may hold all the first topics.
   The tool asks for eight nodes more than the model did, and puts three topics of a community at the most among the
-  first eight; the others follow in their order. [Measured] On the lists above the first eight topics lie in 4.3
+  first eight where there are others to take the places; the rest follow in their order. [Measured] On the lists above the first eight topics lie in 4.3
   communities at the mean and not in 3.3. Communities and domains, which lie in none, and the topics of one community
   keep their order.
 - **The passages on a card are samples.** They are references that the result gave, so that the model may read them, and
