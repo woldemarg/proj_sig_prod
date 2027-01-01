@@ -168,7 +168,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /map` | `level` (default: the top level, without `parent` only); `parent` (a `node_ref`; children of that node, whose level follows from it); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, lead, top_terms, summary_state, entity_counts, entity_counts_partial, documents}`, `edges[]` `{source, target, weight}` (`BRIDGES`), `basis`, `truncated` |
 | `GET /nodes/{node_ref}` | — | `{node_ref, type, status, redirect, parent, label, size, passport, summary, counts, position, basis}` |
 | `GET /nodes/{node_ref}/children` | `limit`, `cursor` | `items[]` (community → child communities or concepts; concept → chunks by weight; entity → chunks), `next_cursor`, `basis` |
-| `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
+| `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, each with its `card` (section 7.4), `edges[]`, `truncated`, `basis` |
 | `GET /subgraph` | `seeds` (up to 20 `node_ref`), `hops` (1 or 2), `relations`, `max_nodes`, `max_edges` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, ordinal, char_start, char_end, document, section, concepts[], entities[], retired}`, `basis` |
 | `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?, scope?, reach?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet, document: {ref, title, date, kind}}`, `mode_used`, `basis`; with a scope also `scope_size`, `resolved` and each result's `in_scope` |
@@ -597,6 +597,15 @@ Relations and their contracts:
 [Proposed] Truncation of a hub follows a fixed order, so every call returns the same neighbours: weight descending,
 nulls last, then the neighbour's id. `BRIDGES` and `PART_OF` are refused until Stage 9 (section 6.1; PL-31, PL-34,
 PL-59). [Proposed] From WP9.3 they read the served run, and reach nothing without one (PL-80).
+
+[Proposed, PL-207] **A neighbour comes with its card.** A topic or a community among the neighbours has in `card` what
+`POST /nodes:search` gives of a listed node (section 7.9), by the same statements: the map's card of it, the community
+next above it, and two passages with their documents. Here the passages are the first two of its passport's
+representative chunks that are current still, since no search was made. So a node leads on to a text whatever an
+extractor found. `card` is null for an entity and a chunk, which are not on the map; a topic that grew since the served
+run has a card, and no community above it. The cards are read for the neighbours that the answer holds, each by its key,
+and not at all where none is on the map: [Measured] over 44,000 chunks 20 neighbours take 27 ms at the median and took
+18 without cards, 43 and 27 with four asked at once. `GET /subgraph` gives its nodes without them.
 
 [Proposed] As built in release v0 (PL-44), one recursive statement serves both endpoints, for one hop or two:
 

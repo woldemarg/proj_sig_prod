@@ -816,7 +816,8 @@ curl -s -X POST -H "Authorization: Bearer dev-reader" -H "Content-Type: applicat
 ```
 
 Вузол називається `<вид>:<номер>`, де вид — `chunk`, `entity`, `concept` чи `community`:
-`nodes/<вузол>` — деталі з паспортом і описом, `nodes/<вузол>/children` — діти, `nodes/<вузол>/neighbors` — сусіди,
+`nodes/<вузол>` — деталі з паспортом і описом, `nodes/<вузол>/children` — діти, `nodes/<вузол>/neighbors` — сусіди (у
+тем і спільнот — з карткою `card`: терміни, початок опису, спільнота над ними та два уривки),
 `nodes/<вузол>/documents?limit=10` — документи теми чи спільноти за часткою (до 80 % ваги, `coverage` змінює межу),
 `POST nodes/<вузол>/summary` — опис (потоком подій з `Accept: text/event-stream`), `subgraph?seeds=<вузол>&hops=2` —
 підграф, `chunks/<номер>` — текст чанка з його темами й сутностями та місцем у тексті документа (`?context=section`

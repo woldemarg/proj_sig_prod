@@ -217,7 +217,9 @@ paths:
       operationId: getNeighbors
       description: >
         (`reader`) The node's neighbours over one relation (07 §7.4). A node with more neighbours than the bound
-        returns the heaviest, by weight descending, nulls last, then the neighbour's id, and `truncated`.
+        returns the heaviest, by weight descending, nulls last, then the neighbour's id, and `truncated`. Each topic
+        and community among them comes with the map's card of it, two of its passages and the community above it
+        (PL-207).
       security:
         - userId: []
           userRoles: []
@@ -239,7 +241,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Graph'
+                $ref: '#/components/schemas/Neighbors'
         '304':
           description: Unchanged since the `ETag` the request named.
         '400': { $ref: '#/components/responses/Error' }
@@ -1095,6 +1097,85 @@ components:
         truncated: { type: boolean }
         basis:
           $ref: '#/components/schemas/Basis'
+    Neighbors:
+      type: object
+      required: [nodes, edges, truncated, basis]
+      properties:
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Neighbor'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/Edge'
+        truncated: { type: boolean }
+        basis:
+          $ref: '#/components/schemas/Basis'
+    Neighbor:
+      type: object
+      required: [node_ref, type, status, label, size, card]
+      properties:
+        node_ref:
+          $ref: '#/components/schemas/NodeRef'
+        type:
+          $ref: '#/components/schemas/NodeType'
+        status:
+          $ref: '#/components/schemas/NodeStatus'
+        label: { type: [string, 'null'], description: As in `Node`. }
+        size: { type: [integer, 'null'], description: As in `Node`. }
+        card:
+          description: What the map shows of the node; null for an entity and a chunk, which are not on it.
+          anyOf:
+            - $ref: '#/components/schemas/PlacedCard'
+            - type: 'null'
+    PlacedCard:
+      type: object
+      required:
+        - title
+        - lead
+        - top_terms
+        - summary_state
+        - entity_counts
+        - entity_counts_partial
+        - documents
+        - passages
+        - parent
+      properties:
+        title: { type: [string, 'null'], description: Null until the node is described. }
+        lead: { type: [string, 'null'], description: As in `MapNode`. }
+        top_terms:
+          type: array
+          items: { type: string }
+        summary_state:
+          type: string
+          enum: [absent, fresh, stale, generating, failed, closed]
+        entity_counts:
+          description: As in `MapNode`.
+          oneOf:
+            - type: object
+              additionalProperties:
+                $ref: '#/components/schemas/EntityCount'
+            - type: 'null'
+        entity_counts_partial: { type: boolean, description: As in `MapNode`. }
+        documents:
+          description: As in `MapNode`.
+          type: array
+          items: { type: string }
+        passages:
+          description: >
+            The best two of the node's representative chunks that are current, each with its document; empty without
+            a passport.
+          type: array
+          items:
+            $ref: '#/components/schemas/NodePassage'
+        parent:
+          description: >
+            The community above the node in the served run; null for one of level 2, and for a topic that grew since
+            that run.
+          anyOf:
+            - $ref: '#/components/schemas/NodeParent'
+            - type: 'null'
     Children:
       type: object
       required: [items, next_cursor, basis]
