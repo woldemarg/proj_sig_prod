@@ -2,15 +2,28 @@
 navigation's requests and for the tools of the agent, whose model writes them: what stands under a form's class is its
 meaning, as the model reads it in the schema. What a scope selects is navigation's (`ig_navigation.scope`)."""
 
+from collections.abc import Callable
+from itertools import chain
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Discriminator, Field, StringConstraints, Tag
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    StringConstraints,
+    Tag,
+    WrapValidator,
+)
+from pydantic_core import PydanticCustomError
 
 UUID = "[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}"
 DAY = "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
 CLAUSES = 8  # at most in a scope
 REFERENCES, WORDS = 200, 20  # at most in a clause
 FORMS = ("in", "mentions", "text", "dated", "kind", "any", "not")  # a clause's, by the key that makes it one
+BESIDE = {"link": ("mentions",), "within": ("mentions", "text")}  # a key that stands beside a form's own: whose
 
 
 def sendable(text: str) -> str:
@@ -50,12 +63,15 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+def _held(clause: Any) -> list[str]:
+    """The forms whose keys a clause holds."""
+    return [key for key in FORMS if key in clause] if isinstance(clause, dict) else []
+
+
 def _form(clause: Any) -> str | None:
     """A clause's tag: the key of the one form it holds, in brackets, which tell it from that key in an error's
     place."""
-    if isinstance(clause, BaseModel):  # one that is read already
-        clause = clause.model_dump(by_alias=True)
-    held = [key for key in FORMS if key in clause] if isinstance(clause, dict) else []
+    held = _held(clause.model_dump(by_alias=True) if isinstance(clause, BaseModel) else clause)  # or one read already
     return f"<{held[0]}>" if len(held) == 1 else None
 
 
@@ -138,8 +154,39 @@ _Not = Annotated[Not, Tag("<not>")]
 Clause = Annotated[_In | _Mentions | _Text | _Dated | _Kind | _AnyOf | _Not, _by_key(*FORMS)]
 
 
+def parts(clause: Any) -> list[Any]:
+    """What a clause of `all` says: where it holds several forms, a clause for each, since every clause of `all` is to
+    hold, and a model that writes it so is not sent back for it. A key that stands beside a form's own goes with the
+    one form there that takes it; where none or two do, or the key is unknown, the clause is left as it was written,
+    and is refused when it is read. Under `any` and `not` several forms stay refused: either of them or both, there,
+    is not said."""
+    held = {form: {form: clause[form]} for form in _held(clause)}
+    if len(held) < 2:
+        return [clause]
+    for key in clause.keys() - held.keys():
+        whose = [form for form in BESIDE.get(key, ()) if form in held]
+        if len(whose) != 1:
+            return [clause]
+        held[whose[0]][key] = clause[key]
+    return [*held.values()]
+
+
+def _each(clause: Any, read: Callable[[Any], Any]) -> list[Any]:
+    """The `parts` of a clause, each read in the clause's own place, where its error then lies."""
+    return [read(part) for part in parts(clause)]
+
+
+def _flat(clauses: list[list[Any]]) -> list[Any]:
+    """The clauses that each one of `all` was read as, in its place, no more than a scope holds."""
+    flat = [*chain.from_iterable(clauses)]
+    if len(flat) > CLAUSES:
+        says = "List should have at most {max_length} items after validation, not {actual_length}"  # as pydantic's
+        raise PydanticCustomError("too_long", says, {"max_length": CLAUSES, "actual_length": len(flat)})
+    return flat
+
+
 class Scope(Strict):
     """The chunks that satisfy every clause of `all`; with none, the whole corpus. The items of one clause's list are
     alternatives."""
 
-    all: Annotated[list[Clause], Field(max_length=CLAUSES)] = []
+    all: Annotated[list[Annotated[Clause, WrapValidator(_each)]], Field(max_length=CLAUSES), AfterValidator(_flat)] = []

@@ -22,7 +22,7 @@ from typing import Annotated, Any, Literal
 
 from ig_common.forms import CYRILLIC
 from ig_common.http import ApiError
-from ig_common.scope import CLAUSES, FORMS, REFERENCES, ChunkRef, Label, ReadRef, Scope, Strict, sendable
+from ig_common.scope import BESIDE, CLAUSES, FORMS, REFERENCES, ChunkRef, Label, ReadRef, Scope, Strict, parts, sendable
 from pydantic import AfterValidator, Field, StringConstraints, ValidationError, WrapValidator
 
 from ig_agent.navigation import AT_ONCE, Navigation, Reader
@@ -94,7 +94,6 @@ DATED = (
     ' report of 2023-01-09 gave 35 [chunk:88]."'
 )
 FAR = 4  # times what a reading gives that has its step to itself: a scope with more is not read to its end
-BESIDE = ("link", "within")  # what a clause says beside the list it is known by
 SEVERAL = re.compile(r"(?:^|\s)OR(?=\s|$)")  # what stands between the things that one query looks for
 JOINS = re.compile(r'(?<![^\s()"])(?:AND|OR)(?![^\s()"])')  # the words that a model joins them with
 SOUGHT = 12  # of them, how many a search looks for
@@ -149,7 +148,7 @@ def whole(given: Any, read: Callable[[Any], Scope]) -> Scope:
     them so, whatever the schema says. What is wrong is told of the scope as it was sent."""
     scope = {"all": [given]} if isinstance(given, dict) and given and "all" not in given else given
     if isinstance(scope, dict) and isinstance(scope.get("all"), list):
-        said = [one for clause in scope["all"] for one in worded(clause)]
+        said = [one for clause in scope["all"] for part in parts(clause) for one in worded(part)]  # as it is read
         if len(said) < CLAUSES:  # so that one more has room, by which a scope is read on
             with suppress(ValidationError):
                 return read(scope | {"all": said})

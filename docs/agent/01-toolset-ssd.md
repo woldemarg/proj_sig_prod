@@ -88,6 +88,15 @@ of the first three kinds or a `kind` clause. So a scope is a conjunction of disj
 `mentions` or a `text` clause inside `any` may carry `within: document` as it may outside it: each branch is read at its
 own level.
 
+A clause of `all` that holds the keys of several forms is read as a clause for each of them: `{"text": [...],
+"mentions": [...]}` says what `{"text": [...]}, {"mentions": [...]}` says, since every clause of `all` is to hold, and a
+model that writes it so is not sent back for it. `link` goes with `mentions`, and `within` with the one of `mentions`
+and `text` that the clause holds. A clause with `within` beside both of them, with one of these two keys and no form
+that takes it, or with a key that is unknown, is refused as it was written. The clauses are counted after that, so a
+scope still holds 8, and an error lies in the clause as it was sent. Under `any` and `not` a clause of several forms
+stays an error: either of them or both is not said there. The schema that a tool sends names one form a clause, as
+before.
+
 `any` exists for one need above all: the entity layer and the words of the text are two ways to the same passages,
 and neither is complete. An extractor misses mentions and types some unevenly; a form the registry never saw has no
 link at all. "The chunks linked to this entity, or holding its words" is one set, counted, searched and read once,

@@ -1611,7 +1611,8 @@ components:
         every current chunk of the corpus. A merged or split node is read as its successors, and the answer's
         `resolved` says so; an unknown reference, a retired chunk, a document without a current chunk, or a community
         outside the served run is `not_found`, whose `details.refs` lists the unknown ones, or without one those that
-        are not current.
+        are not current. A clause of `all` that holds the keys of several forms is taken beyond this schema, as a clause
+        for each: `link` with `mentions`, `within` with the one of `mentions` and `text` that is there.
       additionalProperties: false
       properties:
         all:

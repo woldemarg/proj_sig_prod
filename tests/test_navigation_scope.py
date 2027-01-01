@@ -46,7 +46,11 @@ def read(url: str, run: str | None, asked: dict[str, Any]) -> tuple[set[int], di
     [
         {"every": []},
         {"all": [{"mention": [ENTITY]}]},  # a misspelt clause
-        {"all": [{"in": [CHUNK], "text": ["word"]}]},  # two in one
+        {"all": [{"mentions": [ENTITY], "text": ["word"], "within": "document"}]},  # whose level it is, nothing tells
+        {"all": [{"in": [CHUNK], "text": ["word"], "link": "name"}]},  # a link is of entities
+        {"all": [{"any": [{"in": [CHUNK], "text": ["word"]}, {"in": [CHUNK]}]}]},  # two in one, where either would do
+        {"all": [{"not": {"in": [CHUNK], "text": ["word"]}}]},
+        {"all": [{"in": [CHUNK], "text": ["word"]}] * 5},  # ten clauses
         {"all": [{"in": [CHUNK], "within": "document"}]},
         {"all": [{"mentions": [ENTITY], "link": "both"}]},
         {"all": [{"mentions": [ENTITY], "within": "section"}]},
@@ -104,6 +108,23 @@ def test_a_scope_at_its_bounds_is_taken_and_its_shape_names_nothing() -> None:
 
 
 # The chunks.
+
+
+@needs_database
+def test_a_clause_of_several_forms_has_the_chunks_of_a_clause_for_each(url: str) -> None:
+    m = holding(url)
+    ada, k1 = f"entity:{m.ada}", f"concept:{m.k1}"
+    for one, apart in [
+        ({"text": ["alp"], "mentions": [ada], "link": "any"}, [{"mentions": [ada], "link": "any"}, {"text": ["alp"]}]),
+        ({"in": [k1], "text": ["alp"], "within": "document"}, [{"in": [k1]}, {"text": ["alp"], "within": "document"}]),
+        (
+            {"kind": ["report"], "in": [k1], "mentions": [ada]},
+            [{"in": [k1]}, {"mentions": [ada]}, {"kind": ["report"]}],
+        ),
+    ]:
+        chunks, size, resolved = read(url, m.r1, {"all": [one]})
+        assert (chunks, size, resolved) == read(url, m.r1, {"all": apart}), one
+        assert 0 < len(chunks) < len(read(url, m.r1, {"all": apart[:1]})[0]), one  # and narrower than its first
 
 
 @needs_database

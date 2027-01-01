@@ -623,7 +623,8 @@ clauses that must all hold. Its grammar, bounds and meaning are those of the [To
 §4](../../agent/01-toolset-ssd.md); this section says how it is built (`ig_navigation.scope`). The grammar and the forms
 of a reference are the shared library's (`ig_common.scope`), one definition for these requests and for the tools of the
 agent ([13 §7.1](13-agent-ssd.md#71-the-tools)). A clause is read as the form whose key it holds; one that holds no such
-key, or two, is refused.
+key is refused, and so is one under `any` or `not` that holds two. [Proposed, PL-205] A clause of `all` that holds the
+keys of several forms is read as a clause for each of them (Toolset §4.1).
 
 - **The request.** The schema is two levels deep, as the grammar is: `any` holds clauses of nodes, entities or words,
   `not` one of these or a kind. Every object of it refuses a key it does not know, so a misspelt clause is
