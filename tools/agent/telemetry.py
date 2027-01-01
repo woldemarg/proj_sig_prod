@@ -3,10 +3,10 @@
 tool:
 
 - **reach**: the share of the turns whose model calls it, and its calls a turn;
-- **yield**: the share of its calls that came to something. One of a tool over the graph, where a later call names a
-  reference that it was the first to give, or the node that it described, and is given by it the text of a passage
-  which the turn had not. One of `search` or `read`, where a passage whose text it was the first to give is cited by
-  the answer or in a note, itself or its document;
+- **yield**: the share of its calls that came to something: a passage whose text the call was the first to give is
+  cited by the answer or in a note, itself or its document; or, of a tool over the graph, a later call names a
+  reference that this one gave, others before it or not, or the node that it described, and is given by it the text
+  of a passage which the turn had not;
 - **refused** and **repeated**: the shares of its calls that the service did not take, and of those whose whole answer
   the context held already.
 
@@ -35,7 +35,7 @@ NODES, TEXTS = ("concept:", "community:"), ("chunk:", "document:")
 ONE_FACT = ("focused", "follow-up")
 RESEARCH = OVERVIEW, BRANCHES = ("overview", "multi-branch")  # the kinds of questions of `lifelong-research`
 LAID = ("map", "find_nodes", "describe", "neighbors")  # the tools over the map's nodes
-GRAPH = (*LAID, "facet", "find_entities")  # those that lead to a passage, and give the text of none
+GRAPH = (*LAID, "facet", "find_entities")  # those that lead to a passage
 GIVES = ("search", "read")
 SOURCES = ("opening", "plain", "graph", "entity", "session")
 
@@ -87,33 +87,31 @@ def own(rows: Iterable[Json]) -> list[Json]:
     return [row for row in rows if row["call"] and not (noted(row) and row["input"].get("command") != "view")]
 
 
-def first(rows: Iterable[Json]) -> dict[str, Json]:
-    """Of each reference that some calls gave, a passage's document among them, the call that gave it first."""
-    found = dict[str, Json]()
+def gave(row: Json) -> set[str]:
+    """The references that a call gave, a passage's document among them."""
+    return {name for ref in row["refs"] for name in (ref["ref"], ref["document"]) if name}
+
+
+def new(rows: Iterable[Json]) -> dict[int, dict[str, str | None]]:
+    """Of each of a turn's calls, by its place, the passages whose text it was the first to give (`texts`)."""
+    found, had = dict[int, dict[str, str | None]](), set[str]()
     for row in rows:
-        for name in (name for ref in row["refs"] for name in (ref["ref"], ref["document"]) if name):
-            found.setdefault(name, row)
+        found[row["seq"]] = {ref: document for ref, document in texts([row]).items() if ref not in had}
+        had |= found[row["seq"]].keys()
     return found
 
 
 def fruitful(record: Json) -> list[int]:
     """The calls of a turn's model that came to something, by their place among its rows."""
     rows = [row for row in ordered(record) if not row["error"]]
-    came, found = first(rows), list[int]()
-    notes = [row["input"].get("content") for row in rows if row["tool"] == "notes"]
+    came, found = new(rows), list[int]()
+    notes = [row["input"].get(key) for row in rows if row["tool"] == "notes" for key in ("content", "new")]
     used = cited(record) | {ref for text in notes if isinstance(text, str) for ref in refs(folded(text))}
     for row in own(rows):
-        had = texts(one for one in rows if one["seq"] < row["seq"])
-        if row["tool"] in GIVES:
-            new = {ref: document for ref, document in texts([row]).items() if ref not in had}
-            fruit = bool(used & {*new, *new.values()})
-        elif row["tool"] in GRAPH:
-            gave = {name for name, by in came.items() if by is row}
-            gave |= {row["input"]["node_ref"]} if row["tool"] == "describe" else set()
-            later = [one for one in rows if one["call"] > row["call"] and gave & named(one)]
-            fruit = any({*texts([one])} - {*texts(two for two in rows if two["seq"] < one["seq"])} for one in later)
-        else:
-            continue
+        fruit = bool(used & {*came[row["seq"]], *came[row["seq"]].values()})
+        if row["tool"] in GRAPH:
+            leads = gave(row) | ({row["input"]["node_ref"]} if row["tool"] == "describe" else set())
+            fruit |= any(one["call"] > row["call"] and came[one["seq"]] and leads & named(one) for one in rows)
         found += [row["seq"]] if fruit else []
     return found
 
@@ -131,7 +129,8 @@ def source(row: Json) -> str:
 def reached(record: Json) -> Counter[str]:
     """The documents that a turn's answer cites, itself or a passage of each, by what first gave them."""
     rows = [row for row in ordered(record) if not row["error"]]
-    came, held = first(rows), texts(rows)
+    came = {name: row for row in reversed(rows) for name in gave(row)}  # by the first that gave it
+    held = texts(rows)
     marks = (held.get(ref, ref) for ref in cited(record) if ref.startswith(TEXTS))
     return Counter(source(came[one]) if one in came else "session" for one in {*marks} if one)
 

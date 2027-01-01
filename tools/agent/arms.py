@@ -339,8 +339,8 @@ def breadth(found: dict[tuple[str, bool], Arms]) -> list[list[Any]]:
     """Of each model and kind of research questions, the questions that both builds asked, and by build the share of
     the parts of the map (`labelled.py`) that an answer confirms and the documents of the subject that it cites."""
     rows = list[list[Any]]()
-    for (model, _), arms in sorted(found.items()):
-        for kind in RESEARCH:
+    for (model, planted), arms in sorted(found.items()):
+        for kind in () if planted else RESEARCH:  # the made-up corpora have a family of overviews too
             pairs = [sides(arms, of, partial(is_of, kind)) for of in (parts, documents)]
             if pairs[0]:
                 rows.append([model, kind, len(pairs[0]), *("{:.2f} to {:.2f}".format(*mean(one)) for one in pairs)])
@@ -363,11 +363,13 @@ def paired(every: list[Pass]) -> bool:
     if wide := breadth(found):
         print("the parts of the map that the answers to research questions confirm, which decides nothing\n")
         table(["model", "questions", "asked", "parts", "documents"], wide)
-    groups: dict[tuple[str, str], list[Json]] = {(model, name): [] for model, _ in found for name in BUILDS}
-    for (model, _), arms in found.items():
-        for name, some in arms.items():
-            groups[model, name] += [record for one in some for record in one.records]
-    telemetry.printed({" ".join(group): records for group, records in groups.items() if records})
+    telemetry.printed(
+        {
+            f"{model} {KINDS[planted]} {name}": [record for one in arms[name] for record in one.records]
+            for (model, planted), arms in sorted(found.items())
+            for name in BUILDS
+        }
+    )
     return told[MERGED][0]
 
 

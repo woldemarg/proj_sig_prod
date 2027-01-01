@@ -48,7 +48,7 @@ from agent_gate import Records, Run, ask, counted, kept, number, recorded, said,
 from planted import EVALS, told
 from ready import CURRENT, where
 from score import Where, looked, share
-from telemetry import NODES, OVERVIEW, cited, first, named, ordered, own, texts
+from telemetry import NODES, OVERVIEW, cited, gave, named, new, ordered, own
 
 Json = dict[str, Any]
 Lies = dict[str, list[str]]  # of a passage or a document, the community and the domain that it lies in
@@ -86,25 +86,28 @@ def placed(lying: Lies, gives: dict[str, list[str]]) -> Lies:
 
 def parts(asked: Json, lies: Lies, gives: dict[str, list[str]], rubrics: dict[str, list[str]]) -> list[str]:
     """The parts of the map that a research question looks for (above)."""
-    of = {code: [gives[paper] for paper in rubrics[code] if paper in gives] for code in asked["rubrics"]}
-    if asked["kind"] == OVERVIEW:
-        held = [on for ref, on in lies.items() if ref.startswith("chunk:")]
-        area = [
-            lies[ref][1] for refs in chain(*of.values()) for ref in refs if ref in lies and ref.startswith("chunk:")
-        ]
-        domain = most(area) if area else None
-        under = [on[0] for on in held if on[1] == domain] if domain else [on[1] for on in held]
-        return sorted(
-            node for node, count in Counter(under).items() if count >= number("part", "research") * len(under)
-        )
-    homes = {
-        code: Counter(lies[ref][0] for refs in some for ref in refs if ref in lies and ref.startswith("document:"))
-        for code, some in of.items()
+    of = {
+        code: {ref for paper in rubrics[code] for ref in gives.get(paper, ()) if ref in lies}
+        for code in asked["rubrics"]
     }
-    if (apart := len({most(home.elements()) for home in homes.values()})) < number("communities", "research"):
-        raise SystemExit(f"{asked['id']}: its rubrics lie in {apart} communities")
-    share_of = number("home", "research")
-    return sorted({node for home in homes.values() for node, n in home.items() if n >= share_of * home.total()})
+    if gone := [code for code, refs in of.items() if not refs]:
+        raise SystemExit(f"{asked['id']}: nothing of {', '.join(gone)} lies on the map")
+    if asked["kind"] == OVERVIEW:
+        laid = [on for ref, on in lies.items() if ref.startswith("chunk:")]
+        area = [lies[ref][1] for ref in chain(*of.values()) if ref.startswith("chunk:")]
+        under = (
+            Counter(home for home, domain in laid if domain == most(area)) if area else Counter(on[1] for on in laid)
+        )
+        found = {node for node, count in under.items() if count >= number("part", "research") * under.total()}
+    else:
+        homes = [Counter(lies[ref][0] for ref in refs if ref.startswith("document:")) for refs in of.values()]
+        if (apart := len({most(home.elements()) for home in homes})) < number("communities", "research"):
+            raise SystemExit(f"{asked['id']}: its rubrics lie in {apart} communities")
+        least = number("home", "research")
+        found = {node for home in homes for node, count in home.items() if count >= least * home.total()}
+    if not found or None in found:  # of a map of one level no passage has a domain
+        raise SystemExit(f"{asked['id']}: the map has no part that it asks of")
+    return sorted(found)
 
 
 def begin(url: str, corpus: str, folder: Path, out: Path, suite: Path | None = None) -> None:
@@ -131,19 +134,19 @@ def begin(url: str, corpus: str, folder: Path, out: Path, suite: Path | None = N
 
 
 def moves(record: Json, levels: dict[str, int]) -> Counter[str]:
-    """How a turn's model went over the map. A node that a call of its names for the first time was entered where what
-    first gave it named no node, as the map that opens a turn does and a list by a subject; else the model went to it
-    from the node that the call which gave it named: down, up or sideways by their levels. And the calls that name a
-    node and gave the text of a passage which the turn had not."""
+    """How a turn's model went over the map. A node that a call of its names for the first time was entered where the
+    last call that had given it named no node, as the map that opens a turn does not and a list by a subject; else the
+    model went to it from the node that this call named: down, up or sideways by their levels. And the calls that name
+    a node and gave the text of a passage which the turn had not."""
     rows = [row for row in ordered(record) if not row["error"]]
-    came, found, been = first(rows), Counter[str](), set[str]()
+    came, found, been = new(rows), Counter[str](), set[str]()
     for row in own(rows):
         nodes = {name for name in named(row) if name.startswith(NODES)}
-        if nodes and {*texts([row])} - {*texts(one for one in rows if one["seq"] < row["seq"])}:
+        if nodes and came[row["seq"]]:
             found["into passages"] += 1
         for node in nodes - been:
-            by = named(came[node]) if node in came and came[node]["call"] < row["call"] else set[str]()
-            beside = [levels.get(one, 0) for one in by if one.startswith(NODES)]  # a topic is of level 0
+            by = [named(one) for one in rows if one["call"] < row["call"] and node in gave(one)][-1:]
+            beside = [levels.get(one, 0) for one in chain(*by) if one.startswith(NODES)]  # a topic is of level 0
             level = levels.get(node, 0)
             if not beside:
                 found["entered"] += 1
@@ -203,7 +206,9 @@ def read(out: Path) -> None:
         ]:
             told_of[arm] = {key: each[key] | {"parts": [*of], "alone": alone} for key, *of, alone in wide}
             table([arm, "parts confirmed", "of", "named alone"], wide)
-        if went := [[key, *(one["moves"][way] for way in MOVES)] for key, one in records.items() if one["moves"]]:
+        if went := [
+            [key, *(one["moves"][way] for way in MOVES)] for key, one in records.items() if one["moves"] is not None
+        ]:
             table([f"{arm}, over the map", *MOVES], went)
         table([arm, ""], [[key, value or "none"] for key, value in counted(records).items()])
         used(arm, [*records.values()])

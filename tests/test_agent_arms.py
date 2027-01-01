@@ -374,8 +374,12 @@ def test_what_research_questions_confirm_is_printed_by_build_and_decides_nothing
     assert arms.paired(built([before + wide], [before + fewer]) + facts)  # the cards still go for merging
     said = capsys.readouterr().out
     assert f"| {HAIKU} | overview | 1 | 0.25 to 0.75 | 3.00 to 1.00 |" in said
-    assert f"| {HAIKU} now | overview | 1 | 0.0 |" in said  # its tools' table, by the build
+    assert f"| {HAIKU} labelled now | overview | 1 | 0.0 |" in said  # its tools' table, by the build
     assert arms.paired(built([before], [before]) + facts) and "research" not in capsys.readouterr().out
+    of_planted = [planted("f", 9, "focused"), planted("w", 5, "overview")]  # a family of the made-up corpora too
+    assert arms.paired(built([of_planted, of_planted], [of_planted, of_planted], planted=True))
+    said = capsys.readouterr().out
+    assert "research" not in said and f"| {HAIKU} planted now | overview | 2 |" in said
 
 
 def test_a_pass_is_printed_with_what_a_turn_took_and_the_model_s_own_calls_of_the_tools_over_the_map() -> None:

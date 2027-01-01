@@ -731,19 +731,24 @@ def apart(turn: Turn, read: list[str], draft: str = "") -> tuple[list[Message], 
     return [{"role": "user", "content": said}], sum(len(one) + 2 for one in read) <= room
 
 
-def sources(turn: Turn, text: str) -> Sources:
+def weighed(turn: Turn, text: str) -> tuple[Sources, int]:
     """What an answer cites, by itself and by the notes that it includes, a passage or a document with its document. A
-    passage that it names by its number alone is one of them here: the answer's check has such a mark written out."""
+    passage that it names by its number alone is one of them here: the answer's check has such a mark written out. And
+    how many of its marks fail."""
     ledger = Ledger(turn.store.refs())
     found, copies = turn.notes.checked(bracketed(text), ledger)
     cited = [*ledger.checked(workspace.whole(found.text, copies)).cited, *ledger.numbered(found.failed)]
-    return {ref: one.document if (one := ledger.read.get(ref)) else None for ref in cited}
+    return {ref: one.document if (one := ledger.read.get(ref)) else None for ref in cited}, len(found.failed)
+
+
+def sources(turn: Turn, text: str) -> Sources:
+    return weighed(turn, text)[0]
 
 
 def drafted(turn: Turn, reason: str, text: str) -> dict[str, Any]:
-    """What the mark of a draft tells of it: what it cites and how many of its marks fail. None of its text is kept."""
-    found, _ = turn.notes.checked(bracketed(text), Ledger(turn.store.refs()))
-    return {"reason": reason, "cited": [*sources(turn, text)], "failed": len(found.failed)}
+    """What the mark of a draft tells of it, and none of its text."""
+    cited, failed = weighed(turn, text)
+    return {"reason": reason, "cited": [*cited], "failed": failed}
 
 
 def joined(turn: Turn, before: str, now: str) -> str:

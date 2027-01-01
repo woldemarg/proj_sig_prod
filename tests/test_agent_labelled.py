@@ -125,6 +125,19 @@ def test_an_overview_looks_for_the_large_domains_or_for_the_large_communities_of
     assert of("r-1") == [M1, M2]  # one in twenty exactly
     lies["chunk:402"] = [M2, T1]
     assert of("r-1") == [M2]
+    gives["b"] = ["chunk:9000"]  # a document that no node of the map holds
+    rubrics["r-3"] = ["b", "gone"]
+    with pytest.raises(SystemExit, match="o: nothing of r-3 lies on the map"):
+        of("r-1", "r-3")
+    lies |= {f"chunk:{n}": [f"community:{n}", f"community:{n}"] for n in range(1000, 20000)}
+    with pytest.raises(SystemExit, match="o: the map has no part that it asks of"):
+        of()
+
+
+def test_a_map_of_one_level_has_no_domain_to_ask_of() -> None:
+    lies: dict[str, Any] = {"chunk:1": [M1, None]}
+    with pytest.raises(SystemExit, match="o: the map has no part that it asks of"):
+        labelled.parts({"id": "o", "kind": "overview", "rubrics": []}, lies, {}, {})
 
 
 def test_a_question_of_many_branches_looks_for_the_communities_that_hold_a_fifth_of_a_rubric() -> None:
@@ -162,7 +175,7 @@ def test_a_part_is_confirmed_by_a_source_that_lies_in_it_and_not_by_its_name() -
 
 
 def test_the_model_goes_over_the_map_from_the_node_whose_call_gave_the_next_one() -> None:
-    levels = {T1: 2, M1: 1, M2: 1}
+    levels = {T1: 2, T2: 2, M1: 1, M2: 1}
 
     def went(*rows: dict[str, Any]) -> dict[str, int]:
         return dict(labelled.moves({"turn": {"steps": [row | {"seq": n} for n, row in enumerate(rows)]}}, levels))
@@ -187,10 +200,15 @@ def test_the_model_goes_over_the_map_from_the_node_whose_call_gave_the_next_one(
     assert went(opening, lists, tool(2, "describe", node_ref=M2)) == {"entered": 1, "down": 1}
     lists["input"].pop("parent")  # by a subject alone, from no node
     assert went(opening, lists, tool(2, "describe", node_ref=M2)) == {"entered": 1}
+    below = tool(1, "map", ref(M2), parent=T1)  # of two that gave it the last is where the model stood
+    assert went(opening, below, lists | {"call": 2}, tool(3, "describe", node_ref=M2)) == {"entered": 2}
     of_entity = {"scope": {"all": [{"mentions": ["entity:5"], "link": "any"}]}}  # nor is an entity one
     lists = tool(1, "facet", ref(M2), by="community", **of_entity)
     assert went(opening, lists, tool(2, "describe", node_ref=M2)) == {"entered": 1}
     assert went(opening, tool(1, "search", text(1), query="q")) == {}  # passages, and by no node
+    both = tool(0, "map", ref(T1), ref(T2))  # the opening names them all, and a neighbour is gone to from its node
+    near = tool(1, "neighbors", ref(T2), node_ref=T1)
+    assert went(both, near, tool(2, "map", parent=T2)) == {"entered": 1, "sideways": 1}
 
 
 def test_the_research_suite_is_begun_with_its_parts_and_read_by_what_is_confirmed(
@@ -214,10 +232,13 @@ def test_the_research_suite_is_begun_with_its_parts_and_read_by_what_is_confirme
     turn |= {"error": None, "started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:00:30Z"}
     record = {"session": "s", "turn": turn, "calls": [TOOK], "usd": 0.01, "lost": 0}
     (out / "off" / "place-1.json").write_text(json.dumps(record), "utf-8")
+    (out / "still").mkdir()  # a turn that went nowhere over the map has its row too
+    (out / "still" / "place-1.json").write_text(json.dumps(record | {"turn": turn | {"steps": []}}), "utf-8")
     (out / "run.json").write_text('{"suite": "agent-labelled"}', "utf-8")
     monkeypatch.setenv("IG_CHAT_PROVIDER", "")
     labelled.main("read", str(out))
     told = capsys.readouterr().out
+    assert "| still, over the map |" in told and "| place-1 | 0 | 0 | 0 | 0 | 0 |" in told
     assert "| off | parts confirmed | of | named alone |" in told and "| place-1 | 1 | 3 | 1 |" in told
     assert "| off, over the map | entered | down | up | sideways | into passages |" in told
     assert "| place-1 | 1 | 0 | 0 | 0 | 0 |" in told

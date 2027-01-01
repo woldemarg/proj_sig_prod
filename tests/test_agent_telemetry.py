@@ -38,15 +38,17 @@ def test_a_call_is_read_as_the_service_read_it() -> None:
     assert named(tool(2, "search", scope={"all": [{"in": [COLD]}]})) == {COLD}  # refused: it has no query
 
 
-def test_a_call_over_the_graph_comes_to_something_where_a_later_call_reads_by_what_it_was_the_first_to_give() -> None:
+def test_a_call_over_the_graph_comes_to_something_where_a_later_call_reads_by_what_it_gave() -> None:
     lists, reads = tool(1, "find_nodes", ref(COLD), query="q"), tool(2, "read", text(1), **within(COLD))
     assert fruits(lists, reads) == [0]
     again = tool(2, "find_nodes", ref(COLD), ref(TOLD), query="q")
-    assert fruits(lists, again, tool(3, "read", text(1), **within(COLD))) == [0]  # the second gave another
+    assert fruits(lists, again, tool(3, "read", text(1), **within(COLD))) == [0, 1]  # both gave it
+    assert fruits(tool(0, "map", ref(COLD)), lists, reads) == [1]  # though the opening had named the node
     assert fruits(lists, reads | {"call": 1}) == []  # written before the list was seen
     assert fruits(tool(0, "read", text(1)), lists, reads) == []  # which the turn had
     assert fruits(tool(0, "read", text(1)), lists, tool(2, "read", text(1), text(2), **within(COLD))) == [1]
-    assert fruits(lists, tool(2, "facet", ref("chunk:1"), by="chunk", **within(COLD))) == []  # listed, and no text
+    count = tool(2, "facet", text(1), by="chunk", **within(COLD))  # the one of these that gives text
+    assert fruits(lists, count) == [0] and fruits(lists, count, said="So [chunk:1].") == [0, 1]
     assert fruits(tool(0, "map", ref(COLD)), reads) == []  # the loop's own call is none of the model's
     assert fruits(lists | {"error": {"code": "upstream_timeout"}}, reads) == []
 
@@ -70,8 +72,11 @@ def test_a_search_comes_to_something_where_the_answer_or_a_note_cites_what_it_wa
     )
     assert fruits(finds, reads, said="So [chunk:1].") == [0] and fruits(finds, reads, said="So [chunk:2].") == [1]
     assert fruits(finds, reads, said=f"So [{OTHER}].") == [1] and fruits(finds, reads, said="So [chunk:7].") == []
+    assert fruits(tool(1, "search", ref("chunk:2"), query="q"), tool(2, "read", text(2), refs=["chunk:2"])) == []
     notes = tool(3, "notes", command="create", path="findings/a.md", content="It is so [chunk:1].")
     assert fruits(finds, reads, notes) == [0] and fruits(finds, reads, notes | {"input": {"content": 5}}) == []
+    changed = {"command": "str_replace", "path": "findings/a.md", "old": "so", "new": "so [chunk:1]"}
+    assert fruits(finds, reads, tool(3, "notes", **changed)) == [0]
 
 
 def test_the_notes_that_the_loop_writes_are_no_calls_of_the_model() -> None:

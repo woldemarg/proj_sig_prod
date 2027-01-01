@@ -45,8 +45,8 @@ it.
 | Coverage on the 36 `lifelong` turns | none. Stand-in: what the final answer cites, of what the turn had been given by its first draft | approximate; decides nothing |
 | How often `lifelong` turns would skip | none | unknown |
 
-From N4.1 on the stored turn is enough: the mark of a draft keeps the references that the draft cites and whether it
-was cut, and no text. N4.1's "before" passes over `lifelong` (32 scenario turns, 8 more over the entity-free copy)
+From N4.1 on the stored turn is enough: the mark of a draft keeps the references that the draft cites and how many of
+its marks fail, and no text. (A draft is never a reply that was cut: the loop takes none for an answer.) N4.1's "before" passes over `lifelong` (32 scenario turns, 8 more over the entity-free copy)
 then give exact drafts on the real corpus before N4.4 and N4.5 are built. A count that a replay fixes (the share in
 N4.4, what "read" is in N4.5) is fixed on exact drafts only.
 
@@ -115,7 +115,7 @@ gone.
    the entity types are none, no card has a name or an entity count, `find_entities` finds nothing, `facet` by entity
    is empty, no search result has `via`.
 4. After the arm's passes both services are started again without the override. Before any other pass a check holds
-   that the entity types are listed and `find_entities` finds again. Each run's record says which database it read.
+   that the entity types are listed and `find_entities` finds again. Each run's folder says which database it read.
 
 So the map's nodes stay and its entity fields go; the system text and the nine tools are the same in both arms.
 Descriptions written earlier still name entities in their prose, which the report says. If the copy cannot be served,
@@ -132,15 +132,15 @@ an answer confirms with a source, and the moves between levels (up, down, sidewa
 | Measure | Counted as |
 |---|---|
 | Turn Reach | share of turns in which the model calls the tool, and its mean calls a turn |
-| Discovery Yield | for the map's tools, `facet` and `find_entities`: share of calls whose reference a later call uses to get the text of a new passage. For `search` and `read`: share of calls that first gave a passage cited in the answer or a note |
+| Discovery Yield | for the map's tools, `facet` and `find_entities`: share of calls whose reference a later call uses to get the text of a new passage. For these, `search` and `read`: share of calls that first gave a passage cited in the answer or a note |
 | Source Attribution | of the cited documents, the share first reached by the loop's opening, by a plain search, by the graph (a node's reference or a scope with one), by an entity |
-| Operating Hygiene | shares of calls refused, repeated, and shown with fewer than 8 full cards |
+| Operating Hygiene | shares of calls refused and repeated; from N4.2 on, whose results count their cards, of those shown with fewer than 8 full ones |
 
 It reuses `arms.named`, `arms.fresh`, `arms.gave`, `steps.cited` and `agent_gate.tools`, and must first reproduce N3's
 published counts from the same records.
 
 **A replayable draft**: the mark that a draft leaves (`again`, `reason: draft`) gains the references that the draft
-cites and whether it was cut. No text. A test holds that every request to the model is byte-equal with and without
+cites and how many of its marks fail. No text. A test holds that every request to the model is byte-equal with and without
 it, so the build stays "before".
 
 Read in N4.1, as "before": the eight scenarios, two passes a model; the entity-free arm, one pass.

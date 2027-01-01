@@ -382,16 +382,19 @@ is right.
   **multi-branch** questions ask of three or four rubrics at once, whose documents lie in three communities at the
   least.
 - **What is counted.** The parts that a question looks for are taken from the served map as the run begins, by
-  `design.json`'s `research`: the domains, or an area's communities, that hold 5 in 100 of the passages, and the
-  communities in which a fifth of a rubric's documents lie. An answer confirms a part where it cites a passage or a
+  `design.json`'s `research`: the domains that hold 5 in 100 of the corpus's passages, or the communities of an area
+  that hold as many of its domain's, and the communities in which a fifth of a rubric's documents lie. An answer confirms a part where it cites a passage or a
   document that lies there; a part that it only names is counted apart, since the map that opens a turn names every
   domain. Beside them: the documents of the rubrics that it cites, and how the model went over the map, which are the
   nodes that it entered by a list, went down, up or sideways to from another, and read passages by.
 - **Commands.** Those of [the agent over a real corpus](#the-agent-over-a-real-corpus), with `lifelong-research` for
   `<suite>`. The run's folder gains `map.json`, where each passage and document lies.
-- **Without the entity layer.** Two questions of each kind, those with the smallest hashes, are asked of a copy of the
-  corpus in which there are no entities, as where an extractor found none: the nodes of the map, their sizes, borders
-  and descriptions are the same, and no card, search or facet has a name.
+- **Without the entity layer.** Two questions of each kind, those with the smallest hashes (`overview-2`, `overview-3`,
+  `branches-1` and `branches-3`), are also read over a copy of the corpus in which there are no entities, as where an
+  extractor found none: the nodes of the map, their sizes, borders and descriptions are the same, and no card, search
+  or facet has a name. No command here makes the copy: it is a dump of the database restored beside it, the corpus's
+  rows of the entity layer deleted and its passports' entity profiles emptied, and navigation and description started
+  on it.
 
 ### The steps of recorded turns
 
@@ -441,8 +444,8 @@ after ([plan](../docs/plans/graph-exploration.md), N3.6). No model is asked and 
   model and none is behind.
 - **The tools, by both programs** (`tools/agent/telemetry.py`). By model and family of questions, of each tool: the
   share of the turns in which the model calls it and its calls a turn; the shares of calls refused and repeated; and
-  the share that came to something, which is a later call that reads a passage by what a tool over the graph gave, or
-  an answer or a note that cites what a search or a reading gave first. And of the documents that the answers cite, the
+  the share that came to something, which is an answer or a note that cites a passage whose text the call gave first,
+  or a later call that gets a new passage by a reference that a tool over the graph gave. And of the documents that the answers cite, the
   share that the turn's opening, a plain search, the graph, an entity or the session's earlier turns gave first. They
   decide nothing, and no number of calls is asked of a model.
 - **Cost and time.** Seconds, 0 USD. The 360 turns that it read last cost 7.80 USD.

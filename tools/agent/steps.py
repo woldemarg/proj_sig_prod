@@ -39,7 +39,7 @@ import telemetry
 from agent_gate import BASELINES, Json, scored, seconds, table, tools, usd, within
 from idle import Called, after, empty, stored
 from planted import DESIGN, told
-from telemetry import cited, noted
+from telemetry import RESEARCH, cited, noted
 
 NUMBERS: Json = DESIGN["steps"]
 TERMS = re.compile(r"[^,]+(, [^,]+){2}")  # what a node without a title is called: its three leading terms
@@ -320,7 +320,13 @@ def cost(some: list[Pass], k: int) -> list[Cost]:
     found = []
     by = sorted({(one.model, one.planted) for one in some})
     for model, planted in by:
-        records = [record for one in some if (one.model, one.planted) == (model, planted) for record in one.records]
+        records = [
+            record
+            for one in some
+            if (one.model, one.planted) == (model, planted)
+            for record in one.records
+            if planted or record["asked"]["family"] not in RESEARCH  # which is credited with no document of a subject
+        ]
         ended = [(record, came) for record in records if (came := stopped(record, k))]
         calls = sum(record["turn"]["usage"]["calls"] for record in records)
         saved, late = sum(came.saved for _, came in ended), sum(came.late for _, came in ended)

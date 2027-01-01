@@ -240,6 +240,11 @@ def test_a_number_of_empty_steps_holds_by_the_calls_saved_and_what_is_lost_at_th
     assert steps.cost([passed(10, 2)], 2) == [
         (HAIKU, "labelled", 2, 1, 100, 10, Fraction(1, 10), 100, 2, Fraction(1, 50), 0)
     ]
+    wide = record(stopping(tool(4, "search", ref("chunk:7")), calls=50), name="w", family="overview")
+    alone = whole(*passed(10, 2).records, wide)  # a research question is credited with nothing, and is left out
+    assert steps.cost([alone], 2) == steps.cost([passed(10, 2)], 2)
+    made_up = record(turn(3, NEW), name="w", family="overview", items=[1])  # a family of the made-up corpora too
+    assert steps.cost([whole(made_up, planted=True)], 2)[0].turns == 1
     judged = passed(0, 0, 2, planted=True).records  # two turns of 100 items each, and one of a question without items
     [mixed] = steps.cost([whole(*judged, record(turn(1, NEW), name="s"), planted=True)], 2)
     assert (mixed.turns, mixed.recall) == (3, Fraction(1, 100))  # the mean of the turns that have items

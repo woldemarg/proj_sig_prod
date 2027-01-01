@@ -2,6 +2,7 @@
 question and by what the graph has of the things that the turn looked for, and takes the answer where nothing is."""
 
 import json
+import re
 import uuid
 from collections.abc import Callable
 from itertools import batched, count
@@ -786,7 +787,25 @@ def test_the_mark_of_a_draft_tells_what_it_cites_and_what_of_it_fails() -> None:
     _, kept = turned(model, on(context={"rewrite": True}), having({"A": 3}))
     told = {"cited": ["chunk:1"], "failed": 2}  # of both: the second adds no source, so the first is the draft
     assert [one for _, _, one in marks(kept)] == [{"reason": "unfinished"} | told, {"reason": "draft"} | told]
-    assert not any('"cited"' in json.dumps(body) for body in model.sent)  # the model is told nothing of the row
+
+
+def test_the_mark_of_what_two_replies_come_to_tells_of_both() -> None:
+    of_b = calls(("search", {"query": "B"}))
+    model = Model(NAMED_A, DRAFT, ALL, of_b, says("Of B [chunk:2]."), ALL, READS[0], says("It is so."), ALL)
+    _, kept = turned(model, on(), having({"A": 3, "B": 2}))
+    assert [one["cited"] for _, _, one in marks(kept)][:2] == [["chunk:1"], ["chunk:1", "chunk:2"]]
+
+
+def test_what_the_mark_of_a_draft_tells_is_sent_to_no_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    def sent() -> str:
+        model = Model(NAMED, DRAFT, ALL, READS[0], says("Of A, more [chunk:1]."), ALL, says("The answer [chunk:1]."))
+        _, kept = turned(model, on(context={"rewrite": True}), having({"A": 3}))
+        assert len(marks(kept)) == 2
+        return re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", "", json.dumps(model.sent))  # its last calls bear their time
+
+    now = sent()
+    monkeypatch.setattr(loop, "drafted", lambda turn, reason, text: {"reason": reason})
+    assert sent() == now
 
 
 def test_a_budget_that_is_spent_takes_the_answer_as_it_is() -> None:
