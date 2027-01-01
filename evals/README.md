@@ -383,18 +383,38 @@ is right.
   least.
 - **What is counted.** The parts that a question looks for are taken from the served map as the run begins, by
   `design.json`'s `research`: the domains that hold 5 in 100 of the corpus's passages, or the communities of an area
-  that hold as many of its domain's, and the communities in which a fifth of a rubric's documents lie. An answer confirms a part where it cites a passage or a
-  document that lies there; a part that it only names is counted apart, since the map that opens a turn names every
-  domain. Beside them: the documents of the rubrics that it cites, and how the model went over the map, which are the
-  nodes that it entered by a list, went down, up or sideways to from another, and read passages by.
+  that hold as many of its domain's, and the communities in which a fifth of a rubric's documents lie. An answer
+  confirms a part where it cites a passage or a document that lies there; a part that it only names is counted apart,
+  since the map that opens a turn names every domain. Beside them: the documents of the rubrics that it cites, and how
+  the model went over the map, which are the nodes that it entered by a list, went down, up or sideways to from
+  another, and read passages by.
 - **Commands.** Those of [the agent over a real corpus](#the-agent-over-a-real-corpus), with `lifelong-research` for
   `<suite>`. The run's folder gains `map.json`, where each passage and document lies.
 - **Without the entity layer.** Two questions of each kind, those with the smallest hashes (`overview-2`, `overview-3`,
   `branches-1` and `branches-3`), are also read over a copy of the corpus in which there are no entities, as where an
   extractor found none: the nodes of the map, their sizes, borders and descriptions are the same, and no card, search
   or facet has a name. No command here makes the copy: it is a dump of the database restored beside it, the corpus's
-  rows of the entity layer deleted and its passports' entity profiles emptied, and navigation and description started
-  on it.
+  rows of the entity layer deleted, its passports' entity profiles emptied and its extractor's profile unbound (the
+  list of entity types is read from it), and navigation and description started on it.
+- **Cost and time**, a pass under `window-64k`: `google/gemma-4-26b-a4b-it` 34 and 38 minutes, 0.31 USD;
+  `claude-haiku-5-5` 17 and 13 minutes, 0.19 and 0.16 USD.
+- **Last result** (2027-01-01), two passes of each model, with the tools as they were before the milestone's changes:
+
+  | | `google/gemma-4-26b-a4b-it` | `claude-haiku-5-5` |
+  |---|---|---|
+  | parts that the overviews confirm, of 23 | 7, 7 | 13, 13 |
+  | communities that the multi-branch answers confirm, of 17 | 15, 16 | 15, 15 |
+  | documents of the subject that a multi-branch answer cites | 13.2, 11.2 | 19.5, 16.2 |
+  | of all the documents that it cites, those first given by the graph | 22 %, 5 % | 30 %, 57 % |
+  | turns of 8 in which the model went down from a node | 1, 0 | 1, 1 |
+
+  So a question that names its subjects is answered from nearly all of them, in three passes of four by search more
+  than by the graph. In the overviews the model names and describes the parts that the opening shows it and seldom reads
+  what lies in them: the answers to one (`overview-2`) name all seven parts in each of the four passes and cite nothing
+  from any.
+- **Without the entity layer** (2027-01-01), one pass of each model on the four questions: 10 of their 19 parts are
+  confirmed by `google/gemma-4-26b-a4b-it` and 17 by `claude-haiku-5-5`, where 10 and 7, and 11 and 11, with it. No
+  turn failed for want of a name. One pass of four questions shows no more than that.
 
 ### The steps of recorded turns
 
@@ -445,9 +465,9 @@ after ([plan](../docs/plans/graph-exploration.md), N3.6). No model is asked and 
 - **The tools, by both programs** (`tools/agent/telemetry.py`). By model and family of questions, of each tool: the
   share of the turns in which the model calls it and its calls a turn; the shares of calls refused and repeated; and
   the share that came to something, which is an answer or a note that cites a passage whose text the call gave first,
-  or a later call that gets a new passage by a reference that a tool over the graph gave. And of the documents that the answers cite, the
-  share that the turn's opening, a plain search, the graph, an entity or the session's earlier turns gave first. They
-  decide nothing, and no number of calls is asked of a model.
+  or a later call that gets a new passage by a reference that a tool over the graph gave. And of the documents that
+  the answers cite, the share that the turn's opening, a plain search, the graph, an entity or the session's earlier
+  turns gave first. They decide nothing, and no number of calls is asked of a model.
 - **Cost and time.** Seconds, 0 USD. The 360 turns that it read last cost 7.80 USD.
 - **Last result** (2026-12-31), the build before a node's card and the one with it, which is on a branch and not
   merged, two passes of each on both models

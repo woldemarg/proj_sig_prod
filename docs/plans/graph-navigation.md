@@ -108,7 +108,8 @@ gone.
 **Entity-free arm**: 4 of the eight, chosen by hash, asked over the same corpus without its entity layer. Steps:
 
 1. The stand's database is copied on its own server by dump and restore. In the copy the corpus's entities, mentions,
-   links and co-mentions are deleted and its passports' entity profiles emptied.
+   links and co-mentions are deleted, its passports' entity profiles emptied, and its extractor's profile unbound,
+   since the list of entity types is read from that profile and not from the entities.
 2. Navigation and description are started against the copy by an override file of the stand, outside the repository.
    The agent stays where it is: of the database it reads the profiles' bindings alone.
 3. Checked before a pass: the map lists the same nodes, sizes, titles, descriptions and borders as the stand's;
