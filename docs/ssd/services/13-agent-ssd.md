@@ -217,14 +217,14 @@ a node is called is its title or, without one, its three leading terms.
   `left_out` says after which node the lines begin, and the record's `counts` say how many `cards` there were. Where
   fewer than eight would fit, the titles of the passages' documents go first. A list with no card is cut, as any other,
   where not even the lines fit. The same rule stands in every profile that offers the tool; no key turns it on.
-  [Measured] Of 115 lists that recorded turns asked for, asked again at 10, 15, 20 and 25 nodes, every one keeps eight
+  [Measured] Of 172 lists that recorded turns asked for, asked again at 10, 15, 20 and 25 nodes, every one keeps eight
   cards or more at 8,000 characters, the bound of `window-64k`, or all its nodes where it has fewer; with a lead of the
-  full length given to every node all do up to 20 nodes, and 97 at 25. At 6,000 characters, a step of four calls,
+  full length given to every node all do up to 20 nodes, and 147 at 25. At 6,000 characters, a step of four calls,
   eight cards are there in 9 of 10 up to 15 nodes.
 - **The first nodes lie apart.** Navigation ranks by passages alone, and one community may hold all the first topics.
   The tool asks for eight nodes more than the model did, and puts three topics of a community at the most among the
-  first eight where there are others to take the places; the rest follow in their order. [Measured] On the lists above the first eight topics lie in 4.3
-  communities at the mean and not in 3.3. Communities and domains, which lie in none, and the topics of one community
+  first eight where there are others to take the places; the rest follow in their order. [Measured] On the lists above the first eight topics lie in 4.5
+  communities at the mean and not in 3.8. Communities and domains, which lie in none, and the topics of one community
   keep their order.
 - **The passages on a card are samples.** They are references that the result gave, so that the model may read them, and
   the description of the tool says that they are two to enter by. A call that repeats a list of nodes is told to ask in
