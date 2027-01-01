@@ -2,7 +2,7 @@
 whether the text of each was given too."""
 
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
@@ -82,6 +82,16 @@ def stands(had: Sources, has: Sources) -> Literal["later", "both", "first"]:
         return "later"
     new = any(ref not in {*had, *had.values()} and of not in had for ref, of in has.items())
     return "both" if new else "first"
+
+
+def settles(has: Sources, read: Collection[str], opening: Collection[str]) -> bool:
+    """Whether a draft that cites the sources `has` is the answer as it is: it cites half at the least of the documents
+    that the turn read, and so leaves out little that a second writing would put in. Of those that it was given to begin
+    with, by their nearness alone (`opening`), the ones that it cites count."""
+    cited = {of or ref for ref, of in has.items()}
+    counted = {*read} | cited & {*opening}
+    held = cited & counted
+    return bool(held) and 2 * len(held) >= len(counted)
 
 
 def bracketed(text: str, fault: Callable[[str], str | None] = lambda _: None) -> str:

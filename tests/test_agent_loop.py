@@ -34,6 +34,7 @@ from agenttest import (
     found,
     full,
     graph,
+    hit,
     lying,
     marks,
     node,
@@ -61,7 +62,6 @@ def test_a_turn_asks_reads_and_answers_and_its_reader_sees_what_is_kept() -> Non
 
     assert sorted((row.seq, row.call, row.kind) for row in kept.steps) == [  # the calls of a reply end in any order
         (0, 0, "tool"), (1, 1, "think"), (2, 1, "say"), (3, 1, "tool"), (4, 2, "tool"), (5, 2, "tool"), (6, 3, "think"),
-        (7, 3, "mark"), (8, 4, "think"),
     ]  # fmt: skip
     begun = [row for row in seen if isinstance(row, ToolStep) and row.outcome == "started"]
     assert [row.seq for row in begun] == [0, 3, 4, 5] and all(not row.refs for row in begun)
@@ -71,8 +71,8 @@ def test_a_turn_asks_reads_and_answers_and_its_reader_sees_what_is_kept() -> Non
     assert isinstance(look, ToolStep) and (look.tool, look.input, look.outcome) == ("search", {"query": "alpha"}, "ok")
     assert look.counts == {"results": 2, "documents": 1} and [ref.ref for ref in look.refs] == ["chunk:1", "chunk:2"]
     assert kept.answer and (kept.answer.text, kept.answer.partial) == ("Alpha is said [chunk:1].", False)
-    assert kept.usage.calls == 4 and kept.usage.cached_prompt_tokens == 28 and kept.usage.model == "m-1"
-    assert kept.usage.completion_tokens == 200 and kept.basis == Basis.model_validate(BASIS)
+    assert kept.usage.calls == 3 and kept.usage.cached_prompt_tokens == 21 and kept.usage.model == "m-1"
+    assert kept.usage.completion_tokens == 150 and kept.basis == Basis.model_validate(BASIS)
 
     system, opening = model.sent[0]["messages"]
     assert (system["role"], opening["role"]) == ("system", "user") and "What is said of A?" in opening["content"]
@@ -244,6 +244,7 @@ def of_two(path: str, body: dict[str, Any]) -> dict[str, Any]:
     return found() if path == "search" else extract(f"Text of {body['refs'][0]}.", int(body["refs"][0][6:]))
 
 
+@pytest.mark.usefixtures("unsettled")
 def test_an_answer_is_written_once_more_from_every_passage_that_was_read() -> None:
     whole = says("A is so [chunk:1], and so is B [chunk:2].")
     model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), whole)
@@ -288,6 +289,7 @@ def test_the_mark_of_a_draft_that_cites_nothing_tells_so() -> None:
         ("A is so.", "It is so [7].", False),  # the number of no passage that was read is no source
     ],
 )
+@pytest.mark.usefixtures("unsettled")
 def test_the_draft_gives_way_to_a_reply_that_cites_as_it_does(draft: str, then: str, taken: bool) -> None:
     write = calls(("notes", {"command": "create", "path": "findings/t.md", "title": "T", "content": "B [chunk:2]."}))
     model = Model(LOOK, READ_TWO, write, says(draft), says(then))
@@ -295,6 +297,59 @@ def test_the_draft_gives_way_to_a_reply_that_cites_as_it_does(draft: str, then: 
     assert kept.answer and kept.answer.text.startswith((then if taken else draft)[:12])
     assert f"\n\n{then[:8]}" not in kept.answer.text  # one of the two: both had the same passages before them
     assert len(model.sent) == (5 if taken else 6)  # and is not taken first to be given up at its marks
+
+
+REST = calls(("search", {"query": "the rest"}))
+
+
+def of_its_own(path: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Each passage in a document of its own: four lie nearest to a question, and four others are the rest."""
+    if path == "search":
+        first = 5 if body["query"] == "the rest" else 1
+        whole = found(0, results=[hit(n) for n in range(first, first + 4)])
+    else:
+        whole = part(*(int(ref[6:]) for ref in body["refs"]), left=0)
+    for one in whole.get("results") or whole["extracts"]:
+        number = one["chunk_id"] if "chunk_id" in one else int(one["chunks"][0][6:])
+        one["document"] = DOCUMENT | {"ref": f"document:{uuid.UUID(int=number)}"}
+    return whole
+
+
+@pytest.mark.parametrize(
+    ("draft", "settled"),
+    [
+        ("A [chunk:5], B [chunk:6].", True),  # half of the documents that it read
+        (f"A [document:{uuid.UUID(int=5)}], B [chunk:6].", True),  # one of them by itself
+        ("A [chunk:5].", False),
+        ("A [chunk:5], B [community:1].", False),  # no document
+        ("A is so.", False),
+        ("A [chunk:5], B [chunk:6], C [chunk:9].", False),  # a mark that does not hold
+    ],
+)
+def test_a_draft_that_cites_half_of_what_the_turn_read_is_the_answer(draft: str, settled: bool) -> None:
+    read = calls(("read", {"refs": ["chunk:5", "chunk:6", "chunk:7", "chunk:8"]}))
+    model = Model(REST, read, says(draft), says("A [chunk:5], B [chunk:6]."))
+    _, kept = turned(model, answer=of_its_own)
+    assert [told["reason"] for _, _, told in marks(kept)] == ([] if settled else ["draft"])
+    assert len(model.sent) == (3 if settled else 4) and kept.answer and kept.answer.grounded
+
+
+@pytest.mark.parametrize(
+    ("own", "draft", "settled"),
+    [
+        ([], "A [chunk:1].", True),  # of the four that it was given, the one that it cites
+        ([5], "A [chunk:1].", True),
+        ([5, 6], "A [chunk:1].", False),  # and each that it read itself
+        ([5, 6], "A [chunk:1], B [chunk:5].", True),
+    ],
+)
+def test_of_the_passages_that_open_a_turn_those_that_a_draft_cites_count(
+    own: list[int], draft: str, settled: bool
+) -> None:
+    read = [REST, calls(("read", {"refs": [f"chunk:{n}" for n in own]}))] if own else []
+    model = Model(*read, says(draft), says("A [chunk:1]."))
+    turned(model, profile(context=NEAREST), of_its_own)
+    assert len(model.sent) == len(read) + (1 if settled else 2)
 
 
 def test_a_profile_without_the_second_writing_keeps_the_answer_that_the_look_ended_with() -> None:
@@ -308,6 +363,7 @@ def test_a_profile_without_the_second_writing_keeps_the_answer_that_the_look_end
     assert all(one.rewrite and one.look_on for one in shipped)
 
 
+@pytest.mark.usefixtures("unsettled")
 def test_a_reply_that_names_its_passages_by_their_numbers_alone_is_taken_where_its_marks_are_mended() -> None:
     draft, numbered = says("A is so [chunk:1]."), says("A is so [1], and so is B [2].")
     mended = says("A is so [chunk:1], and so is B [chunk:2].")
@@ -350,6 +406,7 @@ def test_an_answer_that_no_passage_was_read_for_stands_as_it_came() -> None:
         ([], 24_000, 3),  # the window has no room for the passages beside the draft
     ],
 )
+@pytest.mark.usefixtures("unsettled")
 def test_the_draft_is_the_answer_where_nothing_better_comes(then: list[Reply], window: int, sent: int) -> None:
     model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), *then)
     _, kept = turned(model, answer=of_two, window=window)
@@ -370,7 +427,8 @@ def test_the_draft_is_the_answer_where_nothing_better_comes(then: list[Reply], w
         (WROTE, "written", 8000),
     ],
 )
-def test_an_answer_that_did_not_come_of_the_passages_is_asked_for_once_more_without_reasoning(
+@pytest.mark.usefixtures("unsettled")
+def test_an_answer_that_did_not_come_of_the_passages_is_asked_for_once_more(
     first: Reply, reason: str, cap: int
 ) -> None:
     whole = says("A is so [chunk:1], and so is B [chunk:2].")
@@ -380,7 +438,7 @@ def test_an_answer_that_did_not_come_of_the_passages_is_asked_for_once_more_with
     told = {"reason": "draft", "cited": ["chunk:1"], "failed": 0}
     assert [mark[1:] for mark in marks(kept)] == [("again", told), ("again", {"reason": reason})]
     first_of, again = model.sent[3:]
-    assert again == first_of | {"effort": "none", "max_tokens": cap} and "effort" not in first_of
+    assert first_of["effort"] == "none" and again == first_of | {"max_tokens": cap}  # neither reasons
     assert model.until[4] < model.until[2] - 300  # neither is waited for as long as the turn has time
     model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), CUT, whole)
     turned(model, answer=of_two, window=32_000, most=32_000)

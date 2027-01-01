@@ -267,7 +267,7 @@ def test_a_context_that_reads_a_second_time_with_nothing_written_down_is_told_so
     reads = calls(("read", {"refs": ["chunk:1"]}))
     said = lambda model: [str(body["messages"][-1]["content"]).endswith(prompt.KEEP) for body in model.sent]  # noqa: E731
     turned(model := Model(reads, LOOK, reads, LOOK, reads, says("An answer [chunk:1].")))
-    assert said(model) == [False, False, False, True, False, False, False]
+    assert said(model) == [False, False, False, True, False, False]
     turned(model := Model(reads, calls(WRITE), reads, says("An answer [chunk:1].")))
     assert not any(said(model))
     turned(model := Model(reads, calls(("read", {"refs": ["chunk:1"]}), WRITE), says("An answer [chunk:1].")))
@@ -283,7 +283,7 @@ def test_a_context_that_reads_a_second_time_with_nothing_written_down_is_told_so
         calls(("read", {"refs": ["chunk:1"]}), ("notes", {"command": "view", "path": "plan.md"})),
     ):
         turned(model := Model(reads, idle, says("An answer [chunk:1].")))  # nothing of what was read is in the notes
-        assert said(model) == [False, False, True, False]
+        assert said(model) == [False, False, True]
     turned(model := Model(reads, reads, says("An answer [chunk:1].")), profile(budget={"steps": 5, "notice": 0.3}))
     assert said(model)[2] and "Left for this question" in model.sent[2]["messages"][-1]["content"]  # both are said
     turned(

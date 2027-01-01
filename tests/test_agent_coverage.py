@@ -275,6 +275,7 @@ def test_a_document_that_a_draft_cites_stands_for_what_was_read_of_it() -> None:
 REWRITES = {"rewrite": True}
 
 
+@pytest.mark.usefixtures("unsettled")
 def test_the_writer_of_an_answer_is_told_where_its_passages_lie() -> None:
     model = Model(calls(WIDE), calls(read(10, 11, 20)), says("A [chunk:10]."), ALL, says("A, whole [chunk:10]."))
     _, kept = turned(model, on(context=REWRITES), placing(tens, sent := list[Json]()), question=ASKED)
@@ -290,6 +291,7 @@ def test_the_writer_of_an_answer_is_told_where_its_passages_lie() -> None:
 
 
 @pytest.mark.parametrize("taken", [(10, 11), (10, 20)])  # with one left unopened, and two read
+@pytest.mark.usefixtures("unsettled")
 def test_what_lies_in_two_communities_needs_no_word_of_where(taken: tuple[int, ...]) -> None:
     near = calls(search(*range(10, 16), *range(20, 26)))
     model = Model(near, calls(read(*taken)), says("A [chunk:10]."), ALL, says("A, whole [chunk:10]."))
@@ -323,6 +325,7 @@ def test_and_where_it_has_the_notes_of_what_it_read_alone() -> None:
     assert prompt.PLACED in last(model, 5) and "# The passages" not in last(model, 5)
 
 
+@pytest.mark.usefixtures("unsettled")
 def test_the_block_has_its_room_in_the_window() -> None:
     script = calls(WIDE), calls(read(10, 11, 20)), says("A [chunk:10]."), ALL, says("A, whole [chunk:10].")
     given = on(context=REWRITES, limits={"output_tokens": 4000})
@@ -424,9 +427,10 @@ def test_a_profile_without_the_map_asks_for_nothing_and_says_nothing_of_it() -> 
     assert not any(UNOPENED in str(one) or prompt.PLACED in str(one) for one in model.sent)
 
 
+@pytest.mark.usefixtures("unsettled")
 def test_a_profile_without_the_map_sends_the_bytes_that_it_sent_before_the_count() -> None:
-    """Taken on the build before `coverage`. A wording that `window-32k` is sent changes it too: if that is what was
-    meant to change, take it anew."""
+    """Taken on the build before `coverage`, but for the word on how much to reason, which a second writing has since. A
+    wording that `window-32k` is sent changes it too: if that is what was meant to change, take it anew."""
     near, draft, sent = [calls(WIDE), calls(read(10, 20))], says("A [chunk:10]."), list[Json]()
     back = [*near, draft, LACKS, calls(search(40)), draft, ALL]  # a draft goes back, and is written again at the end
     probe = Model(*back)
@@ -437,13 +441,14 @@ def test_a_profile_without_the_map_sends_the_bytes_that_it_sent_before_the_count
         model = Model(*script)
         _, kept = turned(model, on("window-32k", context=context), placing(tens), question=ASKED, window=32_000)
         assert kept.answer and {code for _, code, _ in marks(kept)} == codes
-        sent += model.sent
+        sent += [{key: of for key, of in one.items() if key != "effort"} for one in model.sent]
     said = re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", "then", json.dumps(sent, sort_keys=True))  # when a tool was called
     assert (
-        hashlib.sha256(said.encode()).hexdigest() == "385517761abd18df88d3e40af9b7bc432e13c9583b222dd2e776e067237d41ab"
+        hashlib.sha256(said.encode()).hexdigest() == "a439d6869dd01775262b5e5d8a2079774ad0712f5e468def2aa4acd8ca5a29f9"
     )
 
 
+@pytest.mark.usefixtures("unsettled")
 def test_a_community_that_an_answer_names_is_no_citation() -> None:
     said = "I read Part 1 (2) and Part 2 (1), and not Part 3 (6) [chunk:10]."
     model = Model(calls(WIDE), calls(read(10, 11, 20)), says("A [chunk:10]."), ALL, says(said))

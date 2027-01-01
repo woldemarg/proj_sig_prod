@@ -16,6 +16,13 @@ def db_url() -> Iterator[str]:
 
 
 @pytest.fixture
+def unsettled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An agent's draft is written once more whatever it cites: in the scripts of the second writing all that is read
+    lies in one document, and a draft that cites it would be the answer."""
+    monkeypatch.setattr("ig_agent.loop.settles", lambda *_: False)
+
+
+@pytest.fixture
 def blobs(tmp_path: Path) -> Path:
     """An empty blob store."""
     path = tmp_path / "blobs"

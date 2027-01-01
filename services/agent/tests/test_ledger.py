@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Callable
 
 import pytest
-from ig_agent.ledger import Ledger, bracketed
+from ig_agent.ledger import Ledger, Sources, bracketed, settles
 from ig_agent.transcript import StepRef
 
 A, B, C = (f"document:{uuid.UUID(int=n)}" for n in (10, 11, 12))
@@ -35,6 +35,28 @@ def test_a_mark_is_numbered_as_it_comes_first_with_what_a_reader_opens() -> None
         (5, "community:2", "Topic", None, None),
         (6, "concept:9", "Told of", None, None),
     ]
+
+
+@pytest.mark.parametrize(
+    ("has", "read", "opening", "settled"),
+    [
+        ({"chunk:3": A}, [A], [], True),
+        ({"chunk:3": A}, [A, B], [], True),  # half
+        ({"chunk:3": A, "chunk:4": A}, [A, B, C], [], False),  # two passages are one document
+        ({A: None}, [A, B], [], True),
+        ({}, [], [], False),  # it cites nothing
+        ({"community:2": None}, [], [], False),  # nor a document
+        ({"community:2": None, "chunk:3": A}, [A, B], [], True),  # a node beside one takes nothing from it
+        ({"chunk:5": B}, [A], [], False),  # a document that the turn did not read
+        ({"chunk:3": A}, [], [A, B, C], True),  # of what it was given to begin with, what it cites
+        ({"chunk:3": A}, [B, C], [A], False),
+        ({"chunk:3": A}, [A, B, C], [A], False),  # which it read itself too
+    ],
+)
+def test_a_draft_is_the_answer_where_it_cites_half_of_what_was_read(
+    has: Sources, read: list[str], opening: list[str], settled: bool
+) -> None:
+    assert settles(has, read, opening) is settled
 
 
 def test_a_run_of_chunks_is_each_of_them() -> None:

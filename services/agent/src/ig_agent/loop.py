@@ -27,8 +27,8 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 
 from ig_agent import catalogue, coverage, prompt, traced, workspace
-from ig_agent.held import Had, answered, glimpsed, grounded, material, repeated, seen, texts
-from ig_agent.ledger import Checked, Ledger, Sources, bracketed, stands
+from ig_agent.held import Had, answered, documents, glimpsed, grounded, material, repeated, seen, texts
+from ig_agent.ledger import Checked, Ledger, Sources, bracketed, settles, stands
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.opening import LAST, TITLED, closing, first, noting, opening, reopening
 from ig_agent.profile import QUESTION, REPAIR, Limits, Profile
@@ -116,6 +116,7 @@ class State(TypedDict):
     had: Annotated[list[Had], operator.add]  # what stands in the history of the graph's tools
     passages: Annotated[dict[str, bool], met]  # what the turn was given in any context, and whether it read it
     mapped: bool  # it was told of the communities that it passed over
+    first: bool  # this is the turn's first context
     size: int  # tokens of the next request, estimated: the last as the gateway counted, and what was appended since
     cap: int  # `max_tokens` of the next request
     reply: Message  # the last one, with its `finish_reason`
@@ -333,15 +334,17 @@ def final(
     kept: int,
     until: float | None = None,
     good: Callable[[Message], bool] = answers,
+    *,
+    bare: bool = False,
 ) -> dict[str, Any]:
-    """The change after a request in which no tool can be called, as `history` says at its end. Where its reply is not
-    `good` it goes once more, without reasoning, and after a cut one with a higher `cap`, which leaves `kept` tokens of
-    the window. Without tools the gateway refuses a reply that holds no text, as it does one that the model declined:
-    the second such ends the turn, or is an empty one where an `until` says that another text can stand for it, since
-    what the first took is counted."""
+    """The change after a request in which no tool can be called, as `history` says at its end, `bare` where the model
+    is not to reason. Where its reply is not `good` it goes once more, bare in any case, and after a cut one with a
+    higher `cap`, which leaves `kept` tokens of the window. Without tools the gateway refuses a reply that holds no
+    text, as it does one that the model declined: the second such ends the turn, or is an empty one where an `until`
+    says that another text can stand for it, since what the first took is counted."""
     turn, usage, reason = runtime.context, state["usage"], "empty"
     try:
-        change = asked(runtime, state, history, "none", cap, until)
+        change = asked(runtime, state, history, "none", cap, until, bare=bare)
         if good(change["reply"]):
             return change
         usage, reason = change["usage"], "draft" if answers(change["reply"]) else why(change["reply"])
@@ -599,6 +602,7 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     history = [{"role": "user", "content": "\n\n".join([said, *lines])}]
     had = [Had(None, read)] if read else []
     opens = {"history": Overwrite(history), "had": Overwrite(had), "passages": seen(had), "last": ""}
+    opens["first"] = not state["last"]
     return opens | {
         "mapped": state["mapped"] or bool(unopened),
         "offered": False,
@@ -746,9 +750,9 @@ def joined(turn: Turn, before: str, now: str) -> str:
 def over(state: State, runtime: Runtime[Turn], history: list[Message], draft: str) -> dict[str, Any]:
     """The change after the answer is written over its `draft`, as `history` asks for it. The draft is the answer where
     nothing better comes: none, or one that does not keep the draft's sources; at a budget's end the draft was sent back
-    long before, and what cites other sources stands beside it. A gateway that fails is tried again for
-    so long only as at an answer after the turn's time: a model that thinks in silence past the client's wait would do
-    so again."""
+    long before, and what cites other sources stands beside it. The model does not reason: that took most of what a
+    reply may hold, and the answers were no better for it. A gateway that fails is tried again for so long only as at
+    an answer after the turn's time."""
     turn, output, had = runtime.context, runtime.context.profile.limits.output_tokens, sources(runtime.context, draft)
     change = dict[str, Any]({"reply": worded("")})
 
@@ -756,7 +760,8 @@ def over(state: State, runtime: Runtime[Turn], history: list[Message], draft: st
         return answers(reply) and stands(had, sources(turn, reply["content"])) == "later"
 
     with suppress(ApiError, JobFailed):  # of the gateway
-        change = final(runtime, state, history, output, turn.tokens(REPAIR) + output, clock() + LATE, better)
+        kept = turn.tokens(REPAIR) + output
+        change = final(runtime, state, history, output, kept, clock() + LATE, better, bare=True)
     if not better(change["reply"]):
         beside = state["last"] == "budget" and answers(change["reply"])
         text = joined(turn, draft, change["reply"]["content"]) if beside else draft
@@ -917,14 +922,22 @@ def after_model(state: State) -> str:
     return "again" if nothing(state["reply"]) else "tools"
 
 
+def settled(turn: Turn, state: State) -> bool:
+    """Whether a draft is the answer without a second writing: in a turn of one context, where every mark of it holds
+    and it cites much of what was read (`ledger.settles`)."""
+    has, failed = weighed(turn, state["reply"]["content"])
+    called, opening = (documents([one for one in state["had"] if bool(one.call) is by]) for by in (True, False))
+    return state["first"] and not failed and settles(has, called, opening)
+
+
 def after_complete(state: State, runtime: Runtime[Turn]) -> str:
     """An answer is written once more where the profile says so and its context read a passage, or began with the last
-    of several notes alone."""
+    of several notes alone; but not where the draft is `settled`."""
     if state["last"] or state["offered"]:
         return onto(state)
     turn = runtime.context
     more = texts(state["had"]) or (turn.notes.read and len({*turn.notes.wrote} - {workspace.PLAN}) > 1)
-    return "rewrite" if turn.profile.context.rewrite and more else "check"
+    return "rewrite" if turn.profile.context.rewrite and more and not settled(turn, state) else "check"
 
 
 def onto(state: State) -> str:
@@ -967,6 +980,7 @@ def run(turn: Turn) -> Iterator[Step | TurnDelta | Answer]:
         "had": [],
         "passages": {},
         "mapped": False,
+        "first": True,
         "draft": "",
         "size": 0,
         "cap": turn.profile.limits.output_tokens,

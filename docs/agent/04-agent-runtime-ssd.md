@@ -493,12 +493,13 @@ turn(question):
           if a tool was called since a draft was last sent back, context.look_on, a budget lasts, and something is left:
               keep reply as the draft
               history += what is left; continue                     # or last := handoff, where the context is full
-          if context.rewrite, this context read passages or began with the last of several notes, and they fit
-             beside the reply:
+          if context.rewrite, this context read passages or began with the last of several notes, they fit beside
+             the reply, and the reply is not the answer as it is (section 7.5):
               reply := gateway.chat(prefix + [question, plan.md, the index, the earlier turns, the notes, every passage
-                                    read, by document, the reply as a draft, "write the answer now"], no tools),
-                       and once more without reasoning, where that brings no answer or less than half of the draft's
-                       sources; or the draft, where that does not either
+                                    read, by document, the reply as a draft, "write the answer now"], no tools,
+                                    no reasoning),
+                       and once more, where that brings no answer or less than half of the draft's sources; or the
+                       draft, where that does not either
           break
       if void:
           the next step asks again: with a line of the loop's own, and after a cut reply with a higher cap;
@@ -773,12 +774,15 @@ gateway fails, where no answer comes, or where what comes cites nothing that hol
 sources, those of its included notes among them, as a model does that writes what it would look for next. A passage and
 its document are one source there, and a passage named by its number alone is that passage: the check below has such a
 mark written out, and where that does not come and the text is left with less than half of the draft's sources, the
-draft is the answer after all. So this step adds to an answer and never loses one. Its repeat is that of section 6.3,
-without reasoning, and a text that keeps less than the draft is repeated as no answer is: [measured] in a long turn the
-reasoning often took the whole reply. An answer after a hand-off is written so too, from the notes, which hold what the
-contexts before it read, and the passages of its own. Where the communities that the turn read in and the unopened ones
-are three or more, the request says in a few lines where on the map it read and what it left, so that the answer can say
-what it covers.
+draft is the answer after all. So this step adds to an answer and never loses one. It asks for no reasoning: [measured]
+in a long turn that often took the whole reply, and where it did not, the answers told no more for it (PL-209). Its
+repeat is that of section 6.3, and a text that keeps less than the draft is repeated as no answer is. Where a draft
+holds already, which is where every mark of it does and it cites half of the documents that the turn read, it is the
+answer as it is, and this step is left out: [measured] over recorded turns the second writing added nothing to such a
+draft. After a hand-off it never is. An answer after a hand-off is written so too, from the notes, which hold what the
+contexts before it read, and the passages of its own. Where the communities that the turn read in
+and the unopened ones are three or more, the request says in a few lines where on the map it read and what it left, so
+that the answer can say what it covers.
 
 1. The model's final text cites inline, by reference in navigation's forms: `[chunk:1203]`, `[document:<uuid>]`,
    `[community:7]`. A bracket holds one reference, or several separated by commas or semicolons, each a citation of its
