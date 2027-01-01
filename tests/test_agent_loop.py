@@ -34,6 +34,7 @@ from agenttest import (
     found,
     full,
     graph,
+    lying,
     marks,
     node,
     note,
@@ -938,6 +939,8 @@ def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, ear
     card = top(*(node(n) for n in range(1, 1000)))
 
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        if path == "chunks:facet":
+            return lying(90)
         return found(20) if path == "search" else extract("y" * body["max_chars"])
 
     kept, client = full(notes), navigation.Navigation(graph(answer, card))

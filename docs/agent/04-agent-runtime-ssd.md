@@ -293,7 +293,7 @@ Stream events of a turn:
 | `delta` | `{call, kind, text}`: a piece of a reply as it is written; what comes next takes their place, a `delta` of another call or an event of another name: the reply's own row, the answer, the mark that takes them back, or the turn's end; a `think` takes that of the reasoning alone |
 | `step` | the row of a tool call: with the outcome `started` when it begins, then whole, `ok` or `error`, with its counts, its references and its time, or the code and the message of what failed. A result is shown by its counts and references, never its text; a note's write is a step of the tool `notes` |
 | `mark` | `{seq, call, kind, at, code, details}` |
-| `answer` | `{text, citations[], inclusions[], notes[], grounded, removed, partial}` |
+| `answer` | `{text, citations[], inclusions[], notes[], grounded, removed, partial, coverage[]}` |
 | `done`, `error` | the end; `done` carries the state, the basis and the usage; `error` carries the common error object ([10 §7](../ssd/infrastructure/10-contracts-and-data-models.md#7-error-model)) |
 
 **An answer shown while it streams is a draft.** When the check of section 7.5 sends it back, the `mark` `repair` takes
@@ -583,6 +583,14 @@ them does not know where it stopped: [measured] under the 32k profile it had beg
 handed off after five passages of 36, and searched by other words from there. So the opening after a hand-off ends with
 the same list of passages, of whatever the turn has looked for.
 
+**It is told which parts of the map it passed over** (PL-208). A search lists passages from several communities, and a
+model that reads in one of them has no word of the others. The loop counts where the turn's passages lie, by the facet
+that the model has too, and where a question is a wide one it adds the communities that much was listed of and nothing
+read to what a draft goes back with, and to the opening after a hand-off: each with its scope, three at most, once a
+turn. They send no draft back by themselves: [measured] over recorded turns that would have sent back 27 drafts of 64
+more on wide questions, and 10 of the 75 communities told of held what the question asked about. The whole count stays
+with the answer, as data. It needs the tools of the map, so `window-32k` has none of it.
+
 **The system text** is the service's own, held by version (`ig_agent.prompt`). Its paragraphs on the map, the ways in
 and the tools are the tool catalogue's, and those on notes, sources and the answer are the loop's ([Toolset
 §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)): they are kept apart and sent as one text. A paragraph
@@ -767,7 +775,8 @@ mark written out, and where that does not come and the text is left with less th
 draft is the answer after all. So this step adds to an answer and never loses one. Its repeat is that of section 6.3,
 without reasoning, and a text that keeps less than the draft is repeated as no answer is: [measured] in a long turn the
 reasoning often took the whole reply. An answer after a hand-off is written so too, from the notes, which hold what the
-contexts before it read, and the passages of its own.
+contexts before it read, and the passages of its own. On a wide question the request says where on the map the turn read
+and what it left unopened, in a few lines, so that the answer can say what it covers.
 
 1. The model's final text cites inline, by reference in navigation's forms: `[chunk:1203]`, `[document:<uuid>]`,
    `[community:7]`. A bracket holds one reference, or several separated by commas or semicolons, each a citation of its

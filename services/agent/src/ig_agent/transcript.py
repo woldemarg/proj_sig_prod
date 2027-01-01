@@ -102,6 +102,13 @@ class Inclusion(Shape):
     body: str
 
 
+class Covered(Shape):
+    ref: Ref
+    title: str | None
+    listed: int = Field(ge=1)
+    read: int = Field(ge=0)
+
+
 class Answer(Shape):
     text: Written
     citations: list[Citation] = []
@@ -110,6 +117,7 @@ class Answer(Shape):
     grounded: bool = True
     removed: int = Field(default=0, ge=0)
     partial: bool = False
+    coverage: list[Covered] = []
 
 
 class Earlier(NamedTuple):

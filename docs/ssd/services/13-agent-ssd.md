@@ -417,6 +417,20 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 - **A context after a hand-off opens with what is unread** besides the notes: the same count, of all that the turn
   looked for, where `context.look_on` is on. The notes take that much less. An answer that comes there still goes back
   for what no `read` has asked for yet.
+- **What the turn has of the map is counted** (`ig_agent.coverage`, PL-208), where `context.look_on` is on and the
+  profile has `map` and `facet`: of each community how many passages the tools gave in any context of the turn, and how
+  many of those with their whole text. Navigation counts them, `POST /chunks:facet` by community over 200 references at
+  most at a time, and no model is asked. A community is *unopened* where four of those passages or more lie in it, a
+  fifth of them all or more, and none was read. A draft that goes back for another reason is told of them, three at most,
+  each by its title, its count and the scope that reads on there, where they and the communities that the draft cites are
+  three or more together: a question about one thing has no use for it. A context after a hand-off is told the same, by
+  the communities that the turn read in. Both happen once a turn, the mark names them (`unopened`), and no draft goes
+  back for them alone. The answer keeps the whole count (`coverage`). Where navigation does not answer, the turn goes on
+  without it. [Measured] Over recorded turns, as of the first draft of each, 3 and 1 of 32 turns about one fact would be
+  told (`claude-haiku-5-5` and the open model of 26 billion parameters), and 27 of 128 and 12 of 96 wide ones. Over a
+  corpus of 44 thousand passages a request for 20 of them takes 0.3 s at the median and one for 200 takes 0.45 s, the
+  same with four at once; an answer needs two, for those it read and the others, and a draft that goes back up to three
+  more.
 - **What the model is sent** begins with the tools and the system text, the same bytes in every request, and after them
   grows and is never edited, so that a provider's cache holds it. A reply goes back as it came, with its `replay` and
   without its `reasoning`, which is a reader's. Of a reply's text a line that stands three times or more running is
@@ -603,7 +617,9 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   steps, so an answer may cite them. A follow-up is searched with the question before it, since by its own words it
   names nothing. After them stands where to look on: by a name, by a type, in other words. It takes nothing from the
   model, which has the same tools and budget: [measured] left to begin by itself, an open model of 26 billion parameters
-  told less than the same model did of those passages alone ([report](../../reports/agent-service.md)).
+  told less than the same model did of those passages alone ([report](../../reports/agent-service.md)). A line says in
+  which communities those passages lie, the five of the most, by a `facet` that is a step too, and where to look on
+  names the map as well (PL-208).
 - **The answer is written in a context of its own**, where the profile's `context.rewrite` is on, as the shipped ones
   have it. Where its context read passages, or began after a hand-off with several notes, of which an opening shows the
   last that fit, the model's answer is a draft (`again`, `reason` `draft`, with the references that it cites and how
@@ -622,7 +638,10 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   the repair does not mend them and the text is left with less than half of the draft's sources, the draft is the answer
   after all. After a hand-off the notes hold what the contexts before it read, and the answer is written from them and
   the passages at hand. A line of a passage that begins as a title or a reference does there is quoted (`> `), so that
-  no text of a corpus stands as another document's.
+  no text of a corpus stands as another document's. No passage says where on the map it lies, so where the communities
+  that the turn read in and the unopened ones are three or more together (section 7.2), a block of 600 characters at
+  most does: how many passages it read in the six largest of them, and what it was given of the others. It names places
+  by their titles and no source by its reference, and asks for nothing.
 - **An answer at a budget's end** is written so too, over a draft only where one was sent back (section 7.2), and from
   as many of the passages as fit. The
   notes stand before them, within `context.notes_chars`: whole, those the turn wrote, the first one first, and after
@@ -755,7 +774,7 @@ The increment's acceptance criteria are [the Runtime's,
 
 | Topic | Note |
 |---|---|
-| The modules | `api` (the sessions and the operations), `turns` (a turn's life and its rows), `loop` (what a turn does), `unread` (what the graph has of what a turn looked for), `held` (what a context holds, and what a call may still ask given that), `prompt` (what the loop says to the model), `profile` (the profile and the window's rules), `transcript` (the shapes that the loop makes, the store keeps and the stream carries), `catalogue` and `navigation` (the tools). `ledger` holds the rule of a citation, for an answer and a note; `workspace`, `opening` and `bundle` the notes (section 7.5). The loop knows its store by a protocol, so it runs without a database |
+| The modules | `api` (the sessions and the operations), `turns` (a turn's life and its rows), `loop` (what a turn does), `unread` (what the graph has of what a turn looked for), `coverage` (where on the map its passages lie), `replies` (what a reply of the model is, and how one goes back to it), `held` (what a context holds, and what a call may still ask given that), `prompt` (what the loop says to the model), `profile` (the profile and the window's rules), `transcript` (the shapes that the loop makes, the store keeps and the stream carries), `catalogue` and `navigation` (the tools). `ledger` holds the rule of a citation, for an answer and a note; `workspace`, `opening` and `bundle` the notes (section 7.5). The loop knows its store by a protocol, so it runs without a database |
 | The page's modules | in `web`: `talk` (a question's way: asked, followed, stopped), `chat` (a turn and its rows), `answer` (what cites, the answer, a note), `markdown`, `shelf` (the drawers), `place` (the address and the session kept) |
 
 ---

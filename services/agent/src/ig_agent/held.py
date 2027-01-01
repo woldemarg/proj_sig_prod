@@ -37,6 +37,11 @@ def glimpsed(had: list[Had]) -> dict[str, dict[str, Any]]:
     return {ref: {"document": of, "text": {ref: " ".join(parts)}} for ref, (of, parts) in found.items()}
 
 
+def seen(had: list[Had]) -> dict[str, bool]:
+    """The chunks that the tools gave, each with whether its text was given whole."""
+    return dict.fromkeys(glimpsed(had), False) | dict.fromkeys(texts(had), True)
+
+
 def material(had: list[Had]) -> str:
     """What the tools gave a context, to be written down before it is left: the passages by document, and of one that
     nothing read what was `glimpsed`; then each other result as it is."""

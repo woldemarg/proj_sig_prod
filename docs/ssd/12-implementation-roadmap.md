@@ -231,7 +231,8 @@ and terms in the ranking of `find_nodes` was measured for the plan in four forms
 until the topics have descriptions, which 4 of 1,222 have on the lifelong corpus, or a hierarchy outgrows the map.
 N4.2 (#558) gives a listed node its card, two passages and the community above it, whole for the nodes that lead a list
 and a line for each other (PL-206). N4.3 (#559) gives a node's neighbours the same cards, and the map's nodes theirs
-before the borders between them (PL-207). Both wait for the reading of N4.6.
+before the borders between them (PL-207). N4.4 (#560) counts where on the map the passages of a turn lie, and tells a
+draft that goes back which parts it passed over (PL-208). All three wait for the reading of N4.6.
 
 **Status on 2027-01-01.**
 

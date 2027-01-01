@@ -653,7 +653,9 @@ components:
             that left something of the question or of what was looked for (`unfinished`), and the look goes on, or
             `nothing` came of it: a second reply in a row was none, or the gateway failed after an answer was sent back,
             and the turn ends with what it has. With an `unfinished` answer, and with a `draft` that is written again,
-            stand the references that it `cited` and how many of its marks `failed`, and none of its text.
+            stand the references that it `cited` and how many of its marks `failed`, and none of its text. With an
+            `unfinished` answer, and with a `handoff`, stand in `unopened` the communities that the model was then told
+            that it passed over, by reference.
     Answer:
       type: object
       description: >
@@ -681,6 +683,25 @@ components:
         grounded: { type: boolean }
         removed: { type: integer, minimum: 0 }
         partial: { type: boolean }
+        coverage:
+          type: array
+          description: >
+            The communities of level 1 in which the passages lie that the turn was given, those of the most first.
+            None where the profile has no tool of the map, or where navigation did not count them.
+          items:
+            $ref: '#/components/schemas/Covered'
+    Covered:
+      type: object
+      description: >
+        A community by how many of the passages that the turn was given lie in it (`listed`), and how many of those the
+        turn read whole (`read`). A passage counts in each community that one of its topics lies in.
+      required: [ref, title, listed, read]
+      properties:
+        ref:
+          $ref: '#/components/schemas/Ref'
+        title: { type: [string, 'null'] }
+        listed: { type: integer, minimum: 1 }
+        read: { type: integer, minimum: 0 }
     Citation:
       type: object
       description: >
