@@ -19,7 +19,8 @@ def ref(name: str, read: bool = False, title: str | None = None) -> Json:
 
 def tool(call: int, name: str = "search", *refs: Json, failed: str = "", **given: Any) -> Json:
     error = {"code": failed, "message": "m"} if failed else None
-    return {"kind": "tool", "call": call, "tool": name, "input": given, "error": error, "refs": [*refs]} | SIZE
+    row = {"kind": "tool", "call": call, "tool": name, "input": given, "error": error, "refs": [*refs], "counts": {}}
+    return row | SIZE
 
 
 def mark(call: int, code: str, **details: Any) -> Json:
@@ -335,7 +336,7 @@ def test_the_runs_are_read_from_their_folders_and_the_tables_end_with_what_is_ta
     assert "| D, 2 empty steps running, chosen on. model |" in said and "taken: 2" in said
     assert "| claude-haiku-5-5 | labelled | 1 | 1 | 30 | 25 | 0.833 | 1 | 0 | 0.000 | 0.000 |" in said
     assert said.count("| lost/off |") == 8 and ", beside." not in said  # in the tables A to C, and of the tools
-    assert "| held/off | place | 1 | find_nodes | 100% | 1.0 | 0% | 0% | 0% |" in said
+    assert "| held/off | place | 1 | find_nodes | 100% | 1.0 | 0% | 0% | 0% |  |" in said
     assert "| held/off, lost/off | 1 | 0.00, at most 0.00 |" in said
     assert steps.main([held, "--checked", lost]) == 1 and "taken: none" in capsys.readouterr().out
     assert steps.main([held]) == 1  # held nowhere but where it was chosen

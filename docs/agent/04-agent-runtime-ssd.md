@@ -181,7 +181,7 @@ first answered the questions of the second and the third inner gate, the two oth
 | `limits.read_chars` | 40,000 | 16,000 | 6,000 |
 | `limits.result_chars` | 12,000 | 8,000 | 3,000 |
 | `context.handoff_tokens` | 140,000 | 40,000 | 19,700 |
-| `context.card_chars` | 30,000 | 11,600 | 2,380 |
+| `context.card_chars` | 30,000 | 11,500 | 2,380 |
 | `context.nearest_chars` | 20,000 | 0 | 0 |
 | `context.rewrite` | `true` | `true` | `true` |
 | `context.look_on` | `true` | `true` | `true` |
@@ -190,9 +190,9 @@ first answered the questions of the second and the third inner gate, the two oth
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
 | tokens to spare under rule 1 | 8,182 | 545 | 27 |
-| `F`: the tools and the system text, in tokens | 9,723 | 9,723 | 5,961, with four tools of the nine |
-| tokens to spare under rule 2 | 40,005 | 95 | 111 |
-| tokens to spare under rule 3 | 68,732 | 6,641 | 1,766 |
+| `F`: the tools and the system text, in tokens | 9,817 | 9,817 | 5,961, with four tools of the nine |
+| tokens to spare under rule 2 | 39,910 | 46 | 111 |
+| tokens to spare under rule 3 | 68,637 | 6,546 | 1,766 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full

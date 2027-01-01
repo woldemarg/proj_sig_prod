@@ -6,6 +6,10 @@ a node. The nodes that hold one come by that count: where what answers the quest
 part of a topic is found so, which the topic's centre does not show (docs/reports/narrow-subjects.md). Under a
 `parent` the passages are the parent's best. Without a vector the active topics are ranked by the share of the
 question's words that a topic's title and top terms hold, and a community stands by its best topic.
+
+A node of the page comes with what the map shows of it without a model (`served.CARD`), with its best passages of
+the pool, each by its document, and with the community above it by its name and the state of its description.
+All of it is read for the page's nodes alone, by their keys.
 """
 
 import uuid
@@ -18,10 +22,12 @@ from pydantic import AfterValidator, Field, StringConstraints
 
 from ig_navigation.expand import parsed, shown
 from ig_navigation.facet import NODE, described
-from ig_navigation.scope import compiled
+from ig_navigation.scope import BRIEF, DOCUMENTS, compiled
 from ig_navigation.search import find
+from ig_navigation.served import CARD, STATE, TERMS
 
 POOL = 50  # the best passages of a search, by whose nodes the map is entered: the depth that was measured
+PASSAGES = 2  # of the pool's passages that a node holds, those it is listed with: the best
 LEADING = 50  # by words: the best topics, among which a community's are counted
 
 
@@ -51,11 +57,38 @@ HOLDING = TOPICS.format(
 )
 
 
+# The description's rows of the node `{ref}`: a look-up by key, which `OFFSET 0` keeps from becoming a join.
+OF_NODE = "WHERE corpus_id = %(corpus)s AND node_ref = {ref} OFFSET 0"
+# The communities `keys` as a node under one names it: by title and terms, with the state of its description.
+ABOVE = f"""
+SELECT i.key AS id, s.title, {TERMS},
+       {STATE}
+FROM unnest(%(keys)s::bigint[]) AS i (key)
+LEFT JOIN LATERAL (
+    SELECT top_terms FROM description_api.passports_v1 {OF_NODE.format(ref="'community:' || i.key")}) p ON true
+LEFT JOIN LATERAL (
+    SELECT title, state FROM description_api.summaries_v1 {OF_NODE.format(ref="'community:' || i.key")}) s ON true
+"""
+# The chunks `chunks`, each with its document as an answer names one.
+LYING = f"""
+SELECT i.chunk, d.document
+FROM unnest(%(chunks)s::bigint[]) AS i (chunk)
+CROSS JOIN LATERAL (
+    SELECT document_id FROM ingestion_api.chunks_v1 WHERE corpus_id = %(corpus)s AND chunk_id = i.chunk OFFSET 0) k
+CROSS JOIN LATERAL (SELECT {BRIEF} AS document FROM {DOCUMENTS} d WHERE document_id = k.document_id OFFSET 0) d
+"""
+
+
 def lookup(kind: Literal["concept", "community"]) -> str:
-    """The statement of the nodes `keys`, in their order, as a facet shows them."""
+    """The statement of the nodes `keys`, in their order: each by its level and size, with the map's card of it."""
     columns, source = NODE[kind]
-    return f"""SELECT x.* FROM unnest(%(keys)s::bigint[]) WITH ORDINALITY AS i (key, place) CROSS JOIN LATERAL (
-            SELECT '{kind}:' || i.key AS ref, {columns} FROM {source} OFFSET 0) x ORDER BY i.place"""
+    of = OF_NODE.format(ref=f"'{kind}:' || i.key")
+    return f"""SELECT '{kind}:' || i.key AS ref, n.level, n.size, {CARD}
+        FROM unnest(%(keys)s::bigint[]) WITH ORDINALITY AS i (key, place)
+        CROSS JOIN LATERAL (SELECT {columns} FROM {source} OFFSET 0) n
+        LEFT JOIN LATERAL (SELECT * FROM description_api.passports_v1 {of}) p ON true
+        LEFT JOIN LATERAL (SELECT * FROM description_api.summaries_v1 {of}) s ON true
+        ORDER BY i.place"""
 
 
 def worded(topics: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
@@ -87,8 +120,8 @@ def ranked(topics: list[dict[str, Any]], level: int) -> list[dict[str, Any]]:
 
 def counted(held: list[dict[str, Any]], pool: list[int], level: int) -> list[dict[str, Any]]:
     """The nodes of `level` that hold a chunk of `pool`, the fullest first: each with the share of the pool that lies
-    in it, a chunk once, and a community with the number of its topics that hold one. `held` has a row for each chunk
-    in each topic. Ties by the best chunk that a node holds, then by id."""
+    in it, a chunk once, with the best `PASSAGES` of those chunks, and a community with the number of its topics that
+    hold one. `held` has a row for each chunk in each topic. Ties by the best chunk that a node holds, then by id."""
     place = {chunk: at for at, chunk in enumerate(pool)}
     key = ("id", "community", "domain")[level]
     nodes: dict[int, dict[str, Any]] = {}
@@ -99,9 +132,9 @@ def counted(held: list[dict[str, Any]], pool: list[int], level: int) -> list[dic
             node["chunks"].add(row["chunk"])
             node["topics"].add(row["id"])
     for node in nodes.values():
-        chunks, topics = node.pop("chunks"), node.pop("topics")
+        chunks, topics = sorted(node.pop("chunks"), key=place.__getitem__), node.pop("topics")
         node |= {"score": len(chunks) / len(pool), "concepts": len(topics) if level else None}
-        node["first"] = min(place[chunk] for chunk in chunks)
+        node |= {"first": place[chunks[0]], "passages": chunks[:PASSAGES]}
     return sorted(nodes.values(), key=lambda node: (-node["score"], node["first"], node["id"]))
 
 
@@ -132,13 +165,18 @@ def search(
         found = counted(conn.execute(HOLDING, named | {"chunks": pool}).fetchall(), pool, asked.level)
     else:
         found = ranked(worded(conn.execute(WORDED, named).fetchall(), asked.query), asked.level)
-    page = found[:limit]
+    page: list[dict[str, Any]] = [{"passages": []} | node for node in found[:limit]]  # by words: none of a search
     rows = conn.execute(
         lookup("community" if asked.level else "concept"), named | {"keys": [node["id"] for node in page]}
-    )
+    ).fetchall()
+    over = [(node["community"], node["domain"], None)[asked.level] for node in page]  # the community above each
+    keys = [key for key in dict.fromkeys(over) if key is not None]
+    parents = {row.pop("id"): row for row in conn.execute(ABOVE, named | {"keys": keys})}
+    chunks = [*dict.fromkeys(chunk for node in page for chunk in node["passages"])]
+    lying = {row["chunk"]: row["document"] for row in conn.execute(LYING, named | {"chunks": chunks})}
 
-    def above(ref: int | None) -> str | None:
-        return None if ref is None else f"community:{ref}"
+    def above(key: int | None) -> str | None:
+        return None if key is None else f"community:{key}"
 
     return {
         "resolved": resolved,
@@ -146,7 +184,9 @@ def search(
             row
             | {"score": node["score"], "concepts": node["concepts"]}
             | {"community": above(node["community"]), "domain": above(node["domain"])}
-            for node, row in zip(page, rows, strict=True)
+            | {"passages": [{"ref": f"chunk:{chunk}", "document": lying[chunk]} for chunk in node["passages"]]}
+            | {"parent": None if key is None else {"ref": above(key)} | parents[key]}
+            for node, row, key in zip(page, rows, over, strict=True)
         ],
         "mode_used": "dense" if vector else "lexical",
         "total": len(found),

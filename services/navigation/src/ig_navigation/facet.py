@@ -101,21 +101,23 @@ def described(kind: By) -> str:
             AS top_terms"""
 
 
-# What an item shows of the node `i.key`, and where that is read.
+# The level and the size of the node `i.key`, and where they are read.
 NODE: dict[By, tuple[str, str]] = {
     "concept": (
-        f"0 AS level, member_count AS size, {described('concept')}",
+        "0 AS level, member_count AS size",
         "graph_api.concepts_v1 WHERE corpus_id = %(corpus)s AND concept_id = i.key",
     ),
     "community": (
-        f"level, memberships AS size, {described('community')}",
+        "level, memberships AS size",
         "analytics_api.communities_v1 WHERE run_id = %(run)s AND community_id = i.key",
     ),
 }
 SHOWN: dict[By, str] = {
     "document": _counted("document", "title, date, kind", f"{DOCUMENTS} d WHERE document_id = i.key"),
-    "concept": _counted("concept", *NODE["concept"]),
-    "community": _counted("community", *NODE["community"]),
+    **{
+        kind: _counted(kind, f"{columns}, {described(kind)}", source)  # what an item shows of a node
+        for kind, (columns, source) in NODE.items()
+    },
     "entity": _counted(
         "entity",
         "canonical_form AS name, label, anchor_status, specificity",

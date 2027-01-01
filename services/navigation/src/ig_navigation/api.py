@@ -164,13 +164,9 @@ class EntityCount(BaseModel):
     top: list[str]
 
 
-class MapNode(BaseModel):
-    node_ref: NodeRef
-    level: int
-    x: float
-    y: float
-    r: float
-    size: int
+class Card(BaseModel):
+    """A node's card without a model (`served.CARD`)."""
+
     title: str | None
     lead: str | None
     top_terms: list[str]
@@ -178,6 +174,15 @@ class MapNode(BaseModel):
     entity_counts: dict[str, EntityCount] | None
     entity_counts_partial: bool
     documents: list[str]
+
+
+class MapNode(Card):
+    node_ref: NodeRef
+    level: int
+    x: float
+    y: float
+    r: float
+    size: int
 
 
 class Map(BaseModel):

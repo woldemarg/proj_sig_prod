@@ -183,7 +183,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `POST /chunks:facet` | `{scope, by, level?, labels?, link?, order?, limit?, cursor?}` | `items[]` by the dimension, `total`, `truncated`, `next_cursor`, `scope_size {chunks, documents, undated?}`, `resolved`, `basis` |
 | `POST /entities:search` | `{name, labels?, scope?, limit?}` | `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis`; with a scope also `scope_size`, `resolved` |
 | `POST /chunks:read` | `{refs?, scope?, from?, around?, max_chars?}` | `extracts[]` `{document: {ref, title, date, kind}, chunks, starts, text, complete, next}`, `chars`, `truncated`, `left` `{documents, chunks}`, `basis`; with a scope also `scope_size`, `resolved` |
-| `POST /nodes:search` | `{query, level?, parent?, limit?}` | `items[]` `{ref, level, title, top_terms, size, score, community, domain, concepts}`, `mode_used`, `total`, `truncated`, `basis`; with a `parent` also `resolved` |
+| `POST /nodes:search` | `{query, level?, parent?, limit?}` | `items[]` `{ref, level, title, lead, top_terms, summary_state, entity_counts, entity_counts_partial, documents, size, score, community, domain, concepts, passages: [{ref, document}], parent: {ref, title, top_terms, summary_state}}`, `mode_used`, `total`, `truncated`, `basis`; with a `parent` also `resolved` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -251,6 +251,9 @@ the way in for a question that names no entity. The answer is at most as many no
 cursor. `parent` keeps it to one community's topics; a merged or split one is read as its successors, which `resolved`
 names, one outside the served run is `not_found`, and a `level` that is not below the parent's is `invalid_request`.
 The rules are those of the [Toolset §5.9](../../agent/01-toolset-ssd.md); section 7.9 says how the question is read.
+[Proposed, PL-206] A node that it lists comes with what the map shows of it without a model, with the best two passages
+of its count and with the community next above it by its name, so the way from the map to the text needs no second call.
+No model is called for it, and nothing is stored.
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -763,6 +766,14 @@ document when a corpus makes that slow.
 - **Without a vector** (section 8) the active topics are ranked by the share of the question's words, as lemmas
   (`ig_common.forms`), that a topic's title and top terms hold; one that holds none is left out, and `mode_used` is
   `lexical`. A community comes by its best topic's score, with `concepts` its topics among the 50 leading ones.
+- **What a node comes with.** [Proposed, PL-206] The card that `GET /map` gives of a node (section 6.1): its title and
+  lead where it is described, the state of its description, its leading terms, its entities by type with the leading
+  names of each, and its leading documents; one fragment of the statement serves both (`served.CARD`). `passages` are
+  the two best passages of the pool that lie in it, each with its document; none where the nodes were ranked by
+  words. `parent` is the community next above it, a topic's community or a community's domain, by its title, its
+  leading terms and the state of its description: null at the top, and for a topic grown since the served run. The
+  card, the parents and the passages' documents are read for the nodes of the page alone, each by its key, after the
+  pool is counted: no aggregate over a node's chunks.
 
 [Measured] The depth of the pool and its ranking were chosen without a model
 ([report](../../reports/scalable-navigation.md), N2.1). Where a subject is a sentence in documents about something

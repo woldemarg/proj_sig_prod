@@ -29,7 +29,8 @@ def text(chunk: int, document: str = PAPER) -> Json:
 
 def tool(call: int, of: str, *refs: Json, failed: str = "", **given: Any) -> Json:
     error = {"code": failed, "message": "m"} if failed else None
-    return {"kind": "tool", "call": call, "tool": of, "input": given, "error": error, "refs": [*refs]} | SIZE
+    row = {"kind": "tool", "call": call, "tool": of, "input": given, "error": error, "refs": [*refs], "counts": {}}
+    return row | SIZE
 
 
 def within(*refs: str, **more: Any) -> Json:

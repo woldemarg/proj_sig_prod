@@ -8,7 +8,8 @@ tool:
   there to lead to a passage: a later call names a reference that this one gave, others before it or not, or the node
   that it described, and is given by it the text of a passage which the turn had not;
 - **refused** and **repeated**: the shares of its calls that the service did not take, and of those whose whole answer
-  the context held already.
+  the context held already;
+- **few cards**: of its lists that give nodes by their cards, the share that had room for fewer than `FULL` of them.
 
 And of the documents that the answers cite, by the call that first gave a text of each, or its name where none did: the
 turn's **opening**, which the loop makes; a **plain** search or reading, which names nothing of the graph; a tool over
@@ -29,6 +30,7 @@ from typing import Any
 from agent_gate import Json, said, table, tools
 from ig_agent.catalogue import TOOLS, meant
 from ig_agent.held import BETWEEN
+from ig_agent.nodes import FULL
 from ig_agent.workspace import READ
 from score import REF, folded, refs, whole
 
@@ -154,7 +156,7 @@ def family(record: Json) -> str:
 
 def rows(records: list[Json]) -> list[list[Any]]:
     """Of some turns and each tool that their model called, those of the catalogue first: the turns that called it, its
-    calls a turn, the shares refused and repeated, and the share that came to something."""
+    calls a turn, the shares refused and repeated, the share that came to something, and that of few cards."""
     turns = [(own(ordered(one)), fruitful(one)) for one in records]
     found = []
     used = {row["tool"] for made, _ in turns for row in made}
@@ -166,6 +168,9 @@ def rows(records: list[Json]) -> list[list[Any]]:
         each = [f"{count / len(calls):.0%}" for count in shares]
         reach = sum(any(row["tool"] == name for row in made) for made, _ in turns) / len(turns)
         each[2] = each[2] if name in (*GIVES, *GRAPH) else ""
+        lists = [row["counts"] for row, _ in calls if "cards" in row["counts"]]
+        few = sum(one["cards"] < min(FULL, one["nodes"]) for one in lists)
+        each.append(f"{few / len(lists):.0%}" if lists else "")
         found.append([name, f"{reach:.0%}", f"{len(calls) / len(turns):.1f}", *each])
     return found
 
@@ -185,6 +190,6 @@ def printed(groups: Mapping[str, list[Json]]) -> None:
             sources.append([name, of, len(some), f"{every / len(some):.1f}", *shares])
     heads = ["turns of", "questions", "turns"]
     print("the tools that the model called: the share of its turns, its calls, and what came of them\n")
-    table([*heads, "tool", "reach", "calls a turn", "refused", "repeated", "came to something"], used)
+    table([*heads, "tool", "reach", "calls a turn", "refused", "repeated", "came to something", "few cards"], used)
     print("the documents that the answers cite, by what first gave them\n")
     table([*heads, "cited a turn", *SOURCES], sources)

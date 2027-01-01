@@ -532,7 +532,7 @@ The map by subject. The way in for a question that names no entity: a condition,
 | | |
 |---|---|
 | Input | `query`, `level?` (0, 1 or 2; default 0), `parent?` (a community: only the nodes under it), `limit` |
-| Output | `resolved?` (with a `parent`), `items[]` `{ref, level, title, top_terms, size, score, community, domain, concepts}`, `mode_used`, `total`, `truncated`, `basis` |
+| Output | `resolved?` (with a `parent`), `items[]` `{ref, level, title, lead, top_terms, summary_state, entity_counts, entity_counts_partial, documents, size, score, community, domain, concepts, passages[] {ref, document}, parent {ref, title, top_terms, summary_state}}`, `mode_used`, `total`, `truncated`, `basis` |
 
 A node is ranked by the passages of a search that lie in it. The question is searched as `search` searches it in
 `hybrid` mode ([07 §7.3](../ssd/services/07-navigation-ssd.md#73-search)), by the same vector, and its 50 best
@@ -549,6 +549,13 @@ A topic comes with its `community` and its `domain`, so one call shows how a sub
 `concepts` is the number of the community's topics that hold one. `parent` is the tool's way to ask "where inside
 this domain": the passages are then the 50 best of a search inside that community, counted by the nodes under it. Of
 the corpus's 50 a small community would hold none.
+
+**What a node comes with.** A node is listed with the card that the map has of it, with its best two of the passages,
+each with its document, and with the community next above it by its name (PL-206): so a list says what is in a node and
+where to begin reading, though most topics have no description. The tool gives the model the leading nodes so, and every
+other as a line, and puts three topics of one community at the most among the first eight
+([13 §7.1](../ssd/services/13-agent-ssd.md#71-the-tools)). The passages are samples to enter by: what a node holds is
+read in its scope, and what it is about `describe` says.
 
 Only active topics are listed, and only the nodes that hold one of the passages: `total` is their number. A topic
 left without a chunk is `dormant` [Existing]. A topic grown after the served run is
