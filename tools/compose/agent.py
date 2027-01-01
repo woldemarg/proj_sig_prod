@@ -8,8 +8,8 @@ host once the first run's walk has loaded its corpus, whose agent's model is the
 - A reader opens a session, asks, and reads the turn's stream to its end: the turn is answered, it opens with the top of
   the map, the model's first call finds passages, and every call that began has ended.
 - Its answer cites a passage that a search gave it, and nothing was taken out of it.
-- Its answer comes in pieces before it is given whole. It is the draft: the stub cites nothing where it has no tools, so
-  what it writes in the calls after the draft does not take its place.
+- Its answer comes in pieces before it is given whole. It is the draft: that cites the one passage that the model read,
+  so after the check of what it leaves out, a call too, nothing is written again.
 - The turn read again holds the rows, the answer and the usage of the stream.
 - The same key gives the same turn and its events again.
 - A second question's turn is cancelled while it runs, and has no answer.
@@ -106,7 +106,7 @@ def main() -> int:
     for data in (data for name, data in every if name == "delta" and data["kind"] == "say"):
         said.setdefault(data["call"], []).append(data["text"])
     [draft] = [number for number, pieces in said.items() if "".join(pieces) == stored["answer"]["text"]]
-    assert len(said[draft]) > 1 and draft < max(said) == model, said
+    assert len(said[draft]) > 1 and draft == max(said) < model, (model, said)
     print(f"answered in {took:.1f} s: {model} model calls, {len(rows)} rows, {len(calls)} of them tool calls")
     print("calls: " + ", ".join(f"{row['tool']} {(row['error'] or {'code': 'ok'})['code']}" for row in calls))
 
