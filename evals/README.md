@@ -364,6 +364,24 @@ its answers cite. It says nothing of whether an answer is right.
   marks inside; neither is behind, and neither gain is shown. `find_nodes` is called in 11 and 10 of the 18 turns, as
   in 11 and 8 before ([report](../docs/reports/scalable-navigation.md#over-the-real-corpus)).
 
+### The steps of recorded turns
+
+What the turns of earlier runs did, counted ([plan](../docs/plans/graph-exploration.md), N3.3). No model is asked
+and nothing is written.
+
+- **Data.** The folders of runs of the agent's gate and of the lifelong corpus, each with its `run.json`.
+- **Command.**
+  `uv run python tools/agent/steps.py evals/runs/<run> ... --checked evals/runs/<run> ... [--beside evals/runs/<run> ...] [--counted evals/runs/<run> ...] [--twice evals/runs/<run> evals/runs/<run>]`.
+  It prints what each call of the model was; how the nodes that `find_nodes` listed were entered; the steps that gave
+  their context nothing (`tools/agent/idle.py`); what ending a look after two, three or four of them running would
+  save and lose; and what two passes of one build differ by. It ends with 0 where such a number holds on the first
+  runs and on those after `--checked`, by `design.json`'s `steps`. The runs after `--beside` decide nothing, and
+  those after `--counted` are left out of what ending a look would cost.
+- **Cost and time.** Seconds, 0 USD.
+- **Last result** (2026-12-31, the recorded passes of A5H, N1 and N2 on both models): no number holds. In
+  `window-64k` 0 to 9 steps in 100 are empty and no turn has three running
+  ([report](../docs/reports/graph-exploration.md#the-audit-of-recorded-turns)).
+
 ## A run's record
 
 The agent's gate, the long research and the lifelong corpus have runs to compare. Each writes into a folder of its own
