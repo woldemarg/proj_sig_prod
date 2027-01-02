@@ -8,7 +8,7 @@ import json
 import logging
 import socket
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +18,13 @@ import httpx2
 import pydantic
 import pytest
 import yaml
-from anthropic.types import Message, RawMessageStreamEvent
+from anthropic.types import Message
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from ig_common.http import ApiError
 from ig_llm_gateway import api, stub
 from ig_llm_gateway import chat as adapter
+from ig_llm_gateway.answers import Answer, Empty, Piece
 from jsonschema import Draft202012Validator
 from loopback import serving
 from referencing import Registry, Resource
@@ -39,6 +40,10 @@ ENVIRON = {
 AS_DESCRIPTION = {"Authorization": "Bearer t-description", "X-Caller": "description"}
 ASK = {"model": "summary", "messages": [{"role": "user", "content": "three words here"}], "max_tokens": 50}
 STREAM = ASK | {"stream": True}
+REJECTED = "error:400:invalid_request_error"
+CREDIT = "Your credit balance is too low to access the API. Please go to Plans & Billing."
+LIMIT = "You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."
+WORKSPACE_LIMIT = LIMIT.replace("specified", "specified workspace")
 CONTRACT = Path(__file__).parents[3] / "docs" / "ssd" / "contracts" / "llm-gateway.openapi.yaml"
 SCHEMAS = Resource.from_contents(yaml.safe_load(CONTRACT.read_text(encoding="utf-8")), DRAFT202012)
 
@@ -158,6 +163,13 @@ def test_a_completion_comes_from_one_messages_request_in_the_providers_terms(cha
     assert body["usage"] == {"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12, "cached_prompt_tokens": 0}
 
 
+@pytest.mark.parametrize("thinking", ["adaptive", "disabled"])
+def test_a_request_without_reasoning_goes_at_the_least_effort_that_every_model_takes(chat: Any, thinking: str) -> None:
+    response, [sent] = chat(ASK | {"effort": "none"}, thinking=thinking, effort="high")
+    assert (sent["thinking"], sent["output_config"]) == ({"type": thinking}, {"effort": "low"})
+    assert response.status_code == 200 and chat(ASK | {"effort": "low"})[0].status_code == 400
+
+
 def test_the_route_s_adaptive_thinking_is_sent_and_only_text_reaches_the_caller(chat: Any) -> None:
     response, [sent] = chat(model="think", thinking="adaptive", effort="medium")
     assert (sent["thinking"], sent["output_config"]) == ({"type": "adaptive"}, {"effort": "medium"})
@@ -186,6 +198,10 @@ def test_an_answer_the_cap_cut_is_length_also_when_no_text_came(chat: Any, model
         ("refuse", (422, "content_rejected", False)),
         ("empty", (422, "content_rejected", False)),  # no fallback left
         ("error:400:invalid_request_error", (400, "invalid_request", False)),
+        (f"{REJECTED}::{CREDIT}", (502, "upstream_error", False)),  # an account without credit, as a 402 is
+        (f"{REJECTED}::{LIMIT}", (429, "rate_limited", False)),  # a limit the account's owner set, as the provider's is
+        (f"{REJECTED}::{WORKSPACE_LIMIT}", (429, "rate_limited", False)),
+        (f"{REJECTED}::messages.0: {CREDIT} {LIMIT}", (400, "invalid_request", False)),  # quoted from the request
         ("error:413:request_too_large", (400, "invalid_request", False)),
         ("error:401:authentication_error", (502, "upstream_error", False)),  # the gateway's configuration
         ("error:402:billing_error", (502, "upstream_error", False)),
@@ -214,19 +230,23 @@ def test_a_provider_answer_maps_to_its_error_after_exactly_one_attempt(
 
 
 @pytest.mark.parametrize(
-    ("kind", "expected"),
+    ("kind", "said", "expected"),
     [
-        ("invalid_request_error", ("invalid_request", None)),  # None: the code's own (10 §7)
-        ("request_too_large", ("invalid_request", None)),
-        ("authentication_error", ("upstream_error", False)),
-        ("rate_limit_error", ("rate_limited", True)),
-        ("timeout_error", ("upstream_timeout", None)),
-        ("overloaded_error", ("upstream_error", None)),
+        ("invalid_request_error", "the provider's error", ("invalid_request", None)),  # None: the code's own (10 §7)
+        ("invalid_request_error", CREDIT, ("upstream_error", False)),
+        ("invalid_request_error", LIMIT, ("rate_limited", False)),
+        ("request_too_large", "the provider's error", ("invalid_request", None)),
+        ("authentication_error", "the provider's error", ("upstream_error", False)),
+        ("rate_limit_error", "the provider's error", ("rate_limited", True)),
+        ("timeout_error", "the provider's error", ("upstream_timeout", None)),
+        ("overloaded_error", "the provider's error", ("upstream_error", None)),
     ],
 )
-def test_an_error_inside_a_stream_maps_by_its_type_alone(kind: str, expected: tuple[str, bool | None]) -> None:
+def test_an_error_inside_a_stream_maps_without_its_status(
+    kind: str, said: str, expected: tuple[str, bool | None]
+) -> None:
     response = httpx2.Response(200, request=httpx2.Request("POST", "http://provider/v1/messages"))  # the stream's
-    body = {"type": "error", "error": {"type": kind, "message": "the provider's error"}}
+    body = {"type": "error", "error": {"type": kind, "message": said}}
     mapped = adapter.failure(anthropic.APIStatusError("an error event", response=response, body=body), "first")
     assert (mapped.code, mapped.retryable, mapped.details) == (*expected, None)  # no status: the stream's is 200
 
@@ -242,7 +262,7 @@ def provided(stop: str, text: str, **usage: int) -> Message:
 def test_cached_input_counts_in_the_prompt_and_its_reads_are_reported() -> None:
     message = provided("end_turn", "An answer.", cache_read_input_tokens=5, cache_creation_input_tokens=2)
     expected = {"prompt_tokens": 17, "completion_tokens": 3, "total_tokens": 20, "cached_prompt_tokens": 5}
-    assert adapter.answered(message, "first").usage == expected
+    assert adapter.answered(message, "first", tools=False).usage == expected
 
 
 @pytest.mark.parametrize(
@@ -257,12 +277,12 @@ def test_cached_input_counts_in_the_prompt_and_its_reads_are_reported() -> None:
 def test_a_stop_sequence_is_a_stop_and_a_full_context_window_or_an_unfinished_turn_a_length(
     stop: str, text: str, finish: str
 ) -> None:
-    assert adapter.answered(provided(stop, text), "first").finish == finish
+    assert adapter.answered(provided(stop, text), "first", tools=False).finish == finish
 
 
 def test_an_unfinished_turn_without_text_is_an_empty_completion() -> None:
-    with pytest.raises(adapter.Empty):
-        adapter.answered(provided("pause_turn", ""), "first")
+    with pytest.raises(Empty):
+        adapter.answered(provided("pause_turn", ""), "first", tools=False)
 
 
 def test_a_provider_429_reaches_the_caller_as_429_with_retry_after(chat: Any) -> None:  # acceptance criterion 2
@@ -280,7 +300,7 @@ def test_a_provider_that_cannot_be_reached_is_an_upstream_error() -> None:
     assert error(response) == (502, "upstream_error", True)
 
 
-@pytest.mark.parametrize("failing", ["error:500:api_error", "slow", "empty", "shapeless"])
+@pytest.mark.parametrize("failing", ["error:500:api_error", f"{REJECTED}::{CREDIT}", "slow", "empty", "shapeless"])
 def test_the_fallback_answers_after_a_failure_before_any_output_and_is_named(chat: Any, failing: str) -> None:
     response, asked = chat(model=failing, fallback=[{"backend": "second", "model": "stub"}])  # acceptance criterion 4
     assert response.status_code == 200
@@ -312,7 +332,50 @@ def test_no_message_text_reaches_the_log(provider: Any, caplog: pytest.LogCaptur
     with TestClient(api.create(api.Config.model_validate(config(url)), ENVIRON, 4096)) as client:
         assert client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=ASK | {"messages": messages}).is_success
     logged = " ".join(record.getMessage() for record in caplog.records)
+    libraries = {record.name.partition(".")[0] for record in caplog.records}
+    assert not libraries & {"httpx", "httpcore", "httpx2", "httpcore2"}  # they name the provider's address (11 §4)
     assert "chat route=summary" in logged and "confidential" not in logged and "An answer" not in logged
+
+
+@pytest.mark.parametrize("body", [ASK, STREAM])
+@pytest.mark.parametrize(
+    ("model", "told"),
+    [
+        (f"{REJECTED}::{CREDIT}", f"status=400 type=invalid_request_error code=None request=req_stub: {CREDIT}"),
+        (f"{REJECTED}::{LIMIT}", f"status=400 type=invalid_request_error code=None request=req_stub: {LIMIT}"),
+        (
+            "error:404:not_found_error::model: no-such-model",
+            "status=404 type=not_found_error code=None request=req_stub: model: no-such-model",
+        ),
+        (
+            f"error:429:rate_limit_error:enforced_spend_limit_reached:{LIMIT}",
+            f"status=429 type=rate_limit_error code=enforced_spend_limit_reached request=req_stub: {LIMIT}",
+        ),
+        (  # one about the request may quote it, one about the key the key: the position alone, or nothing
+            f"{REJECTED}::messages.1.content.0: 'confidential' is no value",
+            "status=400 type=invalid_request_error code=None request=req_stub: messages.1.content.0",
+        ),
+        (
+            f"{REJECTED}:organization_on_hold:confidential",
+            "status=400 type=invalid_request_error code=organization_on_hold request=req_stub: withheld",
+        ),
+        (
+            "error:401:authentication_error::the key confidential is unknown",
+            "status=401 type=authentication_error code=None request=req_stub: withheld",
+        ),
+        ("error:422:::confidential", "status=422 type= code=None request=req_stub: withheld"),  # as a proxy answers
+    ],
+)
+def test_a_refused_request_is_logged_with_the_provider_s_reason_and_nothing_that_may_quote_it(
+    provider: Any, caplog: pytest.LogCaptureFixture, body: dict[str, Any], model: str, told: str
+) -> None:  # 08 §4
+    url, _ = provider
+    caplog.set_level(logging.INFO)
+    with TestClient(api.create(api.Config.model_validate(config(url, model=model)), ENVIRON, 4096)) as client:
+        response = client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=body)
+    [warning] = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert warning.getMessage() == f"backend first answered with an error: {told}"
+    assert warning.correlation_id == response.json()["error"]["correlation_id"]
 
 
 def test_a_chat_route_at_its_concurrency_limit_answers_429_without_reaching_a_provider(provider: Any) -> None:
@@ -465,21 +528,45 @@ def test_a_chat_route_says_what_it_resolves_to(provider: Any) -> None:
     url, _ = provider
     with TestClient(api.create(api.Config.model_validate(config(url)), ENVIRON, 4096)) as client:
         routes = client.get("/v1/routes", headers=AS_DESCRIPTION).json()["routes"]
-    assert routes[0] == {"route": "summary", "capability": "chat", "provider": "first", "model": "stub"}
+    assert routes[0] == {
+        "route": "summary",
+        "capability": "chat",
+        "provider": "first",
+        "model": "stub",
+        "max_tokens": 1000,
+    }
+
+
+def test_an_agent_s_route_says_its_model_s_window_and_answers_the_agent(provider: Any) -> None:  # docs/agent/04 §6.3
+    url, _ = provider
+    routes = config(url, callers=["agent"], context_tokens=9000)
+    routes["callers"]["agent"] = "IG_TOKEN_AGENT"
+    environ = ENVIRON | {"IG_TOKEN_AGENT": "t-agent"}
+    as_agent = {"Authorization": "Bearer t-agent", "X-Caller": "agent"}
+    with TestClient(api.create(api.Config.model_validate(routes), environ, 4096)) as client:
+        [listed] = client.get("/v1/routes", headers=as_agent).json()["routes"]
+        answered = client.post("/v1/chat/completions", headers=as_agent, json=ASK)
+    valid("Route", listed)
+    assert (listed["max_tokens"], listed["context_tokens"], answered.status_code) == (1000, 9000, 200)
 
 
 @pytest.mark.parametrize(
     ("route", "refusal"),
     [
-        ({"backend": "embeddings"}, "needs a backend of type anthropic"),
         ({"fallback": [{"backend": "nope", "model": "m"}]}, "unknown backend nope"),
         ({"thinking": "disabled", "effort": "max"}, "disabled up to effort high"),
         ({"dimensions": 3}, "Extra inputs are not permitted"),
+        ({"callers": ["description", "agent"]}, "a route for agent needs context_tokens"),
+        ({"context_tokens": 0}, "greater than or equal to 1"),
     ],
 )
 def test_a_chat_route_the_provider_or_the_file_cannot_serve_is_refused(route: dict[str, Any], refusal: str) -> None:
     with pytest.raises(pydantic.ValidationError, match=refusal):
         api.Config.model_validate(config("http://unused", **route))
+    routes = config("http://unused")
+    routes["backends"]["first"]["type"] = "vertex"
+    with pytest.raises(pydantic.ValidationError, match="needs a backend of type anthropic or openai"):
+        api.Config.model_validate(routes)
     routes = config("http://unused")
     routes["routes"]["emb"]["backend"] = "first"
     with pytest.raises(pydantic.ValidationError, match="needs a backend of type openai"):
@@ -513,7 +600,9 @@ def test_every_routes_file_of_the_compose_project_loads(path: Path) -> None:
     named = set(api.VARIABLE.findall(path.read_text(encoding="utf-8")))
     raw = json.loads(path.read_text(encoding="utf-8"))
     named |= {backend["key_variable"] for backend in raw["backends"].values()} | set(raw["callers"].values())
-    assert api.load(path, {name: f"value-{name}" for name in named}).routes
+    values = {name: f"value-{name}" for name in named} | {"IG_AGENT_CONTEXT_TOKENS": "200000"}
+    routes = api.load(path, values).routes
+    assert routes and all(route.context_tokens == 200000 for name, route in routes.items() if name == "agent")
 
 
 def test_a_stream_is_the_completion_in_chunks_of_the_contract_with_the_usage_last_then_done(chat: Any) -> None:
@@ -631,6 +720,8 @@ def test_a_stream_is_logged_as_the_backend_that_answered_and_counted_with_its_ti
         metrics = client.get("/metrics").text.splitlines()
     lines = [record.getMessage() for record in caplog.records if record.getMessage().startswith("chat ")]
     assert "provider=second model=stub outcome=ok" in lines[0] and f"tokens={used['total_tokens']}" in lines[0]
+    told = "backend first answered with an error: status=200 type=overloaded_error code=None request=None: withheld"
+    assert told in caplog.messages  # an error inside a stream, which has the stream's status
     assert (error(failed), "outcome=invalid_request" in lines[1]) == ((400, "invalid_request", False), True)
     assert 'ig_gateway_first_tokens_total{route="summary",caller="description"} 1' in metrics
     [seconds] = [line for line in metrics if line.startswith("ig_gateway_first_token_seconds_total{")]
@@ -639,15 +730,19 @@ def test_a_stream_is_logged_as_the_backend_that_answered_and_counted_with_its_ti
     assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
 
 
+TOOL = {"name": "list", "description": "What there is.", "parameters": {"type": "object", "properties": {}}}
+
+
+@pytest.mark.parametrize("more", [{}, {"tools": [{"type": "function", "function": TOOL}]}])
 def test_a_stream_s_first_chunk_comes_as_the_text_does_and_a_caller_that_leaves_ends_the_upstream_call(
-    provider: Any,
+    provider: Any, more: dict[str, Any]
 ) -> None:  # rule 5 of 08 §7; the provider pauses after its first word until its reader leaves
     url, app = provider
     routes = config(url, model="pause", timeouts={"connect": 2, "read": 10, "write": 2, "pool": 2})
     gateway = api.create(api.Config.model_validate(routes), ENVIRON, 4096)
     app.state.left.clear()
     with serving(gateway) as address, httpx.Client(base_url=address, timeout=5) as client:
-        with client.stream("POST", "/v1/chat/completions", headers=AS_DESCRIPTION, json=STREAM) as response:
+        with client.stream("POST", "/v1/chat/completions", headers=AS_DESCRIPTION, json=STREAM | more) as response:
             first = next(response.iter_lines())  # while the provider waits
         assert app.state.left.wait(5)  # the gateway closed the provider's stream
         deadline, metrics = time.monotonic() + 5, ""
@@ -707,36 +802,29 @@ def test_a_stream_whose_handler_is_stopped_before_the_first_chunk_ends_its_upstr
     assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
 
 
-class Provider:
-    """A provider's client whose every stream is `events`, for what the stub never sends."""
+def pieces(events: list[dict[str, Any]]) -> list[Piece]:
+    """What the adapter gives of a provider's stream that is `events`, for what the stub never sends."""
+    sent = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
+    answer = httpx2.Response(200, text=sent, headers={"content-type": "text/event-stream"})
+    carried = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda _: answer))
+    sdk = anthropic.AsyncAnthropic(api_key="k", base_url="http://p", max_retries=0, http_client=carried)
+    call = adapter.Call(
+        "m", "low", "disabled", {"connect": 1, "read": 1, "write": 1, "pool": 1}, "", [], 10, [], "auto", "c"
+    )
 
-    def __init__(self, events: list[dict[str, Any]]) -> None:
-        self.messages, self.events = (
-            self,
-            [pydantic.TypeAdapter(RawMessageStreamEvent).validate_python(e) for e in events],
-        )
-
-    async def create(self, **_: Any) -> Provider:
-        return self
-
-    async def __aenter__(self) -> Provider:
-        return self
-
-    async def __aexit__(self, *_: object) -> None:
-        return None
-
-    async def __aiter__(self) -> AsyncIterator[RawMessageStreamEvent]:
-        for event in self.events:
-            yield event
-
-
-def pieces(events: list[dict[str, Any]]) -> list[adapter.Piece]:
-    call = adapter.Call("m", "low", "disabled", {"connect": 1, "read": 1, "write": 1, "pool": 1}, "", [], 10)
-
-    async def streamed() -> list[adapter.Piece]:
-        return [piece async for piece in adapter.streamed(Provider(events), "first", call)]  # type: ignore[arg-type]
+    async def streamed() -> list[Piece]:
+        return [piece async for piece in adapter.streamed(sdk, "first", call)]
 
     return asyncio.run(streamed())
+
+
+def test_a_thinking_that_the_provider_shows_unasked_is_no_piece_of_a_stream_without_tools() -> None:
+    asked = {"model": "think", "max_tokens": 90, "messages": [{"role": "user", "content": "a b c"}]}
+    answer = stub.message(asked | {"thinking": {"type": "adaptive", "display": "summarized"}})
+    assert isinstance(answer, dict)
+    assert any(data.get("delta", {}).get("thinking") for _, data in stub.events(answer))
+    *shown, last = pieces([data for _, data in stub.events(answer)])
+    assert shown and all(piece.text and not piece.reasoning for piece in shown) and isinstance(last, Answer)
 
 
 def test_a_stream_s_usage_takes_the_input_counts_its_end_reports_and_else_those_of_its_start() -> None:
@@ -744,11 +832,11 @@ def test_a_stream_s_usage_takes_the_input_counts_its_end_reports_and_else_those_
     assert isinstance(answer, dict)
     sent = [data for _, data in stub.events(answer)]
     *_, last = pieces(sent)
-    assert isinstance(last, adapter.Answer)
+    assert isinstance(last, Answer)
     assert last.usage == {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8, "cached_prompt_tokens": 0}
     sent[-2]["usage"] |= {"input_tokens": 4, "cache_read_input_tokens": 2}  # the message_delta's
     *_, last = pieces(sent)
-    assert isinstance(last, adapter.Answer)
+    assert isinstance(last, Answer)
     assert last.usage == {"prompt_tokens": 6, "completion_tokens": 5, "total_tokens": 11, "cached_prompt_tokens": 2}
 
 
@@ -760,3 +848,12 @@ def test_a_stream_without_its_message_s_start_or_stop_is_an_upstream_error(cut: 
     with pytest.raises(ApiError) as failed:
         pieces(sent[1:] if cut == "no start" else sent[:-2])
     assert failed.value.code == "upstream_error"
+
+
+@pytest.mark.parametrize("name", ["", "missing.json"])
+def test_a_routes_path_that_is_no_file_says_what_chooses_it(tmp_path: Path, name: str) -> None:
+    """Docker mounts a folder where a file of a mistaken name was asked for."""
+    with pytest.raises(SystemExit) as refused:
+        api.load(tmp_path / name, {})
+    said = str(refused.value)
+    assert "IG_EMBEDDER" in said and "IG_CHAT_PROVIDER" in said and "`anthropic` or `openrouter`" in said

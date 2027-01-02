@@ -20,29 +20,48 @@ import math
 import re
 import time
 from collections import Counter, defaultdict
-from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NamedTuple
 
 import httpx
 from fastapi import Depends, FastAPI, Header, Request, Response, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from ig_common import http
 from ig_common.http import ApiError
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, StringConstraints, model_validator
+from pydantic import BaseModel, Field, PositiveFloat, model_validator
 
-from ig_llm_gateway import chat, vertex
+from ig_llm_gateway import answers, chat, openai_chat, vertex
+from ig_llm_gateway.answers import Answer, Piece
+from ig_llm_gateway.wire import (
+    Caller,
+    ChatChoice,
+    ChatChunk,
+    ChatRequest,
+    ChatResponse,
+    ChatUsage,
+    ChunkChoice,
+    ChunkDelta,
+    Embedding,
+    EmbeddingsRequest,
+    EmbeddingsResponse,
+    EmbeddingsUsage,
+    InputType,
+    RouteInfo,
+    RouteKey,
+    Routes,
+    Strict,
+)
 
 log = logging.getLogger("ig_llm_gateway")
 PROBE = "probe"  # the one input of a route's probe
 PROBE_SECONDS = 5.0  # the pace at which a route that has not passed is probed again (08 §7, rule 1)
 UNKNOWN = "_unknown"  # the route label of a request for no route: never a route key, so a caller adds no label
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")  # `${NAME}` in a string value of the routes file
-NAMES = {"key_variable", "callers"}  # values that name a variable: never expanded, so a slip cannot print a key
-RouteKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
-Caller = Literal["ingestion", "navigation", "description"]
-Text = Annotated[str, StringConstraints(min_length=1)]
+# values that name a variable: never expanded, so a slip cannot print a key
+NAMES = {"key_variable", "hosts_variable", "callers"}
 BEARER = HTTPBearer(
     scheme_name="serviceToken",
     description="A service token; the token's service must equal the X-Caller header.",
@@ -50,15 +69,18 @@ BEARER = HTTPBearer(
 )
 
 
-class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
 class Backend(Strict):
     # an OpenAI-compatible endpoint, the Anthropic Messages API, or Vertex AI's publisher models (08 §3.1)
     type: Literal["openai", "anthropic", "vertex"]
     base_url: str
     key_variable: str  # the environment variable that holds the provider key; for `vertex`, its credentials file
+    hosts_variable: str | None = None  # the one that names the hosts behind a router that may serve a chat, in order
+
+    @model_validator(mode="after")
+    def _hosts_are_of_a_router(self) -> Backend:
+        if self.hosts_variable and self.type != "openai":
+            raise ValueError("only an openai backend can be asked for its hosts")  # else it would be ignored
+        return self
 
 
 class Timeouts(Strict):
@@ -95,6 +117,7 @@ class ChatRoute(Strict):
     max_concurrency: int = Field(ge=1)
     fallback: list[Fallback] = []
     max_tokens: int = Field(ge=1)  # the most a request may ask for (08 §4)
+    context_tokens: int | None = Field(default=None, ge=1)  # the model's window, which an agent plans its calls by
     effort: chat.Effort
     thinking: chat.Thinking
     callers: list[Caller]
@@ -103,6 +126,12 @@ class ChatRoute(Strict):
     def _thinking_off_up_to_high(self) -> ChatRoute:
         if self.thinking == "disabled" and self.effort in ("xhigh", "max"):
             raise ValueError("thinking can be disabled up to effort high")  # the provider refuses the pair
+        return self
+
+    @model_validator(mode="after")
+    def _an_agent_knows_the_window(self) -> ChatRoute:
+        if "agent" in self.callers and self.context_tokens is None:
+            raise ValueError("a route for agent needs context_tokens")
         return self
 
 
@@ -119,8 +148,7 @@ class Config(Strict):
     @model_validator(mode="after")
     def _references_exist(self) -> Config:
         for key, route in self.routes.items():
-            # the anthropic type serves chat only, and an openai chat adapter arrives with a self-hosted chat server
-            kinds = ("anthropic",) if isinstance(route, ChatRoute) else ("openai", "vertex")
+            kinds = ("anthropic", "openai") if isinstance(route, ChatRoute) else ("openai", "vertex")
             names = [route.backend] + [other.backend for other in getattr(route, "fallback", [])]
             for name in names:
                 if name not in self.backends:
@@ -152,6 +180,11 @@ def expanded(value: Any, environ: Mapping[str, str], unset: set[str]) -> Any:
 
 
 def load(path: Path, environ: Mapping[str, str]) -> Config:
+    if not path.is_file():  # Docker mounts a folder in place of a file that the host does not have
+        raise SystemExit(
+            f"{path} is not a routes file. In the Compose project IG_EMBEDDER, `qwen3` or `gemini`, chooses it, with "
+            "IG_CHAT_PROVIDER, empty, `anthropic` or `openrouter`"
+        )
     unset: set[str] = set()
     try:
         parsed = expanded(json.loads(path.read_text(encoding="utf-8")), environ, unset)
@@ -162,132 +195,12 @@ def load(path: Path, environ: Mapping[str, str]) -> Config:
         raise SystemExit(f"the routes file is invalid: {error}") from None
 
 
-InputType = Literal["query", "passage"]
+class Attempt(NamedTuple):
+    """One attempt at a chat request on `backend`, whole or streamed, by the adapter of the backend's type."""
 
-
-class EmbeddingsRequest(Strict):
-    model: RouteKey
-    input: Text | Annotated[list[Text], Field(min_length=1)]
-    input_type: InputType
-
-
-class Embedding(BaseModel):
-    index: int = Field(ge=0)
-    embedding: list[float]
-
-
-class EmbeddingsUsage(BaseModel):
-    prompt_tokens: int = Field(ge=0)
-    total_tokens: int = Field(ge=0)
-
-
-class EmbeddingsResponse(BaseModel):
-    object: Literal["list"]
-    data: list[Embedding]
-    model: str
-    route: RouteKey
-    provider: str
-    dimensions: int = Field(ge=1)
-    usage: EmbeddingsUsage
-
-
-class ChatMessage(Strict):
-    role: Literal["system", "user", "assistant"]
-    content: str
-
-
-class ChatRequest(Strict):
-    model: RouteKey
-    messages: list[ChatMessage] = Field(min_length=1)
-    temperature: float | None = Field(default=None, ge=0, le=2)  # accepted and not sent (08 §6)
-    max_tokens: int | None = Field(default=None, ge=1)
-    stream: bool = False
-
-
-class ChatUsage(BaseModel):
-    prompt_tokens: int = Field(ge=0)
-    completion_tokens: int = Field(ge=0)
-    total_tokens: int = Field(ge=0)
-    cached_prompt_tokens: int | None = Field(default=None, ge=0)
-
-
-class ChatChoice(BaseModel):
-    index: int = Field(ge=0)
-    message: ChatMessage
-    finish_reason: Literal["stop", "length", "content_filter"]
-
-
-class ChatResponse(BaseModel):
-    id: str
-    object: Literal["chat.completion"]
-    created: int = Field(description="Unix time in seconds.")
-    model: str = Field(description="The provider model that answered.")
-    route: RouteKey
-    provider: str = Field(description="Name of the backend that answered.")
-    choices: list[ChatChoice] = Field(min_length=1)
-    usage: ChatUsage
-
-
-class ChunkDelta(BaseModel):
-    role: Literal["assistant"] | None = None
-    content: str | None = None
-
-
-class ChunkChoice(BaseModel):
-    index: int = Field(ge=0)
-    delta: ChunkDelta
-    finish_reason: Literal["stop", "length", "content_filter"] | None = None
-
-
-class ChatChunk(BaseModel):
-    """A chunk of a streamed completion (WP8.2), declared beside the completion so the contract holds one operation."""
-
-    id: str
-    object: Literal["chat.completion.chunk"]
-    created: int
-    model: str
-    route: RouteKey
-    provider: str
-    choices: list[ChunkChoice]
-    usage: ChatUsage | None = None
-
-
-def inlined(model: type[BaseModel]) -> dict[str, Any]:
-    """`model`'s JSON schema with its nested models written in place, for a media type outside the response model."""
-    schema = model.model_json_schema()
-    defs = schema.pop("$defs", {})
-
-    def resolved(node: Any) -> Any:
-        if isinstance(node, dict):
-            return (
-                resolved(defs[node["$ref"].rsplit("/", 1)[1]])
-                if "$ref" in node
-                else {key: resolved(value) for key, value in node.items()}
-            )
-        return [resolved(item) for item in node] if isinstance(node, list) else node
-
-    return dict(resolved(schema))
-
-
-# what a caller reads of a route besides its key and provider: not its timeouts, concurrency, fallback or callers
-PUBLISHED = {"capability", "model", "dimensions", "normalize", "query_prefix", "passage_prefix", "max_batch"}
-
-
-class RouteInfo(BaseModel):
-    route: RouteKey
-    capability: Literal["chat", "embeddings"]
-    provider: str
-    model: str
-    dimensions: int | None = Field(default=None, ge=1)
-    normalize: bool | None = None
-    query_prefix: str | None = None
-    passage_prefix: str | None = None
-    max_input_tokens: int | None = Field(default=None, ge=1)  # not checked before Stage 5 (plan), so never set yet
-    max_batch: int | None = Field(default=None, ge=1)
-
-
-class Routes(BaseModel):
-    routes: list[RouteInfo]
+    backend: str
+    complete: Callable[[], Awaitable[Answer]]
+    streamed: Callable[[], AsyncGenerator[Piece]]
 
 
 @dataclass
@@ -299,27 +212,12 @@ class Record:
     caller: Caller
     correlation_id: str
     trace_id: str | None
+    headers: dict[str, str]  # its correlation id and trace context, for a provider that takes them (GW-12)
     provider: str  # the route's backend and model until a backend answers
     model: str
     outcome: str = "internal_error"
     used: int = 0
     started: float = field(default_factory=time.monotonic)
-
-
-def _failure(response: httpx.Response, backend: str) -> ApiError:
-    """The error of 08 §6 for an OpenAI-compatible provider's answer that is not a success."""
-    status = response.status_code
-    if status == 429:
-        after = response.headers.get("Retry-After", "")
-        retry = {"Retry-After": after if after.isdigit() else "1"}
-        return ApiError("rate_limited", f"backend {backend} is rate limiting", headers=retry)
-    if status == 408:
-        return ApiError("upstream_timeout", f"backend {backend} timed out")
-    if status in (401, 403):
-        return ApiError("upstream_error", f"backend {backend} refused the gateway's key", retryable=False)
-    if 400 <= status < 500:
-        return ApiError("invalid_request", f"backend {backend} rejected the request", {"status": status})
-    return ApiError("upstream_error", f"backend {backend} failed")
 
 
 def _unit(vector: list[float]) -> list[float]:
@@ -330,20 +228,27 @@ def _unit(vector: list[float]) -> list[float]:
 
 
 class Gateway:
-    """The gateway's state on `config`: the backends' keys and the callers' tokens from `environ`, the embeddings client
-    (`transport` carries its requests: a test's provider) and a chat client per `anthropic` backend, each embeddings
+    """The gateway's state on `config`: the backends' keys and the callers' tokens from `environ`, the HTTP client
+    (`transport` carries its requests: a test's provider), an SDK's client per `anthropic` backend, each embeddings
     route's probe, the requests in flight per route, and the counters of `/metrics`."""
 
     def __init__(self, config: Config, environ: Mapping[str, str], transport: httpx.AsyncBaseTransport | None) -> None:
         variables = [backend.key_variable for backend in config.backends.values()] + list(config.callers.values())
-        if missing := sorted({name for name in variables if not environ.get(name, "").strip()}):
+        pins = {backend.hosts_variable for backend in config.backends.values() if backend.hosts_variable}
+        # a pin may be empty, but one that is not there is a slip that would leave the choice to the router in silence
+        if missing := sorted({name for name in variables if not environ.get(name, "").strip()} | pins - environ.keys()):
             raise SystemExit("invalid configuration: " + "; ".join(f"{name} is not set" for name in missing))
         self.config = config
         self.keys = {name: environ[backend.key_variable] for name, backend in config.backends.items()}
+        self.hosts = {
+            name: [host for part in environ.get(backend.hosts_variable or "", "").split(",") if (host := part.strip())]
+            for name, backend in config.backends.items()
+        }
         self.tokens = {caller: environ[variable].encode() for caller, variable in config.callers.items()}
         if len(set(self.tokens.values())) < len(self.tokens):  # one caller could pass for another
             raise SystemExit("invalid configuration: two callers have the same service token")
-        for name in ("httpx", "httpcore"):  # their request and connection logs name a backend's address (11 §4)
+        # Their request and connection logs name a backend's address (11 §4); the last two are the chat SDK's.
+        for name in ("httpx", "httpcore", "httpx2", "httpcore2"):
             logging.getLogger(name).setLevel(logging.WARNING)
         self.client = httpx.AsyncClient(transport=transport)
         self.chats = {
@@ -380,7 +285,7 @@ class Gateway:
         except httpx.RequestError:
             raise ApiError("upstream_error", f"backend {route.backend} broke off the request") from None
         if not response.is_success:
-            raise _failure(response, route.backend)
+            raise answers.failure(response, route.backend)
         try:  # the provider's model name, which may be more precise than the route's, and its usage
             answer = response.json()
             if backend.type == "vertex":  # in input order; the answer names no model
@@ -533,6 +438,7 @@ class Gateway:
             caller,
             correlation_id,
             trace[1] if len(trace) == 4 else None,
+            {"X-Correlation-Id": correlation_id} | ({"traceparent": traceparent} if traceparent else {}),
             route.backend if route else "-",
             route.model if route else "-",
         )
@@ -556,100 +462,134 @@ class Gateway:
             extra={"correlation_id": record.correlation_id, "trace_id": record.trace_id},
         )
 
-    def prepared(self, body: ChatRequest, caller: Caller) -> tuple[ChatRoute, list[tuple[str, chat.Call]]]:
-        """Chat route `body.model` for `caller`, and its backends in order with what each is sent."""
-        route = self.admitted(body.model, ChatRoute, caller)
+    def attempt(
+        self, backend: str, model: str, route: ChatRoute, body: ChatRequest, headers: dict[str, str]
+    ) -> Attempt:
+        """The attempt at `body` on `backend`'s `model`, translated for its type: nothing is sent yet. The `anthropic`
+        provider takes no trace context, so `headers` go to an `openai` backend alone."""
+        timeouts = route.timeouts.model_dump()
+        if self.config.backends[backend].type == "openai":
+            base_url = self.config.backends[backend].base_url
+            server = openai_chat.Server(self.client, backend, base_url, self.keys[backend], timeouts, headers)
+            effort = route.effort if route.thinking == "adaptive" else None
+            sent = openai_chat.translated(model, body, effort, self.hosts[backend])
+            return Attempt(
+                backend, partial(openai_chat.complete, server, sent), partial(openai_chat.streamed, server, sent)
+            )
+        assert body.max_tokens is not None  # `prepared` refused it
+        system, messages = chat.translated(body.messages)
+        call = chat.Call(
+            model=model,
+            effort="low" if body.effort else route.effort,  # thinking cannot be off on every model
+            thinking=route.thinking,
+            timeouts=timeouts,
+            system=system,
+            messages=messages,
+            max_tokens=body.max_tokens,
+            tools=chat.offered(body.tools),
+            choice=body.tool_choice,
+            correlation_id=headers["X-Correlation-Id"],
+        )
+        sdk = self.chats[backend]
+        return Attempt(backend, partial(chat.complete, sdk, backend, call), partial(chat.streamed, sdk, backend, call))
+
+    def prepared(self, body: ChatRequest, record: Record) -> tuple[ChatRoute, list[Attempt]]:
+        """Chat route `body.model` for the caller of `record`, and the attempts at `body` on its backends in order. A
+        request with tools has the route's own backend alone: a turn goes back to the model that wrote it (08 §7, rule
+        3)."""
+        route = self.admitted(body.model, ChatRoute, record.caller)
         if body.max_tokens is None:  # the provider has no default
             raise ApiError("invalid_request", "a chat request needs max_tokens")
         if body.max_tokens > route.max_tokens:
             raise ApiError("invalid_request", f"route {body.model} takes max_tokens up to {route.max_tokens}")
-        system, messages = chat.translated([(message.role, message.content) for message in body.messages])
-        backends = [(route.backend, route.model)] + [(other.backend, other.model) for other in route.fallback]
-        timeouts = route.timeouts.model_dump()
-        return route, [
-            (backend, chat.Call(model, route.effort, route.thinking, timeouts, system, messages, body.max_tokens))
-            for backend, model in backends
-        ]
+        if refusal := body.refusal():
+            raise ApiError("invalid_request", refusal)
+        backends = [(route.backend, route.model)]
+        if not body.tools:
+            backends += [(other.backend, other.model) for other in route.fallback]
+        return route, [self.attempt(backend, model, route, body, record.headers) for backend, model in backends]
 
     def fall_back(self, key: str, backend: str, error: ApiError, last: bool, correlation_id: str) -> None:
         """`error` of `backend` on route `key`, counted, and raised unless the route's next backend may answer (08 §7,
         rule 3)."""
         self.failed(backend, error)
-        if last or not chat.falls_back(error):
+        if last or not answers.falls_back(error):
             raise error
         message = "route %s: backend %s failed with %s; the next backend"
         log.warning(message, key, backend, error.code, extra={"correlation_id": correlation_id})
 
-    async def complete(self, body: ChatRequest, caller: Caller, correlation_id: str) -> ChatResponse:
+    async def complete(self, body: ChatRequest, record: Record) -> ChatResponse:
         """The route's backends in order, the next one tried only after a failure that allows it (08 §7, rule 3)."""
-        route, attempts = self.prepared(body, caller)
+        route, attempts = self.prepared(body, record)
         with self.flight(body.model, route.max_concurrency):
-            for attempt, (backend, call) in enumerate(attempts, 1):
+            for number, attempt in enumerate(attempts, 1):
                 try:
-                    answer = await chat.complete(self.chats[backend], backend, call)
+                    answer = await attempt.complete()
                     break
                 except ApiError as error:
-                    self.fall_back(body.model, backend, error, attempt == len(attempts), correlation_id)
+                    last = number == len(attempts)
+                    self.fall_back(body.model, attempt.backend, error, last, record.correlation_id)
         return ChatResponse(
             id=answer.id,
             object="chat.completion",
             created=int(time.time()),
             model=answer.model,
             route=body.model,
-            provider=backend,
+            provider=attempt.backend,
             choices=[
-                ChatChoice(
-                    index=0,
-                    message=ChatMessage(role="assistant", content=answer.text),
-                    finish_reason=answer.finish,
-                )
+                ChatChoice(index=0, message=answer.message(), finish_reason=answer.finish),
             ],
             usage=ChatUsage(**answer.usage),
         )
 
     async def stream(self, body: ChatRequest, record: Record) -> AsyncGenerator[str]:
         """The completion as server-sent events (08 §6): chunks of the OpenAI shape, the first once the provider's first
-        text is there, so a failure before it is raised as a plain error and the route's next backend may answer; the
-        usage in the last chunk, then `[DONE]`. A failure after the first chunk is an `error` event, which ends the
-        stream. `record` is written when the generator ends, also when its caller left."""
-        current: AsyncGenerator[chat.Piece] | None = None  # the backend's stream being read
+        text is there, or with tools its reasoning, so a failure before it is raised as a plain error and, without
+        tools, the route's next backend may answer; the usage in the last chunk, with tools beside the whole turn, then
+        `[DONE]`. A failure after the first chunk is an `error` event, which ends the stream. `record` is written when
+        the generator ends, also when its caller left."""
+        current: AsyncGenerator[Piece] | None = None  # the backend's stream being read
         sent = False
         try:
-            route, attempts = self.prepared(body, record.caller)
+            route, attempts = self.prepared(body, record)
             with self.flight(body.model, route.max_concurrency):
-                for attempt, (backend, call) in enumerate(attempts, 1):
-                    pieces = current = chat.streamed(self.chats[backend], backend, call)
+                for number, attempt in enumerate(attempts, 1):
+                    pieces = current = attempt.streamed()
                     try:
                         piece = await anext(pieces)
                         break
                     except ApiError as error:
-                        self.fall_back(body.model, backend, error, attempt == len(attempts), record.correlation_id)
+                        self.fall_back(
+                            body.model, attempt.backend, error, number == len(attempts), record.correlation_id
+                        )
                 first = (("route", body.model), ("caller", record.caller))
                 self.counts["ig_gateway_first_token_seconds_total", first] += time.monotonic() - record.started
                 self.counts["ig_gateway_first_tokens_total", first] += 1
-                record.provider, record.model, created = backend, piece.model, int(time.time())
+                record.provider, record.model, created = attempt.backend, piece.model, int(time.time())
 
-                def chunk(delta: ChunkDelta, finish: chat.Finish | None = None, usage: ChatUsage | None = None) -> str:
-                    choice = ChunkChoice(index=0, delta=delta, finish_reason=finish)
+                def chunk(choice: ChunkChoice, usage: ChatUsage | None = None) -> str:
                     shaped = ChatChunk(
                         id=piece.id,
                         object="chat.completion.chunk",
                         created=created,
                         model=piece.model,
                         route=body.model,
-                        provider=backend,
+                        provider=attempt.backend,
                         choices=[choice],
                         usage=usage,
                     )
-                    return http.event(shaped.model_dump_json(exclude_none=True))
+                    return http.event(json.dumps(shaped.model_dump(exclude_none=True)))  # ASCII: a line is a line
 
                 role: Literal["assistant"] | None = "assistant"  # in the first chunk only
                 sent = True
-                while not isinstance(piece, chat.Answer):
-                    yield chunk(ChunkDelta(role=role, content=piece.text))
+                while not isinstance(piece, Answer):
+                    delta = ChunkDelta(role=role, content=piece.text or None, reasoning=piece.reasoning or None)
+                    yield chunk(ChunkChoice(index=0, delta=delta))
                     role, piece = None, await anext(pieces)
-                yield chunk(ChunkDelta(role=role), piece.finish, ChatUsage(**piece.usage))
-                record.outcome, record.used = "ok", piece.usage["total_tokens"]
+                record.outcome, record.used = "ok", piece.usage["total_tokens"]  # a caller may leave once it has it
+                turn = piece.message() if body.tools else None
+                closing = ChunkChoice(index=0, delta=ChunkDelta(role=role), finish_reason=piece.finish, message=turn)
+                yield chunk(closing, ChatUsage(**piece.usage))
                 yield http.event("[DONE]")
         except ApiError as error:
             record.outcome = error.code
@@ -667,13 +607,30 @@ class Gateway:
                 await current.aclose()  # the provider's stream, if the caller left
 
 
+def inlined(model: type[BaseModel]) -> dict[str, Any]:
+    """`model`'s JSON schema with its nested models written in place, for a media type outside the response model."""
+    schema = model.model_json_schema()
+    defs = schema.pop("$defs", {})
+
+    def resolved(node: Any) -> Any:
+        if isinstance(node, dict):
+            return (
+                resolved(defs[node["$ref"].rsplit("/", 1)[1]])
+                if "$ref" in node
+                else {key: resolved(value) for key, value in node.items()}
+            )
+        return [resolved(item) for item in node] if isinstance(node, list) else node
+
+    return dict(resolved(schema))
+
+
 def create(
     config: Config,
     environ: Mapping[str, str],
     max_body_bytes: int,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
-    """The gateway on `config`, refusing bodies above `max_body_bytes`; `transport` carries its embeddings requests (a
+    """The gateway on `config`, refusing bodies above `max_body_bytes`; `transport` carries its own client's requests (a
     test's provider)."""
     gateway = Gateway(config, environ, transport)
     app = http.create_app(
@@ -744,11 +701,11 @@ def create(
     async def chat_completions(
         request: Request, body: ChatRequest, caller: Authenticated, traceparent: Traceparent = None
     ) -> ChatResponse | Response:
-        """The completion, from the route's first backend that answers. The provider takes no trace context."""
+        """The completion, from the route's first backend that answers."""
         record = gateway.record("chat", body.model, caller, request.state.correlation_id, traceparent)
         if body.stream:
             return await opened(request, gateway.stream(body, record))
-        return await served(request, record, gateway.complete(body, caller, record.correlation_id))
+        return await served(request, record, gateway.complete(body, record))
 
     @app.post(
         "/v1/embeddings",
@@ -760,18 +717,15 @@ def create(
         request: Request, body: EmbeddingsRequest, caller: Authenticated, traceparent: Traceparent = None
     ) -> EmbeddingsResponse | Response:
         """One vector per input, in input order. Embedding routes have no fallback."""
-        headers = {"X-Correlation-Id": request.state.correlation_id} | (
-            {"traceparent": traceparent} if traceparent else {}
-        )
         record = gateway.record("embeddings", body.model, caller, request.state.correlation_id, traceparent)
-        return await served(request, record, gateway.embed(body, caller, headers))
+        return await served(request, record, gateway.embed(body, caller, record.headers))
 
     @app.get("/v1/routes", tags=["introspection"], responses=http.errors(400, 401), response_model_exclude_none=True)
     def routes(caller: Authenticated) -> Routes:
         """What each route resolves to. Callers compare it with their bound profile at start-up."""
         return Routes(
             routes=[
-                RouteInfo(route=key, provider=route.backend, **route.model_dump(include=PUBLISHED))
+                RouteInfo(route=key, provider=route.backend, **route.model_dump(include=set(RouteInfo.model_fields)))
                 for key, route in config.routes.items()
                 if caller in route.callers
             ]

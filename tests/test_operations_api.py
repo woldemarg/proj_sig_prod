@@ -78,6 +78,21 @@ def test_an_admin_registers_a_profile_once_per_configuration_and_the_action_is_a
     assert audit(url) == [("admin-1", "register_profile", PROFILE)]
 
 
+def test_a_summary_profile_of_version_3_without_its_language_is_not_registered(client: TestClient, url: str) -> None:
+    def registered(config: dict[str, Any]) -> Any:
+        return client.post("/v1/profiles", json={"kind": "summary", "name": "s", "config": config}, headers=ADMIN)
+
+    language = {"tag": "en", "name": "English", "script": "LATIN"}
+    for wrong in ({}, {"language": "passages"}, {"language": language | {"script": None}}):
+        refused = registered({"prompt": {"version": 3}} | wrong)
+        assert error(refused) == (400, "invalid_request") and "`language`" in refused.json()["error"]["message"]
+    refused = registered({"prompt": {"version": 4}, "language": language})
+    assert error(refused) == (400, "invalid_request") and "`prompt.version`" in refused.json()["error"]["message"]
+    assert audit(url) == []  # nothing was stored
+    assert registered({"prompt": {"version": 3}, "language": language}).status_code == 201
+    assert registered({"prompt": {"version": 2}, "language": "passages"}).status_code == 201
+
+
 def test_a_repeated_idempotency_key_returns_the_first_response_and_another_request_with_it_conflicts(
     client: TestClient, url: str
 ) -> None:

@@ -30,15 +30,15 @@
     </div>
     <div id="typebar" class="typebar" hidden>
       <span class="label">Entity types</span><span id="types" class="types"></span>
+      <span id="chatless" class="meta" hidden>No chat: this corpus binds no agent. One made while IG_CHAT_PROVIDER names
+        a provider does.</span>
     </div>
     <main id="start" hidden>
       <section class="pane wide">
         <dialog id="new" aria-labelledby="new-title">
           <form id="create" class="create">
             <h2 id="new-title">New corpus</h2>
-            <p id="about-demo" class="meta" hidden>Loads the 150 article titles of the page's demonstration list from the
-              article source into a new corpus, processes them with the deployment's models and draws their map. The
-              fields below are filled in and can be changed.</p>
+            <p id="about-demo" class="meta" hidden></p>
             <label><span class="label">ID</span>
               <input class="input" name="id" required pattern="[a-z][a-z0-9\-]{0,39}" maxlength="40"
                 placeholder="e.g. field-notes" title="Lower-case Latin letters, digits and hyphens, a letter first"></label>
@@ -49,7 +49,7 @@
             <button id="types-clear" class="button small outline" type="button" hidden>Remove the file</button>
             <p class="meta">What the extractor looks for in this corpus; without a file, the deployment's own types. They
               cannot change later.</p>
-            <details id="example"><summary>Show an example</summary><pre tabindex="0"></pre></details>
+            <details id="example" hidden><summary>Show an example</summary><pre tabindex="0"></pre></details>
             <p id="created" role="alert"></p>
             <div class="actions">
               <button class="button" type="button" data-close>Cancel</button>
@@ -59,9 +59,12 @@
         </dialog>
         <div class="pane-head">
           <button id="new-open" class="button primary" type="button">New corpus</button>
-          <button id="demo-open" class="button outline" type="button">Load the demonstration</button>
         </div>
         <div class="scroll">
+          <section id="demos" aria-labelledby="demos-title" hidden>
+            <h2 id="demos-title">Demonstrations</h2>
+            <ul></ul>
+          </section>
           <table id="corpora" aria-label="Corpora" hidden>
             <thead><tr><th>Corpus</th><th><span class="hidden">Open</span></th><th>ID</th><th>Documents</th><th>Size</th><th>Sealed batch</th><th>Epoch</th><th>Map</th><th>Load</th></tr></thead>
             <tbody></tbody>
@@ -119,8 +122,30 @@
       </section>
       <aside class="pane side">
         <div id="grip" class="grip" role="separator" aria-orientation="vertical" aria-label="Details width: drag, or the arrows" tabindex="0"></div>
-        <div class="pane-head"><h2>Details</h2></div>
-        <div id="panel" aria-live="polite"><p>Click a circle, or search.</p></div>
+        <div id="sides" class="pane-head" role="tablist" aria-label="Beside the map">
+          <button id="tab-panel" type="button" role="tab" aria-controls="panel">Details</button>
+          <button id="tab-chat" type="button" role="tab" aria-controls="chat" hidden>Chat</button>
+        </div>
+        <div id="panel" role="tabpanel" aria-labelledby="tab-panel" aria-live="polite"><p>Click a circle, or search.</p></div>
+        <div id="chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
+          <div class="bar">
+            <button class="button outline small" type="button" popovertarget="sessions">Conversations</button>
+            <button class="button outline small" type="button" popovertarget="notes">Notes</button>
+            <button id="fresh" class="button outline small" type="button">New chat</button>
+          </div>
+          <div id="sessions" class="drawer" popover tabindex="-1" role="dialog" aria-label="Conversations in this corpus"></div>
+          <div id="notes" class="drawer" popover role="dialog" aria-label="The agent's notes in this conversation"></div>
+          <p class="meta">The agent searches this corpus, reads its passages and answers with their sources. What it
+            does is written here as it works.</p>
+          <div id="turns" role="log" aria-label="The conversation" tabindex="0"></div>
+          <form id="ask">
+            <textarea class="input" name="question" rows="3" maxlength="2000" required aria-label="Question"
+              placeholder="Ask the corpus a question"></textarea>
+            <output name="note" class="meta"></output>
+            <button name="stop" class="button" type="button" hidden>Stop</button>
+            <button name="send" class="button primary">Send</button>
+          </form>
+        </div>
       </aside>
     </main>
   </div>

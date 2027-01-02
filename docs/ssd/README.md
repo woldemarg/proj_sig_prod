@@ -4,13 +4,17 @@ This folder is the architecture documentation for turning the InsightGraph v4 pr
 concepts and entity bridges over a corpus of text) into a system of services that can build, update, analyse and
 explore that graph at production scale.
 
-**Everything here is a specification: the contract the code in this repository is built against.** Milestones M1,
-M2, M-demo and M-run (roadmap Stages 0 to 4, then 6, 7, 9 and 8; M-run adds none) are implemented: the ingestion
-boundary, the dual graph grown batch by batch in PostgreSQL equal to the prototype, three in-place campaigns, the
-prototype's bridge query as a service behind the edge proxy, communities in two levels, a passport for every node and
-its summary when a chat model is bound, and the map in the browser, which a fresh clone reaches with the models inside
-the Compose project. Stage 5 (scale) and Stage 10 (hardening) are specified and not yet built;
-[12](12-implementation-roadmap.md) says what comes next.
+**Everything here is a specification: the contract the code in this repository is built against.** Roadmap Stages 0 to 4
+and 6 to 9 are built: the ingestion boundary, the dual graph grown batch by batch in PostgreSQL equal to the prototype,
+four in-place campaigns, the prototype's bridge query as a service behind the edge proxy, communities in two levels, a
+passport for every node and its description when a chat model is bound, and the map in the browser, which a fresh clone
+reaches with real models. Stage 5 (scale) is built in part and Stage 10 (hardening) not at all. The status, milestone by
+milestone, is in [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance), and what is left of Stage 5 in
+[12 §3](12-implementation-roadmap.md#where-stage-5-stands-on-2026-12-24).
+
+The agent that answers questions over this graph is built too: [13](services/13-agent-ssd.md) specifies its service and
+the chat on the map's page. The reasons, the reference flows and the open questions of its design are a set of their
+own, [`docs/agent`](../agent/README.md).
 
 ---
 
@@ -61,14 +65,15 @@ docs/ssd/
 │   ├── 05-analytics-ssd.md                    supergraph, communities, lineage
 │   ├── 06-description-reconciliation-ssd.md   passports, summaries, reconciliation ("model relationship")
 │   ├── 07-navigation-ssd.md                   read API, search, layouts, the map
-│   └── 08-llm-gateway-ssd.md                  chat and embeddings behind routes
+│   ├── 08-llm-gateway-ssd.md                  chat and embeddings behind routes
+│   └── 13-agent-ssd.md                        the agent's sessions and profiles; its turns as they are built
 ├── infrastructure/
 │   ├── 09-orchestration-messaging-ssd.md      jobs, events, scheduling, recovery, campaigns
 │   ├── 10-contracts-and-data-models.md        identifiers, states, job and event catalogues, errors, read contracts
 │   └── 11-deployment-operations-ssd.md        topology, configuration, security, observability, benchmarks
 ├── 12-implementation-roadmap.md               stages, gates, prerequisites, first milestone
 ├── traceability-matrix.md                     existing code / proposal / brief → component → section → stage; gaps
-├── adr/                                       eleven decision records and their index
+├── adr/                                       twelve decision records and their index
 ├── contracts/                                 machine-readable contracts
 │   ├── common.schema.json
 │   ├── jobs.schema.json
@@ -77,7 +82,8 @@ docs/ssd/
 │   ├── coordinator.openapi.yaml
 │   ├── ingestion.openapi.yaml
 │   ├── navigation.openapi.yaml
-│   └── description.openapi.yaml
+│   ├── description.openapi.yaml
+│   └── agent.openapi.yaml
 └── tools/
     └── check-contract-names.mjs               consistency check for this folder
 ```
@@ -90,10 +96,10 @@ docs/ssd/
 - **[10](infrastructure/10-contracts-and-data-models.md)** is the vocabulary. Service names, identifiers, states,
   job types, event types, error codes and read contracts are defined there once; the service specifications use
   those names and do not redefine them. The files in `contracts/` are the same definitions in machine-readable form.
-- **[02](services/02-ingestion-ssd.md)–[08](services/08-llm-gateway-ssd.md)** each specify one service in the same
-  twelve sections: purpose and scope; context; functional requirements; non-functional requirements; data model;
-  interfaces; processing logic and states; integration; deployment and configuration; testing and acceptance;
-  implementation considerations; open questions.
+- **[02](services/02-ingestion-ssd.md)–[08](services/08-llm-gateway-ssd.md)** and **[13](services/13-agent-ssd.md)**
+  each specify one service in the same twelve sections: purpose and scope; context; functional requirements;
+  non-functional requirements; data model; interfaces; processing logic and states; integration; deployment and
+  configuration; testing and acceptance; implementation considerations; open questions.
 - **[09](infrastructure/09-orchestration-messaging-ssd.md)** specifies the coordinator and the rules every worker
   follows; **[11](infrastructure/11-deployment-operations-ssd.md)** the rules every deployable follows.
 - **[`adr/`](adr/README.md)** holds the reasons. A specification says what; the record it cites says why, and what
@@ -117,13 +123,11 @@ docs/ssd/
 
 ## Status of the architectural decisions
 
-**All eleven decision records are accepted**: ten by the owner on 2026-12-04, ADR 0009 on 2026-12-07 (below). The
-first milestone is implemented to the plan in [`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md), the
-second to [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md), the third, M-demo, to
-[`docs/plans/mdemo-upload-to-map.md`](../plans/mdemo-upload-to-map.md), and the fourth, M-run, to
-[`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md). The demonstration's kick-off, L0 and L1, is
-implemented to [`docs/plans/demo-kickoff.md`](../plans/demo-kickoff.md), and Demo L3, multilingual entities, to
-[`docs/plans/demo-l3.md`](../plans/demo-l3.md).
+**All twelve decision records are accepted**: ten by the owner on 2026-12-04, ADR 0009 on 2026-12-07 (below), and
+[ADR 0012](adr/0012-question-answering-agent.md), the agent that answers questions, on 2026-12-25. The plans
+the milestones were built to are in [`docs/plans`](../plans/), their gates and measurements in
+[`docs/reports`](../reports/); [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance) links both for each milestone.
+The decisions taken while building are the rows `PL-nn` of the [traceability matrix](traceability-matrix.md).
 
 One decision rested on an interpretation that the sources could not settle: what the brief's "Model Relationship and
 Reconciliation" component is. The specifications assign every plausible reading an owner and take the node
@@ -144,8 +148,8 @@ reopened.
 ## Specifications and the roadmap
 
 The specifications describe the complete target. The roadmap delivers it in eleven stages grouped into six
-milestones, and two intermediate milestones the owner added (M-demo and M-run;
-[12 §2](12-implementation-roadmap.md#2-stages-at-a-glance)); each stage names the sections it implements and the
+milestones, and the owner added milestones between them, most of which close no stage
+([12 §2](12-implementation-roadmap.md#2-stages-at-a-glance)); each stage names the sections it implements and the
 acceptance criteria it must pass.
 
 - Stages 0 to 4 rebuild the prototype's behaviour on the production core and are validated against the prototype's
@@ -154,19 +158,6 @@ acceptance criteria it must pass.
 - Stages 5 to 9 add what the prototype does not have: scale mechanisms, communities, descriptions, the map. Sections
   tagged [Intended] with open parameters are implemented there, after calibration.
 - Stage 10 applies [11](infrastructure/11-deployment-operations-ssd.md) in full.
-
-Six milestones are done: **latent parity** (Stages 0 to 2), **prototype parity** (Stages 3 and 4), **M-demo,
-upload to map** (Stages 6, 7, 9 and 8, before Stage 5's scale mechanics), the owner's choice of 2026-12-07, whose
-gate passed on 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)), **M-run, clone to map**, which adds no
-stage and makes the system one another person can clone and run with real models (owner, 2026-12-10; PL-95), whose
-gate passed on 2026-12-11 ([report](../reports/mrun-clone-to-map.md)), the **demo kick-off**, which adds no stage
-either and gives a load its map after the first epoch, growing as its batches are sealed (owner, 2026-12-15; PL-105 to
-PL-108), whose gate passed on 2026-12-15 ([report](../reports/demo-kickoff.md)), and **Demo L3, multilingual
-entities**, which adds no stage and reads Ukrainian, Russian and English with a name's case forms as one entity
-(owner, 2026-12-15; PL-111 to PL-118), whose gate the owner accepted on 2026-12-16 with topic purity below its margin
-([report](../reports/demo-l3.md)):
-[12 §2](12-implementation-roadmap.md#2-stages-at-a-glance) and
-[12 §6](12-implementation-roadmap.md#6-recommended-first-milestone).
 
 A specification section is not obsolete because its stage is late; it is the contract the earlier stages must not
 make impossible.

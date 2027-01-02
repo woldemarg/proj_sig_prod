@@ -2,10 +2,23 @@
 // and no string set as markup anywhere in the application (11 §6, PL-61).
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { entity, FOLLOW, follow, named, SEEDS, showSummary, summarisable } from "../../web/panels.mjs";
+import {
+  entity,
+  FOLLOW,
+  follow,
+  named,
+  percent,
+  SEEDS,
+  showEntity,
+  showNode,
+  showSummary,
+  summarisable,
+} from "../../web/panels.mjs";
 
 const WEB = new URL("../../web/", import.meta.url);
 
@@ -98,17 +111,74 @@ test("the application sets no string as markup and runs no string as code", () =
   assert.doesNotMatch(page, /<script(?![^>]*\bsrc=)|\son\w+=|\sstyle=|<style/, "inline script or style in the page");
 });
 
+test("every element the application asks the page for by a name is there", () => {
+  const page = readFileSync(new URL("index.html", WEB), "utf8");
+  const asked = [...readFileSync(new URL("app.mjs", WEB), "utf8").matchAll(/\$\("([\w-]+)"\)/g)].map((m) => m[1]);
+  assert.ok(asked.length > 20);
+  assert.deepEqual(asked.filter((id) => !page.includes(` id="${id}"`)), []);
+});
+
+test("every module of the page parses, the one no test imports included", () => {
+  for (const name of readdirSync(WEB).filter((name) => name.endsWith(".mjs"))) {
+    const { status, stderr } = spawnSync(process.execPath, ["--check", fileURLToPath(new URL(name, WEB))]);
+    assert.equal(status, 0, `${name}: ${stderr}`);
+  }
+});
+
+// The least of an element the panels need, and its text with its children's, in order.
+const element = (tag) => ({
+  tag,
+  children: [],
+  append(...c) {
+    this.children.push(...c);
+  },
+  replaceChildren(...c) {
+    this.children = c;
+  },
+});
+const said = (node) => [node.textContent, ...node.children.flatMap(said)].filter((text) => text !== undefined);
+
+test("a node's entities are a table by type, a community's lower bounds marked, else the leading entities", () => {
+  globalThis.document = { createElement: element };
+  const name = (entity_id, form) => ({ entity_id, form, chunks: 2, of_item: 1 });
+  const labels = [
+    { label: "a", entities: 12, chunks: 30, density: 1.5, top: [name(7, "<b>x</b>"), name(8, "y")] },
+    { label: "b", entities: 1, chunks: 1, density: 0.00213, top: [name(9, "z")] },
+  ];
+  const passport = { top_terms: [], medoid_chunks: [], top_entities: [name(1, "bridge")] };
+  const asked = [];
+  const go = { entity: (ref) => asked.push(ref) };
+  const entities = (node_ref, entity_profile) => {
+    const panel = element("aside");
+    showNode(panel, { node_ref, status: "merged", counts: {}, passport: { ...passport, entity_profile } }, go);
+    return panel.children.find((part) => part.children[0]?.textContent === "Entities");
+  };
+  const topic = entities("concept:1", { entities: 13, capped: true, labels });
+  const rows = ["a", "12", "1.5", "<b>x</b> (2)", "y (2)", "b", "1", "0.0021", "z (2)"];
+  assert.deepEqual(said(topic), ["Entities", "Type", "Entities", "Per chunk", ...rows]);
+  const buttons = (node) => (node.tag === "button" ? [node] : node.children.flatMap(buttons));
+  for (const button of buttons(topic)) button.onclick();
+  assert.deepEqual(asked, ["entity:7", "entity:8", "entity:9"]);
+  const least = said(entities("community:2", { entities: 13, capped: true, labels }));
+  assert.deepEqual([least[5], least[6], least[10], least[11]], ["≥ 12", "≥ 1.5", "≥ 1", "≥ 0.0021"]);
+  assert.match(least.at(-1), /^≥: at least/);
+  assert.ok(!said(entities("community:2", { entities: 13, capped: false, labels })).join().includes("≥"));
+  for (const none of [null, { entities: 0, capped: false, labels: [] }]) {
+    assert.deepEqual(said(entities("concept:1", none)), ["Entities", "bridge (2)"]);
+  }
+  delete globalThis.document;
+});
+
+test("an entity's panel names each topic, and one without a name by its reference", () => {
+  globalThis.document = { createElement: element };
+  const concepts = [{ node_ref: "concept:3", label: "tides, moon, sea" }, { node_ref: "concept:4", label: null }];
+  const panel = element("aside");
+  showEntity(panel, { detail: { node_ref: "entity:1", status: "active" }, chunks: [], concepts, cut: {} }, {});
+  assert.deepEqual(said(panel).slice(-3), ["Concepts of those chunks", "tides, moon, sea", "concept:4"]);
+  delete globalThis.document;
+});
+
 test("a summary's part shows the streamed text, else the summary and its mark, the error, a refresh once ended", () => {
-  const element = (tag) => ({
-    tag,
-    children: [],
-    append(...c) {
-      this.children.push(...c);
-    },
-    replaceChildren(...c) {
-      this.children = c;
-    },
-  });
   globalThis.document = { createElement: element }; // the least of a document the panels need
   const part = element("section");
   const shown = () => part.children.slice(1).map((c) => c.textContent);
@@ -116,10 +186,16 @@ test("a summary's part shows the streamed text, else the summary and its mark, t
   const refresh = () => {};
   showSummary(part, { summary: null, text: null, error: null, ended: false }, refresh);
   assert.deepEqual(shown(), ["asking for it…"]);
-  showSummary(part, { summary: stale, text: "New", error: null, ended: false }, refresh);
+  const progress = { done: 9, of: 13 };
+  const first = "its parts are written first: 9 of 13 texts are done";
+  showSummary(part, { summary: null, text: null, progress, error: null, ended: false }, refresh);
+  assert.deepEqual(shown(), ["asking for it…", first]);
+  showSummary(part, { summary: stale, text: null, progress, error: null, ended: false }, refresh);
+  assert.equal(shown().at(-1), first);
+  showSummary(part, { summary: stale, text: "New", progress, error: null, ended: false }, refresh);
   assert.deepEqual(shown(), ["being written…", "New"]);
   const error = { code: "upstream_error", message: "failed" };
-  showSummary(part, { summary: stale, text: null, error, ended: true }, refresh);
+  showSummary(part, { summary: stale, text: null, progress, error, ended: true }, refresh);
   const mark = "stale: the node has changed since it was written";
   assert.deepEqual(shown(), ["T", mark, "Old.", "No new summary: failed (upstream_error)", "Write it again"]);
   assert.equal(part.children.at(-1).onclick, refresh);
@@ -130,6 +206,52 @@ test("a summary's part shows the streamed text, else the summary and its mark, t
   assert.equal(shown()[1], "an earlier text");
   showSummary(part, { summary: null, text: null, error: { code: "conflict", message: "none" }, ended: true }, null);
   assert.deepEqual(shown(), ["No new summary: none (conflict)"]);
+  delete globalThis.document;
+});
+
+test("a share under half a percent shows as less than one", () => {
+  assert.deepEqual([0, 0.004, 0.005, 0.171].map(percent), ["0%", "<1%", "1%", "17%"]);
+});
+
+test("a description's marks open its sources, its line says how much of the node they hold, and it can gain more", () => {
+  globalThis.document = { createElement: element };
+  const part = element("section");
+  const opened = [];
+  const go = { node: (ref) => opened.push(ref), document: (id) => opened.push(id) };
+  const shown = (sources, more = {}) => {
+    const text = "What it is.\n\nOne [1]. Both [1]x1x[2], and [3].";
+    const summary = { title: "T", text, state: "fresh", sources, ...more };
+    showSummary(part, { summary, text: null, error: null, ended: true }, () => {}, go);
+    return part.children.slice(2); // the mark's line, the text and the refresh
+  };
+  const parts = [
+    { ref: "concept:1", title: "First", share: 0.25, as: "description" },
+    { ref: "concept:2", title: "Second", share: 0.33, as: "passport" },
+  ];
+  const [line, page, again] = shown(parts, { upgradable: true });
+  assert.equal(line.textContent, "current · from 2 of its parts, 58% of it");
+  assert.equal(page.children.map((c) => c.textContent ?? c).join(""), "What it is.\n\nOne [1]. Both [1]x1x[2], and [3].");
+  const marks = page.children.filter((c) => c.tag === "button"); // `[3]` names no source, `x1x` is no mark
+  assert.deepEqual(marks.map((m) => [m.textContent, m.title]), [["[1]", "First"], ["[1]", "First"], ["[2]", "Second"]]);
+  assert.equal(marks[2].ariaLabel, "Source 2: Second");
+  marks[2].onclick();
+  assert.deepEqual(opened, ["concept:2"]);
+  assert.equal(again.textContent, "Write it again from its parts' descriptions");
+  const [documents, , plain] = shown([{ ref: "document:d", title: "Text", share: 0, chunk_id: 7 }]);
+  assert.equal(documents.textContent, "current · from 1 of its documents"); // of representative chunks: no share
+  assert.equal(plain.textContent, "Write it again");
+  const panel = element("aside"); // a node's panel shows them too, a document at its chunk
+  const summary = { title: "T", text: "One [1].", state: "fresh", sources: [{ ref: "document:d", chunk_id: 7, share: 0 }] };
+  showNode(panel, { node_ref: "concept:3", status: "merged", counts: {}, passport: null, summary }, go);
+  const buttons = (node) => (node.tag === "button" ? [node] : (node.children ?? []).flatMap(buttons));
+  buttons(panel).find((mark) => mark.textContent === "[1]").onclick();
+  assert.deepEqual(opened, ["concept:2", 7]);
+  const [, closed] = shown([{ ref: "document:d", title: "Text", share: 0.5 }]); // written before a source had its chunk
+  assert.deepEqual([closed.children.some((c) => c.tag === "button"), closed.children.includes("[1]")], [false, true]);
+  assert.equal(shown([])[0].textContent, "current");
+  const [earlier, whole] = shown(null); // an earlier version's text, without sources
+  assert.equal(earlier.textContent, "current");
+  assert.deepEqual([whole.textContent.includes("[1]"), whole.children.length], [true, 0]);
   delete globalThis.document;
 });
 

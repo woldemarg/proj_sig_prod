@@ -38,6 +38,18 @@ def test_the_process_ends_when_it_cannot_register_its_profiles(monkeypatch: pyte
     assert ended.value.code == 1  # its restart policy starts it again, as the other processes
 
 
+def test_the_process_traces_to_its_own_project_for_the_days_it_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[tuple[Any, ...]] = []
+    traced = {"IG_MLFLOW_URL": "http://mlflow:5000", "IG_TRACE_DAYS": "3"}
+    for name, value in (NEEDED | traced | {"IG_DATABASE_URL": UNREACHABLE}).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(description.logs, "configure", lambda service: None)
+    monkeypatch.setattr(description.tracing, "start", lambda *given: started.append(given))
+    with pytest.raises(SystemExit):  # by its database, and not before it traces
+        description.main()
+    assert started == [("http://mlflow:5000", "node-descriptions", 3)]
+
+
 @needs_database
 def test_the_process_registers_its_profiles_the_same_twice_and_is_ready_on_a_migrated_database(
     db_url: str, monkeypatch: pytest.MonkeyPatch
@@ -50,7 +62,7 @@ def test_the_process_registers_its_profiles_the_same_twice_and_is_ready_on_a_mig
     description.main()
     description.main()
     assert served == [{"host": "127.0.0.1", "port": 8086, "log_config": None}] * 2
-    registered = "SELECT kind, name FROM pipeline_api.profiles_v1 WHERE kind IN ('passport', 'summary') ORDER BY 1"
+    registered = "SELECT kind, name FROM pipeline_api.profiles_v1 WHERE kind IN ('passport', 'summary') ORDER BY 1, 2"
     assert rows(db_url, registered) == [("passport", "default"), ("summary", "default")]
     with TestClient(description.create(role_url(db_url, "description"))) as client:
         assert client.get("/ready").status_code == 200

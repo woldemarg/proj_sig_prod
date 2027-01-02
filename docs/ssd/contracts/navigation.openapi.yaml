@@ -15,7 +15,8 @@ info:
     layout build switches (07 §7.1); without a served run, or with one that analytics has pruned, the map is empty, a
     community is `not_found` and those relations reach nothing (PL-59, PL-80, PL-81). Operations marked
     `x-implemented-in` arrive with that stage or milestone: `L2` and `L4` are milestones on the road to the end-to-end
-    demonstration (docs/plans/demo-kickoff.md), whose pages build on these operations' examples (PL-108).
+    demonstration (docs/plans/demo-kickoff.md), whose pages build on these operations' examples (PL-108); `A3` is an
+    increment of the agent's roadmap (docs/agent/06-roadmap.md), planned in docs/plans/scope-and-tool-calling.md.
 servers:
   - url: http://127.0.0.1:8080
     description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
@@ -352,7 +353,10 @@ paths:
         (`reader`) The chunks that answer the query (07 §7.3). `hybrid` fuses dense and lexical scores; `bridge` adds
         the chunks that share a bridging name with the two best; `lexical` uses the lexical score alone. When the
         gateway cannot embed the query in time, or the corpus's embedding profile does not allow dense search, the
-        answer is lexical and says so in `mode_used`.
+        answer is lexical and says so in `mode_used`. With a `scope` (docs/agent/01-toolset-ssd.md §4, §5.3) every list
+        is the scope's: the candidates of both scores, the two best a bridge starts from and, by default, the bridges.
+        With `reach: corpus` a bridge may lie anywhere, and `in_scope` tells. `invalid_request`: a key the request does
+        not know, `scope` misspelt among them; `reach` without a scope or in another mode.
       security:
         - userId: []
           userRoles: []
@@ -369,6 +373,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SearchResponse'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/search:batch:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [search]
+      operationId: searchBatch
+      description: >
+        (`reader`) Several questions, each searched for by itself (07 §7.3): `answers` holds, in the order of `queries`,
+        what `POST /search` answers to each with the same `mode`, `k`, `explain`, `scope` and `reach`. The questions
+        are embedded in one request of the gateway, or in as few as its route takes them, and read in one snapshot;
+        outside a scope their dense lists come from one pass over the corpus's vectors. A question that cannot be
+        embedded is answered by words alone and says so in its `mode_used`; the others are not changed by it.
+        An answer is that of `POST /search` for the vector that the gateway gives the question in this request: a
+        model server may give a text a vector that differs in its fourth decimal by the texts asked with it.
+        `invalid_request`: as for `POST /search`; no question, or more than 12.
+      security:
+        - userId: []
+          userRoles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchBatchRequest'
+      responses:
+        '200':
+          description: The ranked chunks of each question.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchBatchResponse'
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
@@ -610,6 +649,224 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/status/documents:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [operations]
+      operationId: getDocumentFacts
+      description: >
+        (`reader`) What the corpus's documents say of themselves (docs/agent/01-toolset-ssd.md §5.1): how many hold a
+        current chunk, how many of those carry a `date` and over which span, and of which kinds they are. A `date` and
+        a `kind` are two keys of a document's metadata, read by the rules of a scope's `dated` and `kind` clauses: a
+        value of another form is none. A document whose first batch is not sealed, or a deleted one once the batch that
+        retires its chunks is, is not counted. The numbers are those of the empty scope. No `ETag`: a registration changes
+        the answer without a batch.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The document facts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentFacts'
+              example:
+                documents: 120
+                chunks: 4100
+                dated: { documents: 80, from: '2024-03-01', to: '2026-01-31' }
+                kinds: [{ kind: report, documents: 60 }, { kind: letter, documents: 20 }]
+                other_kinds: 0
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/entities:search:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [search]
+      operationId: searchEntities
+      description: >
+        (`reader`) Entities by name (docs/agent/01-toolset-ssd.md §5.4). The name loses its leading article and
+        the marks around it, as a mention does in the registry, is brought to the shared word form, and matches in this
+        order: `exact`, a form of the entity equals the name's words, or the entity's own name equals the name, letter
+        case aside; `words`, a form holds every word of the name as a whole word, in
+        any order; `prefix`, every word of the name begins a word of a form. Within a match, entities come by
+        `mention_degree`, highest first, then by id. With a `scope`, `chunks` counts the scope's chunks linked to the
+        entity by a `mention`, and an entity with none is left out; without one it is the `mention_degree`. An entity
+        the graph has not linked yet has the degrees 0 and is a `singleton`. A name without a letter or a digit has no
+        words, and matches an entity's own name alone. The answer is candidates: several entities may carry one name.
+      security:
+        - userId: []
+          userRoles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntitySearchRequest'
+      responses:
+        '200':
+          description: The entities found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntitySearchResponse'
+              example:
+                items:
+                  - { ref: 'entity:55', name: Name One, label: organization, status: active, redirect: null, match: exact, chunks: 42, mention_degree: 42, name_degree: 50, anchor_status: bridging, name_status: bridging, specificity: 4.1 }
+                total: 1
+                truncated: false
+                basis: { epoch: 7, run_id: 00000000-0000-4000-8000-0000000000aa }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/nodes:search:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [search]
+      operationId: searchNodes
+      description: >
+        (`reader`) Topics, or the communities that hold them, by subject (docs/agent/01-toolset-ssd.md §5.9). The
+        question is searched as `POST /search` searches it in `hybrid` mode, by the same vector over the same
+        candidates, and its best passages, 50 at the most, are counted by the nodes of the asked `level` in which they lie, a
+        passage once a node. The nodes that hold one are listed by `score`, the share of those passages that a node
+        holds, ties by the best passage that it holds. With `level` 1 or 2 a community comes with `concepts`, its
+        topics that hold one. With a `parent` the passages are that community's best and the nodes those under it; a
+        merged or split one is read as its successors, and one outside the served run is `not_found`. A concept the
+        served run does not hold yet is listed at level 0 with a null `community` and `domain`, and stands in no
+        community. When the question cannot be embedded, the active topics are ranked by the share of its words that
+        their titles and top terms hold, a community by its best topic with `concepts` its topics among the 50
+        leading, and `mode_used` says `lexical`. `invalid_request`: a `level` that is not below the `parent`'s.
+      security:
+        - userId: []
+          userRoles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeSearchRequest'
+      responses:
+        '200':
+          description: The nodes found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSearchResponse'
+              example:
+                items:
+                  - { ref: 'concept:12', level: 0, title: null, top_terms: [term-a, term-b], size: 38, score: 0.24, community: 'community:31', domain: 'community:7', concepts: null }
+                mode_used: dense
+                total: 17
+                truncated: true
+                basis: { epoch: 7, run_id: 00000000-0000-4000-8000-0000000000aa }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/chunks:facet:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [search]
+      operationId: facetChunks
+      description: >
+        (`reader`) The scope's chunks counted over one dimension (docs/agent/01-toolset-ssd.md §5.5). `chunks` counts
+        the scope's chunks that belong to the item; `share` is that over the scope's chunks; `of_item` is that over the
+        item's own current chunks, counted the same way, each once; an entity's are those of the last structural build,
+        so from the sealing of a batch that retires some of them to its build the ratio is low. `level` is for
+        `community`, `labels` for `entity`, `link` for `entity` and `label`; given with another `by`, they are
+        `invalid_request`. The orders: `chunks`; `of_item`, among items with two chunks of the scope or more; `own`, by
+        `chunks` times `of_item`, the default with `entity`; `date`, with `document` alone, the newest first and those
+        without a date last. `label` has the order `chunks` alone; `chunk` lists the scope itself, by `weight` and then
+        by id, and takes no `order`. An order the dimension does not have is `invalid_request`, as is a cursor this API
+        did not give. Ties come by reference. `next_cursor` goes on from the last listed item; a cursor is not bound to
+        a basis, and each page says its own.
+      security:
+        - userId: []
+          userRoles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FacetRequest'
+      responses:
+        '200':
+          description: The counts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FacetResponse'
+              example:
+                scope_size: { chunks: 120, documents: 14 }
+                resolved: []
+                items:
+                  - { ref: 'community:7', level: 2, title: null, top_terms: [term-a, term-b], size: 90, chunks: 60, share: 0.5, of_item: 0.02 }
+                total: 9
+                truncated: true
+                next_cursor: opaque
+                basis: { epoch: 7, run_id: 00000000-0000-4000-8000-0000000000aa }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/chunks:read:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [search]
+      operationId: readChunks
+      description: >
+        (`reader`) Text within a budget of characters (docs/agent/01-toolset-ssd.md §5.6): the chunks and documents of
+        `refs`, or a scope's text, one extract per document in the document's order. With both, a document's chunks
+        inside the scope. `around` widens every chunk by that many before and after it, in the scope or not. The
+        document's chunks so chosen are one list, the same in every call. Adjacent chunks of a section are joined once,
+        without their overlap, and a gap between two runs is a line of its own, `[…]`. `from` begins the extract at that
+        chunk; an extract that did not reach the end of its list names in `next` the chunk to go on from. Each extract
+        may take an equal part of `max_chars`, and what one leaves passes to the next. It holds whole chunks, and also
+        where the part is shorter those up to the first one asked for, as long as what is left holds them; the first
+        document for which it does not ends the answer. The answer's first extract is then as much of its list as fits,
+        its first chunk cut when that alone is longer than `max_chars`. An extract read on begins with the whole of its
+        first chunk, which may share characters with the last one of the answer before. `invalid_request`: neither
+        `refs` nor a `scope`; `from` without exactly one reference, to a document, in `refs`. `not_found`: `from` that
+        is no current chunk of that document. The text is the corpus's, untrusted.
+      security:
+        - userId: []
+          userRoles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReadRequest'
+      responses:
+        '200':
+          description: The extracts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadResponse'
+              example:
+                extracts:
+                  - document: { ref: 'document:00000000-0000-4000-8000-000000000001', title: Document A, date: '2026-01-31', kind: null }
+                    chunks: ['chunk:307', 'chunk:308']
+                    text: Text of two adjacent chunks.
+                    complete: false
+                    next: 'chunk:309'
+                chars: 28
+                truncated: true
+                left: { documents: 0, chunks: 5 }
+                basis: { epoch: 7, run_id: 00000000-0000-4000-8000-0000000000aa }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     userId:
@@ -735,7 +992,9 @@ components:
           $ref: '#/components/schemas/NodeStatus'
         label:
           type: [string, 'null']
-          description: An entity's canonical form, a chunk's document title; null for a concept and a community.
+          description: >
+            An entity's canonical form, a chunk's document title, a concept's or a community's summary title or, without
+            one, the three leading terms of its passport; null for one with neither.
         size:
           type: [integer, 'null']
           description: >
@@ -782,7 +1041,9 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Position'
             - type: 'null'
-        label: { type: [string, 'null'] }
+        label:
+          type: [string, 'null']
+          description: As a node's of a graph answer.
         size: { type: [integer, 'null'] }
         counts:
           type: object
@@ -898,6 +1159,7 @@ components:
       enum: [hybrid, bridge, lexical]
     SearchRequest:
       type: object
+      additionalProperties: false
       required: [query, mode]
       properties:
         query: { type: string, minLength: 1, maxLength: 2000 }
@@ -905,6 +1167,42 @@ components:
           $ref: '#/components/schemas/SearchMode'
         k: { type: integer, minimum: 1, maximum: 100, default: 10 }
         explain: { type: boolean, default: false }
+        scope:
+          $ref: '#/components/schemas/Scope'
+        reach:
+          type: string
+          description: Where a bridge may lie, with a scope in `bridge` mode; the scope by default.
+          enum: [scope, corpus]
+    SearchBatchRequest:
+      type: object
+      description: A `SearchRequest` with several questions in the place of its one.
+      additionalProperties: false
+      required: [queries, mode]
+      properties:
+        queries:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items: { type: string, minLength: 1, maxLength: 2000 }
+        mode:
+          $ref: '#/components/schemas/SearchMode'
+        k: { type: integer, minimum: 1, maximum: 100, default: 10, description: Of each question. }
+        explain: { type: boolean, default: false }
+        scope:
+          $ref: '#/components/schemas/Scope'
+        reach:
+          type: string
+          description: Where a bridge may lie, with a scope in `bridge` mode; the scope by default.
+          enum: [scope, corpus]
+    SearchBatchResponse:
+      type: object
+      required: [answers]
+      properties:
+        answers:
+          type: array
+          description: Of each question, in the order of `queries`.
+          items:
+            $ref: '#/components/schemas/SearchResponse'
     SearchScores:
       type: object
       description: >
@@ -917,7 +1215,7 @@ components:
         bonus: { type: [number, 'null'] }
     SearchResult:
       type: object
-      required: [chunk_id, score, rank, role, snippet]
+      required: [chunk_id, score, rank, role, snippet, document]
       properties:
         chunk_id: { type: integer }
         score: { type: number }
@@ -928,7 +1226,11 @@ components:
           description: For a bridge, the entities it came through.
           items:
             $ref: '#/components/schemas/NodeRef'
-        snippet: { type: string, description: The first 200 characters of the chunk's text. }
+        snippet:
+          $ref: '#/components/schemas/Snippet'
+        document:
+          $ref: '#/components/schemas/DocumentBrief'
+        in_scope: { type: boolean, description: With a scope only; false for a bridge that lies outside it. }
         scores:
           $ref: '#/components/schemas/SearchScores'
     SearchResponse:
@@ -941,6 +1243,13 @@ components:
             $ref: '#/components/schemas/SearchResult'
         mode_used:
           $ref: '#/components/schemas/SearchMode'
+        scope_size:
+          $ref: '#/components/schemas/ScopeSize'
+        resolved:
+          type: array
+          description: With a scope only.
+          items:
+            $ref: '#/components/schemas/Resolved'
         basis:
           $ref: '#/components/schemas/Basis'
     CorpusStatus:
@@ -985,7 +1294,20 @@ components:
           $ref: '#/components/schemas/Basis'
     MapNode:
       type: object
-      required: [node_ref, level, x, y, r, size, title, top_terms, summary_state]
+      required:
+        - node_ref
+        - level
+        - x
+        - y
+        - r
+        - size
+        - title
+        - lead
+        - top_terms
+        - summary_state
+        - entity_counts
+        - entity_counts_partial
+        - documents
       properties:
         node_ref:
           $ref: '#/components/schemas/NodeRef'
@@ -995,12 +1317,47 @@ components:
         r: { type: number }
         size: { type: integer }
         title: { type: [string, 'null'] }
+        lead:
+          type: [string, 'null']
+          description: >
+            The first paragraph of the node's description, which stands alone; null without one, and for a summary of
+            an earlier version of the prompt, which has no such paragraph.
         top_terms:
           type: array
           items: { type: string }
         summary_state:
           type: string
           enum: [absent, fresh, stale, generating, failed, closed]
+        entity_counts:
+          description: >
+            The node's entities by type, from its passport's entity profile (06 §5); null under a passport profile
+            that makes none.
+          oneOf:
+            - type: object
+              additionalProperties:
+                $ref: '#/components/schemas/EntityCount'
+            - type: 'null'
+        entity_counts_partial:
+          type: boolean
+          description: >
+            Whether the figures of `entity_counts` are lower bounds: a community's, where one of its topics stores
+            fewer entities than it holds.
+        documents:
+          description: The titles of the documents its representative chunks come from, three at most.
+          type: array
+          items: { type: string }
+    EntityCount:
+      type: object
+      required: [entities, density, top]
+      properties:
+        entities:
+          type: integer
+          description: Distinct entities of the type.
+        density: { type: number, description: "The type's mentions per membership of the node." }
+        top:
+          description: The type's three leading names, for the node's three leading types; empty for another.
+          type: array
+          items: { type: string }
     Position:
       type: object
       required: [level, x, y, r]
@@ -1120,3 +1477,533 @@ components:
         labels:
           type: array
           items: { type: string }
+    DocumentRef:
+      type: string
+      description: A document's reference; not a node of the graph.
+      pattern: '^document:[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$'
+    ChunkRef:
+      type: string
+      pattern: '^chunk:[1-9][0-9]*$'
+    EntityRef:
+      type: string
+      pattern: '^entity:[1-9][0-9]*$'
+    CommunityRef:
+      type: string
+      pattern: '^community:[1-9][0-9]*$'
+    ItemLimit:
+      type: integer
+      minimum: 1
+      description: At most `IG_NAVIGATION_MAX_NODES`, its default; a larger value is taken as that maximum.
+    IsoDate:
+      type: string
+      description: A day; compared as text.
+      pattern: '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+    In:
+      type: object
+      description: >
+        The chunk belongs to at least one of these: a document's current version, a concept in the active growth run, a
+        community in the served run, or it is that chunk.
+      required: [in]
+      additionalProperties: false
+      properties:
+        in:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: string
+            pattern: '^((chunk|concept|community):[1-9][0-9]*|document:[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12})$'
+    Mentions:
+      type: object
+      description: >
+        The chunk is linked to at least one of these entities: by a `mention`, a span the extractor found; by a `name`, a
+        known form found in the chunk's words; or by `any` of the two. With `within`, it is a chunk of a document that
+        has one such chunk.
+      required: [mentions]
+      additionalProperties: false
+      properties:
+        mentions:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/EntityRef'
+        link: { type: string, enum: [mention, name, any], default: mention }
+        within: { type: string, const: document }
+    Text:
+      type: object
+      description: >
+        The chunk's text holds a word that begins with one of these, or a designation written as one of these: letters
+        and digits with marks between them. An item has no space and three letters or digits at least, else it is
+        `invalid_request`. `within` as in `Mentions`.
+      required: [text]
+      additionalProperties: false
+      properties:
+        text:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, minLength: 3, maxLength: 100, pattern: '^\S+$' }
+        within: { type: string, const: document }
+    DateRange:
+      type: object
+      description: Both bounds are included; a missing one is open.
+      additionalProperties: false
+      properties:
+        from:
+          $ref: '#/components/schemas/IsoDate'
+        to:
+          $ref: '#/components/schemas/IsoDate'
+    Dated:
+      type: object
+      description: >
+        The chunk's document carries a date in this range: its metadata's `date`, when that is a string of the form of
+        `IsoDate`.
+      required: [dated]
+      additionalProperties: false
+      properties:
+        dated:
+          $ref: '#/components/schemas/DateRange'
+    Kind:
+      type: object
+      description: >
+        The chunk's document is of one of these kinds: its metadata's `kind`, when that is a string of 1 to 32
+        characters.
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, minLength: 1, maxLength: 32 }
+    AnyOf:
+      type: object
+      description: The chunk satisfies at least one of these clauses.
+      required: [any]
+      additionalProperties: false
+      properties:
+        any:
+          type: array
+          minItems: 2
+          maxItems: 4
+          items:
+            anyOf:
+              - $ref: '#/components/schemas/In'
+              - $ref: '#/components/schemas/Mentions'
+              - $ref: '#/components/schemas/Text'
+    Not:
+      type: object
+      description: The chunk does not satisfy the clause.
+      required: [not]
+      additionalProperties: false
+      properties:
+        not:
+          anyOf:
+            - $ref: '#/components/schemas/In'
+            - $ref: '#/components/schemas/Mentions'
+            - $ref: '#/components/schemas/Text'
+            - $ref: '#/components/schemas/Kind'
+    Scope:
+      type: object
+      description: >
+        A set of current chunks (docs/agent/01-toolset-ssd.md §4): those that satisfy every clause; without a clause,
+        every current chunk of the corpus. A merged or split node is read as its successors, and the answer's
+        `resolved` says so; an unknown reference, a retired chunk, a document without a current chunk, or a community
+        outside the served run is `not_found`, whose `details.refs` lists the unknown ones, or without one those that
+        are not current. A clause of `all` that holds the keys of several forms is taken beyond this schema, as a clause
+        for each: `link` with `mentions`, `within` with the one of `mentions` and `text` that is there.
+      additionalProperties: false
+      properties:
+        all:
+          type: array
+          maxItems: 8
+          default: []
+          items:
+            anyOf:
+              - $ref: '#/components/schemas/In'
+              - $ref: '#/components/schemas/Mentions'
+              - $ref: '#/components/schemas/Text'
+              - $ref: '#/components/schemas/Dated'
+              - $ref: '#/components/schemas/Kind'
+              - $ref: '#/components/schemas/AnyOf'
+              - $ref: '#/components/schemas/Not'
+    ScopeSize:
+      type: object
+      required: [chunks, documents]
+      properties:
+        chunks: { type: integer, minimum: 0 }
+        documents: { type: integer, minimum: 0 }
+        undated:
+          type: integer
+          minimum: 0
+          description: >
+            With a `dated` clause: the documents that satisfy the scope's other clauses and carry no date.
+    Resolved:
+      type: object
+      description: A reference of the scope to a merged or split node, and the nodes read in its place.
+      required: [from, to]
+      properties:
+        from:
+          $ref: '#/components/schemas/NodeRef'
+        to:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeRef'
+    Snippet:
+      type: string
+      description: >-
+        The preview of a passage: the part of the chunk's text, at most 200 characters, that holds most of what it was
+        asked by, cut between words, with `…` at an end that was cut; a word that is longer is cut inside. It is asked by
+        the words of `query`, the items of the scope's `text` clauses, the names of the entities that its `mentions`
+        clauses name, and for a bridge those of `via`; what stands under `not` asks nothing. Where the text holds none of
+        them, its first 200 characters.
+    DocumentBrief:
+      type: object
+      required: [ref, title, date, kind]
+      properties:
+        ref:
+          $ref: '#/components/schemas/DocumentRef'
+        title: { type: string }
+        date: { type: [string, 'null'], description: 'The metadata''s `date`, of the form of `IsoDate`.' }
+        kind: { type: [string, 'null'], description: 'The metadata''s `kind`.' }
+    DatedDocuments:
+      type: object
+      required: [documents, from, to]
+      properties:
+        documents: { type: integer, minimum: 0 }
+        from: { type: [string, 'null'], description: The earliest date; null without one. }
+        to: { type: [string, 'null'], description: The latest date; null without one. }
+    KindCount:
+      type: object
+      required: [kind, documents]
+      properties:
+        kind: { type: string }
+        documents: { type: integer, minimum: 1 }
+    DocumentFacts:
+      type: object
+      required: [documents, chunks, dated, kinds, other_kinds]
+      properties:
+        documents: { type: integer, minimum: 0 }
+        chunks: { type: integer, minimum: 0 }
+        dated:
+          $ref: '#/components/schemas/DatedDocuments'
+        kinds:
+          type: array
+          description: The twelve kinds with most documents, ties by the kind.
+          items:
+            $ref: '#/components/schemas/KindCount'
+        other_kinds: { type: integer, minimum: 0, description: The number of the kinds beyond the twelve. }
+    EntitySearchRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        labels:
+          type: array
+          description: The entity types to keep.
+          minItems: 1
+          maxItems: 25
+          items: { type: string }
+        scope:
+          $ref: '#/components/schemas/Scope'
+        limit:
+          $ref: '#/components/schemas/ItemLimit'
+    EntityMatch:
+      type: object
+      required:
+        [ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity]
+      properties:
+        ref:
+          $ref: '#/components/schemas/EntityRef'
+        name: { type: string, description: The entity's canonical form. }
+        label: { type: string }
+        status:
+          $ref: '#/components/schemas/NodeStatus'
+        redirect:
+          description: The entities a `merged` or `split` one became; null otherwise.
+          anyOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/EntityRef'
+            - type: 'null'
+        match: { type: string, enum: [exact, words, prefix] }
+        chunks: { type: integer, minimum: 0 }
+        mention_degree: { type: integer, minimum: 0 }
+        name_degree: { type: integer, minimum: 0 }
+        anchor_status:
+          type: string
+          description: 'The entity''s place in the mention layer: `singleton`, `bridging` or `hub`.'
+        name_status: { type: string, description: The same in the name layer. }
+        specificity: { type: [number, 'null'], description: Null for an entity no current chunk mentions. }
+    EntitySearchResponse:
+      type: object
+      required: [items, total, truncated, basis]
+      properties:
+        scope_size:
+          $ref: '#/components/schemas/ScopeSize'
+        resolved:
+          description: 'With a `scope` in the request, as `scope_size`.'
+          type: array
+          items:
+            $ref: '#/components/schemas/Resolved'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntityMatch'
+        total: { type: integer, minimum: 0 }
+        truncated: { type: boolean }
+        basis:
+          $ref: '#/components/schemas/Basis'
+    NodeSearchRequest:
+      type: object
+      required: [query]
+      additionalProperties: false
+      properties:
+        query: { type: string, minLength: 1, maxLength: 2000 }
+        level: { type: integer, enum: [0, 1, 2], default: 0 }
+        parent:
+          $ref: '#/components/schemas/CommunityRef'
+        limit:
+          $ref: '#/components/schemas/ItemLimit'
+    NodeMatch:
+      type: object
+      required: [ref, level, title, top_terms, size, score, community, domain, concepts]
+      properties:
+        ref:
+          $ref: '#/components/schemas/NodeRef'
+        level: { type: integer }
+        title: { type: [string, 'null'], description: Null until the node is described. }
+        top_terms:
+          type: array
+          items: { type: string }
+        size: { type: integer, description: As in `Node`. }
+        score:
+          type: number
+          description: >
+            The share of the question's best passages, 50 at the most, that lie in the node; by words, the share of
+            the question's words that the topic holds, a community's being its best topic's.
+        community:
+          description: A topic's community of level 1 in the served run; null for a community.
+          anyOf:
+            - $ref: '#/components/schemas/CommunityRef'
+            - type: 'null'
+        domain:
+          description: The community of level 2 above the node; null for one of level 2.
+          anyOf:
+            - $ref: '#/components/schemas/CommunityRef'
+            - type: 'null'
+        concepts:
+          type: [integer, 'null']
+          description: >
+            A community's topics that hold one of the question's best passages; by words, its topics among the 50
+            leading ones. Null for a topic.
+    NodeSearchResponse:
+      type: object
+      required: [items, mode_used, total, truncated, basis]
+      properties:
+        resolved:
+          description: 'With a `parent` in the request: the communities read in its place, if it merged or split.'
+          type: array
+          items:
+            $ref: '#/components/schemas/Resolved'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeMatch'
+        mode_used:
+          type: string
+          enum: [dense, lexical]
+          description: >
+            `dense`: by the passages of a `hybrid` search for the question, which was embedded. `lexical`: by the
+            question's words in the topics' titles and top terms, where it was not.
+        total:
+          type: integer
+          minimum: 0
+          description: The nodes that hold one of the passages, or by words one of the question's words.
+        truncated: { type: boolean }
+        basis:
+          $ref: '#/components/schemas/Basis'
+    FacetRequest:
+      type: object
+      required: [scope, by]
+      additionalProperties: false
+      properties:
+        scope:
+          $ref: '#/components/schemas/Scope'
+        by: { type: string, enum: [document, concept, community, entity, label, chunk] }
+        level: { type: integer, enum: [1, 2], description: 'With `community`, where it is 2 by default.' }
+        labels:
+          type: array
+          description: The entity types to keep.
+          minItems: 1
+          maxItems: 25
+          items: { type: string }
+        link:
+          type: string
+          enum: [mention, name, any]
+          description: With `entity` and `label`, where it is `mention` by default.
+        order: { type: string, enum: [chunks, of_item, own, date] }
+        limit:
+          $ref: '#/components/schemas/ItemLimit'
+        cursor: { type: string, description: Opaque; the `next_cursor` of the previous page. }
+    FacetDocument:
+      type: object
+      required: [ref, title, date, kind, chunks, share, of_item]
+      properties:
+        ref:
+          $ref: '#/components/schemas/DocumentRef'
+        title: { type: string }
+        date: { type: [string, 'null'] }
+        kind: { type: [string, 'null'] }
+        chunks: { type: integer, minimum: 1 }
+        share: { type: number, minimum: 0, maximum: 1 }
+        of_item: { type: number, minimum: 0, maximum: 1 }
+    FacetNode:
+      type: object
+      required: [ref, level, title, top_terms, size, chunks, share, of_item]
+      properties:
+        ref:
+          $ref: '#/components/schemas/NodeRef'
+        level: { type: integer, description: 0 for a concept. }
+        title: { type: [string, 'null'], description: Null until the node is described. }
+        top_terms:
+          type: array
+          items: { type: string }
+        size: { type: integer, description: As in `Node`; not the divisor of `of_item`. }
+        chunks: { type: integer, minimum: 1 }
+        share: { type: number, minimum: 0, maximum: 1 }
+        of_item: { type: number, minimum: 0, maximum: 1 }
+    FacetEntity:
+      type: object
+      required: [ref, name, label, anchor_status, specificity, chunks, share, of_item]
+      properties:
+        ref:
+          $ref: '#/components/schemas/EntityRef'
+        name: { type: string }
+        label: { type: string }
+        anchor_status: { type: string }
+        specificity: { type: [number, 'null'], description: As in `EntityMatch`. }
+        chunks: { type: integer, minimum: 1 }
+        share: { type: number, minimum: 0, maximum: 1 }
+        of_item: { type: number, minimum: 0, maximum: 1 }
+    FacetLabel:
+      type: object
+      required: [label, entities, chunks]
+      properties:
+        label: { type: string }
+        entities: { type: integer, minimum: 1, description: Distinct entities of the type linked to the scope. }
+        chunks: { type: integer, minimum: 1 }
+    FacetChunk:
+      type: object
+      required: [ref, document, snippet, weight]
+      properties:
+        ref:
+          $ref: '#/components/schemas/ChunkRef'
+        document:
+          $ref: '#/components/schemas/DocumentBrief'
+        snippet:
+          $ref: '#/components/schemas/Snippet'
+        weight:
+          type: [number, 'null']
+          description: >
+            The sum of the chunk's membership weights in the concepts and communities the scope names, else its best
+            link score to the entities it names; null when it names neither, or the link has no score. A clause names
+            its references alone or inside `any`; a `not` names nothing.
+    FacetResponse:
+      type: object
+      required: [scope_size, resolved, items, total, truncated, next_cursor, basis]
+      properties:
+        scope_size:
+          $ref: '#/components/schemas/ScopeSize'
+        resolved:
+          type: array
+          items:
+            $ref: '#/components/schemas/Resolved'
+        items:
+          type: array
+          description: All of the shape of the request's `by`.
+          items:
+            anyOf:
+              - $ref: '#/components/schemas/FacetDocument'
+              - $ref: '#/components/schemas/FacetNode'
+              - $ref: '#/components/schemas/FacetEntity'
+              - $ref: '#/components/schemas/FacetLabel'
+              - $ref: '#/components/schemas/FacetChunk'
+        total: { type: integer, minimum: 0, description: 'The items of the list in this order, on every page the same.' }
+        truncated: { type: boolean, description: More items follow this page. }
+        next_cursor: { type: [string, 'null'], description: Null on the last page. }
+        basis:
+          $ref: '#/components/schemas/Basis'
+    ReadRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        refs:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: string
+            pattern: '^(chunk:[1-9][0-9]*|document:[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12})$'
+        scope:
+          $ref: '#/components/schemas/Scope'
+        from:
+          $ref: '#/components/schemas/ChunkRef'
+        around: { type: integer, minimum: 0, maximum: 3, default: 0 }
+        max_chars:
+          type: integer
+          minimum: 1
+          description: At most `IG_NAVIGATION_MAX_CHARS`, its default; a larger value is taken as that maximum.
+    Extract:
+      type: object
+      required: [document, chunks, starts, text, complete, next]
+      properties:
+        document:
+          $ref: '#/components/schemas/DocumentBrief'
+        chunks:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChunkRef'
+        starts:
+          type: array
+          items: { type: integer, minimum: 0 }
+          description: >
+            Where in `text` the part of each of `chunks` begins, in characters: what two chunks share stands in the
+            part of the first.
+        text: { type: string }
+        complete: { type: boolean, description: The extract reached the end of its list and no chunk of it is cut. }
+        next:
+          description: The chunk to go on from; null when the extract reached the end of its list.
+          anyOf:
+            - $ref: '#/components/schemas/ChunkRef'
+            - type: 'null'
+    ReadLeft:
+      type: object
+      description: What was asked for and not reached.
+      required: [documents, chunks]
+      properties:
+        documents: { type: integer, minimum: 0, description: The documents without an extract. }
+        chunks: { type: integer, minimum: 0, description: 'The chunks not reached, those of these documents included.' }
+    ReadResponse:
+      type: object
+      required: [extracts, chars, truncated, left, basis]
+      properties:
+        scope_size:
+          $ref: '#/components/schemas/ScopeSize'
+        resolved:
+          description: 'With a `scope` in the request, as `scope_size`.'
+          type: array
+          items:
+            $ref: '#/components/schemas/Resolved'
+        extracts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Extract'
+        chars: { type: integer, minimum: 0 }
+        truncated: { type: boolean }
+        left:
+          $ref: '#/components/schemas/ReadLeft'
+        basis:
+          $ref: '#/components/schemas/Basis'

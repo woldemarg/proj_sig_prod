@@ -1,0 +1,66 @@
+{
+ "What does the corpus say about stock that was spoiled by damp, and in which documents?": [
+  "goods ruined by moisture and mould in storage",
+  "wet cellar rotted the supplies kept there"
+ ],
+ "Де в документах ідеться про роботу, яку спинили, бо було надто темно?": [
+  "майстри відклали справу до ранку через брак світла",
+  "сутінки, забракло свічок, нічого не видно, зупинка"
+ ],
+ "Which documents tell of deliveries that came late because the road was impassable?": [
+  "carts stuck in mud, goods delayed for days",
+  "shipment held back by snow or a flooded track"
+ ],
+ "Де в документах ідеться про сусідів, яким заважав шум роботи?": [
+  "скарги мешканців поруч на гуркіт і стукіт майстерні",
+  "люди за стіною не могли спати через грюкіт"
+ ],
+ "What do the documents say about work that was held up because there was not enough water?": [
+  "drought left the workshop standing idle",
+  "dry well or low river delayed the tasks"
+ ],
+ "Які документи розповідають про комори, куди потрапили миші чи комахи?": [
+  "гризуни погризли припаси на складі",
+  "міль, жуки або довгоносики зіпсували запаси"
+ ],
+ "Where is it told that people stayed away from work because they were ill?": [
+  "hands absent with fever, shifts left short",
+  "sickness kept the workers at home in bed"
+ ],
+ "Що сказано в корпусі про платню, яку видали із запізненням або не повністю?": [
+  "заборгованість із заробітку, гроші віддали пізніше",
+  "робітникам заплатили лише частину належної суми"
+ ],
+ "Which documents tell of letters that went to the wrong person or never arrived?": [
+  "misdelivered mail handed to a stranger by mistake",
+  "message lost in the post, no reply received"
+ ],
+ "Де в документах ідеться про замовлення, виконані не того розміру?": [
+  "виріб виявився замалим або завеликим для покупця",
+  "помилка в мірках, річ довелося переробляти"
+ ],
+ "What do the documents say about smoke that filled the rooms?": [
+  "blocked chimney, fumes indoors, everyone coughing",
+  "stove draught failed and soot spread through the workshop"
+ ],
+ "Які документи розповідають про кімнати, де було надто холодно працювати?": [
+  "у майстерні мерзли руки, піч не гріла",
+  "мороз у неопалюваному приміщенні, люди пішли додому"
+ ],
+ "How do the different trades of this corpus bring newcomers in: who looks after them in each trade, and what do the trades have in common?": [
+  "apprentice training under a master or mentor in the workshop",
+  "first weeks of a new hand, who teaches and supervises"
+ ],
+ "Як у різних ремеслах цього корпусу залагоджують скарги на погану роботу, хто це робить у кожному і хто між двома з них?": [
+  "претензії покупців через брак, хто розглядає й відшкодовує",
+  "посередник у суперечці між майстернями щодо неякісного виробу"
+ ],
+ "What does each trade of this corpus do about a reserve for bad years, who keeps it, and with whose money was the largest one set up?": [
+  "fund set aside for lean times, keeper of the chest",
+  "savings against hardship, founding donation or contributions by members"
+ ],
+ "Як у різних ремеслах цього корпусу дбають про спільне знаряддя: хто відповідає за нього в кожному ремеслі й хто позичає його між ремеслами?": [
+  "інструмент загального користування, хто доглядає та лагодить",
+  "журнал видачі приладдя іншим майстерням у тимчасове користування"
+ ]
+}

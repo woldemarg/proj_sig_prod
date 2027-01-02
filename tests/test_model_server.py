@@ -1,4 +1,4 @@
-"""The model server's bundle (deploy/model-server, PL-135), as far as it is read from its files: the gateway is its only
+"""The model server's bundle (deploy/model-server, PL-210), as far as it is read from its files: the gateway is its only
 way in, its models are the manifest's, and its script writes keys the gateway reads."""
 
 import json

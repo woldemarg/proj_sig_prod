@@ -37,6 +37,17 @@ export function el(tag, text, props = {}) {
   return node;
 }
 
+export function box(tag, nodes, props) {
+  const node = el(tag, null, props);
+  node.append(...nodes);
+  return node;
+}
+
+export const percent = (share) => (share > 0 && share < 0.005 ? "<1%" : `${Math.round(share * 100)}%`);
+
+export const seconds = (ms) => (ms < 50 ? "<0.1 s" : `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)} s`);
+export const thousands = (n) => (n < 1000 ? String(n) : `${Math.round(n / 1000)}k`);
+
 export const button = (text, onclick) => el("button", text, { type: "button", onclick });
 
 export function list(items, render) {
@@ -66,20 +77,70 @@ const MARKS = {
   failed: "an earlier text: writing it again failed",
 };
 
-// A summary's part of the panel in a state of sse.mjs: the text as it streams, else the summary held with its mark,
-// the error a stream ended with, and `refresh` offered once it has ended.
-export function showSummary(part, { summary, text, error, ended }, refresh) {
+// A mark that cites source `n`, called `name`: a button, or text where nothing is there to `open`.
+export const mark = (n, name, open) =>
+  Object.assign(open ? button(`[${n}]`, open) : el("span", `[${n}]`), { className: "mark", title: name, ariaLabel: `Source ${n}: ${name}` });
+
+// A description's text, each mark `[n]` in it a button that opens the n-th of its sources (06 §7.5), a document at its
+// heaviest chunk in the node or a part's own panel; a mark that names no source, or a document without its chunk, stays
+// text. A summary of an earlier version of the prompt has no sources, and its text is shown as it is.
+function written({ text, sources }, go) {
+  if (!sources) return el("p", text, { className: "text" });
+  const page = el("p", undefined, { className: "text" });
+  for (const piece of text.split(/(\[\d+\])/)) {
+    const source = /^\[\d+\]$/.test(piece) && sources[piece.slice(1, -1) - 1];
+    if (!source || (source.ref.startsWith("document:") && !source.chunk_id)) page.append(piece);
+    else page.append(mark(piece.slice(1, -1), source.title, () => (source.chunk_id ? go.document(source.chunk_id) : go.node(source.ref))));
+  }
+  return page;
+}
+
+// How much of the node a description's sources hold, by membership.
+function coverage(sources) {
+  const kind = sources[0].ref.startsWith("document:") ? "documents" : "parts";
+  const share = sources.reduce((sum, source) => sum + source.share, 0);
+  return `from ${sources.length} of its ${kind}${share ? `, ${percent(share)} of it` : ""}`;
+}
+
+// A summary's part of the panel in a state of sse.mjs: the text as it streams, else the summary held with its mark and
+// what it was written from, the error a stream ended with, and `refresh` offered once it has ended, which writes an
+// `upgradable` one from what its parts have gained; `go` opens a source.
+export function showSummary(part, { summary, text, progress, error, ended }, refresh, go) {
   const shown = [el("h3", "Summary")];
   const meta = (line) => el("p", line, { className: "meta" });
   if (text !== null) shown.push(meta("being written…"), el("p", text, { className: "text" }));
   else if (summary) {
     const mark = ended && summary.state === "generating" ? "an earlier text" : MARKS[summary.state] ?? summary.state;
-    shown.push(el("h4", summary.title), meta(mark));
-    shown.push(el("p", summary.text, { className: "text" }));
+    shown.push(el("h4", summary.title), meta(summary.sources?.length ? `${mark} · ${coverage(summary.sources)}` : mark));
+    shown.push(written(summary, go));
   } else if (!ended) shown.push(meta("asking for it…"));
+  if (progress && text === null && !ended)
+    shown.push(meta(`its parts are written first: ${progress.done} of ${progress.of} texts are done`));
   if (error) shown.push(meta(`No new summary: ${error.message} (${error.code})`));
-  if (ended && refresh) shown.push(button("Write it again", refresh));
+  const again = summary?.upgradable ? "Write it again from its parts' descriptions" : "Write it again";
+  if (ended && refresh) shown.push(button(again, refresh));
   part.replaceChildren(...shown);
+}
+
+// A passport's entities by type (06 §5): each type's distinct entities, its mentions per chunk of the node, and its
+// leading names as buttons; `least` marks figures that are lower bounds.
+function kinds(profile, least, entity) {
+  const at = least ? "≥ " : "";
+  const table = el("table", null, { className: "kinds" });
+  const head = el("tr");
+  head.append(...["Type", "Entities", "Per chunk"].map((text) => el("th", text, { scope: "col" })));
+  table.append(head);
+  for (const kind of profile.labels) {
+    const row = el("tr");
+    const density = Number(kind.density.toPrecision(2)); // a rare type of a large node is not 0
+    row.append(el("th", kind.label, { scope: "row" }), el("td", `${at}${kind.entities}`), el("td", `${at}${density}`));
+    const names = el("tr");
+    const cell = el("td", null, { colSpan: 3 });
+    cell.append(...kind.top.map(entity));
+    names.append(cell);
+    table.append(row, names);
+  }
+  return table;
 }
 
 // A node's details with the parts of sources.mjs's `showAround` (its `level`, `top` above its name, `body` after its
@@ -94,7 +155,7 @@ export function showNode(panel, detail, go, place = {}) {
   }
   const summary = el("section");
   if (detail.summary?.text || summarisable(detail)) {
-    showSummary(summary, held(detail.summary), null);
+    showSummary(summary, held(detail.summary), null, go);
     parts.push(summary);
   }
   parts.push(...(place.body ?? []));
@@ -102,7 +163,15 @@ export function showNode(panel, detail, go, place = {}) {
   if (passport) {
     parts.push(section("Terms", el("p", passport.top_terms.map((t) => t.term).join(", "))));
     const entity = (e) => button(`${e.form} (${e.chunks})`, () => go.entity(`entity:${e.entity_id}`));
-    if (passport.top_entities.length) parts.push(section("Entities", list(passport.top_entities, entity)));
+    const profile = passport.entity_profile;
+    if (profile?.labels.length) {
+      const least = profile.capped && detail.node_ref.startsWith("community:"); // a topic's are counted whole
+      parts.push(section("Entities", kinds(profile, least, entity)));
+      const why = "≥: at least, since not every topic below gives all its entities";
+      if (least) parts.at(-1).append(el("p", why, { className: "meta" }));
+    } else if (passport.top_entities.length) {
+      parts.push(section("Entities", list(passport.top_entities, entity)));
+    }
     const chunk = (c) => button(`chunk ${c.chunk_id}`, () => go.chunk(c.chunk_id));
     if (passport.medoid_chunks.length && !place.chunks) {
       parts.push(section("Representative chunks", list(passport.medoid_chunks, chunk)));

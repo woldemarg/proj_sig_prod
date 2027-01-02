@@ -23,11 +23,11 @@ from ig_common.http import Conn, Connection, CorpusId, IdempotencyKey, Limit
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, Field, RootModel
+from pydantic import BaseModel, Field, RootModel, model_validator
 
-from ig_ingestion import blobstore, loader, sealing
+from ig_ingestion import blobstore, demonstrations, loader, sealing
 
-SCHEMA_VERSION = 36  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 48  # the last migration this release reads; `/ready` needs the database at it or beyond
 POOL_SIZE = 4
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 FORM_BYTES = 2**16  # the body beside the file: the other fields and the multipart framing
@@ -45,6 +45,7 @@ class Config:
     max_upload_bytes: int
     media_types: frozenset[str]
     seal_max_chunks: int
+    demonstrations: Path | None
 
 
 class Registered(BaseModel):
@@ -100,7 +101,6 @@ class DocumentList(BaseModel):
 
 
 Label = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\x00]*$")]
-Title = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\x00]*$")]  # a document's title
 
 
 class SubmissionRequest(BaseModel):
@@ -109,8 +109,17 @@ class SubmissionRequest(BaseModel):
 
 
 class LoadRequest(BaseModel):
+    """Either `titles` or a `demonstration`."""
+
     label: Label
-    titles: Annotated[list[Title], Field(min_length=1, max_length=1000)]
+    titles: Annotated[list[loader.Title], Field(min_length=1, max_length=1000)] | None = None
+    demonstration: Annotated[str, Field(pattern=demonstrations.NAME)] | None = None
+
+    @model_validator(mode="after")
+    def _names_one_source(self) -> LoadRequest:
+        if (self.titles is None) == (self.demonstration is None):
+            raise ValueError("a load takes titles or a demonstration")
+        return self
 
 
 class Load(BaseModel):
@@ -179,26 +188,29 @@ Reader = Annotated[str, Depends(http.role("reader"))]
 Curator = Annotated[str, Depends(http.role("curator"))]
 Operator = Annotated[str, Depends(http.role("operator"))]
 BATCH = sql.SQL(", ").join(map(sql.Identifier, Batch.model_fields))
+# The first document of the corpus whose current version has this content and is, or will be, ready (ING-2);
+# the caller says which corpus and content
+ORIGINAL = """
+SELECT d.document_id
+FROM ingestion.documents d
+JOIN ingestion.document_versions v ON (v.document_id, v.document_version) = (d.document_id, d.current_version)
+WHERE d.corpus_id = {} AND v.content_hash = {} AND v.state IN ('registered', 'processing', 'ready')
+ORDER BY d.registered_at, d.document_id
+LIMIT 1"""
 # A document of the corpus with its current version, whose state is the document's (IM-36); the caller adds its
-# conditions
+# conditions. A duplicate names the original that it has now: the recorded one may have gone, or hold other content
+FIELDS = sql.SQL(", ").join(sql.Identifier(name) for name in Document.model_fields if name != "duplicate_of")
 DOCUMENTS = sql.SQL(
-    "SELECT {} FROM ingestion.documents JOIN ingestion.document_versions USING (document_id)"
+    "SELECT {}, CASE state WHEN 'duplicate' THEN coalesce(({}), duplicate_of) END AS duplicate_of"
+    " FROM ingestion.documents JOIN ingestion.document_versions USING (document_id)"
     " WHERE document_version = current_version AND corpus_id = %(corpus)s"
-).format(sql.SQL(", ").join(map(sql.Identifier, Document.model_fields)))
+).format(FIELDS, sql.SQL(ORIGINAL.format("documents.corpus_id", "document_versions.content_hash")))
 # The same, for a registration or a retry; the caller adds the last condition
 CURRENT = """
 SELECT d.document_id, d.current_version AS document_version, v.state, v.content_hash, v.chunking_profile
 FROM ingestion.documents d
 JOIN ingestion.document_versions v ON (v.document_id, v.document_version) = (d.document_id, d.current_version)
 WHERE d.corpus_id = %s AND """
-# The first document of the corpus whose current version has this content and is, or will be, ready (ING-2)
-ORIGINAL = """
-SELECT d.document_id
-FROM ingestion.documents d
-JOIN ingestion.document_versions v ON (v.document_id, v.document_version) = (d.document_id, d.current_version)
-WHERE d.corpus_id = %s AND v.content_hash = %s AND v.state IN ('registered', 'processing', 'ready')
-ORDER BY d.registered_at, d.document_id
-LIMIT 1"""
 # A new document at version 1, or the next version of a known one; a registration's fields replace the document's
 REGISTER = """
 WITH document AS (
@@ -248,6 +260,12 @@ WHERE s.corpus_id = %(corpus)s"""
 LOCK = "SELECT pg_advisory_xact_lock(hashtext('ingestion.documents'), hashtext(%s))"
 
 router = APIRouter(prefix="/v1/corpora/{corpus_id}")
+deployment = APIRouter(prefix="/v1")
+
+
+@deployment.get("/demonstrations", tags=["demonstrations"], responses=http.errors(401, 403))
+def list_demonstrations(who: Reader, request: Request) -> demonstrations.DemonstrationList:
+    return demonstrations.DemonstrationList(items=demonstrations.listed(request.app.state.config.demonstrations))
 
 
 def decide(
@@ -345,7 +363,7 @@ def register_document(
         current = conn.execute(CURRENT + "d.external_id = %s", (corpus, external_id)).fetchone() or {}
 
         def found() -> uuid.UUID | None:
-            row = conn.execute(ORIGINAL, (corpus, digest)).fetchone()
+            row = conn.execute(ORIGINAL.format("%s", "%s"), (corpus, digest)).fetchone()
             return None if row is None else row["document_id"]
 
         repeat, original = decide(current, digest, found)
@@ -510,6 +528,18 @@ def create_submission(
     return http.idempotent(conn, IDEMPOTENCY, who, key, request, Submission, run)
 
 
+def _declared(root: Path | None, body: LoadRequest) -> list[tuple[str | None, str]]:
+    """The rows of a load: a document's external id, where its source declares one, and its title."""
+    if body.demonstration is None:
+        return [(None, title) for title in body.titles or ()]
+    try:
+        return demonstrations.declared(root, body.demonstration)
+    except LookupError as error:
+        raise http.ApiError("not_found", str(error)) from error
+    except (OSError, ValueError) as error:
+        raise http.ApiError("conflict", f"demonstration {body.demonstration}: {loader.told(error)}") from error
+
+
 @router.post("/submissions:load", status_code=202, tags=["submissions"], responses=http.errors(400, 401, 403, 404, 409))
 def load_submission(
     who: Operator,
@@ -519,13 +549,14 @@ def load_submission(
     request: Request,
     key: IdempotencyKey = None,
 ) -> Load:
-    """02 §7.7 (PL-99): a submission declaring a document per title, its titles and its load job, in one transaction
+    """02 §7.7 (PL-99, PL-190): a submission declaring each document, its rows and its load job, in one transaction
     under the corpus's registration lock, so that two requests at once start one load."""
     cause = request.state.correlation_id
     trace = request.headers.get("traceparent", "")
 
     def run() -> Load:
         corpus = http.corpus(conn, corpus_id)
+        rows = _declared(request.app.state.config.demonstrations, body)
         conn.execute(LOCK, (corpus,))
         chunking = _registrable(conn, corpus)["chunking"]  # each title's registration would be refused otherwise
         query = (
@@ -537,20 +568,23 @@ def load_submission(
         [row] = conn.execute(
             "INSERT INTO ingestion.submissions (corpus_id, label, declared_documents) VALUES (%s, %s, %s)"
             " RETURNING submission_id::text",
-            (corpus, body.label, len(body.titles)),
+            (corpus, body.label, len(rows)),
         ).fetchall()
         submission = row["submission_id"]
         conn.execute(
-            "INSERT INTO ingestion.submission_titles (submission_id, ordinal, title)"
-            " SELECT %s, ordinal, title FROM unnest(%s::text[]) WITH ORDINALITY AS t (title, ordinal)",
-            (submission, body.titles),
+            "INSERT INTO ingestion.submission_titles (submission_id, ordinal, external_id, title)"
+            " SELECT %s, ordinal, known, title"
+            " FROM unnest(%s::text[], %s::text[]) WITH ORDINALITY AS t (known, title, ordinal)",
+            (submission, [known for known, _ in rows], [title for _, title in rows]),
         )
         job = {
             "job_type": loader.JOB,
             "corpus_id": corpus,
             "scope": {"kind": "corpus", "id": submission},  # 10 §5: the submission the request opened
             "profile_id": chunking,
-            "input": {"submission_id": submission},  # the titles are the service's data, not the job's
+            # the titles are the service's data, not the job's
+            "input": {"submission_id": submission}
+            | ({"demonstration": body.demonstration} if body.demonstration else {}),
             "correlation_id": cause,
             "causation_id": cause,
             "traceparent": trace if TRACEPARENT.match(trace) else None,
@@ -643,9 +677,11 @@ def create(
     media_types: Collection[str],
     seal_max_chunks: int,
     worker_ready: Callable[[], bool] = lambda: True,
+    demonstrations: Path | None = None,
 ) -> FastAPI:
     """The ingestion API on the database at `url`, connected as role `ingestion`, with uploads in the directory
     `blobs`. An upload is at most `max_upload_bytes` of one of `media_types`; a seal adds at most `seal_max_chunks`.
+    The folder `demonstrations` holds those of the deployment, which may have none.
     `/ready` also needs `worker_ready`, the route check of the worker that runs in the same process (02 §9)."""
     pool = http.pool(url, POOL_SIZE, POOL_WAIT)
     app = http.create_app(
@@ -656,6 +692,7 @@ def create(
         max_body_bytes=max_upload_bytes + FORM_BYTES,
         pool=pool,
     )
-    app.state.config = Config(blobs, max_upload_bytes, frozenset(media_types), seal_max_chunks)
+    app.state.config = Config(blobs, max_upload_bytes, frozenset(media_types), seal_max_chunks, demonstrations)
+    app.include_router(deployment)
     app.include_router(router)
     return app

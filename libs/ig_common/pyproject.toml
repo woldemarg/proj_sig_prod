@@ -17,6 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 vectors = ["numpy==2.6.0rc1"]  # `centring`, for the services that read the latent layer's vectors
+tracing = ["mlflow-tracing==3.19.0"]  # `tracing`, for the services that call a chat model
 
 [build-system]
 requires = ["uv_build>=0.13.16,<0.14"]

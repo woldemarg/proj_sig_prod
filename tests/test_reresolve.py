@@ -208,7 +208,8 @@ def test_a_reresolve_of_the_reference_corpus_to_its_own_profile_changes_no_link_
         "SELECT count(*) FROM entity.link_changes",
         "SELECT form_words, entity_id, projectable FROM entity.forms ORDER BY 1, 2",
         "SELECT chunk_id, entity_id, link_type FROM graph.chunk_entities ORDER BY 1, 2, 3",
-        "SELECT entity_id, mention_degree, name_degree, anchor_status, name_status FROM graph.entity_nodes ORDER BY 1",
+        "SELECT entity_id, mention_degree, name_degree, any_degree, anchor_status, name_status FROM graph.entity_nodes"
+        " ORDER BY 1",
         "SELECT entity_lo, entity_hi FROM graph.entity_comention ORDER BY 1, 2",
         "SELECT applied_change_seq, applied_batch_seq, current_chunks FROM graph.structural_state",
     ]

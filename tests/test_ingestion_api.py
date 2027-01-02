@@ -102,7 +102,7 @@ def test_every_operation_refuses_a_request_without_the_identity_headers(client: 
         if path.startswith("/v1/")
         for method in item
     ]
-    assert len(operations) == 11
+    assert len(operations) == 12
     for method, path in operations:
         assert error(client.request(method, path)) == (401, "unauthenticated"), (method, path)
     assert error(register(client, "a", b"x", headers=READER)) == (403, "forbidden")  # registration needs curator
@@ -235,6 +235,22 @@ def test_content_of_another_current_document_is_a_duplicate_of_the_first_and_is_
     assert (stranded.status_code, stranded.json()["state"]) == (202, "registered")
     assert stranded.json()["document_version"] == 2 and len(jobs(url)) == 8
     assert register(client, "c", b"shared").status_code == 200
+
+
+def test_a_duplicate_names_the_original_that_it_has_now_in_its_own_corpus(client: TestClient, url: str) -> None:
+    with connect(url) as conn:
+        conn.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('d', 't')")
+    bind(url, "d", chunking=CHUNKING, embedding=EMBEDDING)
+    register(client, "a", b"shared", corpus="d")
+    first = register(client, "a", b"shared").json()
+    duplicate = f"{DOCUMENTS}/{register(client, 'b', b'shared').json()['document_id']}"
+    assert client.delete(f"{DOCUMENTS}/{first['document_id']}", headers=CURATOR).status_code == 202
+    assert client.get(duplicate, headers=READER).json()["duplicate_of"] == first["document_id"]  # none is left
+    second = register(client, "c", b"shared").json()
+    assert second["state"] == "registered"
+    assert client.get(duplicate, headers=READER).json()["duplicate_of"] == second["document_id"]
+    [listed] = client.get(DOCUMENTS, params={"state": "duplicate"}, headers=READER).json()["items"]
+    assert listed["duplicate_of"] == second["document_id"]
 
 
 def test_the_error_cases_of_registration(client: TestClient, url: str, blobs: Path) -> None:

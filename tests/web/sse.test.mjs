@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { held, parser, read, summarised } from "../../web/sse.mjs";
+import { events, held, parser, read, summarised } from "../../web/sse.mjs";
 
 const event = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 const summary = (state, text) => ({
@@ -51,26 +51,47 @@ test("the parser gives the same events however the text is cut, in LF, CRLF or C
   }
 });
 
+test("the events of a stream cut anywhere have their data read, and one that is no JSON ends the reading", async () => {
+  const seen = [];
+  const pieces = [META.slice(0, 9), META.slice(9) + DELTAS.slice(0, 30), DELTAS.slice(30) + "event: delta\ndata: {no\n\n"];
+  const reading = async () => {
+    for await (const one of events(pieces)) seen.push(one);
+  };
+  await assert.rejects(reading, SyntaxError);
+  assert.deepEqual(seen, [
+    { event: "meta", data: { state: "generating", passport: null } },
+    { event: "delta", data: { text: "The new" } },
+    { event: "delta", data: { text: " text." } },
+  ]);
+});
+
 test("a generation shows its text as it comes, then the stored summary in its place", async () => {
   const { seen, last } = await states([META + DELTAS, event("summary", FRESH) + event("done", {})]);
   assert.deepEqual(
     seen.map((s) => s.text),
     [null, "The new", "The new text.", null, null],
   );
-  assert.deepEqual(last, { summary: FRESH, text: null, error: null, ended: true });
+  assert.deepEqual(last, { summary: FRESH, text: null, progress: null, error: null, ended: true });
 });
 
 test("a held summary ends the stream at once", async () => {
   const { seen, last } = await states([event("summary", FRESH), event("done", {})], held(STALE));
   assert.equal(seen.length, 2);
-  assert.deepEqual(last, { summary: FRESH, text: null, error: null, ended: true });
+  assert.deepEqual(last, { summary: FRESH, text: null, progress: null, error: null, ended: true });
+});
+
+test("a generation that writes the node's parts first says how many of its texts are done", async () => {
+  const told = [0, 9, 12].map((done) => event("progress", { done, of: 13 })).join("");
+  const { seen, last } = await states([META + told + DELTAS + event("summary", FRESH) + event("done", {})]);
+  assert.deepEqual(seen.slice(1, 4).map((s) => s.progress), [0, 9, 12].map((done) => ({ done, of: 13 })));
+  assert.deepEqual([last.summary, last.text, last.ended], [FRESH, null, true]);
 });
 
 test("an error drops the streamed text and leaves the stale summary the stream opened with", async () => {
   const stream = event("summary", STALE) + DELTAS + event("error", { error: ERROR });
   const { seen, last } = await states([stream]);
   assert.equal(seen[2].text, "The new text.");
-  assert.deepEqual(last, { summary: STALE, text: null, error: ERROR, ended: true });
+  assert.deepEqual(last, { summary: STALE, text: null, progress: null, error: ERROR, ended: true });
 });
 
 test("a broken stream ends as an error: cut before its end, an unreadable event, a failed read", async () => {

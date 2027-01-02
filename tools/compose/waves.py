@@ -61,14 +61,8 @@ def titled(api: httpx.Client, corpus: str, titles: list[str]) -> list[str]:
     """The ids of the documents of `titles`, in their order, read from the corpus's list; a title held by no document
     or by several stops before anything is deleted."""
     held: dict[str, list[str]] = {}
-    params: dict[str, Any] = {"limit": 500}
-    while True:
-        page = read(api, f"/v1/corpora/{corpus}/documents", **params)
-        for item in page["items"]:
-            held.setdefault(item["title"], []).append(item["document_id"])
-        if not (cursor := page["next_cursor"]):
-            break
-        params["cursor"] = cursor
+    for item in loader.listed(api, corpus):
+        held.setdefault(item["title"], []).append(item["document_id"])
     if wrong := [title for title in titles if len(held.get(title, [])) != 1]:
         raise SystemExit(f"no single document for the titles {wrong!r}")
     return [held[title][0] for title in titles]

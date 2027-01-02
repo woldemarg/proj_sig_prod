@@ -9,6 +9,7 @@ from ig_common.forms import word_grams, words
 from ig_common.profiles import profile_set
 from ig_description.passport import (
     LONGEST,
+    entity_profile,
     kept,
     medoids,
     member_hash,
@@ -47,7 +48,7 @@ def test_terms_are_the_grams_of_the_word_list_line_by_line_without_those_that_ho
 
 
 def test_a_stop_word_in_any_case_form_is_not_counted_and_a_content_word_with_its_lemma_is() -> None:
-    [passport, _] = profile_set("ig_description")
+    [passport, *_] = profile_set("ig_description")
     stop = stop_words(passport["config"]["terms"], None)  # the default profile's union of its three lists
     for text, content in (
         ("The quens of their velto, and its quen", "quens velto quen"),
@@ -100,6 +101,56 @@ def test_entities_rank_by_chunks_times_specificity_ties_by_id() -> None:
         {"entity_id": 3, "form": "y", "chunks": 1, "score": 1.0},
         {"entity_id": 7, "form": "x", "chunks": 2, "score": 1.0},
     ]
+
+
+def test_the_entity_profile_of_a_hand_built_node() -> None:
+    rows = [  # (entity_id, form, label, the node's chunks, the corpus's)
+        (4, "d", "person", 2, 2),
+        (1, "a", "place", 4, 40),  # everywhere: a tenth of it is here
+        (2, "b", "place", 2, 4),
+        (3, "c", "place", 1, 1),  # ties with b at 1.0, after it by id
+        (5, "e", "person", 3, 2),  # a sum over concepts may pass the corpus's count: all of it is here, not more
+        (6, "f", "group", 1, 8),
+        (7, "g", "group", 1, 0),  # no count of the corpus yet
+    ]
+    assert entity_profile(rows, memberships=10, per_label=2, capped=True) == {
+        "entities": 7,
+        "capped": True,
+        "labels": [
+            {
+                "label": "place",
+                "entities": 3,
+                "chunks": 7,
+                "density": 0.7,
+                "top": [
+                    {"entity_id": 2, "form": "b", "chunks": 2, "of_item": 0.5},
+                    {"entity_id": 3, "form": "c", "chunks": 1, "of_item": 1.0},
+                ],
+            },
+            {
+                "label": "group",
+                "entities": 2,
+                "chunks": 2,
+                "density": 0.2,
+                "top": [
+                    {"entity_id": 7, "form": "g", "chunks": 1, "of_item": 1.0},
+                    {"entity_id": 6, "form": "f", "chunks": 1, "of_item": 0.125},
+                ],
+            },
+            {
+                "label": "person",
+                "entities": 2,
+                "chunks": 5,
+                "density": 0.5,
+                "top": [
+                    {"entity_id": 5, "form": "e", "chunks": 3, "of_item": 1.0},
+                    {"entity_id": 4, "form": "d", "chunks": 2, "of_item": 1.0},
+                ],
+            },
+        ],
+    }
+    empty = {"entities": 0, "capped": False, "labels": []}
+    assert entity_profile([], memberships=0, per_label=2, capped=False) == empty
 
 
 def naive_medoids(

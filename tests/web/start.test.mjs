@@ -1,13 +1,12 @@
-// The start view (web/start.mjs; 07 §9, PL-101): a corpus's row, the demonstration's suggested id, when a load is
-// retried, what a refusal shows, a load's progress, and the demonstration's titles file.
+// The start view (web/start.mjs; 07 §9, PL-101): a corpus's row, the demonstrations' cards and the id suggested for
+// one's corpus, when a load is retried, what a refusal shows, and a load's progress.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { demoId, progress, refusal, row, titles } from "../../web/start.mjs";
+import { demoId, progress, refusal, row, showDemos } from "../../web/start.mjs";
+import { all, element, page } from "./dom.mjs";
 
-const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const corpus = (id, batch = null, epoch = null) => ({
   corpus_id: id,
   title: `Title ${id}`,
@@ -20,27 +19,39 @@ const load = (status, documents, result = null) => ({
   job: { job_id: "job-1", status, result },
 });
 
-test("a titles file is one title a line, blank lines and either line ending left out", () => {
-  assert.deepEqual(titles("Alpha one\r\nBeta  \n\n  Gamma\r\n"), ["Alpha one", "Beta", "Gamma"]);
-  assert.deepEqual(titles(""), []);
+test("the id suggested for a demonstration's corpus is its card's, or the first after it that no corpus has", () => {
+  assert.equal(demoId([], "demo"), "demo");
+  assert.equal(demoId(["other"], "demo"), "demo");
+  assert.equal(demoId(["demo-2", "demo"], "demo"), "demo-3");
 });
 
-test("the demonstration's titles open with the reference titles in their order, and the page counts them", () => {
-  const demo = titles(read("web/demo/titles.txt"));
-  const reference = titles(read("fixtures/reference/titles.txt"));
-  assert.equal(reference.length, 40);
-  assert.deepEqual(demo.slice(0, reference.length), reference);
-  assert.equal(new Set(demo).size, demo.length);
-  assert.match(read("web/index.html"), new RegExp(`the ${demo.length} article titles`));
+test("a demonstration's card says what it shows and loads it, and one that cannot be loaded says why", () => {
+  page();
+  const card = { title: "A set", about: "Two <b>texts</b>.", documents: 2, source: "jsonl" };
+  const demos = [
+    { name: "set", unavailable: null, card },
+    { name: "live", unavailable: null, card: { ...card, title: "Live", documents: 1, source: "articles" } },
+    { name: "absent", unavailable: "its source is not here", card },
+    { name: "garbled", unavailable: "demo.json: no JSON", card: null },
+  ];
+  const [list, loaded] = [element("ul"), []];
+  showDemos(list, demos, (demo) => loaded.push(demo.name));
+  assert.deepEqual(
+    list.children.map((li) => li.children.map((one) => one.textContent)),
+    [
+      ["A set", "Two <b>texts</b>.", "2 documents", "Load"], // as text, no markup of it
+      ["Live", "Two <b>texts</b>.", "1 document · live, from the network", "Load"],
+      ["A set", "Two <b>texts</b>.", "2 documents", "Not available: its source is not here"],
+      ["garbled", "Not available: demo.json: no JSON"],
+    ],
+  );
+  const buttons = all(list, (one) => one.tag === "button");
+  assert.deepEqual(buttons.map((one) => one.ariaLabel), ["Load A set", "Load Live"]);
+  buttons[1].onclick();
+  assert.deepEqual(loaded, ["live"]);
 });
 
-test("the demonstration's suggested id is one no corpus has", () => {
-  assert.equal(demoId([]), "demo");
-  assert.equal(demoId(["other"]), "demo");
-  assert.equal(demoId(["demo-2", "demo"]), "demo-3");
-});
-
-test("a running load counts its documents whose processing has ended against the titles declared, and its failed", () => {
+test("a running load counts its documents whose processing has ended against those declared, and its failed", () => {
   const now = progress(load("running", { registered: 1, processing: 2, ready: 3, failed: 1 }));
   const text = "load running · 4 of 10 documents, 1 failed";
   const parts = [["load running · 4 of 10 documents", "busy"], [", 1 failed", "bad"]];
@@ -48,22 +59,20 @@ test("a running load counts its documents whose processing has ended against the
   assert.equal(progress(load("queued", {})).value, 0);
 });
 
-test("a finished load reads as complete, the titles it skipped counted", () => {
+test("a finished load reads as complete, what it skipped counted", () => {
   const done = progress(load("succeeded", { ready: 7, failed: 1 }, { documents: 8, skipped: 2, batches: [1] }));
   assert.deepEqual(done, {
     value: 10,
     max: 10,
-    text: "load succeeded · 8 documents, 1 failed, 2 titles skipped",
-    parts: [["load succeeded · 8 documents", "ok"], [", 1 failed", "bad"], [", 2 titles skipped", "quiet"]],
+    text: "load succeeded · 8 documents, 1 failed, 2 skipped",
+    parts: [["load succeeded · 8 documents", "ok"], [", 1 failed", "bad"], [", 2 skipped", "quiet"]],
     tone: "ok",
     retry: null,
   });
   const one = progress(load("succeeded", { ready: 1 }, { documents: 1, skipped: 9, batches: [1] }));
-  assert.equal(one.text, "load succeeded · 1 document, 9 titles skipped");
-  const single = progress(load("succeeded", { ready: 1 }, { documents: 1, skipped: 1, batches: [1] }));
-  assert.match(single.text, /, 1 title skipped$/);
+  assert.equal(one.text, "load succeeded · 1 document, 9 skipped");
   const none = progress(load("succeeded", { ready: 1 }, { documents: 1, skipped: 0, batches: [1] }));
-  assert.deepEqual(none.parts.at(-1), [", 0 titles skipped", "ok"]); // none skipped keeps the load's tone
+  assert.deepEqual(none.parts.at(-1), [", 0 skipped", "ok"]); // none skipped keeps the load's tone
 });
 
 test("only a load whose job died offers its retry", () => {

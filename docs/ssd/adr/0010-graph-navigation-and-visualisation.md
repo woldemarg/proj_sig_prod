@@ -62,7 +62,7 @@ query here gives the one confirmed retrieval method a home without inventing a q
   must pass a regression gate before release ([07 §10](../services/07-navigation-ssd.md#10-testing-and-acceptance-criteria)).
 - Layout algorithm and renderer are not decided; they are chosen on real data in Stage 9.
 - Question answering (answer synthesis, routing between retrieval paths, a corpus-wide path over communities) is not
-  part of this decision; whether it is in scope is open.
+  part of this decision; an agent of its own answers questions ([ADR 0012](0012-question-answering-agent.md)).
 
 ## Reconsider when
 
@@ -76,5 +76,6 @@ Accepted by the owner on 2026-12-04.
 
 Condition (the owner's approval of the M-demo plan, 2026-12-07; PL-60, PL-61): the first layout profile, `packed`,
 is a deterministic nested circle packing that starts from no previous layout, so a node may move between runs.
-Decision 6's seeding from the previous layout belongs to a force-directed profile, the later alternative. The
+Decision 6's seeding from the previous layout belongs to a force-directed profile, the later alternative. [Proposed,
+PL-194] Since issue #330 `packed` is seeded too: a node keeps the place that the served layout gives it. The
 renderer of this version is Canvas 2D (N-2 in [07 §12](../services/07-navigation-ssd.md#12-open-questions-and-decisions)).

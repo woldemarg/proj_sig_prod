@@ -1,10 +1,12 @@
 """`navigation.build_layout` (07 §5, §7.1, §7.2; plan WP9.2, decisions 15 and 16; PL-60, PL-78, PL-79). On runs planted
 as analytics writes them: a run's map is the packing of its communities and concepts, written with the layout `ready`,
-`served` switched and `navigation.layout.built.v1` in one transaction; a layout that finishes after a run of a newer
-epoch is served does not take the map back; a failed build leaves the served layout and its own `failed`, and its
-retry builds; a build deletes the layouts of runs analytics has pruned, but the served one; a run without communities,
-and a layout already `ready`, complete without work; `/metrics` gives the served layout's build time."""
+`served` switched and `navigation.layout.built.v1` in one transaction; a run that continues the served one's
+communities keeps their places (PL-194); a layout that finishes after a run of a newer epoch is served does not take
+the map back; a failed build leaves the served layout and its own `failed`, and its retry builds; a build deletes the
+layouts of runs analytics has pruned, but the served one; a run without communities, and a layout already `ready`,
+complete without work; `/metrics` gives the served layout's build time."""
 
+import math
 import uuid
 from typing import Any
 
@@ -80,6 +82,31 @@ def test_a_run_is_laid_out_and_served_with_its_event_in_one_transaction(url: str
     assert state == "ready" and (metrics["nodes"], metrics["epoch"]) == (13, 5) and metrics["seconds"] >= 0
     [event] = [e for e in logged_events(url) if e["event_type"] == layout.BUILT]
     assert (event["subject"], event["payload"], event["producer"]) == (f"run:{run_id}", result, "navigation")
+
+
+def test_a_run_that_continues_the_served_ones_communities_keeps_their_places(url: str, profile: str) -> None:
+    first, ids = planted(url, 1, TREE)
+    assert built(url, profile, first, 1)[0] == "succeeded"
+    later = str(uuid.uuid4())
+    with connect(url) as admin:  # the same communities; `t1`, the smaller of the two islands, is the larger now
+        admin.execute(
+            "INSERT INTO analytics.runs (run_id, job_id, corpus_id, analytics_profile, based_on_epoch, status,"
+            " finished_at) VALUES (%s, gen_random_uuid(), 'c', 'analytics:x', 2, 'succeeded', now())",
+            (later,),
+        )
+        admin.execute(
+            "INSERT INTO analytics.run_communities SELECT %s, community_id, level, parent_id, size,"
+            " memberships + CASE community_id WHEN %s THEN 3 ELSE 0 END FROM analytics.run_communities"
+            " WHERE run_id = %s",
+            (later, ids["t1"], first),
+        )
+        members = "INSERT INTO analytics.community_members SELECT %s, concept_id, community_id"
+        admin.execute(members + " FROM analytics.community_members WHERE run_id = %s", (later, first))
+    assert built(url, profile, later, 2)[0] == "succeeded" and rows(url, SERVED) == [(later, profile)]
+    before, now = ({row[0]: row[3:] for row in rows(url, CIRCLES, run)} for run in (first, later))
+    islands = [f"community:{ids[name]}" for name in ("t1", "t2")]
+    assert before[islands[0]][2] < before[islands[1]][2] and now[islands[0]][2] > now[islands[1]][2], "premise"
+    assert before.keys() == now.keys() and all(math.dist(now[ref][:2], before[ref][:2]) < 0.1 for ref in islands)
 
 
 def test_a_layout_of_an_older_run_never_takes_the_map_back(url: str, profile: str) -> None:

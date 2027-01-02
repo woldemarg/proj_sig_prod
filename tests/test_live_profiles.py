@@ -32,7 +32,8 @@ IDS = {  # the ids under which the live tools registered these profiles (M-demo'
     "ig_graph": ["growth:qwen3@10e7da0c3853", "growth:gemini@37ae42aaede1", *MULTILINGUAL[:2]],
     "ig_analytics": MULTILINGUAL[2:],
 }
-EXTRACTORS = ["extractor:parity@f06b608d3e49", "extractor:multilingual@eb3f8d76eff5"]  # PL-127: without `date`
+# PL-127: `multilingual` without `date`; PL-201: it reads no quotation mark of a Cyrillic text
+EXTRACTORS = ["extractor:parity@f06b608d3e49", "extractor:multilingual@dbd405f7487f"]
 
 
 def started(url: str) -> dict[str, list[str]]:

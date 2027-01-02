@@ -7,7 +7,7 @@ not do what the act's sentence says included.
 
 The set is every text the earlier rounds saved: 3,219 documents, 48,846 chunks of the `multilingual` chunking profile,
 four genres (`g0` to `g3`), 60 topics, three languages, cut into 62 waves of at most 900 chunks in the fifteen acts of
-[`tools/compose/lifelong.json`](../../tools/compose/lifelong.json), with a retirement of 170 documents as the last
+[`scenario.json`](../../evals/demos/lifelong/scenario.json), with a retirement of 170 documents as the last
 act. The stack is the default one (the Qwen3 embedder and the extractor on their remote servers, `qwen3-multilingual`
 growth, `multilingual` analytics), without a chat key, so the captions in the frames are top terms. The run was
 recorded by `lifelong.py run`, one batch an epoch. The numbers below come from its step files, most through
@@ -137,8 +137,8 @@ separate at the top level. 35 of the 63 groups hold less than 80 % of one genre.
 
 ## The pace
 
-Seconds from a batch's seal to the end of its analytics run (the layout's build and the switch to the served run come
-after, a few seconds), by the corpus's current chunks:
+Seconds from a batch's seal to the end of its analytics run, by the corpus's current chunks (the community passports,
+the layout's build and the switch to the served run come after: [by step](#the-pace-by-step), below):
 
 | Current chunks | Steps | Median, s | Largest, s |
 |---|---:|---:|---:|
@@ -153,6 +153,45 @@ The two largest values under 10,000 chunks are the first and third epochs (138 s
 time between two seals was 133 s: the documents' processing, the wait above (52 s at the median over the run), the
 step's statistics and its frame.
 
+### The pace by step
+
+Read on 2026-12-24 from the run's job journal, in a copy of its database: each job's seconds from its start to its
+end, as medians over the same steps, by the corpus's current chunks. A step's batch adds a median of 844 to 892
+chunks in every column, so the columns differ by the corpus's size and not by the batch's. One run on one stack: the
+values say which step grows, not what a step costs elsewhere.
+
+| Job of a batch | under 10,000 | 10,000 to 20,000 | 20,000 to 30,000 | 30,000 to 40,000 | over 40,000 |
+|---|---:|---:|---:|---:|---:|
+| `entity.extract` | 9.2 | 9.1 | 9.1 | 8.7 | 9.2 |
+| `entity.resolve` | 3.9 | 23.9 | 30.4 | 52.0 | 70.7 |
+| `graph.build_structural` | 0.5 | 0.6 | 0.6 | 1.3 | 2.3 |
+| `graph.grow_latent` | 9.2 | 11.9 | 21.8 | 23.4 | 39.4 |
+| `analytics.detect_communities` | 0.6 | 2.2 | 3.7 | 4.9 | 5.8 |
+| `description.refresh_concepts` | 11.4 | 26.4 | 47.8 | 57.5 | 124.8 |
+| `description.refresh_communities` | 3.2 | 6.6 | 7.6 | 7.7 | 8.0 |
+
+The epoch's publication and the layout's build take 0.1 s at every size. Seconds from the seal, as medians:
+
+| Reached | under 10,000 | 10,000 to 20,000 | 20,000 to 30,000 | 30,000 to 40,000 | over 40,000 |
+|---|---:|---:|---:|---:|---:|
+| the epoch | 23 | 37 | 46 | 63 | 86 |
+| the end of the analytics run | 25 | 41 | 50 | 69 | 93 |
+| the end of the concept passports' refresh | 36 | 64 | 93 | 124 | 212 |
+| the end of the layout's build | 41 | 72 | 104 | 134 | 223 |
+
+- **Up to the run, the resolver sets the pace.** Extraction, resolution and the structural build follow one another
+  and the growth runs beside them, so the epoch waits for the longer of the two branches. Extraction holds at about
+  9 s a batch (a median of 94 chunks a second over the 62 batches that added chunks, on the remote server), while
+  resolution grows from 4 s to 71 s: for a batch's new forms it reads every earlier chunk again
+  ([03 §7.3](../ssd/services/03-entity-ssd.md#73-resolution)). The growth takes four times longer at the end than at
+  the start and stays the shorter branch. The journal does not say what inside a growth job takes that time.
+- **After the run, the concept passports do.** The community passports start when the concept passports of the epoch are
+  written, and the layout follows them. That refresh grows by the most seconds of all steps, from 11 s to 125 s, and
+  wrote 307 and 318 of the 1,200 concepts' passports after the last two batches that added chunks. So the map switches
+  to a batch's run a median of 41 s after its seal under 10,000 chunks and 223 s over 40,000, of which 130 s come after
+  the analytics run. The first version of this report gave that tail as a few seconds, which holds only for the smallest
+  corpus (16 s).
+
 ## The islands' places
 
 `moved` is the median distance the top-level communities present in two consecutive epochs travelled, as a share of
@@ -163,6 +202,52 @@ Every one of the 23 steps over 0.20 came with a change among the six largest cir
 that moved 0.05 or less: a changed order is needed for a jump and does not always make one. The frames are same-size
 captures of a fresh page each, so they line up; where an island sits in each is that run's layout. A layout that keeps
 an island's place between runs is a change in the navigation service, outside this work (issue #330).
+
+**Since then the layout keeps places** ([07 §5](../ssd/services/07-navigation-ssd.md#5-data-model-and-persistence),
+PL-194; 2026-12-29). Before the work its bar was agreed with the issue's assignee, and the owner's word on it is still
+to come: a median `moved` of 0.02 at most, and over 0.20 in at most 5 % of the steps (3 of 62). This run's step files
+were not at hand, so the rule was measured on a replay: the same set as its card loads it, 52 batches, grown, built,
+published and detected again by the product's own jobs in a database apart, one analytics run an epoch. Both rules laid
+out the same 52 runs. The rule was settled on `wiki-150`, and its widening for wedged circles on synthetic runs;
+neither was chosen by `lifelong`.
+
+| `moved` | `lifelong`, packed | `lifelong`, places kept | `wiki-150`, packed | `wiki-150`, places kept |
+|---|---:|---:|---:|---:|
+| steps | 51 | 51 | 10 | 10 |
+| median | 0.232 | **0.021** | 0.258 | 0.019 |
+| steps over 0.05 | 35 | 8 | 9 | 2 |
+| steps over 0.10 | 33 | 3 | 7 | 2 |
+| steps over 0.20 | 26 | **0** | 5 | 1 |
+| largest | 0.587 | 0.154 | 0.432 | 0.204 |
+
+- On `lifelong` the bar is met for the steps over 0.20 and missed by a hair for the median, 0.0211.
+- The median depends on where the first map happens to put its islands. With that map turned or mirrored, 24 starts that
+  are equal to the rule, it runs from 0.012 to 0.023, is 0.0176 in the middle and at most 0.02 in 17 of them; over 0.20
+  are 2 steps at most.
+- A first form of the rule, without the widening for wedged circles, had 0.0189 here and 0.0178 in the middle of the 24,
+  but one wedged pair could shrink all the islands, to a radius of 0.722 of the packed one. With it the least is 0.942.
+- The replay's packed median is five times this run's 0.046, so its steps are not this run's; the counts over 0.20 are
+  alike, 26 of 51 and 23 of 62.
+- What still moves is mostly the young map: the steps over 0.10 are epochs 3, 4 and 7 of `lifelong`, with four to six
+  islands. Island by island, 5 of 840 moves are over 0.20, against 452.
+- Circles stay as large as packed ones in the median step; at the least, a radius was 0.960 of the packed one.
+- The level-1 groups move by 0.028 and the concepts by 0.028 in the median step, against 0.229 and 0.251.
+- A layout of 1,400 circles takes 0.2 s at most, against 0.01 s.
+
+**A live load** of the `wiki-150` card into the Compose stack on the same day, by the first form of the rule: 11 epochs,
+10 maps (epoch 5 had none) of three to six islands, 9 steps. The second column packs the same top levels anew; the
+widening gives the third column too, since no circles were wedged.
+
+| `moved` | packed | places kept |
+|---|---:|---:|
+| median | 0.130 | 0.031 |
+| steps over 0.05 | 6 | 3 |
+| steps over 0.20 | 4 | 0 |
+| largest | 0.598 | 0.075 |
+| single islands over 0.20, of 40 | 13 | 0 |
+
+So few islands do not reach the bar's median either: each new one takes room from all. Over the last three steps, where
+the map no longer grew, the median island moved by 0.004 and less. A layout took 0.12 s at most.
 
 ## The run's controls
 
@@ -202,8 +287,8 @@ few concepts or groups this report quotes between two acts, will be its own.
 
 ## Left for the owner
 
-- **Islands' places.** A layout that keeps places would make the frames an animation without jumps; the numbers above
-  are its measure (issue #330).
+- **Islands' places.** Done since: the layout keeps them ([above](#the-islands-places), issue #330). This run's frames
+  were taken before it.
 - **Late topics share groups.** The grain's reference width, 246 concepts, was set in the scale rehearsal on its
   calibration graphs ([report](scale-rehearsal-experiments.md)); this map is five times as wide, with 60 topics and
   four genres, and holds about 20 domains and 60 groups. Whether a wider corpus should get a finer map is a

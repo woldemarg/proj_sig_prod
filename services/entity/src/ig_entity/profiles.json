@@ -35,6 +35,7 @@
       "threshold": 0.5,
       "max_tokens": 384,
       "max_chunk_chars": 960,
+      "mask_quotes": true,
       "failure_ratio": 0.1
     }
   },

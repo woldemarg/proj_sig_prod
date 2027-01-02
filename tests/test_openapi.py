@@ -8,13 +8,17 @@ marks `x-implemented-in` are not compared until their stage, and a security sche
 names it.
 """
 
+import datetime as dt
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import yaml
 from fastapi import FastAPI
+from ig_agent import __main__ as agent
 from ig_coordinator import api
 from ig_description import __main__ as description
 from ig_ingestion import api as ingestion
@@ -23,6 +27,7 @@ from ig_navigation import api as navigation
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
 LATER = {
+    "agent": [],
     "coordinator": [
         ("Stage 10", "get /v1/corpora/{corpus_id}/events:stream"),  # sorted as text
         ("Stage 5", "put /v1/aliases/{alias}"),
@@ -33,6 +38,7 @@ LATER = {
     "navigation": [],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
+    "agent": lambda: agent.create("postgresql://unused", dt.timedelta(1), httpx.Client(), httpx.Client(), 1, 60.0),
     "coordinator": lambda: api.create("postgresql://unused"),
     "description": lambda: description.create("postgresql://unused"),
     "ingestion": lambda: ingestion.create("postgresql://unused", Path("unused"), 4096, {"text/plain"}, 400),
@@ -40,7 +46,19 @@ APIS: dict[str, Callable[[], FastAPI]] = {
     "navigation": lambda: navigation.create("postgresql://unused", 1, 1, 1.0),
 }
 METHODS = {"get", "put", "post", "patch", "delete"}
-KEYWORDS = ("pattern", "enum", "minimum", "maximum", "minLength", "maxLength", "format", "default")
+KEYWORDS = {
+    "pattern",
+    "enum",
+    "const",
+    "minimum",
+    "maximum",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+    "format",
+    "default",
+}
 
 
 def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
@@ -49,6 +67,9 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
             _, _, kind, name = node["$ref"].split("/")
             node = doc["components"][kind][name]
         return node
+
+    def always(reduced: dict[str, Any]) -> dict[str, Any]:  # a field that is always there never takes its default
+        return {k: v for k, v in reduced.items() if k != "default"}
 
     def optional(reduced: dict[str, Any]) -> dict[str, Any]:
         return {k: v for k, v in reduced.items() if k != "nullable" and (k, v) != ("default", None)}
@@ -65,7 +86,8 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
             kept = [o for o in options if resolve(o).get("type") != "null"]
             nullable = {"nullable": len(kept) < len(options)}
             if len(kept) > 1:
-                return {"one_of": sorted(repr(shape(o)) for o in kept)} | nullable | constraints
+                shapes = sorted((shape(option) for option in kept), key=lambda one: json.dumps(one, sort_keys=True))
+                return {"one_of": shapes} | nullable | constraints
             return shape(kept[0]) | nullable | constraints
         kind = schema.get("type")
         nullable = isinstance(kind, list) and "null" in kind
@@ -79,8 +101,12 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
         if kind == "object":
             required = sorted(schema.get("required", []))
             properties = schema.get("properties", {}).items()
-            reduced["properties"] = {k: shape(v) if k in required else optional(shape(v)) for k, v in properties}
+            reduced["properties"] = {
+                k: always(shape(v)) if k in required else optional(shape(v)) for k, v in properties
+            }
             reduced["required"] = required
+            if schema.get("additionalProperties") is False:
+                reduced["closed"] = True  # an unknown key is refused
             if isinstance(schema.get("additionalProperties"), dict):
                 reduced["values"] = shape(schema["additionalProperties"])
         return reduced
@@ -125,7 +151,7 @@ def test_the_generated_openapi_equals_the_committed_contract_for_the_implemented
         assert generated["operations"][operation] == expected, operation
 
 
-@pytest.mark.parametrize("service", APIS)
+@pytest.mark.parametrize("service", sorted(path.name.split(".")[0] for path in CONTRACTS.glob("*.openapi.yaml")))
 def test_the_contract_marks_only_the_operations_of_later_stages(service: str) -> None:
     doc = yaml.safe_load((CONTRACTS / f"{service}.openapi.yaml").read_text(encoding="utf-8"))
     later = sorted(

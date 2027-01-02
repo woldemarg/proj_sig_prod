@@ -14,6 +14,7 @@ import hashlib
 import importlib.metadata
 import json
 import logging
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from typing import Annotated, Any
@@ -30,7 +31,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
-from ig_common import settings
+from ig_common import settings, tracing
 
 log = logging.getLogger("ig_common.http")
 # The codes of 10 §7 that the APIs answer with so far, and their statuses; a code joins with its first caller.
@@ -50,6 +51,8 @@ STATUS = {
     "upstream_timeout": 504,
 }
 RETRYABLE = {"rate_limited", "internal_error", "upstream_error", "dependency_unavailable", "upstream_timeout"}
+QUIET = 15.0  # seconds an event stream says nothing before it sends a comment, so that no reader's timeout ends it
+COMMENT = ":\n\n"  # a line of an event stream that is no event
 ROLES = ("reader", "curator", "operator", "admin")  # 11 §6: each role includes the ones before it
 CORPUS = r"^[a-z][a-z0-9-]{0,39}$"  # a corpus id; in a path, also an alias (10 §9)
 Conn = psycopg.Connection[dict[str, Any]]
@@ -146,10 +149,11 @@ def _utc(conn: Conn) -> None:
     conn.execute("SET TIME ZONE 'UTC'")  # timestamps in UTC (10 §9), whatever zone the session started in
 
 
-def pool(url: str, size: int, wait: float) -> ConnectionPool[Conn]:
+def pool(url: str, size: int, wait: float, prepare_threshold: int | None = 5) -> ConnectionPool[Conn]:
     """A pool of `size` connections to `url` for an API: autocommit, rows as dicts, timestamps in UTC. A request waits
-    `wait` seconds for a connection, then the database is `dependency_unavailable`."""
-    kwargs = {"autocommit": True, "row_factory": dict_row}
+    `wait` seconds for a connection, then the database is `dependency_unavailable`. A connection prepares a statement,
+    and may keep its plan, once it has run it more than `prepare_threshold` times; never if None."""
+    kwargs = {"autocommit": True, "row_factory": dict_row, "prepare_threshold": prepare_threshold}
     return ConnectionPool(
         url, min_size=1, max_size=size, timeout=wait, open=False, connection_class=Conn, kwargs=kwargs, configure=_utc
     )
@@ -176,8 +180,9 @@ def _connection(request: Request) -> Iterator[Conn]:
         yield conn
 
 
-# Routes declare the identity first: a request without one is refused before a connection opens.
-Connection = Annotated[Conn, Depends(_connection)]
+# Routes declare the identity first: a request without one is refused before a connection opens. The connection goes
+# back when the route returns, so an answer that is a stream holds none while it is read.
+Connection = Annotated[Conn, Depends(_connection, scope="function")]
 USER = APIKeyHeader(name="X-User-Id", scheme_name="userId", auto_error=False)
 USER_ROLES = APIKeyHeader(name="X-User-Roles", scheme_name="userRoles", auto_error=False)
 
@@ -254,7 +259,8 @@ def create_app(
     pool: ConnectionPool[Conn] | None = None,
 ) -> FastAPI:
     """An app with the error model, correlation ids, `/health`, `/ready` (`ready()` true, and not raising) and
-    `/metrics` (`metrics()`, the Prometheus text format). `pool` and `lifespan` are alternatives: with `pool`, the
+    `/metrics` (`metrics()`, the Prometheus text format). A route that puts a dict in `request.state.operation` has it
+    logged when it ends, one line with its status and seconds. `pool` and `lifespan` are alternatives: with `pool`, the
     app's lifespan opens it without waiting, so a process whose database is unreachable stays alive and not ready, and
     closes it."""
     if pool is not None:
@@ -265,6 +271,7 @@ def create_app(
             try:
                 yield
             finally:
+                tracing.drained(tracing.EXIT)  # here too: the signal may end the process before its `atexit`
                 pool.close()
 
     app = _App(title=title, version=version, lifespan=lifespan)
@@ -277,6 +284,7 @@ def create_app(
         except ValueError:
             correlation = str(uuid.uuid4())
         request.state.correlation_id = correlation
+        began = time.perf_counter()
         length = request.headers.get("Content-Length")
         try:
             if max_body_bytes is not None and (
@@ -291,6 +299,10 @@ def create_app(
             failed = ApiError("internal_error", "the request failed; the log has its correlation id")
             response = _answer(request, failed)
         response.headers["X-Correlation-Id"] = correlation
+        if operation := getattr(request.state, "operation", None):
+            said = operation | {"status": response.status_code, "seconds": round(time.perf_counter() - began, 3)}
+            corpus_id = request.path_params.get("corpus_id")
+            log.info("operation", extra={"operation": said, "correlation_id": correlation, "corpus_id": corpus_id})
         return response
 
     @app.exception_handler(ApiError)

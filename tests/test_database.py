@@ -33,7 +33,7 @@ def catalogue() -> list[tuple[str, str, list[str], set[str]]]:
     services = {row[1].strip("`") for row in rows} | {name for row in rows for name in re.findall(r"`(\w+)`", row[3])}
     phrases = {
         "all": services,
-        "all workers": services - {"coordinator"},  # the phrases as 10 §8 rule 6 defines them
+        "all workers": services - {"coordinator", "agent"},  # the phrases as 10 §8 rule 6 defines them
         "all downstream": {"analytics", "description", "navigation"},
     }
     result = []
@@ -180,6 +180,7 @@ def test_the_navigation_api_s_role_reads_what_navigation_reads_writes_nothing_an
     vector = "array_fill(0, ARRAY[384])::vector"
     assert allowed(db, READER, "SELECT * FROM ingestion_api.lexical_search_v1('c', 'x', 1)")
     assert allowed(db, READER, f"SELECT * FROM ingestion_api.dense_search_v1('c', {vector}, 1)")
+    assert allowed(db, READER, f"SELECT * FROM ingestion_api.dense_searches_v1('c', ARRAY[{vector}], 1)")
 
 
 def test_navigation_s_tables_hold_circles_of_concepts_and_communities_and_serve_only_a_layout_they_hold(

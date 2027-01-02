@@ -79,6 +79,14 @@ test("every file the sheet names is a file of the page, and each typeface has it
   assert.match(file("fonts/OFL.txt"), /SIL OPEN FONT LICENSE Version 1\.1/);
 });
 
+test("the table of a node's entities is laid out as a table: no rule outside the panel names its class", () => {
+  const [, name] = file("panels.mjs").match(/el\("table", null, \{ className: "(\w+)" \}/);
+  const rules = [...SHEET.matchAll(/([^{}]+)\{/g)].map((m) => m[1].replace(/\/\*.*?\*\//gs, "").trim());
+  const naming = rules.filter((rule) => new RegExp(`\\.${name}\\b`).test(rule));
+  assert.ok(naming.length);
+  assert.deepEqual(naming.filter((rule) => !rule.startsWith(`#panel .${name}`)), []);
+});
+
 // A module may set a custom property the sheet defines, as the details' width; no other style.
 test("the markup and the modules hold no image, no icon element and no inline style", () => {
   assert.doesNotMatch(file("index.html"), /<(svg|img|style)\b|\sstyle\s*=/i);

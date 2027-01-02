@@ -49,12 +49,13 @@ def test_the_process_refuses_a_value_outside_its_bounds(name: str, value: str) -
         settings.load(Settings, REQUIRED | {name: value})
 
 
-def test_the_default_profiles_name_every_kind_a_corpus_is_processed_under_and_summary_may_be_left_out() -> None:
+def test_the_default_profiles_name_every_kind_a_corpus_is_processed_under_and_two_may_be_left_out() -> None:
     assert settings.load(Settings, REQUIRED).coordinator_default_profiles == {
         pair.split("=")[0]: "p" for pair in PROCESSED.split(",")
     }
-    with_summary = REQUIRED | {"IG_COORDINATOR_DEFAULT_PROFILES": PROCESSED + ",summary=q"}
-    assert settings.load(Settings, with_summary).coordinator_default_profiles["summary"] == "q"
+    with_both = REQUIRED | {"IG_COORDINATOR_DEFAULT_PROFILES": PROCESSED + ",summary=q,agent=r"}
+    named = settings.load(Settings, with_both).coordinator_default_profiles
+    assert (named["summary"], named["agent"]) == ("q", "r")
 
 
 def ready(port: int) -> bool:

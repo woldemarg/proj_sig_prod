@@ -3,6 +3,8 @@
 // Node's WebSocket speaks the DevTools protocol.
 //
 //   IG_API_TOKEN=<token> IG_BROWSER=<browser> node tools/compose/frame.mjs <page URL> <corpus_id> <epoch> <out.png>
+//
+// `<corpus_id>` may go on with a route of the page's, `<corpus_id>/chat/<session>`: a finished chat beside the map.
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";

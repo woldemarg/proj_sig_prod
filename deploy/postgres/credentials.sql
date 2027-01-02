@@ -8,3 +8,4 @@ ALTER ROLE analytics PASSWORD :'analytics';
 ALTER ROLE description PASSWORD :'description';
 ALTER ROLE navigation PASSWORD :'navigation';
 ALTER ROLE navigation_reader PASSWORD :'navigation_reader';  -- the navigation API's
+ALTER ROLE agent PASSWORD :'agent';

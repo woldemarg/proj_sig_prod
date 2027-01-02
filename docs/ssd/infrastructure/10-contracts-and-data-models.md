@@ -24,12 +24,13 @@ Requirement keywords (MUST, SHOULD, MAY) follow RFC 2119.
 | `analytics` | Community Detection and Graph Analytics Service | [05](../services/05-analytics-ssd.md) |
 | `description` | Description and Reconciliation Service (the brief's "Model Relationship and Reconciliation Service") | [06](../services/06-description-reconciliation-ssd.md) |
 | `navigation` | Graph Navigation and Visualization Service | [07](../services/07-navigation-ssd.md) |
+| `agent` | Agent Service | [13](../services/13-agent-ssd.md) |
 | `llm-gateway` | LLM Gateway Service | [08](../services/08-llm-gateway-ssd.md) |
 | `coordinator` | Pipeline Coordinator (workflow orchestration and messaging) | [09](09-orchestration-messaging-ssd.md) |
 
 The service id is used as the PostgreSQL schema name (`llm-gateway` owns no schema; the coordinator's schema is
 `pipeline`), as the `producer` of events, as the prefix of job types and event types, and as the `service.name`
-resource attribute in telemetry.
+resource attribute in telemetry. [Proposed, PL-165] `agent` runs no job and publishes no event.
 
 ---
 
@@ -120,6 +121,7 @@ A **profile** is an immutable, content-addressed configuration of one processing
 | `passport` | `description` | passports | Tier-0 descriptions |
 | `summary` | `description` | summaries | LLM-generated descriptions |
 | `layout` | `navigation` | layouts | layout coordinates |
+| `agent` | `agent` | turns | nothing: an answer keeps the profile it was written under |
 
 Rules:
 
@@ -213,7 +215,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `profile_id` | string | yes | the bound profile of the kind given in section 5.1 |
 | `idempotency_key` | string | yes | `job_type\|corpus_id\|scope.kind:scope.id\|profile_id[\|campaign_id]`; unique |
 | `ordering_key` | string or null | yes | jobs sharing a key run one at a time, in `sequence` order, ties in enqueue order ([09 §3.1](09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)); the scheduler sets `<job_type>\|<corpus_id>`, naming the job type whose key the job shares (section 5.1); the replay jobs of a `regrow` and the job of a `reresolve` take `<job_type>\|<corpus_id>\|<campaign_id>` ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) |
-| `sequence` | bigint or null | with `ordering_key` | normally `batch_seq`; `through_change_seq` for `graph.build_structural`; the epoch for epoch-scoped jobs and the run's `based_on_epoch` for run-scoped ones; the last `batch_seq` it replays for the job of a `reresolve`; any other corpus-scoped ordered job (a timer job, a corpus-scoped `graph.publish_epoch`, the build of a `restructure`, whose `through_change_seq` is the same value) takes the key's highest sequence when it is enqueued ([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)) |
+| `sequence` | bigint or null | with `ordering_key` | normally `batch_seq`; `through_change_seq` for `graph.build_structural`; the epoch for epoch-scoped jobs and the run's `based_on_epoch` for run-scoped ones; the last `batch_seq` it replays for the job of a `reresolve`; any other corpus-scoped ordered job (a timer job, a corpus-scoped `graph.publish_epoch`, the build of a `restructure`, whose `through_change_seq` is the same value, the concept refresh of a `repassport`, whose `epoch` is) takes the key's highest sequence when it is enqueued ([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)) |
 | `status` | enum (section 4.1) | yes | |
 | `attempt` / `max_attempts` | integer | yes | |
 | `available_at` | timestamp | yes | earliest claim time (back-off) |
@@ -232,7 +234,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 |---|---|---|---|---|---|---|
 | `ingestion.process_document` | `ingestion` | `document_version` | `chunking` (the embedding profile is in `input`) | no | document registration (API); `ingestion.copy_documents` | `ingestion.document.ready.v1`; a final failure appends `ingestion.document.failed.v1` instead ([02 §7.2](../services/02-ingestion-ssd.md#72-ingestionprocess_document)) |
 | `ingestion.copy_documents` | `ingestion` | `corpus` | `chunking` | no | a `rebuild_corpus` campaign | none; the documents' own jobs report |
-| `ingestion.load_articles` | `ingestion` | `corpus` | `chunking` | no | `POST …/submissions:load` (API; [Proposed, PL-99]) | [Proposed, PL-107] `ingestion.load.completed.v1`: the titles that hold a document, those skipped, and the batches the load sealed ([02 §7.7](../services/02-ingestion-ssd.md#77-a-load-ingestionload_articles)) |
+| `ingestion.load_articles` | `ingestion` | `corpus` | `chunking` | no | `POST …/submissions:load` (API; [Proposed, PL-99]); [Proposed, PL-190] its input may name a demonstration, whose source gives the documents | [Proposed, PL-107] `ingestion.load.completed.v1`: the titles that hold a document, those skipped, and the batches the load sealed ([02 §7.7](../services/02-ingestion-ssd.md#77-a-load-ingestionload_articles)) |
 | `entity.extract` | `entity` | `batch` | `extractor` | no | `ingestion.batch.sealed.v1`; a `reextract` campaign | `entity.batch.extracted.v1` |
 | `entity.resolve` | `entity` | `batch`, or `corpus` for the one job of a `reresolve` campaign (input `cause = reresolve`) | `resolution` | yes; a `reresolve` on a key of its campaign | `entity.batch.extracted.v1`; a `reresolve` campaign | `entity.batch.resolved.v1` |
 | `entity.consolidate` | `entity` | `corpus` | `resolution` | yes (shares the `entity.resolve` key) | timer | `entity.batch.resolved.v1` with `cause = consolidation` |
@@ -241,7 +243,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `graph.consolidate_concepts` | `graph` | `corpus` | `growth` | yes (shares the `graph.grow_latent` key) | timer | `graph.latent.grown.v1` with `cause = consolidation` |
 | `graph.publish_epoch` | `graph` | `batch` or `corpus` | `growth` | yes | both graph events for a batch (the latent event alone while no `structural` profile is bound); a graph event with a `cause` other than `batch` (the epoch that closes a campaign; [09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) | `graph.epoch.published.v1` |
 | `analytics.detect_communities` | `analytics` | `epoch` | `analytics` | yes, coalesced | `graph.epoch.published.v1` (policy); `POST /v1/corpora/{corpus_id}/analytics:run` (PL-51) | `analytics.run.completed.v1` |
-| `description.refresh_concepts` | `description` | `epoch` | `passport` | yes, coalesced | `graph.epoch.published.v1` | `description.passports.updated.v1` |
+| `description.refresh_concepts` | `description` | `epoch`, or `corpus` for a `repassport` | `passport` | yes, coalesced | `graph.epoch.published.v1`; a `repassport` campaign | `description.passports.updated.v1` |
 | `description.refresh_communities` | `description` | `run` | `passport` | yes | `analytics.run.completed.v1` joined with `description.passports.updated.v1` (concepts) at or beyond the run's epoch | `description.passports.updated.v1` |
 | `description.prewarm` | `description` | `run` | `summary` | no | `description.passports.updated.v1` (community scope); [Proposed, PL-107] `ingestion.load.completed.v1`, for the newest run with community passports; either only on a settled corpus ([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)) | `description.summaries.generated.v1` |
 | `navigation.build_layout` | `navigation` | `run` | `layout` | no | `description.passports.updated.v1` (community scope) | `navigation.layout.built.v1` |
@@ -289,11 +291,11 @@ rows through the producer's read contract (section 8). Schema: [`events.schema.j
 | `graph.structural.built.v1` | `graph` | `coordinator` (join for `graph.publish_epoch`) | `batch_seq` (null unless `cause = batch`), `cause` (`batch`, `consolidation`, `threshold_sweep`, `reresolve`), `through_change_seq`, `anchors_bridging`, `names_bridging`, `comention_edges`, `structural_profile` |
 | `graph.epoch.published.v1` | `graph` | `coordinator` (triggers `analytics.detect_communities`, `description.refresh_concepts`) | `epoch`, `cause`, `through_batch_seq`, `growth_run`, `counts`, `changed_concepts`, `changed_entities` |
 | `analytics.run.completed.v1` | `analytics` | `coordinator` (first input of the join for `description.refresh_communities`) | `run_id`, `based_on_epoch`, `levels`, `communities_by_level`, `lineage` (counts per lineage event type), `analytics_profile` |
-| `description.passports.updated.v1` | `description` | `coordinator` (community scope: triggers `navigation.build_layout`, and `description.prewarm` on a settled corpus; concept scope: second input of the join for `description.refresh_communities`) | `scope` (`concepts` or `communities`), `basis` `{epoch, run_id?}` (community scope: the run and its `based_on_epoch`), `nodes_updated`, `summaries_staled`, `passport_profile`; `members_without_parts` (community scope, PL-76) |
+| `description.passports.updated.v1` | `description` | `coordinator` (community scope: triggers `navigation.build_layout`, and `description.prewarm` on a settled corpus, except as a `repassport`'s closing event, which starts nothing; concept scope: second input of the join for `description.refresh_communities`) | `scope` (`concepts` or `communities`), `basis` `{epoch, run_id?}` (community scope: the run and its `based_on_epoch`), `nodes_updated`, `summaries_staled`, `passport_profile`; `members_without_parts` (community scope, PL-76) |
 | `description.summaries.generated.v1` | `description` | `coordinator` (progress, audit) | `origin` (`prewarm` or `on_demand`), `count`, `summary_profile`; `node_refs` when there are at most 100 |
 | `navigation.layout.built.v1` | `navigation` | `coordinator` (progress, audit) | `run_id`, `levels`, `nodes`, `layout_profile` |
 | `pipeline.job.dead.v1` | `coordinator` | operators (alerting) | `job_id`, `job_type`, `scope`, `error` |
-| `pipeline.campaign.completed.v1` | `coordinator` (the read that meets the campaign's epoch event) | operators (progress, audit); it starts no job | `campaign_id`, `kind`, `jobs_succeeded`, `jobs_dead` (always 0: a campaign with a dead job is not completed) |
+| `pipeline.campaign.completed.v1` | `coordinator` (the read that meets the campaign's closing event) | operators (progress, audit); it starts no job | `campaign_id`, `kind`, `jobs_succeeded`, `jobs_dead` (always 0: a campaign with a dead job is not completed) |
 
 Every event has at least one consumer. The coordinator consumes all events for the progress view and the audit log.
 
@@ -337,9 +339,9 @@ HTTP responses wrap it as `{"error": {...}}`.
 | `conflict` | 409 | false | idempotency key reused with a different body; state transition not allowed |
 | `payload_too_large` | 413 | false | `ingestion`, `llm-gateway` |
 | `unsupported_media_type` | 415 | false | `ingestion` |
-| `rate_limited` | 429 | true (false when the chat provider reports a spend limit, PL-62) | `llm-gateway`, public APIs; carries `Retry-After` |
+| `rate_limited` | 429 | true (false when the chat provider reports a spend limit, PL-62, one that its account's owner set too, PL-180) | `llm-gateway`, public APIs; carries `Retry-After` |
 | `dependency_unavailable` | 503 | true | a required dependency is down |
-| `upstream_error` | 502 | true (false when the provider refuses the gateway's configuration: 401, 402, 403 or 404, PL-62) | `llm-gateway`: the model provider failed |
+| `upstream_error` | 502 | true (false when the provider refuses the gateway's configuration: 401, 402, 403 or 404, PL-62, or an account without credit, PL-180) | `llm-gateway`: the model provider failed |
 | `upstream_timeout` | 504 | true | `llm-gateway`; the edge proxy, when a service does not answer in time |
 | `content_rejected` | 422 | false | `llm-gateway`: a refusal, or an empty completion with no fallback left (a cut-off answer is `finish_reason = length`, PL-62); `ingestion`: unparseable document; `entity`: the failed texts of a batch exceed the extractor profile's `failure_ratio` ([03 §7.2](../services/03-entity-ssd.md#72-extraction-entityextract)); `description`: a generated summary failed validation |
 | `profile_mismatch` | 409 | false | a stored row or a model endpoint does not match the bound profile |
@@ -364,22 +366,24 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 
 | Contract | Owner | Columns (key first) | Consumers |
 |---|---|---|---|
-| `ingestion_api.documents_v1` | `ingestion` | `document_id`, `corpus_id`, `external_id`, `title`, `source_uri`, `current_version`, `state`, `metadata` | `navigation` |
+| `ingestion_api.documents_v1` | `ingestion` | `document_id`, `corpus_id`, `external_id`, `title`, `source_uri`, `current_version`, `state`, `metadata` | `description`, `navigation` |
 | `ingestion_api.chunks_v1` | `ingestion` | `chunk_id`, `corpus_id`, `document_id`, `document_version`, `section_id`, `ordinal`, `char_start`, `char_end`, `text`, `text_hash`, `lang`, `token_count`, `batch_seq`, `retired_batch_seq`, `chunking_profile` | `entity`, `graph`, `description`, `navigation` |
 | `ingestion_api.sections_v1` | `ingestion` | `section_id`, `corpus_id`, `document_id`, `document_version`, `heading_path`, `text` | `navigation`, `description` |
 | `ingestion_api.chunk_vectors_v1` | `ingestion` | `chunk_id`, `corpus_id`, `embedding_profile`, `vector` | `graph`, `description`, `navigation` |
 | `ingestion_api.batches_v1` | `ingestion` | `batch_id`, `corpus_id`, `batch_seq`, `state`, `sealed_at`, `chunks_added`, `chunks_retired` | `coordinator`, all workers |
 | `ingestion_api.batch_chunks_v1` | `ingestion` | `corpus_id`, `batch_seq`, `chunk_id`, `op` (`add` or `retire`), `position` (order of added chunks within the batch) | `entity`, `graph` |
 | `ingestion_api.lexical_search_v1(corpus_id, query, k)` | `ingestion` | → `chunk_id`, `score` | `entity` (retro-projection), `navigation` (search) |
+| `ingestion_api.lexical_match_v1(corpus_id, words)` | `ingestion` | → `chunk_id` | `navigation` (a scope's clause of words) |
 | `ingestion_api.dense_search_v1(corpus_id, vector, k)` | `ingestion` | → `chunk_id`, `cosine` | `navigation` (search) |
+| `ingestion_api.dense_searches_v1(corpus_id, vectors, k)` | `ingestion` | → `ordinal`, `chunk_id`, `cosine` | `navigation` (a search for several questions) |
 | `entity_api.entities_v1` | `entity` | `entity_id`, `corpus_id`, `canonical_form`, `label`, `status`, `redirect_to`, `resolution_profile` | `graph`, `description`, `navigation` |
-| `entity_api.forms_v1` | `entity` | `form_words`, `entity_id`, `corpus_id`, `resolution_profile` | `navigation` (question names) |
+| `entity_api.forms_v1` | `entity` | `form_words`, `entity_id`, `corpus_id`, `resolution_profile` | `navigation` (a question's names, an entity by its name) |
 | `entity_api.link_changes_v1` | `entity` | `change_seq`, `corpus_id`, `batch_seq`, `op` (`add`, `remove`, `merge`), `chunk_id`, `entity_id`, `link_type`, `label`, `score`, `resolution_profile`, `from_entity_id`, `to_entity_id` (both for `merge` only) | `graph` |
 | `graph_api.concepts_v1` | `graph` | `concept_id`, `corpus_id`, `centroid`, `member_count`, `status`, `redirect_to`, `created_batch_seq`, `updated_batch_seq` (active growth run only) | `analytics`, `description`, `navigation` |
 | `graph_api.chunk_concepts_v1` | `graph` | `chunk_id`, `concept_id`, `corpus_id`, `weight`, `activation` (a cosine or a scaled dictionary coefficient, 04 §7.2: rank and threshold on `weight`), `assigned_batch_seq` | `analytics`, `description`, `navigation` |
 | `graph_api.concept_related_v1` | `graph` | `concept_lo`, `concept_hi`, `corpus_id`, `weight` | `analytics`, `description`, `navigation` |
 | `graph_api.concept_redirects_v1` | `graph` | `from_concept_id`, `to_concept_id`, `corpus_id`, `kind` (`merge` or `split`), `epoch` (created in Stage 6, empty until consolidation writes it; PL-52) | `analytics`, `description`, `navigation` |
-| `graph_api.entity_nodes_v1` | `graph` | `entity_id`, `corpus_id`, `mention_degree`, `name_degree`, `anchor_status`, `name_status`, `specificity` | `analytics`, `description`, `navigation` |
+| `graph_api.entity_nodes_v1` | `graph` | `entity_id`, `corpus_id`, `mention_degree`, `name_degree`, `anchor_status`, `name_status`, `specificity`, `any_degree` | `analytics`, `description`, `navigation` |
 | `graph_api.chunk_entities_v1` | `graph` | `chunk_id`, `entity_id`, `link_type`, `corpus_id`, `score` | `analytics`, `description`, `navigation` |
 | `graph_api.entity_comention_v1` | `graph` | `entity_lo`, `entity_hi`, `corpus_id` | `analytics` (health report; PL-52), `navigation` |
 | `graph_api.epochs_v1` | `graph` | `epoch`, `corpus_id`, `cause`, `through_batch_seq`, `growth_run`, `structural_profile`, `published_at`, `counts`, `thresholds` | all downstream |
@@ -389,12 +393,12 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `analytics_api.communities_v1` | `analytics` | `run_id`, `community_id`, `corpus_id`, `level`, `parent_id`, `size` (concepts), `memberships` (the sum of its concepts' member counts: a chunk in several of them counts in each; PL-52), `status`, `born_run`, `last_run` (`run_id`, `parent_id`, `size` and `memberships` are null for a community with no kept run) | `description`, `navigation` |
 | `analytics_api.community_members_v1` | `analytics` | `run_id`, `concept_id`, `corpus_id`, `community_id` (level 1) | `description`, `navigation` |
 | `analytics_api.community_edges_v1` | `analytics` | `run_id`, `level`, `community_lo`, `community_hi`, `corpus_id`, `weight` | `description`, `navigation` |
-| `analytics_api.supergraph_edges_v1` | `analytics` | `run_id`, `concept_lo`, `concept_hi`, `corpus_id`, `weight`, `w_semantic`, `w_entity` | `navigation` |
+| `analytics_api.supergraph_edges_v1` | `analytics` | `run_id`, `concept_lo`, `concept_hi`, `corpus_id`, `weight`, `w_semantic`, `w_entity` | `description`, `navigation` |
 | `analytics_api.lineage_v1` | `analytics` | `run_id`, `ordinal`, `corpus_id`, `level`, `event` (`continuation`, `birth`, `expansion`, `contraction`, `merge`, `split`, `death`), `from_ids`, `to_ids`, `jaccard` | `description`, `navigation` |
 | `analytics_api.health_reports_v1` | `analytics` | `run_id`, `layer`, `marker`, `corpus_id`, `value` | `navigation` (operators) |
-| `description_api.passports_v1` | `description` | `node_ref`, `corpus_id`, `top_terms`, `top_entities`, `medoid_chunks`, `basis`, `passport_profile`, `updated_at` | `navigation` |
-| `description_api.summaries_v1` | `description` | `node_ref`, `corpus_id`, `state`, `title`, `text`, `links`, `basis`, `summary_profile`, `generated_at`, `updated_at` (stamped on every change of the row; PL-58) | `navigation` |
-| `pipeline_api.corpora_v1` | `coordinator` | `corpus_id`, `title`, `status`, `aliases` (text[]), `created_at` | all |
+| `description_api.passports_v1` | `description` | `node_ref`, `corpus_id`, `top_terms`, `top_entities`, `medoid_chunks`, `basis`, `passport_profile`, `updated_at`, `entity_profile` | `navigation` |
+| `description_api.summaries_v1` | `description` | `node_ref`, `corpus_id`, `state`, `title`, `text`, `links`, `basis`, `summary_profile`, `generated_at`, `updated_at` (stamped on every change of the row; PL-58), `sources`, `upgradable` (06 §5; PL-138) | `navigation` |
+| `pipeline_api.corpora_v1` | `coordinator` | `corpus_id`, `title`, `status`, `aliases` (text[]), `created_at` | all (`agent` reads this schema alone) |
 | `pipeline_api.profiles_v1` | `coordinator` | `profile_id`, `kind`, `name`, `config`, `created_at` | all |
 | `pipeline_api.corpus_profiles_v1` | `coordinator` | `corpus_id`, `kind`, `profile_id`, `bound_at` | all |
 | `pipeline_api.jobs_v1` | `coordinator` | `job_id`, `corpus_id`, `job_type`, `scope`, `profile_id`, `ordering_key`, `sequence`, `status`, `attempt`, `max_attempts`, `available_at`, `input`, `result`, `error`, `campaign_id`, `correlation_id`, `created_at`, `started_at`, `finished_at` | `navigation` (operators), all workers |
@@ -416,11 +420,11 @@ Rules:
    `communities_v1` also returns, once, each community whose runs were all pruned, so an old id still resolves. A
    consumer names the run it reads: the run of its job, or the run `navigation` serves. Nothing reads "the current
    run" implicitly, because that pointer can move while a job runs; `runs_v1.current` is for display.
-6. The consumers column is complete: a service reads an `*_api` schema only if a contract in it names
-   the service, and the grants of [11 §5.1](11-deployment-operations-ssd.md#51-postgresql) follow it. "All" means
-   every service; "all workers" every service but the coordinator; "all downstream" `analytics`, `description` and
-   `navigation`. `navigation` covers both its roles: the API's read-only `navigation_reader` and the layout worker's
-   `navigation` (PL-59).
+6. The consumers column is complete: a service reads an `*_api` schema only if a contract in it names the service, and
+   the grants of [11 §5.1](11-deployment-operations-ssd.md#51-postgresql) follow it. "All" means every service; "all
+   workers" every service that runs jobs: all but the coordinator and `agent`; "all downstream" `analytics`,
+   `description` and `navigation`. `navigation` covers both its roles: the API's read-only `navigation_reader` and the
+   layout worker's `navigation` (PL-59).
 
 ---
 
@@ -445,7 +449,8 @@ Endpoint tables are in the SSD of the service that exposes them: [02 §6](../ser
 [06 §6](../services/06-description-reconciliation-ssd.md#6-interfaces-and-contracts),
 [07 §6](../services/07-navigation-ssd.md#6-interfaces-and-contracts),
 [08 §6](../services/08-llm-gateway-ssd.md#6-interfaces-and-contracts),
-[09 §3](09-orchestration-messaging-ssd.md#3-interfaces).
+[09 §3](09-orchestration-messaging-ssd.md#3-interfaces),
+[13 §6](../services/13-agent-ssd.md#6-interfaces-and-contracts).
 
 ---
 
@@ -471,7 +476,7 @@ Consumers MUST ignore fields they do not know. Producers MUST NOT change the mea
 | Every event appended to the log validates against `events.schema.json` | `pipeline.publish_event` checks the envelope in every environment; the worker library validates the claimed job and the events it emits before it calls `complete_job`, when it is given a validator (tests and CI); contract tests in CI for every producer |
 | Every job input validates against `jobs.schema.json`; a job result validates as the payload of its completion event in `events.schema.json` | contract tests in CI for the owner of the job type |
 | Every `*_api` view exists with the listed columns | a schema contract test run against the migrated database in CI |
-| HTTP APIs match their endpoint tables | OpenAPI documents generated from the service code and diffed against the committed contract (`llm-gateway.openapi.yaml`, `coordinator.openapi.yaml`, `ingestion.openapi.yaml`, `navigation.openapi.yaml` and `description.openapi.yaml` are committed here; the OpenAPI document of every other HTTP API is committed at the start of the stage that introduces it, before its code). The diff covers the operations implemented so far, and the security schemes they name; an operation not yet implemented carries `x-implemented-in: <stage or milestone>` until it is |
+| HTTP APIs match their endpoint tables | OpenAPI documents generated from the service code and diffed against the committed contract (`llm-gateway.openapi.yaml`, `coordinator.openapi.yaml`, `ingestion.openapi.yaml`, `navigation.openapi.yaml`, `description.openapi.yaml` and `agent.openapi.yaml` are committed here; the OpenAPI document of every other HTTP API is committed at the start of the stage that introduces it, before its code). The diff covers the operations implemented so far, and the security schemes they name; an operation not yet implemented carries `x-implemented-in: <stage or milestone>` until it is |
 | Names used in the SSDs exist in the catalogues of this document | `node tools/check-contract-names.mjs` (in this folder's parent: [`../tools/check-contract-names.mjs`](../tools/check-contract-names.mjs)) |
 
 ---

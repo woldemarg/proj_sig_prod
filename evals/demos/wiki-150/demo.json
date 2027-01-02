@@ -1,0 +1,8 @@
+{
+  "title": "150 encyclopedia articles",
+  "about": "Articles on many subjects, fetched one after another while you watch: the first map appears after the first batch of them, and it grows as the rest arrive. A live demonstration: it needs the network, and the texts are those of the article source on that day.",
+  "corpus_id": "wiki-150",
+  "documents": 150,
+  "source": { "type": "articles", "path": "titles.txt" },
+  "entity_types": "entities.json"
+}

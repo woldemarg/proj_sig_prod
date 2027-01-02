@@ -49,7 +49,7 @@ jobs:
       - run: uv sync --all-packages --locked
       - run: uv run --no-sync pytest -m parity -rP tests/test_latent_parity.py tests/test_analytics_levels.py  # -rP: the levels' report
 
-  stack:  # the images on read-only root file systems, the edge, an upload end to end, the Stage 3 gate, the Stage 6, 7 and 9 demonstrations and the first run
+  stack:  # the images on read-only root file systems, the edge, an upload end to end, the Stage 3 gate, the Stage 6, 7 and 9 demonstrations, the first run and a turn of the agent
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:  # the base file and the first run's override, which `logs` and `down` name whatever ran last
@@ -63,7 +63,7 @@ jobs:
         run: |
           docker compose -f deploy/compose/compose.yaml up --wait --build
           curl -fsS -H "Authorization: Bearer dev-operator" http://127.0.0.1:8080/v1/corpora
-      - name: the edge, from the three contracts (11 §6)
+      - name: the edge, from the four contracts (11 §6)
         run: uv run --no-project --with httpx --with pyyaml python tools/compose/edge.py
       - name: end to end through the stack (12 Stage 1)
         run: docker compose -f deploy/compose/compose.yaml exec -T ingestion python - < tools/compose/e2e.py
@@ -76,6 +76,8 @@ jobs:
           docker compose -f deploy/compose/compose.yaml down -v
           docker compose $FILES up --wait
           uv run --no-project --with httpx python tools/compose/first_run.py
+      - name: a turn of the agent on the first run's corpus, its stream, its stored rows and a cancel (plan A5.5)
+        run: uv run --no-project --with httpx python tools/compose/agent.py
       - name: the services' logs
         if: failure()
         run: docker compose $FILES logs

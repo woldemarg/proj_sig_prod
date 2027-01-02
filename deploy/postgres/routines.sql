@@ -30,15 +30,84 @@ CREATE OR REPLACE FUNCTION ingestion_api.dense_search_v1(corpus_id text, vector 
  LANGUAGE sql
  STABLE STRICT
 BEGIN ATOMIC
- SELECT v.chunk_id,
-     ((1)::double precision - (v.vector <=> dense_search_v1.vector))
-    FROM ((ingestion_api.chunk_vectors_v1 v
-      JOIN ingestion_api.chunks_v1 c ON (((c.corpus_id = v.corpus_id) AND (c.chunk_id = v.chunk_id))))
-      JOIN pipeline_api.corpus_profiles_v1 p ON (((p.corpus_id = v.corpus_id) AND (p.kind = 'embedding'::text) AND (p.profile_id = v.embedding_profile))))
-   WHERE ((v.corpus_id = dense_search_v1.corpus_id) AND (c.batch_seq IS NOT NULL) AND (c.retired_batch_seq IS NULL))
-   ORDER BY (v.vector <=> dense_search_v1.vector), v.chunk_id
+ SELECT d.chunk_id,
+     ((1)::double precision - d.distance)
+    FROM ( SELECT v.chunk_id,
+             (v.vector <=> dense_search_v1.vector) AS distance
+            FROM ((ingestion_api.chunk_vectors_v1 v
+              JOIN ingestion_api.chunks_v1 c ON (((c.corpus_id = v.corpus_id) AND (c.chunk_id = v.chunk_id))))
+              JOIN pipeline_api.corpus_profiles_v1 p ON (((p.corpus_id = v.corpus_id) AND (p.kind = 'embedding'::text) AND (p.profile_id = v.embedding_profile))))
+           WHERE ((v.corpus_id = dense_search_v1.corpus_id) AND (c.batch_seq IS NOT NULL) AND (c.retired_batch_seq IS NULL))
+          OFFSET 0) d
+   ORDER BY d.distance, d.chunk_id
   LIMIT dense_search_v1.k;
 END;
+
+CREATE OR REPLACE FUNCTION ingestion_api.dense_searches_v1(corpus_id text, vectors vector[], k integer)
+ RETURNS TABLE(ordinal integer, chunk_id bigint, cosine double precision)
+ LANGUAGE sql
+ STABLE STRICT
+BEGIN ATOMIC
+ SELECT r.ordinal,
+     r.chunk_id,
+     ((1)::double precision - r.distance)
+    FROM ( SELECT d.ordinal,
+             v.chunk_id,
+             d.distance,
+             row_number() OVER (PARTITION BY d.ordinal ORDER BY d.distance, v.chunk_id) AS place
+            FROM (( SELECT v_1.chunk_id,
+                     subvector(v_1.vector, 1, 16000) AS vector
+                    FROM ((ingestion_api.chunk_vectors_v1 v_1
+                      JOIN ingestion_api.chunks_v1 c ON (((c.corpus_id = v_1.corpus_id) AND (c.chunk_id = v_1.chunk_id))))
+                      JOIN pipeline_api.corpus_profiles_v1 p ON (((p.corpus_id = v_1.corpus_id) AND (p.kind = 'embedding'::text) AND (p.profile_id = v_1.embedding_profile))))
+                   WHERE ((v_1.corpus_id = dense_searches_v1.corpus_id) AND (c.batch_seq IS NOT NULL) AND (c.retired_batch_seq IS NULL))
+                  OFFSET 0) v
+              CROSS JOIN LATERAL ( SELECT (q.ordinal)::integer AS ordinal,
+                     (v.vector <=> q.vector) AS distance
+                    FROM unnest(dense_searches_v1.vectors) WITH ORDINALITY q(vector, ordinal)
+                   WHERE (q.vector IS NOT NULL)
+                  OFFSET 0) d)) r
+   WHERE (r.place <= dense_searches_v1.k);
+END;
+
+CREATE OR REPLACE FUNCTION ingestion_api.lexical_match_v1(corpus_id text, words text[])
+ RETURNS TABLE(chunk_id bigint)
+ LANGUAGE plpgsql
+ STABLE STRICT SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET jit TO 'off'
+AS $function$
+DECLARE
+    asked tsquery := (
+        SELECT string_agg('(' || i.phrase || ')'
+                          || CASE WHEN i.lexemes > 1
+                                  THEN ' | ' || array_to_tsvector(ARRAY[lower(w.word)])::text || ':*' ELSE '' END,
+                          ' | ')::tsquery
+        FROM unnest(words) AS w (word) CROSS JOIN LATERAL (
+            SELECT string_agg(
+                       coalesce(' <' || l.place - l.before || '> ', '') || '(' || array_to_tsvector(ARRAY[l.lexeme])::text
+                           || CASE WHEN l.place = l.last
+                                       OR length(l.lexeme) > length(l.final) AND right(lower(w.word), length(l.lexeme)) = l.lexeme
+                                   THEN ':*' ELSE '' END
+                           || CASE WHEN l.place = l.last AND l.lexeme ~ '^-[0-9]'
+                                   THEN ' | ' || array_to_tsvector(ARRAY[substr(l.lexeme, 2) || '.'])::text || ':*' ELSE '' END
+                           || ')',
+                       '' ORDER BY l.place) AS phrase, count(*) AS lexemes
+            FROM (SELECT t.lexeme, p.place, lag(p.place) OVER (ORDER BY p.place) AS before,
+                         max(p.place) OVER () AS last, first_value(t.lexeme) OVER (ORDER BY p.place DESC) AS final
+                  FROM unnest(to_tsvector('simple', ' ' || w.word)) t CROSS JOIN unnest(t.positions) AS p (place)) l
+        ) i
+    );
+BEGIN
+    IF asked IS NULL THEN
+        RETURN;
+    END IF;
+    RETURN QUERY EXECUTE $statement$
+        SELECT c.chunk_id FROM ingestion.chunks c
+        WHERE c.corpus_id = $1 AND c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL AND c.lexemes @@ $2
+    $statement$ USING corpus_id, asked;
+END
+$function$;
 
 CREATE OR REPLACE FUNCTION ingestion_api.lexical_search_v1(corpus_id text, query text, k integer)
  RETURNS TABLE(chunk_id bigint, score double precision)

@@ -36,6 +36,7 @@ flowchart TB
         INGA["ingestion-api"]
         COORD["coordinator"]
         DESA["description-api"]
+        AGA["agent-api"]
         GW["llm-gateway"]
     end
 
@@ -43,6 +44,7 @@ flowchart TB
         INGW["ingestion-worker"]
         ENTR["entity-resolver"]
         GRL["graph-latent"]
+        GRE["graph-epochs"]
         GRS["graph-structural"]
         ANW["analytics-worker"]
         DESW["description-worker"]
@@ -56,7 +58,7 @@ flowchart TB
     end
 
     subgraph data["Data"]
-        PG[("PostgreSQL<br/>schemas: ingestion, entity, graph,<br/>analytics, description, navigation, pipeline")]
+        PG[("PostgreSQL<br/>schemas: ingestion, entity, graph,<br/>analytics, description, navigation, agent, pipeline")]
         BLOB[("Blob store<br/>source files, parsed text")]
     end
 
@@ -67,6 +69,9 @@ flowchart TB
     RP --> NAV
     RP --> INGA
     RP --> COORD
+    RP --> AGA
+    AGA --> NAV
+    AGA --> GW
     NAV --> DESA
     NAV --> GW
     DESA --> GW
@@ -86,10 +91,10 @@ flowchart TB
 
 | Deployable | Kind | State | Scaling unit | Needs GPU |
 |---|---|---|---|---|
-| `ingestion-api`, `navigation-api`, `description-api`, `coordinator`, `llm-gateway` | online | none | replicas | no |
+| `ingestion-api`, `navigation-api`, `description-api`, `agent-api`, `coordinator`, `llm-gateway` | online | none | replicas | no |
 | `ingestion-worker`, `description-worker` | worker | none | replicas | no |
 | `entity-extractor` | worker | none (model weights in a cache volume) | one replica per GPU | yes |
-| `entity-resolver`, `graph-latent` (also publishes epochs), `graph-structural` | worker, serial per corpus | in the database (`graph-latent` caches centroids in memory from Stage 5) | replicas only help with several corpora | no |
+| `entity-resolver`, `graph-latent`, `graph-epochs` (publishes epochs), `graph-structural` | worker, serial per corpus | in the database (`graph-latent` caches centroids in memory from Stage 5) | replicas only help with several corpora | no |
 | `analytics-worker`, `navigation-layout` | worker, memory-bound | none between jobs | one | no |
 | Model servers | external to this repository | model weights | by the server's own means | yes |
 | PostgreSQL | data | all durable state | vertical first; read replica for `navigation-api` when measured load asks for it | no |
@@ -97,12 +102,19 @@ flowchart TB
 
 Only the reverse proxy is reachable from outside. `description-api` and `llm-gateway` are internal.
 
+[Proposed, PL-165] The ninth service, the agent ([13](../services/13-agent-ssd.md)), has one online deployable,
+`agent-api`, in a container of its own. Users reach it through the reverse proxy; it keeps its state in the schema
+`agent` of the same PostgreSQL, reads the graph through `navigation-api` and asks its model through `llm-gateway`, and
+reaches no model server and no blob store. A process that stops leaves its running turns to their leases: they read as
+failed, and their readers ask again. A second deployable of the same service, a server that offers the graph tools to
+outside agents, is foreseen later (section 6.1 of the agent's [Toolset](../../agent/01-toolset-ssd.md)).
+
 ### 2.1 Reference packaging
 
 | Stage of the roadmap | Packaging | Why |
 |---|---|---|
 | Stages 0–4, and Stages 6–9 on the M-demo path before Stage 5 ([12 §2](../12-implementation-roadmap.md#2-stages-at-a-glance)) | a single node; one container image per service; the deployables of one service run in one container, [Proposed] as threads of one process (table below); PostgreSQL and a volume as blob store on the same node | proves contracts and parity with the fewest moving parts |
-| Stage 5 onwards | `entity-extractor` on GPU nodes of its own | the extractor is the longest GPU job |
+| Stage 5 onwards | `entity-extractor` on GPU nodes of its own; [Proposed, PL-132] on the single node the open models already run on servers of their own where an address names one, the recommended placement | the extractor is the longest GPU job |
 | Stage 8 onwards | `llm-gateway` and model servers deployed and scaled separately | provider independence |
 | Stage 10 | the production platform chosen by the operator (O-4) | — |
 
@@ -118,16 +130,19 @@ deployables run as threads of one process, selected by an entry-point flag; no p
 | `llm-gateway` | the gateway | routes to a model server on the node or to an endpoint allowed by L-5 |
 | `ingestion` | `ingestion-api`, `ingestion-worker` | blob store: a named volume |
 | `entity` | `entity-extractor`, `entity-resolver` | `IG_ENTITY_DEVICE` = `cuda` or `cpu` |
-| `graph` | `graph-latent`, `graph-structural` | |
+| `graph` | `graph-latent`, `graph-epochs`, `graph-structural` | |
 | `analytics` | `analytics-worker` | from Stage 6; its own memory limit |
 | `description` | `description-worker`, `description-api` | from Stage 7 (the worker); `description-api` from Stage 8 |
 | `navigation` | `navigation-api`, `navigation-layout` | [Proposed, PL-59] from Stage 9 the API runs under the read-only role `navigation_reader` and the layout worker thread under `navigation`, each with its own database address; before it the API alone, under `navigation` ([07 §9](../services/07-navigation-ssd.md#9-deployment-and-configuration)) |
+| `agent` | `agent-api` | [Proposed, PL-165] no port published; ready without navigation or the gateway |
 | model server | embeddings; chat from Stage 8 | external to this repository ([Proposed, PL-96] amended for the single node by `embeddings` below); optional when the gateway routes to an existing endpoint; on the M-demo path chat is a hosted provider's (section 6, Models; PL-62) |
 | `model-init` | lays the model files out in the `models` volume and verifies them, then exits | [Proposed, PL-96] the override of real models only (below); from the `ig-common` image |
+| `mlflow` | what a chat model was given and what it answered (section 7) | [Proposed, PL-195] the override `tracing.yaml` only; the published image, which runs as root, with the rest of the services' hardening; SQLite on the volume `mlflow`; the page on the loopback, without a sign-in; no service waits for it |
 | `embeddings` | the gateway package's embeddings server ([08 §9](../services/08-llm-gateway-ssd.md#9-deployment-and-configuration)) | [Proposed, PL-96] the override of real models only; on the internal `models` network; the GPU |
 
-Telemetry on a single node: JSON logs to standard output and `/metrics` on every process; the collector and its back
-ends (section 7) are added where the environment has them.
+Telemetry on a single node: JSON logs to standard output and `/metrics` on every process; [Proposed, PL-195] with a chat
+provider, the traces of its calls in MLflow; the collector and its back ends (section 7) are added where the environment
+has them.
 
 [Proposed] In the Compose project's base file the gateway's stub is the only model server; from Stage 8 it also
 answers the chat of the `summary` route (PL-62). The Stage 4 retrieval
@@ -186,7 +201,7 @@ stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; rea
   placement, which the sample's comments ask the operator to set; the sample leaves both empty, because a server that
   checks no caller makes its address the key to it. A model's texts then leave the deployment for its server. The
   gateway sends the Qwen3 server `IG_EMBEDDER_KEY` as its bearer token (`local` when empty, which a server that checks
-  no caller ignores); [Proposed, PL-135] the entity service sends the GLiNER server `IG_EXTRACTOR_KEY` the same
+  no caller ignores); [Proposed, PL-210] the entity service sends the GLiNER server `IG_EXTRACTOR_KEY` the same
   way, and no credential when it is empty.
 - **One model image** runs the model processes in the stack: the gateway's and the entity service's packages with
   their model extras (`local`, `model`), from the one `Dockerfile` by build arguments, under one image name; every
@@ -196,12 +211,17 @@ stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; rea
   host's GPU. The embeddings server is on the
   internal `models` network only, which has no route out; the entity process stays on its database's network.
 - **The gateway** mounts the routes file of the embedder `IG_EMBEDDER` names, `gateway.qwen3.json` ([Proposed,
-  PL-132] the default) or `gateway.gemini.json` (Vertex AI), or the file's `-chat` twin when the chat provider's
-  key is set ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's
-  substitution, the key's in the form that reads an empty value as unset (`${IG_ANTHROPIC_API_KEY:+…}`), because a
-  copied sample leaves the key's line empty. The same substitutions name the embedder's embedding and growth profiles
-  and add `summary=default` to the deployment's default profiles
+  PL-132] the default) or `gateway.gemini.json` (Vertex AI), or [Proposed, PL-188] the file's twin of the chat provider
+  that `IG_CHAT_PROVIDER` names, `-anthropic` or `-openrouter`
+  ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's substitution, in the
+  form that reads an empty value as unset (`${IG_CHAT_PROVIDER:+…}`), because a copied sample leaves the line empty. A
+  key alone chooses nothing, so both providers' may be set. The same substitutions name the embedder's embedding and
+  growth profiles and, with a chat provider, add `summary=default` and `agent=` the profile `IG_AGENT_PROFILE` names
+  (`window-200k` unless set) to the deployment's default profiles
   ([09 §3.2](09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
+  `scripts/stack.py up` reads the switch before anything starts: a provider that it does not know, or one whose key is
+  empty, stops it; a key under an empty switch, and a profile larger than the window, are said and stop nothing. A start
+  by `docker compose` alone with a mistaken name stops at the gateway.
   [Proposed, PL-117] One more, `IG_EXTRACTOR` (`multilingual` unless set, or `parity`), names both the default
   `extractor` and the model the entity process holds, so the stack binds only the extractor it runs; a corpus bound
   to the other one is served after the variable is changed and the project brought up again. A batch it received
@@ -242,7 +262,9 @@ standard library of Python 3.9 or newer alone. `up` copies `env.sample` to `.env
 base file with `models.yaml`. When a model runs in the stack, it asks a container for the GPU and adds `cpu.yaml`
 where there is none; a host whose own GPU Docker does not reach stops the start, so the processor is never a silent
 fallback. It fetches the model files that `models/` lacks, each checked against the manifest's SHA-256, then builds,
-starts and waits. `--cpu` forces the processor and `--stub` takes the base file alone. Any other command (`down`,
+starts and waits. `--cpu` forces the processor and `--stub` takes the base file alone. [Proposed, PL-195] With a chat
+provider it adds `tracing.yaml` and prints MLflow's address; `IG_TRACE_DAYS=0` leaves the file out, the next `up` then
+removes the container and keeps its volume, and a value the services would refuse stops the start. Any other command (`down`,
 `ps`, `logs`) goes to Compose by the project's name, which finds the containers and volumes without the files. The
 Compose files do not depend on the script, and `ci` does not use it.
 
@@ -273,15 +295,20 @@ service, installed only where it runs (its GPU image, the project's model image,
 profile pins the model's revision, and its files are read offline from a local cache, never fetched at run time
 (PL-28; [03 §3.1](../services/03-entity-ssd.md#31-extractor-profile)).
 
-[Proposed, PL-62] Chat in `dev` and `ci` is the gateway stub's; no test calls a provider. A run with the hosted chat
-provider uses the model override with the provider's key set (section 2.1). The provider's block is environment variables, as in
-the reference project: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` (default `claude-haiku-5-5`) and
-`IG_ANTHROPIC_BASE_URL`; Vertex AI's are `IG_VERTEX_PROJECT`, `IG_VERTEX_LOCATION` and `IG_VERTEX_CREDENTIALS`
-(PL-109). They are kept in a `.env` file that is never committed, reach Compose through `--env-file`,
-and are named in the gateway's `environment` by the override file, since an environment file alone only feeds
-Compose's substitution. They reach the gateway and no other container; the gateway's diagnostics leave the key out,
-as every secret (section 4), and no tool prints it. `env.sample`, at the repository's root, documents every variable
-the Compose files read, the override files' included, without a secret value; a test holds it to the Compose files.
+[Proposed, PL-62] Chat in `dev` and `ci` is the gateway stub's; no test calls a provider. A run with a hosted chat
+provider uses the model override with [Proposed, PL-188] `IG_CHAT_PROVIDER` naming it and its key set (section 2.1). A
+provider's block is environment variables, as in the reference project: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL`
+(default `claude-haiku-5-5`) and `IG_ANTHROPIC_BASE_URL`; [Proposed, PL-188] `IG_OPENROUTER_API_KEY`,
+`IG_OPENROUTER_MODEL` (default `google/gemma-4-26b-a4b-it`), `IG_OPENROUTER_BASE_URL` and `IG_OPENROUTER_HOSTS`, the
+hosts that may serve the model, empty for whichever the provider picks; Vertex AI's are `IG_VERTEX_PROJECT`, `IG_VERTEX_LOCATION` and `IG_VERTEX_CREDENTIALS` (PL-109).
+[Proposed, PL-165] The agent's model at the chat provider is `IG_AGENT_MODEL`, the summaries' unless set, and
+`IG_AGENT_CONTEXT_TOKENS` (200,000) states its window to the callers of the route `agent`; [Proposed, PL-188]
+`IG_AGENT_PROFILE` names the profile of a new corpus, which has to fit that window. They are kept in a `.env`
+file that is never committed, reach Compose through `--env-file`, and are named in the gateway's `environment` by the
+override file, since an environment file alone only feeds Compose's substitution. The providers' reach the gateway and no other
+container; the gateway's diagnostics leave the key out, as every secret (section 4), and no tool prints it.
+`env.sample`, at the repository's root, documents every variable the Compose files read, the override files' included,
+without a secret value; a test holds it to the Compose files.
 
 [Proposed, PL-103] M-run replaces the live runs' override file with the model override, and removes with it what only
 the host-run path and finished stages used: the live runs' override and routes files, the host tools of embedding
@@ -331,6 +358,11 @@ Conventions:
   `model-init`'s own: `IG_MODEL_SOURCE` (the mounted directory), `IG_MODEL_STORE` (the volume) and
   `IG_MODEL_MANIFEST`, and [Proposed, PL-120, PL-122] `IG_MODEL_EMBEDDER` and `IG_MODEL_EXTRACTOR` (`remote` where
   `IG_EMBEDDER_URL` or `IG_EXTRACTOR_URL` has an address, section 2.1; blank, `local`).
+- [Proposed, PL-195] A service that calls a chat model, `agent` or `description`, reads where its traces go,
+  `IG_MLFLOW_URL`, and for how many days they are kept, `IG_TRACE_DAYS` (0 to 3650; 14 unless set). Without the address,
+  which `tracing.yaml` alone sets, or with 0 days it traces nothing. A deployment sets the days, for both services at
+  once, and `IG_MLFLOW_PORT`, the page's port on the loopback (8090). MLflow's own settings are the module's
+  (`ig_common.tracing`), not a deployment's.
 - [Existing] The prototype reads a root `.env` with `V4_*` and engine keys (lac: `v4_entity_bridges/settings.py`). Those
   keys become profile parameters, not environment variables: they decide the content of the graph.
 
@@ -342,8 +374,8 @@ Conventions:
 
 | Topic | Requirement |
 |---|---|
-| Version and extensions | [Intended] the proposal targets PostgreSQL 16 to 18 with a vector extension and a BM25 extension. The vector extension must offer exact search and an approximate index. No BM25 extension is used: lexical search scores BM25 in SQL over the built-in full-text index (O-3 in [01 §16](../01-target-architecture.md#16-open-questions), decided 2026-12-07). The deployment therefore needs the vector extension only. |
-| Schemas and roles | per service: one schema, one `*_api` schema, a migration role and a runtime role. The migration role owns both schemas and every object in them and applies the service's migrations. The runtime role has usage on them and the data rights its process needs, `SELECT` on the `*_api` schemas it is entitled to read, and `EXECUTE` on the `pipeline` functions. Views in `*_api` run with their owner's rights, so a consumer needs no right on the underlying tables. [Proposed] The runtime role is named after its service, and `navigation-api` adds a read-only role from Stage 9 (section 6); the coordinator's schemas are `pipeline` and `pipeline_api`. The migration role is `<service>_migrator`, cannot log in and holds the rights of its runtime role, so its views can read the contracts its service consumes. The `*_api` schemas a role reads are those whose contracts list it as a consumer in [10 §8](10-contracts-and-data-models.md#8-read-contracts). Every runtime role may read the migration ledger `public.schema_migrations`, which readiness checks ([09 §10](09-orchestration-messaging-ssd.md#10-deployment-and-configuration)). |
+| Version and extensions | [Intended] the proposal targets PostgreSQL 16 to 18 with a vector extension and a BM25 extension. [Proposed, PL-151] PostgreSQL 17 at least, the version that Compose and CI pin: `navigation` compares names in lower case under its built-in collation `pg_c_utf8`, which 16 does not have, so that a letter's case is the same on every host. The vector extension must offer exact search and an approximate index. No BM25 extension is used: lexical search scores BM25 in SQL over the built-in full-text index (O-3 in [01 §16](../01-target-architecture.md#16-open-questions), decided 2026-12-07). The deployment therefore needs the vector extension only. |
+| Schemas and roles | per service: one schema, one `*_api` schema, a migration role and a runtime role. The migration role owns both schemas and every object in them and applies the service's migrations. The runtime role has usage on them and the data rights its process needs, `SELECT` on the `*_api` schemas it is entitled to read, and `EXECUTE` on the `pipeline` functions that [09 §3.1](09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service) gives it. Views in `*_api` run with their owner's rights, so a consumer needs no right on the underlying tables. [Proposed] The runtime role is named after its service, and `navigation-api` adds a read-only role from Stage 9 (section 6); the coordinator's schemas are `pipeline` and `pipeline_api`. The migration role is `<service>_migrator`, cannot log in and holds the rights of its runtime role, so its views can read the contracts its service consumes. The `*_api` schemas a role reads are those whose contracts list it as a consumer in [10 §8](10-contracts-and-data-models.md#8-read-contracts). Every runtime role may read the migration ledger `public.schema_migrations`, which readiness checks ([09 §10](09-orchestration-messaging-ssd.md#10-deployment-and-configuration)). |
 | Migrations | each service ships versioned, forward-only migrations for its own schema, applied by its migration role before the new version starts. [Proposed] The migrations of all services form one sequence, because a view of one service may read another's contract: each file names its service and runs as that service's migration role; the first, run by the cluster administrator, creates the roles and schemas. An applied file never changes. A change to an `*_api` view follows the compatibility rules of [10 §10](10-contracts-and-data-models.md#10-versioning-and-compatibility). |
 | Partitioning | the tables that grow with the corpus are partitioned by corpus; per-run tables by run. A corpus or a run is dropped as a partition, not deleted row by row. Keys of a partitioned table include its partition key. [Proposed] Until the first operation that drops or replaces a corpus (Stage 5), each table partitioned by corpus has one default partition, created by its migration; per-corpus partitions, and how they are created, arrive with that operation. The analytics service's per-run tables are plain until Stage 5 (next row). |
 | Analytics runs | [Proposed, PL-54] Until Stage 5 the per-run tables of `analytics` are not partitioned: a partition per run needs DDL at run time, which Stage 5 brings for ingestion too. A run's write transaction keeps the `IG_ANALYTICS_KEEP_RUNS` earlier runs (default 3) and deletes the rows of older ones with `DELETE`; `communities` and `lineage` keep every row. Partitions by run arrive with Stage 5, when a run's rows are too many to delete in the write. A run has no time limit before Stage 5 measures run time; the export's statement timeout bounds its one read, and the computation holds no transaction ([05 §9](../services/05-analytics-ssd.md#9-deployment-and-configuration)). |
@@ -371,6 +403,17 @@ files of the models that run in the stack only, and none with both on remote ser
 from that directory and holds no corpus data; removing it costs one copy at the next start. The directory is the
 deployment's input, not the repository's, and is never committed or copied into an image.
 
+### 5.5 Traces
+
+[Proposed, PL-195] The volume `mlflow` holds the traces of section 7: a SQLite file with its write-ahead log on, so that
+a reader of a long trace does not hold up a write. It holds text of the corpora and is no system of record: nothing reads
+it but its page, and losing it loses no result. Each service deletes the traces of its own project once they are
+`IG_TRACE_DAYS` old, at its start and then every hour, a hundred at a call; each deletion that fails is told in the log
+and tried again at the next hour. The file's space is used again. What is deleted elsewhere, a session of the agent or a
+description, stays in its trace until that age. **Once tracing is switched off, no service deletes by age**: what was
+written stays in the volume until the volume is removed, by itself (`docker volume rm <project>_mlflow`, after an `up`
+without `tracing.yaml`) or with the stack's others by `down -v`.
+
 ---
 
 ## 6. Security
@@ -382,9 +425,9 @@ deployment's input, not the repository's, and is never committed or copied into 
 | Document-level access | not in this version: the owner decided on 2026-12-06 for corpus-level access only, so a role holds for a whole corpus (C-1 in [10 §12](10-contracts-and-data-models.md#12-open-questions); PL-37). If a later version needs it, every read contract that returns chunk content gains a filter, and communities and summaries that mix documents of different readers need a policy of their own. This is the largest unpriced requirement in the design. |
 | Service to service | `Authorization: Bearer <service token>` with `X-Caller`; tokens are per service and per environment. Mutual TLS between services is the later hardening step on a cluster. |
 | Database | per-service roles as in section 5.1; no shared superuser at run time; `navigation-api` uses a read-only role (`SELECT` on its own schema and on `*_api`); `navigation-layout` is the writer of the `navigation` schema. [Proposed] The read-only role, `navigation_reader`, arrives with the first table of that schema (Stage 9), with `EXECUTE` on the search functions navigation calls; until then `navigation-api` uses the `navigation` role, which owns no table (PL-34, PL-59). Invariant 7 of [01 §15](../01-target-architecture.md#15-invariants) is enforced by grants, not by convention. |
-| Network | only the proxy is exposed; in the Compose project, for development, PostgreSQL is published on loopback too. Workers have no inbound ports except health and metrics. Only `llm-gateway` may reach model endpoints; only `entity-extractor` may reach the model cache ([Proposed, PL-96] amended below: the embeddings server too). No component needs general outbound internet access at run time; the gateway reaches a hosted chat provider's endpoint where L-5 allows one (PL-62). [Proposed, PL-96, PL-99] On the single node the model cache is the `models` volume, which the extractor and the embeddings server mount read-only; the embeddings server is on the internal `models` network with the gateway alone; the ingestion process reaches the article source of a load (`IG_INGESTION_SOURCE_URL`), the one other outbound address. [Proposed, PL-120, PL-122] With an extractor address (`IG_EXTRACTOR_URL`) the entity process reaches that GLiNER server, another outbound address and not behind the gateway until L5; with an embedder address (`IG_EMBEDDER_URL`) the gateway reaches that Qwen3 server, as it reaches Vertex AI (section 2.1) |
-| Data protection | corpus text appears in: `ingestion` tables, the blob store, `description` summaries, and API responses. It must not appear in logs, metrics, traces, job inputs, events or error messages ([10 §7](10-contracts-and-data-models.md#7-error-model)). Encryption at rest is the platform's. |
-| Models | [Intended] the proposal assumes on-premises models. Whether a hosted provider may receive corpus text is the owner's decision (L-5 in [08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions)). Decided by the owner for chat on 2026-12-07 (L-2 and L-5; PL-62): summaries are generated by Claude Haiku through the Anthropic API, behind the gateway, so a summary's context, chunk text among it, leaves the deployment for the provider. For embeddings and entity extraction, [Proposed, PL-132] the owner decided on 2026-12-20 that the recommended placement sends their texts to the operator's own servers of the two open models (in the stack they stay local), and only `gemini` (PL-109) sends texts to a third party's embeddings. A corpus whose text may not leave binds no `summary` profile and keeps its passports. The provider's key is a secret of the gateway alone (section 3). Model weights are pulled once into a verified cache; workers do not download at run time. [Proposed, PL-96] On the single node the user fetches them before deployment and `model-init` verifies them against the manifest (section 2.1); without the key, no text leaves the deployment for a model. [Proposed, PL-120, PL-122] A model with an address sends its texts to that server: entity extraction with `IG_EXTRACTOR_URL`, Qwen3's embeddings with `IG_EMBEDDER_URL`; only both addresses empty with `IG_EMBEDDER=qwen3` and no chat key keeps every text inside |
+| Network | only the proxy is exposed; in the Compose project, for development, PostgreSQL is published on loopback too, [Proposed, PL-195] and so is MLflow's page, which asks nobody to sign in: who reaches the host's loopback reads every trace. Workers have no inbound ports except health and metrics. Only `llm-gateway` may reach model endpoints; only `entity-extractor` may reach the model cache ([Proposed, PL-96] amended below: the embeddings server too). No component needs general outbound internet access at run time; the gateway reaches a hosted chat provider's endpoint where L-5 allows one (PL-62). [Proposed, PL-96, PL-99] On the single node the model cache is the `models` volume, which the extractor and the embeddings server mount read-only; the embeddings server is on the internal `models` network with the gateway alone; the ingestion process reaches the article source of a load (`IG_INGESTION_SOURCE_URL`), the one other outbound address. [Proposed, PL-120, PL-122] With an extractor address (`IG_EXTRACTOR_URL`) the entity process reaches that GLiNER server, another outbound address and not behind the gateway until L5; with an embedder address (`IG_EMBEDDER_URL`) the gateway reaches that Qwen3 server, as it reaches Vertex AI (section 2.1) |
+| Data protection | corpus text appears in: `ingestion` tables, the blob store, `description` summaries, and API responses; [Proposed, PL-195] and, where a chat model is traced, in the stack's own trace store, whole (the owner, 2026-12-29: of every corpus, for 14 days; section 5.5). It must not appear in logs, metrics, job inputs, events or error messages ([10 §7](10-contracts-and-data-models.md#7-error-model)). Encryption at rest is the platform's. |
+| Models | [Intended] the proposal assumes on-premises models. Whether a hosted provider may receive corpus text is the owner's decision (L-5 in [08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions)). Decided by the owner for chat on 2026-12-07 (L-2 and L-5; PL-62): summaries are generated by Claude Haiku through the Anthropic API, behind the gateway, so a summary's context, chunk text among it, leaves the deployment for the provider. For embeddings and entity extraction, [Proposed, PL-132] the owner decided on 2026-12-20 that the recommended placement sends their texts to the operator's own servers of the two open models (in the stack they stay local), and only `gemini` (PL-109) sends texts to a third party's embeddings. A corpus whose text may not leave binds no `summary` profile and keeps its passports, nor an `agent` one, whose turns send the provider every passage they read (PL-165). [Proposed, PL-188] Under `IG_CHAT_PROVIDER=openrouter` the same texts go to that router and to the host of the model it passes them on to; `IG_OPENROUTER_HOSTS` keeps them to the hosts that the operator names. The provider's key is a secret of the gateway alone (section 3). Model weights are pulled once into a verified cache; workers do not download at run time. [Proposed, PL-96] On the single node the user fetches them before deployment and `model-init` verifies them against the manifest (section 2.1); without a chat provider, no text leaves the deployment for a model. [Proposed, PL-120, PL-122] A model with an address sends its texts to that server: entity extraction with `IG_EXTRACTOR_URL`, Qwen3's embeddings with `IG_EMBEDDER_URL`; only both addresses empty with `IG_EMBEDDER=qwen3` and no chat provider keeps every text inside |
 | Untrusted content | uploaded files are parsed in the worker with size and type limits; parsed text is data, never instructions: it is delimited in prompts ([06 §4](../services/06-description-reconciliation-ssd.md#4-non-functional-requirements)) and rendered as plain text by the web application, under a content security policy without inline script (PL-61). |
 | Supply chain | pinned dependencies and base images; images scanned in CI; containers run as non-root with a read-only root file system where the process allows it. |
 | Audit | the event log records every pipeline action with its correlation id; operator actions through the operations API are recorded with the acting identity. |
@@ -395,10 +438,11 @@ deployment's input, not the repository's, and is never committed or copied into 
 - One token per role (`admin`, `operator`, `curator`, `reader`), each mapped to a fixed identity and read from the
   environment with development defaults (section 4). The proxy removes incoming identity headers and sets `X-User-Id`
   and `X-User-Roles` ([10 §9](10-contracts-and-data-models.md#9-http-api-conventions)).
-- The three APIs share the prefix `/v1/corpora/{corpus_id}/`, so the route is chosen by the path segment after it:
-  `documents`, `submissions` and `batches` go to `ingestion-api`; `nodes`, `subgraph`, `chunks`, `search` and
-  `status`, with navigation's later sub-resources (`map`, `health-report`), to `navigation-api`; the rest of `/v1/`
-  to the coordinator. A segment ends at `/`, at `:` or at the end of the path, so a custom verb such as
+- `/v1/demonstrations`, which is of no corpus, goes to `ingestion-api` (PL-190). The four APIs share the prefix
+  `/v1/corpora/{corpus_id}/`, so every other route is chosen by the path segment after it: `documents`, `submissions`
+  and `batches` go to `ingestion-api`; `nodes`, `subgraph`, `chunks`, `entities`, `search` and `status`, with
+  navigation's later sub-resources (`map`, `health-report`), to `navigation-api`; `agent` to `agent-api` (PL-165); the
+  rest of `/v1/` to the coordinator. A segment ends at `/`, at `:` or at the end of the path, so a custom verb such as
   `batches:seal` goes with its resource.
 - The proxy's own refusals (no token, no route, upstream down, timeout) use the error body of
   [10 §7](10-contracts-and-data-models.md#7-error-model) and carry `X-Correlation-Id`. [Proposed] A request without a
@@ -416,8 +460,7 @@ deployment's input, not the repository's, and is never committed or copied into 
   way every other request takes. The headers are `Content-Security-Policy` (`default-src 'none'`; `'self'` for scripts,
   styles, images and connections; `'none'` for the base address, forms and framing), `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer` and `Cache-Control: no-cache`. [Proposed, PL-101] The policy gains `font-src 'self'`
-  and nothing else, for the page's own font files; the demonstration's titles file (`web/demo/titles.txt`) is a file
-  of the page like any other.
+  and nothing else, for the page's own font files.
 - [Proposed] Each token names the identity `dev-<role>`; the token itself is not passed on. Each answer of a service
   names it in `X-Upstream`, which the route tests read; development only (PL-47).
 - The API ports are no longer published; tools on the host call the APIs through the proxy, at `IG_API_URL` with
@@ -433,10 +476,46 @@ deployment's input, not the repository's, and is never committed or copied into 
 
 | Signal | Convention |
 |---|---|
-| Logs | JSON, one event per line, in the common schema ADS uses for its services (ECS field names), with `service`, `corpus_id`, `job_id`, `correlation_id`, `trace_id` where they apply. No document text, prompts, completions or credentials. |
+| Logs | JSON, one event per line, in the common schema ADS uses for its services (ECS field names), with `service`, `corpus_id`, `job_id`, `correlation_id`, `trace_id` where they apply, and `operation` for what an API's operation says of itself when it ends ([07 §7.5](../services/07-navigation-ssd.md#75-the-scope)). No document text, prompts, completions or credentials. |
 | Metrics | every process exposes `/metrics` in the Prometheus text format. Each service's own metrics are listed in section 4 of its specification. |
-| Traces | W3C trace context, when tracing is on (it is optional in every contract). It crosses HTTP in `traceparent` and crosses the queue because jobs and events store it ([10 §5](10-contracts-and-data-models.md#5-job-contract), [10 §6.1](10-contracts-and-data-models.md#61-envelope)). A trace therefore follows a document from upload to the epoch that contains it. Export over OTLP to the collector. |
+| Traces | W3C trace context, when tracing is on (it is optional in every contract). It crosses HTTP in `traceparent` and crosses the queue because jobs and events store it ([10 §5](10-contracts-and-data-models.md#5-job-contract), [10 §6.1](10-contracts-and-data-models.md#61-envelope)). A trace therefore follows a document from upload to the epoch that contains it. Export over OTLP to the collector. [Intended] None of this is built. |
+| What a chat model was given | [Proposed, PL-195] a trace in MLflow for each turn of the agent and each written description, as below. |
 | Health | `/health` (the process is alive) and `/ready` (it can do its work) on every process. |
+
+[Proposed, PL-195] **What a chat model was given, and what it answered.** A log line and a stored row say how a piece of
+work ended, not what the model read. With `deploy/compose/tracing.yaml` the services that call a chat model write that to
+an MLflow server of the stack, each to a project of its own, through `ig_common.tracing`:
+
+- The project `node-descriptions` has a trace for each description written, whoever asked for it, a reader, the agent or
+  the pre-warm, and one of its own for each part written for another node. It holds the node, its model calls, with the
+  messages whole, the answer, why it ended and its tokens, and among them the repair, whose prompt says what failed. Its
+  tags are `corpus_id`, `node_ref`, `kind`, `origin`, `profile`, `prompt_version`, `model`, `state`, the `epoch` and the
+  `run_id` that were read, `repaired`, the `reason` and `message` of a failure, and the `correlation_id` of the request
+  or the job, by which the texts written for one request are found together.
+- [Proposed, PL-198] The project `agent` has a trace for each turn, under its session: the question and the answer, the
+  steps of the graph in short, each request to the model and its reply, each tool call and what the model read of it.
+  Its tags are `corpus_id`, `turn_id`, `profile`, `prompt_version`, `model`, `state`, the `reason` of a failure, the `epoch`
+  and the `run_id` that were read last, and the `correlation_id`, which the descriptions written for the turn share
+  ([Loop §2](../../agent/07-loop-library.md)).
+- **Tracing changes nothing of the work.** It begins when the server first answers, asked again every 5 seconds until
+  then, and no service waits for that; what was begun before leaves no trace, not a part of one. A trace that was
+  open when the server or its service stopped stays "in progress", with the steps written until then, and is deleted at
+  its age. Its question, session and tags are written at its end, so it has none, and is found by its time alone. A turn
+  that a reader stops is `cancelled` in its row at once, and its trace ends when the model call under way does. MLflow's
+  threads send what is written, from a queue of 200; a full queue drops it, and a write has one attempt of 5 seconds. A
+  step whose write failed is missing from its trace, and is not sent to the server's files instead, which the deletion by
+  age does not reach. A failure is a log line, one a minute for a place, that names its type or its place, never the text
+  that an error quotes. A service that stops gives the queue a second as its server shuts down, and `description` one more
+  and a write under way its five as its process ends, inside the ten that Docker allows. The agent is ended by the signal
+  itself: a write that is still under way then is lost.
+- A call of the model that failed and was sent again is one step, whose `retried` lists the codes it failed by: a slow
+  model is told from a gateway that was down.
+- A service that is given an address and was built without the package stops at its start.
+- `tools/compose/traces.py` holds what MLflow has of a corpus against the stack's rows, and counts the agent's tool calls
+  ([the live walk](../../reports/traces-in-mlflow.md)). The amounts in dollars on MLflow's page are its own estimate, by
+  a price list that it carries, not the provider's.
+- The server is asked by the services' network and by the page alone: it refuses another host name, sends no usage data,
+  and, as the page and the services' client, calls no address outside the stack.
 
 System-level indicators to put on the first dashboard:
 
@@ -552,7 +631,7 @@ proven on the latter and scale on the former; neither replaces the other.
 | Restore | a restore to a moment in the middle of a run completes the run after restart |
 | Observability | one trace links an upload to its epoch; no log line of a full run contains fixture text |
 | Security | unauthenticated requests are refused at every API; a `reader` cannot register a document; a service token of one service is refused for another's routes |
-| First run | [Proposed, PL-98, PL-99, PL-106, PL-107, PL-134] on a new deployment of the stub stack, with a stand-in article source and a batch of one chunk, the start page's walk through the API (`tools/compose/first_run.py`): the corpora's list is empty; a corpus created without profiles binds the deployment's defaults, its extractor under the entity types of the page's demonstration (PL-134); a load of a few titles, followed through the list, the newest submission and the status, ends in a served map on the epoch of its last batch, its runs coalesced onto the newest epoch, and one pre-warm for its batches; every container restarted at once, the stack comes back by itself, the corpus is listed and no job is added |
+| First run | [Proposed, PL-98, PL-99, PL-106, PL-107, PL-134, PL-190] on a new deployment of the stub stack, with a stand-in article source and a batch of one chunk, the start page's walk through the API (`tools/compose/first_run.py`): the corpora's list is empty, and the demonstrations of the repository are listed; a corpus created without profiles binds the deployment's defaults, its extractor under the entity types of the live demonstration (PL-134); a load of a few titles, followed through the list, the newest submission and the status, ends in a served map on the epoch of its last batch, its runs coalesced onto the newest epoch, and one pre-warm for its batches; every container restarted at once, the stack comes back by itself, the corpus is listed and no job is added |
 
 Acceptance criteria for the deployment as a whole:
 

@@ -35,7 +35,7 @@ class Settings(settings.Settings):
     entity_device: str = "cpu"  # or `cuda`: deployment configuration, never part of a profile (03 §3.1)
     entity_batch_size: Annotated[int, pydantic.Field(gt=0)] = 16  # texts a portion, and a remote server's in flight
     entity_extractor_url: settings.Secret = ""  # a GLiNER server's route: its model, not one loaded here (PL-120)
-    entity_extractor_key: settings.Secret = ""  # the bearer token that server asks for; empty, none is sent (PL-135)
+    entity_extractor_key: settings.Secret = ""  # the bearer token that server asks for; empty, none is sent (PL-210)
 
 
 def held(config: Settings) -> extract.Models:

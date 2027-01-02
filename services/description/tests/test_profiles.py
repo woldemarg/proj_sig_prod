@@ -20,6 +20,7 @@ def test_the_default_profiles_are_those_of_the_specification() -> None:
     stop_words = passport["config"]["terms"].pop("stop_words")
     assert passport == {"kind": "passport", "name": "default", "config": block("The default passport profile:")}
     assert summary == {"kind": "summary", "name": "default", "config": block("The default summary profile:")}
+    assert summary["config"]["prompt"]["version"] == 3  # PL-145
     assert sorted(stop_words) == passport["config"]["terms"]["no_language"] == ["en", "ru", "uk"]  # their union (PL-57)
     for listed in stop_words.values():
         assert listed and listed == sorted(set(listed))

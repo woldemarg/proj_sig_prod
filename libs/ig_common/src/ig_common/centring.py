@@ -1,7 +1,7 @@
-"""A growth profile's per-script centring (04 §3.3, step 3c; G-8, placement B): the vectors as the growth engine, and a
-passport's choice of representative chunks, read them. A multilingual model places each script's texts around a mean
-of their own, so the stored vectors group by script and language before subject; less their script's mean, they group
-by subject.
+"""A growth profile's per-script centring (04 §3.3, step 3c; G-8, placement B): the vectors as the growth engine, a
+passport's choice of representative chunks and the search of topics read them. A multilingual model places each
+script's texts around a mean of their own, so the stored vectors group by script and language before subject; less
+their script's mean, they group by subject.
 
 A growth profile's `script_means` maps a script (`script`) to its mean, a list of floats, fitted once per embedding
 model on a sample of its vectors (`docs/plans/multilingual-topology-experiments.md`, the run-book). A text of a script

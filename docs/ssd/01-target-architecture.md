@@ -45,7 +45,9 @@ The task brief proposed seven services plus orchestration. The table records wha
 | 3.8 Workflow Orchestration and Messaging | kept as **one small coordinator on PostgreSQL** | `coordinator` | A fixed pipeline with ordered stages needs central scheduling and one place to see progress; it does not need a broker or a workflow engine at the stated scale. [ADR 0003](adr/0003-orchestration-and-messaging.md). |
 
 Net result: eight components, the same number as the brief, with two responsibilities the brief did not name (the
-latent layer; node descriptions) given explicit owners.
+latent layer; node descriptions) given explicit owners. [Proposed, PL-165] A ninth, `agent`, answers questions over
+the graph; the brief did not ask for it, and the owner added it on 2026-12-25
+([ADR 0012](adr/0012-question-answering-agent.md)).
 
 ---
 
@@ -61,6 +63,7 @@ Full definitions are in the service SSDs. This table is the summary every SSD mu
 | `analytics` | Compute structures over the whole graph. | analytics runs, the attractor supergraph, communities and hierarchy, lineage, topology health reports | modifying the graph; descriptions; layout |
 | `description` | Make nodes readable and keep those descriptions consistent with the graph. | term statistics, passports, summaries and their staleness | graph or community structure; serving the map |
 | `navigation` | Serve bounded, read-only views of the graph and the validated retrieval path to the user interface. | layouts (a visualisation read model) | any write to another service's data; LLM generation |
+| `agent` | Answer a reader's question by working through navigation's operations, and cite what was read. | sessions, turns and their notes | reading the graph or a text from the database; ranking; any write to another service's data |
 | `llm-gateway` | Give every service one stable interface to chat and embedding models. | nothing (stateless) | prompts, business logic, caching of results |
 | `coordinator` | Schedule jobs from events, track progress, retry, and keep the event log. | corpora, profiles, jobs, events, campaigns | any domain logic of a stage |
 
@@ -98,6 +101,7 @@ flowchart TB
         DESC_API["description-api"]
         ING_API["ingestion-api"]
         COORD["coordinator<br/>scheduler + ops API"]
+        AGENT["agent-api"]
         GW["llm-gateway"]
     end
 
@@ -106,6 +110,7 @@ flowchart TB
         ENT_X["entity-extractor<br/>(GPU)"]
         ENT_R["entity-resolver"]
         GR_L["graph-latent"]
+        GR_E["graph-epochs"]
         GR_S["graph-structural"]
         AN_W["analytics-worker"]
         DESC_W["description-worker"]
@@ -119,6 +124,7 @@ flowchart TB
         S_AN[("analytics")]
         S_DESC[("description")]
         S_NAV[("navigation")]
+        S_AGENT[("agent")]
         S_PIPE[("pipeline<br/>jobs + events")]
     end
 
@@ -129,6 +135,7 @@ flowchart TB
     PROXY --> NAV
     PROXY --> ING_API
     PROXY --> COORD
+    PROXY --> AGENT
     NAV -->|"on-demand summary"| DESC_API
     NAV -->|"query embedding"| GW
     DESC_API -->|"chat"| GW
@@ -143,11 +150,13 @@ flowchart TB
     ENT_X --> S_ENT
     ENT_R --> S_ENT
     GR_L --> S_GR
+    GR_E --> S_GR
     GR_S --> S_GR
     AN_W --> S_AN
     DESC_W --> S_DESC
     DESC_API --> S_DESC
     NAV_W --> S_NAV
+    AGENT --> S_AGENT
     NAV -.->|"read contracts"| DATA
     COORD --> S_PIPE
     WORKERS -.->|"claim, heartbeat, complete"| S_PIPE
@@ -201,6 +210,7 @@ progress, not derived data.
 | `description` | `graph`, `analytics`, `ingestion`, `entity` | `llm-gateway` (chat) for Tier-1 and Tier-2 only | passports (Tier-0) are still produced; summaries stay `absent` or `stale` |
 | `navigation` | all `*_api` schemas | `llm-gateway` (query embedding) for search only; `description-api` for on-demand summaries only | map browsing unaffected; search falls back to lexical ranking; summary requests return the passport with `summary.state` unchanged |
 | `coordinator` | `ingestion_api.batches_v1` | — | — |
+| `agent` | — (the registry of `pipeline_api` alone) | `navigation-api` and `llm-gateway` (chat) for a turn, from the package that builds it | sessions are listed and read; a turn is refused |
 
 Two candidate cycles were found and removed:
 
@@ -317,7 +327,7 @@ flowchart LR
 | Source files | blob store (or the customer's own store, by reference) | `ingestion` | by `source_uri`, through `ingestion` only | never rebuilt; a changed file is a new document version |
 | Document metadata, versions | `ingestion.documents`, `document_versions` | `ingestion` | `ingestion_api.documents_v1` | — |
 | Sections, chunks | `ingestion.sections`, `chunks` | `ingestion` | `ingestion_api.chunks_v1`, `sections_v1` | `chunking` profile changes: rebuild into a new corpus ([09 §8](infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) |
-| Chunk vectors | `ingestion.chunk_vectors` | `ingestion` | `ingestion_api.chunk_vectors_v1`, `dense_search_v1` | `embedding` profile changes: rebuild into a new corpus |
+| Chunk vectors | `ingestion.chunk_vectors` | `ingestion` | `ingestion_api.chunk_vectors_v1`, `dense_search_v1`, `dense_searches_v1` | `embedding` profile changes: rebuild into a new corpus |
 | Mentions | `entity.mentions` | `entity` | not exposed (internal to `entity`) | `extractor` profile changes: re-extraction campaign |
 | Entities, forms, redirects | `entity.entities`, `forms`, `redirects` | `entity` | `entity_api.entities_v1`, `forms_v1` | `resolution` profile changes: re-resolution campaign from stored mentions |
 | Link changes | `entity.link_changes` | `entity` | `entity_api.link_changes_v1` | regenerated from mentions and the registry on request |
@@ -401,8 +411,9 @@ What runs concurrently: the entity branch (`extract` → `resolve` → `build_st
 concept passports of the run's epoch; the layout waits for the community passports. What is serial: `grow_latent`, `resolve` and `build_structural` each process
 the batches of one corpus in order.
 
-A campaign's events are evaluated by the same table; every job derived from one, up to the campaign's epoch, carries
-the campaign, and while a campaign is open its corpus's other events wait. The details (leases, retries, dead jobs, campaigns) are in
+A campaign's events are evaluated by the same table, except the closing event of a `repassport`, which starts no job;
+every job derived from one, up to the campaign's last, carries the campaign, and while a campaign is open its corpus's
+other events wait. The details (leases, retries, dead jobs, campaigns) are in
 [09](infrastructure/09-orchestration-messaging-ssd.md).
 
 ---
@@ -534,6 +545,7 @@ layer is regrown in a shadow growth run by deterministic replay and switched ato
 | **Model endpoints** behind the gateway | embeddings and chat | models are a replaceable dependency | — |
 | **Reverse proxy** | TLS, authentication, routing to the three public APIs | one entry point | — |
 | **Telemetry collector and backends** | logs, metrics, traces | operations | — |
+| **MLflow**, with a chat provider [Proposed, PL-195] | what a chat model was given and what it answered, call by call | the prompts are rebuilt between calls and kept nowhere else; why a text came out as it did is not told by its row | log lines may not hold text, and nobody reads a prompt of 100,000 characters in one |
 
 Not introduced, with the condition that would change the decision:
 
@@ -594,7 +606,7 @@ packaging can lag.
 | Step | Packaging | What it proves |
 |---|---|---|
 | Stages 0–4 | one repository, one package per service, one container image per service; on a single node the deployables of one service run in one container ([11 §2.1](infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)) | schema ownership, contracts and parity |
-| Stage 5 onwards | `entity-extractor` runs as its own replicas on GPU nodes | independent GPU scaling |
+| Stage 5 onwards | `entity-extractor` runs as its own replicas on GPU nodes; [Proposed, PL-132] before it, the extractor's model on a server of its own behind one address, the recommended placement | independent GPU scaling |
 | Stage 6 onwards | `analytics-worker` runs on its own memory budget | isolation of memory-heavy runs |
 | Stage 8 onwards | `llm-gateway` and model endpoints are deployed and scaled separately | provider independence |
 | Stage 9 onwards | `navigation-api` replicas behind the proxy | interactive scaling |
@@ -622,6 +634,7 @@ Each is recorded as an ADR with its trade-offs and the conditions for reconsider
 | Model relationship management | descriptions and their reconciliation as a dedicated service; latent relations in `graph`; model-version reprocessing in the coordinator | a single "model" service for all three; no dedicated component | [0009](adr/0009-model-relationship-and-reconciliation-scope.md) |
 | Graph navigation | read-only backend plus separate web application; relational traversal | front end querying the database; graph extension from the start | [0010](adr/0010-graph-navigation-and-visualisation.md) |
 | Identity and reprocessing | stable ids on natural keys; immutable profiles; campaigns | positional ids; mutable configuration | [0011](adr/0011-identifiers-profiles-and-reprocessing.md) |
+| Question answering | an agent as a service of its own, a client of navigation and the gateway | synthesis inside navigation; a router over fixed retrieval paths; no answers at all | [0012](adr/0012-question-answering-agent.md) |
 
 ---
 
@@ -652,4 +665,4 @@ These hold at every commit and are testable.
 | O-3 | BM25 scoring: the proposal names two extensions with different licences (permissive and AGPL) and different features (phrase search). Decided 2026-12-07 (PL-42): [the Stage 4 lexical spike](../reports/stage4-lexical-spike.md) found that PostgreSQL's built-in cover-density rank costs the bridge query recall beyond the owner's rule, and the owner chose a BM25 score computed in SQL: no extension, no licence question. Its document frequencies and lengths are counted on each call, with no table (PL-43). The contract of `lexical_search_v1` does not change. O-3 settles the scorer's form and that no extension is used, not the recall: the evaluation kit's BM25 rows used its `\w+` tokens, so WP4.4 measures BM25 on the `simple` configuration's lexemes on the development questions before the retrieval gate, and a miss of the owner's rule there returns the scorer to the owner. | Stage 4 (WP4.4); Stage 5 (retro-projection at scale) | decided |
 | O-4 | Deployment platform for production (single node with Compose, or a cluster). | Stage 10 | the operator's platform |
 | O-5 | Identity provider and the roles model. | Stage 4 for any shared environment | the operator's identity infrastructure |
-| O-6 | Is retrieval for question answering (answer synthesis, query routing) in scope? The proposal's Phase 4 includes it; the brief does not. | nothing in Stages 0–10; decides whether a further stage is added | the product owner |
+| O-6 | Is retrieval for question answering (answer synthesis, query routing) in scope? The proposal's Phase 4 includes it; the brief does not. Decided by the owner on 2026-12-25: yes, as an agent in a service of its own ([ADR 0012](adr/0012-question-answering-agent.md)), designed in [`docs/agent`](../agent/README.md) and built as increment A5, outside the stages. | nothing | decided |

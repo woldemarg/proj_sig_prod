@@ -37,8 +37,8 @@ paths:
         '200':
           description: >
             The completion. With `stream: true` the body is `text/event-stream`: one `data:` line per
-            ChatChunk, the last chunk before `data: [DONE]` carrying `usage`. A failure after the first
-            chunk is sent as `event: error` with an ErrorResponse and the stream ends.
+            ChatChunk, the last chunk before `data: [DONE]` carrying `usage` and, with `tools`, the whole turn.
+            A failure after the first chunk is sent as `event: error` with an ErrorResponse and the stream ends.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
@@ -194,7 +194,7 @@ components:
       description: Service id of the caller.
       schema:
         type: string
-        enum: [ingestion, navigation, description]
+        enum: [ingestion, navigation, description, agent]
     Traceparent:
       name: traceparent
       in: header
@@ -243,16 +243,100 @@ components:
       type: string
       pattern: '^[a-z][a-z0-9_]{0,62}$'
       description: A configured route, for example `summary` or `embedding`.
-    Message:
+    TextMessage:
       type: object
       required: [role, content]
       additionalProperties: false
       properties:
         role:
           type: string
-          enum: [system, user, assistant]
+          enum: [system, user]
         content:
           type: string
+    ToolCall:
+      type: object
+      required: [id, type, function]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        type: { type: string, const: function }
+        function:
+          type: object
+          required: [name, arguments]
+          additionalProperties: false
+          properties:
+            name: { type: string }
+            arguments:
+              type: string
+              description: >
+                The arguments as a JSON text. The caller validates them against the tool's schema before it runs
+                the tool, whether or not the provider enforced it.
+    AssistantMessage:
+      type: object
+      required: [role, content]
+      additionalProperties: false
+      description: >
+        A turn of the model, answered by the gateway and sent back by the caller unchanged, `replay` with it.
+      properties:
+        role: { type: string, const: assistant }
+        content:
+          type: string
+          description: The turn's text, empty when it holds tool calls alone, or nothing.
+        tool_calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolCall'
+          description: >
+            What the model asks for, one or several. The messages after the turn answer every one, each in a
+            `tool` message that names it.
+        replay:
+          type: object
+          description: >
+            The provider's own message of the turn, opaque to the caller, in the answer to every request with tools
+            whose turn finished with text or calls. A turn sent back with `tool_calls` needs it; one that `max_tokens`
+            cut, or that is empty, is not sent back.
+        reasoning:
+          type: string
+          description: >
+            What the provider shows of the model's reasoning in this turn, for a reader: in the answer to a request
+            with tools, absent where the provider shows none. In a turn sent back it is not read: what returns to the
+            model is `replay`.
+    ToolMessage:
+      type: object
+      required: [role, tool_call_id, content]
+      additionalProperties: false
+      properties:
+        role: { type: string, const: tool }
+        tool_call_id: { type: string }
+        content: { type: string }
+        is_error:
+          type: boolean
+          default: false
+          description: The tool failed, and `content` says how, for the model to read.
+    Tool:
+      type: object
+      required: [type, function]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: function }
+        function:
+          type: object
+          required: [name, description, parameters]
+          additionalProperties: false
+          properties:
+            name: { type: string }
+            description: { type: string }
+            parameters:
+              type: object
+              description: >
+                A JSON Schema of an object. For a strict tool every object lists its keys, a reference resolves inside
+                the schema, and a value that may be null is an `anyOf` with `null`.
+            strict:
+              type: boolean
+              default: true
+              description: >
+                The provider holds the arguments to the schema, where it can. A provider bounds what the strict tools
+                of one request hold together, their optional parameters above all.
     ChatRequest:
       type: object
       required: [model, messages]
@@ -264,7 +348,10 @@ components:
           type: array
           minItems: 1
           items:
-            $ref: '#/components/schemas/Message'
+            oneOf:
+              - $ref: '#/components/schemas/TextMessage'
+              - $ref: '#/components/schemas/AssistantMessage'
+              - $ref: '#/components/schemas/ToolMessage'
         temperature:
           type: number
           minimum: 0
@@ -275,6 +362,27 @@ components:
         stream:
           type: boolean
           default: false
+        tools:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/Tool'
+          description: >
+            What the model may ask the caller to run. A request with tools is served by the route's own backend,
+            without its fallback; a history that used tools is sent with them.
+        tool_choice:
+          type: string
+          enum: [auto, none]
+          default: auto
+          description: >
+            Read with `tools`. No tool can be forced. With `none` the messages say so too, and ask for the answer: a
+            model that still wants a tool may otherwise think until `max_tokens` cuts it.
+        effort:
+          type: string
+          const: none
+          description: >
+            In the place of the route's: the model is to answer with as little reasoning as its provider allows, for a
+            reply that copies out what stands before it. Without it the route's effort is sent.
     ChatUsage:
       type: object
       required: [prompt_tokens, completion_tokens, total_tokens]
@@ -303,10 +411,10 @@ components:
             properties:
               index: { type: integer, minimum: 0 }
               message:
-                $ref: '#/components/schemas/Message'
+                $ref: '#/components/schemas/AssistantMessage'
               finish_reason:
                 type: string
-                enum: [stop, length, content_filter]
+                enum: [stop, length, content_filter, tool_calls]
         usage:
           $ref: '#/components/schemas/ChatUsage'
     ChatChunk:
@@ -332,9 +440,18 @@ components:
                 properties:
                   role: { type: string, const: assistant }
                   content: { type: string }
+                  reasoning:
+                    type: string
+                    description: A piece of the turn's `reasoning`, in the answer to a request with tools.
+              message:
+                description: >
+                  In the closing chunk of an answer to a request with tools: the whole turn, with its `tool_calls` and
+                  `replay`, as the same request without `stream` answers it. A backend whose turn cannot be read in
+                  pieces sends this chunk alone.
+                $ref: '#/components/schemas/AssistantMessage'
               finish_reason:
                 type: [string, 'null']
-                enum: [stop, length, content_filter, null]
+                enum: [stop, length, content_filter, tool_calls, null]
         usage:
           $ref: '#/components/schemas/ChatUsage'
     EmbeddingsRequest:
@@ -395,6 +512,16 @@ components:
           enum: [chat, embeddings]
         provider: { type: string }
         model: { type: string }
+        max_tokens:
+          type: integer
+          minimum: 1
+          description: Chat only. The most a request may ask for.
+        context_tokens:
+          type: integer
+          minimum: 1
+          description: >-
+            Chat only. The window of the route's model, the smallest where it has fallbacks; stated by every route of
+            the caller `agent`.
         dimensions: { type: integer, minimum: 1 }
         normalize: { type: boolean }
         query_prefix: { type: string }

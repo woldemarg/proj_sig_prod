@@ -7,8 +7,9 @@ pass reads the same events again. No separate reconcile is needed (IM-10).
 
 Each event is consumed by one of two reads (PL-19). While a campaign is open, the pass reads only the campaign's
 events, above its `event_position`, and the corpus cursor stays where it is: no normal job is created beside the
-campaign. Its first event is its switch, so the corpus binds `to_profile` before the pass evaluates it; its epoch's
-event is its last, which closes it, and what the rules derive from that event is normal work (09 §8, rules 4 and 6).
+campaign. Its first event is its switch, so the corpus binds `to_profile` before the pass evaluates it; its last closes
+it: its epoch's, and what the rules derive from that event is normal work; or, for a `repassport`, which publishes no
+epoch, the passports event no refresh follows, which starts nothing (09 §8, rules 4 and 6).
 While none is open, the pass reads above the corpus cursor and skips each campaign's events, which its read consumed;
 a pass that closes a campaign goes on to that read, so the events the campaign held are scheduled in the same pass.
 """
@@ -22,7 +23,7 @@ from ig_common.worker import envelope
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
-from ig_coordinator.rules import CAMPAIGN, EPOCH, Action, Event, Key, Raise, evaluate
+from ig_coordinator.rules import CAMPAIGN, EPOCH, PASSPORTS, Action, Event, Key, Raise, evaluate
 
 CONSUMER = "scheduler"
 Cursor = psycopg.Cursor[tuple[Any, ...]]
@@ -46,8 +47,9 @@ UPDATE pipeline.campaigns c SET status = 'completed', event_position = %(positio
     jobs_succeeded = (SELECT count(*) FROM pipeline.jobs j WHERE j.campaign_id = c.campaign_id)
 WHERE campaign_id = %(campaign)s::uuid
 RETURNING jobs_succeeded
-"""  # a campaign with a job not succeeded has no epoch event yet: every one of its jobs succeeded
-KINDS = {"regrow": "growth", "reresolve": "resolution", "restructure": "structural"}  # what each campaign rebinds
+"""  # a campaign with a job not succeeded has no last event yet: every one of its jobs succeeded
+# What each campaign rebinds
+KINDS = {"regrow": "growth", "reresolve": "resolution", "restructure": "structural", "repassport": "passport"}
 # The raise of a coalesced job (09 §6.1): the newer trigger's fields, under the key `enqueue_job` gives the trigger.
 RAISE = """
 UPDATE pipeline.jobs j
@@ -152,18 +154,23 @@ def schedule(conn: psycopg.Connection[Any], corpus_id: str) -> int:
 
 
 def _campaign_pass(cur: Cursor, corpus_id: str, campaign: str, kind: str, to: str, position: int) -> tuple[int, bool]:
-    """The campaign's read (09 §6, §8): its events above its position; the first rebinds, the epoch's closes it.
-    The number of events read, and whether it closed the campaign."""
+    """The campaign's read (09 §6, §8): its events above its position; the first rebinds, the last closes it. The
+    number of events read, and whether it closed the campaign."""
     events = cur.execute(EVENTS, (corpus_id, position, campaign, campaign)).fetchall()
     if events:  # the switch event is the first: its rules find `to_profile` bound
         cur.execute(REBIND, {"to": to, "corpus": corpus_id, "kind": KINDS[kind]})
     store = Store(cur, corpus_id)
     for seq, event_id, event_type, correlation_id, payload, traceparent, _ in events:
-        last = event_type == EPOCH  # what follows the campaign's epoch is normal work
-        event = Event(event_id, event_type, corpus_id, correlation_id, payload, traceparent, None if last else campaign)
-        for action in evaluate(event, store):
+        epoch = event_type == EPOCH
+        by = None if epoch else campaign  # what follows the campaign's epoch is normal work
+        event = Event(event_id, event_type, corpus_id, correlation_id, payload, traceparent, by)
+        # a repassport ends on passports; its communities' show the same graph and members: no layout, no pre-warm
+        passports = kind == "repassport" and event_type == PASSPORTS  # (09 §8, rule 4)
+        done = passports and payload["scope"] == "communities"
+        actions = [] if done else evaluate(event, store)
+        for action in actions:
             apply(cur, action)
-        if last:
+        if epoch or passports and not actions:  # without a run, the concept passports are the last
             [(succeeded,)] = cur.execute(CLOSE, {"position": seq, "campaign": campaign}).fetchall()
             payload = {"campaign_id": campaign, "kind": kind, "jobs_succeeded": succeeded, "jobs_dead": 0}
             completed = envelope(

@@ -1,8 +1,8 @@
 """The extractor's server against public labelled text and against itself (#278:
 `docs/plans/joint-calibration-experiments.md`, stage 2 and control 3; #282: `docs/plans/scale-rehearsal-experiments.md`,
 stage 3a), through the product's own client
-(`ig_entity.extract.Remote`) under the `multilingual` extractor profile, whose labels a request names unless `--labels`
-names others.
+(`ig_entity.extract.Remote`), as the `multilingual` extractor profile has the worker ask it (`entities`), with the
+profile's labels unless `--labels` names others.
 
     extraction.py fetch <out> [--dataset NAME] [--rows N] [--languages L ..]
                                           the first N sentences of each language's test part of a public labelled set
@@ -160,17 +160,17 @@ def ask(
 ) -> tuple[list[list[dict[str, Any]] | None], int]:
     """Each text's spans at `threshold`, under the profile's labels or `labels`, none for a text the route refuses,
     and the count of those."""
-    from ig_entity.extract import Remote  # the entity service's client, imported only where a server is asked
+    from ig_entity.extract import Remote, entities  # the entity service's client, only where a server is asked
 
     profile = topology.profiles("ig_entity", "multilingual")
     remote = Remote(profile, os.environ["IG_EXTRACTOR_URL"], 1)
+    asked = profile | {"labels": labels or profile["labels"], "threshold": threshold}
 
     def one(text: str) -> list[dict[str, Any]] | None:
         try:
-            found: list[dict[str, Any]] = remote([text], labels or profile["labels"], threshold)[0]
+            return entities(remote, [text], asked)[0]
         except httpx.HTTPStatusError:
             return None
-        return found
 
     with ThreadPoolExecutor(IN_FLIGHT) as pool:
         answers = list(pool.map(one, texts))

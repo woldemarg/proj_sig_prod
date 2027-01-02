@@ -73,9 +73,9 @@ being appended; only the creation of new jobs waits. When it restarts it continu
 
 ### 3.1 Database functions (used by every service)
 
-All functions are in schema `pipeline`. A service role may execute the functions the Caller column below gives it
-(every service runs workers and registers its default profiles) and has no other privilege on the schema (IM-18).
-They run with the rights of the coordinator's migration role, and no other role may execute them.
+All functions are in schema `pipeline`. A service role may execute the functions the Caller column below gives it (every
+service registers its default profiles, and every one but `agent` runs workers) and has no other privilege on the schema
+(IM-18). They run with the rights of the coordinator's migration role, and no other role may execute them.
 
 - **Errors.** An envelope, job or error object the functions cannot act on raises `invalid_parameter_value`; a malformed
   value (such as an invalid uuid) or a broken table constraint (such as an unknown corpus) raises PostgreSQL's own
@@ -105,7 +105,7 @@ They run with the rights of the coordinator's migration role, and no other role 
 | `cancel_job(job_id uuid)` | `coordinator` (operations API) | `queued`, `running` or `dead` → `cancelled` for a job without an `ordering_key` | any other job is returned unchanged |
 | `cancel_document_job(job_id uuid)` | `ingestion-api` (document deletion) | `cancel_job` for a job of type `ingestion.process_document`; returns null for any other (PL-35) | as `cancel_job` |
 | `cancel_campaign(campaign_id uuid)` | `coordinator` (operations API) | waits for the corpus's scheduler lock and locks the campaign's jobs; then, in a separate statement, refuses if the campaign has an event (the API answers `conflict`), and otherwise sets its unfinished jobs and the campaign `cancelled` (section 8; PL-20) | a cancelled or completed campaign is returned unchanged (the API answers `conflict` for a completed one); null for an unknown one |
-| `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for their default profile sets only (`profiles.json`; [Proposed, PL-97] and `live.json` where a service has one) | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
+| `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for their default profile sets only (`profiles.json`; [Proposed, PL-97] and `live.json` where a service has one); [Proposed, PL-165] `agent`, which runs no job, may execute this function alone | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
 
 A job is **claimable** when `status = queued`, `available_at <= now()`, and, if it has an `ordering_key`:
 
@@ -126,7 +126,7 @@ of section 7.1 holds regardless.
 
 | Method and path | Purpose |
 |---|---|
-| `POST /v1/profiles` | (`admin`) register a profile; body `{kind, name, config}`; returns `profile_id` |
+| `POST /v1/profiles` | (`admin`) register a profile; body `{kind, name, config}`; returns `profile_id`. [Proposed, PL-138] A `summary` profile whose `prompt.version` is none of 1, 2 and 3, or is 3 while its `language` lacks a `tag`, a `name` or a `script`, names a `script` that begins no letter's Unicode name, or its `context` gives `part_selection` or `missing_parts` a value they do not have ([06 §3.2](../services/06-description-reconciliation-ssd.md#32-summary-profile)), is `invalid_request`; no other kind's configuration is read here |
 | `PUT /v1/corpora/{corpus_id}` | (`admin`) create a corpus or change its bound profiles; body: `{title, profiles: {kind: profile_id}}`; the changes it refuses are in section 6. [Proposed, PL-98] `profiles` may be left out: a corpus the request creates then binds the deployment's default profiles (below), and a corpus that exists keeps its bindings. [Proposed, PL-118] `invalid_request` for a `chunking` profile whose `chunk_size` exceeds the `max_chunk_chars` of the `extractor` profile bound with it, naming both profiles and both numbers (`details`: `chunking`, `chunk_size`, `extractor`, `max_chunk_chars`); an extractor profile without the field is not checked, nor a pair the corpus already binds, and the default profiles are held to it as well. [Proposed, PL-134] `entity_types`, only for a corpus the request creates and without `profiles`: the default extractor profile under the corpus's own labels ([03 §3.1](../services/03-entity-ssd.md#31-extractor-profile)), registered as `custom` and bound in its place in the same transaction; `conflict` for a corpus that exists |
 | `PUT /v1/aliases/{alias}` | (`admin`) point a corpus alias at a corpus (section 8, `rebuild_corpus`); `conflict` if the name is a `corpus_id`, and `PUT /v1/corpora/{corpus_id}` refuses a name that is an alias ([10 §2](10-contracts-and-data-models.md#2-core-identifiers)) |
 | `GET /v1/corpora`, `GET /v1/corpora/{corpus_id}` | corpus registry with progress summary: last sealed batch, last epoch, last run, read from the payloads of the corpus's newest `ingestion.batch.sealed.v1`, `graph.epoch.published.v1` and `analytics.run.completed.v1`. [Proposed, PL-98] Role `reader`: access is by corpus for every reader in this version (C-1), so the list tells a reader nothing the status endpoint would not, and the page lists the corpora with a reader's token |
@@ -148,7 +148,8 @@ Machine-readable: [`coordinator.openapi.yaml`](../contracts/coordinator.openapi.
 [Proposed, PL-98] **A deployment's default profiles.** `IG_COORDINATOR_DEFAULT_PROFILES` lists one `kind=name` pair
 per kind a corpus binds, comma-separated. The coordinator refuses to start when it lacks a kind a corpus is processed
 under (`chunking`, `embedding`, `extractor`, `resolution`, `structural`, `growth`, `analytics`, `passport`,
-`layout`); `summary` may be absent, and a corpus then has passports and no summaries. A `PUT` without `profiles` that
+`layout`); `summary` may be absent, and a corpus then has passports and no summaries, and so may `agent` ([Proposed,
+PL-165]), and a corpus then has no agent until an operator binds one. A `PUT` without `profiles` that
 creates a corpus binds, for each pair, the profile of that kind and name registered last; when one is not registered
 yet (a service registers its sets at its start, the entity process only once its model has loaded) it answers
 `conflict`, naming the kind, and binds nothing. On a corpus that exists the request leaves the bindings as they are,
@@ -157,8 +158,10 @@ the live one with the embedding profile of the embedder `IG_EMBEDDER` names (`qw
 and its growth profile for corpora of several languages, `<embedder>-multilingual`, with the `multilingual` analytics
 profile (PL-121),
 the extractor `IG_EXTRACTOR` names (`multilingual` unless set; PL-117) with the chunking profile of the same name, whose
-chunks it reads whole (PL-118), and `summary=default` only when the chat provider's key is set
-([11 §2.1](11-deployment-operations-ssd.md#21-reference-packaging)). A request with `profiles` behaves as before.
+chunks it reads whole (PL-118), and, only when `IG_CHAT_PROVIDER` names a chat provider, `summary=default` and
+[Proposed, PL-188] `agent=` the profile `IG_AGENT_PROFILE` names
+([11 §2.1](11-deployment-operations-ssd.md#21-reference-packaging)). A request with `profiles` behaves as before: the
+profiles it names are all the corpus binds, so one that changes a kind sends the others too.
 
 ### 3.3 Read contracts
 
@@ -259,29 +262,29 @@ binding then in force: the pass that closes the campaign goes on to read above t
 reconcile pass, and no timer fires before Stage 5), so the campaign's hold on its corpus is complete, across a
 scheduler restart too. A job source added later MUST honour it.
 
-**Unbound stages.** A rule enqueues a job only if the corpus has a bound profile of the job type's profile kind
-([10 §5.1](10-contracts-and-data-models.md#51-job-type-catalogue)). A stage without a bound profile creates no jobs: in Stage 2 there is no extraction, resolution or
-structural build. The per-batch kinds `extractor`, `resolution`, `structural` and `growth` are bound before the first
-batch is sealed, and which of them a corpus binds is then fixed: `PUT /v1/corpora/{corpus_id}` refuses with
-`conflict` to bind one that was unbound, because the earlier batches would lack the stage, and to unbind one that was
-bound, because it could never be bound again. Such a corpus is rebuilt (`rebuild_corpus`, section 8; IM-16, IM-22).
-From the same point no bound per-batch profile is changed in place either: the earlier batches were processed under
-it, and the change is a campaign (`reextract`, `reresolve`, `restructure` or `regrow`, section 8), which rebinds the
-corpus at its switch; the request refuses it with `conflict` (IM-34, PL-20). The request waits for the corpus's
-scheduler lock, so it reads the binding after any rebinding in progress and cannot undo it (PL-39).
-A bound `chunking` or `embedding` profile is never changed or unbound in place, before or after the first batch:
-that change is a new corpus (section 8), and the request refuses it with `conflict` (IM-24).
-The kinds of the coalesced job types are bindable from the stages that run those jobs: `analytics` from Stage 6 and
-`passport` from Stage 7 (IM-17, PL-51). From Stage 7 every kind is bindable (PL-73).
-[Proposed, PL-51, PL-66] Once a corpus has a job of `analytics.detect_communities`, in any state, the request
-refuses with `conflict` to change its `analytics` profile, and once it has a job of `description.refresh_concepts`,
-to change its `passport` profile, as it refuses the per-batch kinds after a sealed batch: a job runs under the
-profile it was enqueued with, and the run or the passports it makes would fix a profile the corpus no longer
-binds. A kind that the request's `profiles` omits counts as a change, since an omitted kind is unbound; [Proposed,
-PL-98] a request without `profiles` changes no binding of an existing corpus (section 3.2). Those kinds change
-by the `reanalyse` and `repassport` campaigns, which arrive with the calibrated analytics profile (Stage 5; section 8).
-`summary` and `layout` change freely: a summary of another profile than the bound one reads as stale, and the next
-layout is built under the new one.
+**Unbound stages.** A rule enqueues a job only if the corpus has a bound profile of the job type's profile kind ([10
+§5.1](10-contracts-and-data-models.md#51-job-type-catalogue)). A stage without a bound profile creates no jobs: in Stage
+2 there is no extraction, resolution or structural build. The per-batch kinds `extractor`, `resolution`, `structural`
+and `growth` are bound before the first batch is sealed, and which of them a corpus binds is then fixed: `PUT
+/v1/corpora/{corpus_id}` refuses with `conflict` to bind one that was unbound, because the earlier batches would lack
+the stage, and to unbind one that was bound, because it could never be bound again. Such a corpus is rebuilt
+(`rebuild_corpus`, section 8; IM-16, IM-22). From the same point no bound per-batch profile is changed in place either:
+the earlier batches were processed under it, and the change is a campaign (`reextract`, `reresolve`, `restructure` or
+`regrow`, section 8), which rebinds the corpus at its switch; the request refuses it with `conflict` (IM-34, PL-20). The
+request waits for the corpus's scheduler lock, so it reads the binding after any rebinding in progress and cannot undo
+it (PL-39). A bound `chunking` or `embedding` profile is never changed or unbound in place, before or after the first
+batch: that change is a new corpus (section 8), and the request refuses it with `conflict` (IM-24). The kinds of the
+coalesced job types are bindable from the stages that run those jobs: `analytics` from Stage 6 and `passport` from Stage
+7 (IM-17, PL-51). From Stage 7 every kind is bindable (PL-73). [Proposed, PL-51, PL-66] Once a corpus has a job of
+`analytics.detect_communities`, in any state, the request refuses with `conflict` to change its `analytics` profile, and
+once it has a job of `description.refresh_concepts`, to change its `passport` profile, as it refuses the per-batch kinds
+after a sealed batch: a job runs under the profile it was enqueued with, and the run or the passports it makes would fix
+a profile the corpus no longer binds. A kind that the request's `profiles` omits counts as a change, since an omitted
+kind is unbound; [Proposed, PL-98] a request without `profiles` changes no binding of an existing corpus (section 3.2).
+Those kinds change by a campaign (section 8): `passport` by `repassport`, `analytics` by `reanalyse`, which is Stage 5's
+and not built, so that a corpus takes the calibrated analytics profile only as a new corpus today. `summary` and
+`layout` change freely: a summary of another profile than the bound one reads as stale, and the next layout is built
+under the new one.
 
 ### 6.1 Trigger rules
 
@@ -295,7 +298,7 @@ layout is built under the new one.
 | timer | a schedule per corpus, held in `pipeline.timers`; skipped while the job's ordering key has queued or running work; the job takes the key's highest sequence. [Proposed] Timers fire from Stage 5 (PL-27) | `entity.consolidate`, `graph.consolidate_concepts` |
 
 [Proposed] A job that a rule derives from an event of a campaign carries the same campaign, up to the campaign's
-epoch (section 8, rules 3 and 4; PL-22).
+closing event (section 8, rules 3 and 4; PL-22, PL-136).
 
 [Proposed, PL-51] **The raise of a coalesced job** is one `UPDATE` in the scheduler's transaction (section 6). It
 rewrites the key's queued job of highest sequence with the newer trigger's scope, input, sequence, profile,
@@ -440,7 +443,7 @@ per-batch profile only by a campaign (section 6); the campaign brings the old da
 | `structural` profile | `restructure` | entity statuses, `CO_MENTIONED` | none | in place, set-based: one `graph.build_structural` job with `cause = threshold_sweep` under the new profile, on the stage's normal ordering key with the key's highest sequence ([04 §7.3](../services/04-graph-ssd.md#73-structural-build)); one epoch with the same cause |
 | `growth` profile | `regrow` | the latent layer, then communities and descriptions | none (stored vectors) | a shadow `growth_run`, created by the first replay job, which first removes a run that a cancelled `regrow` left `building`: one `graph.grow_latent` job per batch that the active run has applied, on the ordering key `graph.grow_latent\|<corpus_id>\|<campaign_id>`, replays the batches in order into rows of the new run, adding only the chunks still current at the active run's marker, without an event or a pending change; the job of the last batch (`switch = true`) switches the active run, writes `created` pending changes for the new run's concepts and emits `graph.latent.grown.v1` with `cause = rebuild`; one epoch with that cause ([04 §7.7](../services/04-graph-ssd.md#77-regrowing)) |
 | `analytics` profile | `reanalyse` (Stage 5) | communities, lineage, layouts, staleness | none | a new run on the latest epoch |
-| `passport` profile | `repassport` (Stage 5) | passports | none | in place |
+| `passport` profile | `repassport` | passports | none | in place: one `description.refresh_concepts` job of scope `corpus` under the new profile, on the stage's normal ordering key with the key's highest sequence, which is the newest epoch, writes the passport of every active concept again; then, when the corpus has a run, one `description.refresh_communities` job for the newest run writes its communities' ([06 §7.2](../services/06-description-reconciliation-ssd.md#72-passports-of-concepts-descriptionrefresh_concepts), PL-136). No epoch, no layout; the summaries stay as they are |
 | `summary` profile (prompt or model route) | none by default | summaries | LLM, lazily | summaries of another profile than the bound one are read as `stale` (no job runs); regeneration happens on demand and by pre-warming |
 
 Rules (PL-19 to PL-22):
@@ -449,11 +452,12 @@ Rules (PL-19 to PL-22):
 2. **A campaign runs on a quiet corpus and holds its scheduling.** Creation is one coordinator transaction under the
    corpus's scheduler lock and its event lock (`lock_events`). It first schedules the corpus's unread events
    (section 6), then refuses with `conflict` unless the corpus has no unfinished job (`queued`, `running` or `dead`)
-   outside document processing and no open campaign; the campaign's kind is bound and its stage has applied a batch
-   (before the first sealed batch `PUT` changes the binding, and the campaign would have no job to switch on); and
-   the corpus binds a `growth` profile, since every campaign ends with an epoch, a job of that kind, whose row names
-   a growth run, and for a `reresolve` a `structural` profile, whose closing build leads to that epoch. It inserts the campaign with `status = running` and its jobs, which carry `campaign_id` and
-   `to_profile`. A partial unique index allows one open campaign per corpus. While it is open, the scheduler reads
+   outside document processing and no open campaign; the campaign's kind is bound and its stage has applied a batch,
+   or for a `repassport` has refreshed the concepts' passports (before that `PUT` changes the binding, and the
+   campaign would have no job to switch on); and, except for a `repassport`, the corpus binds a `growth` profile,
+   since such a campaign ends with an epoch, a job of that kind, whose row names a growth run, and for a `reresolve` a
+   `structural` profile, whose closing build leads to that epoch. It inserts the campaign with `status = running` and
+   its jobs, which carry `campaign_id` and `to_profile`. A partial unique index allows one open campaign per corpus. While it is open, the scheduler reads
    only the campaign's events and the corpus cursor is frozen (section 6): no normal job is created beside a
    campaign, and none is paused, superseded or re-profiled. `paused_job_types` (section 9) is therefore not used.
    A campaign delays every stage of its corpus, not only its own; a per-stage pause arrives if a long campaign must
@@ -462,7 +466,8 @@ Rules (PL-19 to PL-22):
    The jobs of each kind are those of the table above: a `regrow` has one replay job per applied batch on its own
    ordering key and switches on the last; a `reresolve` is one job of scope `corpus`, its own switch, whose ordering
    key carries the campaign (`entity.resolve|<corpus_id>|<campaign_id>`), since a batch scope would wait for a
-   predecessor that the key never has (claim rule 3); a `restructure` is one job on the normal key. A replay job
+   predecessor that the key never has (claim rule 3); a `restructure` and a `repassport` are one job on the normal
+   key. A replay job
    emits no event and writes no pending change, also when it is run again: only a switch job does. What follows an
    event without a batch has scope `corpus`: the build after a `reresolve`, and an epoch of any cause but `batch`,
    which takes its key's highest sequence and a null `through_batch_seq` that its handler resolves from the markers
@@ -470,12 +475,18 @@ Rules (PL-19 to PL-22):
 4. **Events.** Only a completed job stamps its campaign on its events. Every job that the scheduler derives from a
    campaign event carries the same `campaign_id`, except those derived from the campaign's epoch event, which are
    normal work. The first event of a campaign is its switch event (`graph.latent.grown.v1` with cause `rebuild`,
-   `graph.structural.built.v1` with cause `threshold_sweep`, `entity.batch.resolved.v1` with cause `reresolve`).
+   `graph.structural.built.v1` with cause `threshold_sweep`, `entity.batch.resolved.v1` with cause `reresolve`,
+   `description.passports.updated.v1` of scope `concepts`).
    When the campaign's read meets it, it binds `to_profile` to the corpus before it evaluates the event, so the
    rules find `to_profile` bound. The switch event leads through the trigger table to one epoch of its cause, a job
    of the campaign (for `reresolve` through the closing build); events of campaign jobs take no part in the batch
    join for epochs, and the campaign's completion event starts no epoch (PL-22). The epoch's event is the campaign's
-   last.
+   last, its closing event.
+   A `repassport` publishes no epoch: the graph does not change. Its switch event leads through the trigger table to
+   the refresh of the newest run's communities, a job of the campaign, and that job's event is the closing one; where
+   there is no run, the switch event is the closing one too. The closing event of a `repassport` starts no job (PL-136):
+   what follows community passports is a layout, which does not read them, and a pre-warm, which would call the model
+   in a campaign that recomputes without it. The next run's community passports ask for both as usual.
 5. **The point of no return is the switch job's commit** (PL-20). Before it, an operator may cancel the campaign:
    `pipeline.cancel_campaign` (section 3.1) waits for the scheduler lock, locks the campaign's jobs, then refuses if
    the campaign has an event, and otherwise cancels its unfinished jobs and sets the campaign `cancelled`, binding
@@ -489,10 +500,14 @@ Rules (PL-19 to PL-22):
    corpus still binds `from_profile`: their worker checks the job's profile against the registry and its own
    stage's state (the run being built; a threshold sweep, which replaces the layer's profile, against the registry
    only, PL-40), never against the corpus's binding. Between the switch job's commit and the
-   rebinding nothing else is scheduled and a cancel is refused, so no state mixes the two profiles. The run that a
-   cancelled `regrow` was building is removed by the first job of the next `regrow`; no other kind leaves anything
-   behind.
-6. A campaign is `completed` when all its jobs are `succeeded` and its events are read: the read that meets its epoch
+   rebinding nothing else is scheduled and a cancel is refused, so no state mixes the two profiles, except in a
+   `repassport`: it writes the served passports in place, a node at a time, the concepts by its first job and the
+   communities by its second, so readers see passports of both profiles until it closes. Each passport names its own
+   profile. The run that a
+   cancelled `regrow` was building is removed by the first job of the next `regrow`; a cancelled `repassport` leaves
+   the passports its job had written under `to_profile`, which the next concept refresh, under the profile still
+   bound, writes again; no other kind leaves anything behind.
+6. A campaign is `completed` when all its jobs are `succeeded` and its events are read: the read that meets its closing
    event sets `status = completed` and appends `pipeline.campaign.completed.v1` (with `jobs_dead = 0`) in the same
    transaction. A `dead` job keeps it open until the job is retried or, before the switch, the campaign is cancelled.
    When the campaign is `completed` or `cancelled`, the corpus cursor moves again, and a batch sealed during the
@@ -502,11 +517,11 @@ Rules (PL-19 to PL-22):
    Documents registered or changed on the old corpus after `ingestion.copy_documents` has started may not be carried over; the
    operator stops registration on the old corpus for the campaign. [Open] Whether the campaign should enforce that.
 
-Stages 3 and 4 build `reresolve`, `restructure` and `regrow`. Re-keying or merging entities in a `reresolve`
-(a resolution profile that does not key as `exact` does), `reextract` and `rebuild_corpus` arrive with Stage 5;
-`reanalyse` and `repassport` arrive with the calibrated analytics profile (Stage 5), not with Stages 6 and 7, which
-bind those kinds: until then a bound `analytics` or `passport` profile does not change once it has been used
-(section 6; PL-51).
+Stages 3 and 4 build `reresolve`, `restructure` and `regrow`. Re-keying or merging entities in a `reresolve` (a
+resolution profile that does not key as `exact` does), `reextract`, `rebuild_corpus` and `reanalyse` are Stage 5's and
+not built ([12 §3](../12-implementation-roadmap.md#where-stage-5-stands-on-2026-12-24)): until `reanalyse` is, a bound
+`analytics` profile does not change once it has been used (section 6; PL-51). `repassport` is built with the passport's
+entity profile, which existing corpora reach by it (PL-135, PL-136).
 
 `regrow` reproduces the prototype's only mode of operation, a deterministic replay (lac:
 `v3_combined_graph/engine.py`, `replay`), as an explicit maintenance operation.
@@ -558,7 +573,7 @@ that retention keeps the highest-sequence `succeeded` job of each (`ordering_key
 | Level | What is tested |
 |---|---|
 | Unit | claimability predicate; back-off schedule; trigger rule evaluation, including both kinds of join and coalesce; a coalesced trigger at or below the key's newest job enqueues nothing |
-| Integration (real PostgreSQL) | two workers never claim the same job; two jobs on one ordering key never run at once, and equal sequences run in enqueue order; an expired lease is reclaimed; `complete_job` by a stale owner is refused; `event_seq` is gapless under concurrent publishers; a reader never sees a lower sequence appear later; a batch sealed during a campaign, before or after its switch, gets its jobs only after the campaign ends, and the campaign ends with exactly one epoch; a cancel that commits while the switch job runs rolls that job back, and a cancel after the switch job's commit is refused |
+| Integration (real PostgreSQL) | two workers never claim the same job; two jobs on one ordering key never run at once, and equal sequences run in enqueue order; an expired lease is reclaimed; `complete_job` by a stale owner is refused; `event_seq` is gapless under concurrent publishers; a reader never sees a lower sequence appear later; a batch sealed during a campaign, before or after its switch, gets its jobs only after the campaign ends, and the campaign ends with exactly one epoch, a `repassport` with none; a cancel that commits while the switch job runs rolls that job back, and a cancel after the switch job's commit is refused |
 | Contract | every job and event produced in tests validates against the schema files |
 | Failure injection | stop a worker abruptly after its data commit and before completion: the stage's output is unchanged after the retry and exactly one completion event exists; stop the scheduler between reading an event and enqueuing: the next pass creates the job |
 | End-to-end | a three-batch corpus runs to an epoch (from Stage 2) and, from Stage 6, to a succeeded run on its last epoch, with every job `succeeded`: epochs published together are covered by one coalesced run, so no run per epoch is asked for (PL-53). Stopping each process abruptly once during the run still ends in the same final state, compared on the graph's counts, one succeeded run on the last epoch, every active concept in one level-1 community, every job `succeeded` and, from Stage 7, a passport per active node; not on the number of runs or of communities, which depend on timing (PL-53) |
@@ -583,4 +598,4 @@ Acceptance criteria:
 | Q-3 | **Per-document events.** At very large submissions the per-corpus append lock is taken once per document. Measure in Stage 1; if it contends, aggregate. | Measured in Stage 1 ([report](../../reports/stage1-ingestion.md)): about 900 events a second on one corpus against about 4 documents a second from a worker; per-document events stay |
 | Q-4 | **Skipping a poisoned batch in an ordered stage.** Not offered initially. If operations need it, it must be a stage-specific operation that leaves an explicit gap marker. | Deferred |
 | R-1 | Risk: the coordinator becomes a place for domain logic. Mitigation: it may only read `ingestion_api.batches_v1` and its own schema; trigger predicates use event payloads. | — |
-| R-2 | Risk: a campaign holds its corpus's scheduling for its duration (section 8, rule 2): documents are still processed and batches sealed, but no stage runs on them until the campaign ends. Mitigation: readers keep what they read until the switch (`regrow` builds in a shadow run, `reresolve` in temporary copies); campaigns are scheduled by an operator; a per-stage pause arrives if a long campaign must not delay the other branch. | — |
+| R-2 | Risk: a campaign holds its corpus's scheduling for its duration (section 8, rule 2): documents are still processed and batches sealed, but no stage runs on them until the campaign ends. Mitigation: readers keep what they read until the switch (`regrow` builds in a shadow run, `reresolve` in temporary copies; a `repassport` writes the passports in place, rule 5); campaigns are scheduled by an operator; a per-stage pause arrives if a long campaign must not delay the other branch. | — |

@@ -21,7 +21,7 @@ from pydantic import PositiveInt
 from ig_navigation import api, layout
 
 log = logging.getLogger("ig_navigation")
-SUMMARY_TIMEOUT = 300.0  # seconds a summary's answer may be silent: beyond description's default claim of 120 s
+SUMMARY_TIMEOUT = 300.0  # seconds a summary's answer may be silent: a waiting stream says something every 15 s
 
 
 class Settings(settings.Settings):
@@ -32,6 +32,7 @@ class Settings(settings.Settings):
     navigation_http_port: settings.Port = 8084
     navigation_max_nodes: PositiveInt = 200  # at most, an answer (07 §9)
     navigation_max_edges: PositiveInt = 1000
+    navigation_max_chars: PositiveInt = 36000  # of a reading
     navigation_statement_timeout: settings.Seconds = 5.0
     navigation_search_candidates: PositiveInt = 200  # of each list, dense and lexical (07 §7.3)
     navigation_search_deadline: settings.Seconds = 2.0  # for each gateway request of a search (07 §8)
@@ -59,11 +60,12 @@ def main() -> None:
             config.llm_gateway_url, config.service_token, "navigation", timeout=config.navigation_search_deadline
         ),
         config.navigation_search_candidates,
-        httpx.AsyncClient(  # a waiting stream may be quiet until the claim's time ends
+        httpx.AsyncClient(
             base_url=config.description_api_url,
             headers={"Authorization": f"Bearer {config.service_token}", "X-Caller": "navigation"},
             timeout=httpx.Timeout(SUMMARY_TIMEOUT, connect=5.0),
         ),
+        config.navigation_max_chars,
     )
     with serving(worker):
         uvicorn.run(app, host=config.navigation_http_host, port=config.navigation_http_port, log_config=None)

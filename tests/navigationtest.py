@@ -6,6 +6,7 @@ import uuid
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 from contracts import validate
 from fastapi.testclient import TestClient
 from ig_analytics.run import PER_RUN
@@ -15,6 +16,7 @@ from ig_navigation import api, layout
 from ingestiontest import EMBEDDING, add
 from pgtest import connect, role_url, rows
 from pipelinetest import PROFILE, bind, enqueue
+from psycopg.rows import tuple_row
 
 C = "/v1/corpora/c"
 BATCH = """
@@ -25,6 +27,10 @@ EPOCH = """
 INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, growth_run, counts, thresholds)
 VALUES ('c', %s, 'batch', %s, %s, '{}', '{}')
 """
+MEMBERSHIP = (
+    "INSERT INTO graph.chunk_concepts (corpus_id, chunk_id, concept_id, activation, weight, assigned_batch_seq)"
+    " VALUES ('c', %s, %s, 1, %s, 1)"
+)
 JOBS = "SELECT job_id::text, status, result, error FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
 PASSPORT = """
 INSERT INTO description.passports (corpus_id, node_ref, top_terms, top_entities, medoid_chunks, member_count,
@@ -37,8 +43,11 @@ VALUES ('c', %s, 'fresh', 'A title', 'A text.', '[]', %s, now())
 """
 
 
-def client(url: str, max_nodes: int = 50, max_edges: int = 50, timeout: float = 5.0) -> TestClient:
-    return TestClient(api.create(role_url(url, "navigation_reader"), max_nodes, max_edges, timeout))
+def client(
+    url: str, max_nodes: int = 50, max_edges: int = 50, timeout: float = 5.0, max_chars: int = 20000
+) -> TestClient:
+    reader = role_url(url, "navigation_reader")
+    return TestClient(api.create(reader, max_nodes, max_edges, timeout, max_chars=max_chars))
 
 
 def written(url: str) -> SimpleNamespace:
@@ -101,14 +110,14 @@ def written(url: str) -> SimpleNamespace:
         )
         old = one(entity, "old", "Old", "merged", ada)
         admin.cursor().executemany(
-            "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, anchor_status,"
-            " name_status, status) VALUES (%s, 'c', %s, %s, %s, %s, %s)",
+            "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, any_degree,"
+            " anchor_status, name_status, status) VALUES (%s, 'c', %s, %s, %s, %s, %s, %s)",
             [
-                (ada, 2, 2, "bridging", "bridging", "active"),
-                (bo, 3, 1, "bridging", "singleton", "active"),
-                (cy, 1, 0, "singleton", "singleton", "active"),
-                (hub, 4, 0, "hub", "singleton", "active"),
-                (old, 0, 0, "singleton", "singleton", "merged"),
+                (ada, 2, 2, 3, "bridging", "bridging", "active"),
+                (bo, 3, 1, 3, "bridging", "singleton", "active"),
+                (cy, 1, 0, 1, "singleton", "singleton", "active"),
+                (hub, 4, 0, 4, "hub", "singleton", "active"),
+                (old, 0, 0, 0, "singleton", "singleton", "merged"),
             ],
         )
         links = [(a0, ada, "mention", 0.9), (a1, ada, "mention", 0.8), (a0, bo, "mention", 0.7)]
@@ -250,6 +259,23 @@ def corpus(url: str, serve: bool = True) -> SimpleNamespace:
     return SimpleNamespace(**vars(g), **ids, r1=r1, packed=packed, summary=bound["summary"])
 
 
+def shared(url: str) -> SimpleNamespace:
+    """`corpus` with document `b` in k1 (b0 0.6) and k3 (b0 0.3, tied with a1 0.3), and a1 in k2 (0.85); heavier
+    memberships that do not count: b's retired b1 and document `u`'s unsealed chunk in k1, and a2 in `gone`, of the
+    retired growth run (in m2). Current weights: k1 a 1.9 (a0 0.9), b 0.6; k2 a 1.25 (a1 0.85); k3 a 0.3, b 0.3;
+    m1 (k1, k2) a 3.15, b 0.6, its heaviest chunk of `a` a1 by its sum 1.35 (a0's single 0.9 is larger); t1 (m1; m2)
+    a 3.45, b 0.9; each document's own weights a 3.45, b 0.9."""
+    m = corpus(url)
+    with connect(url) as admin:
+        admin.cursor().executemany(
+            MEMBERSHIP,
+            [(m.b0, m.k1, 0.6), (m.b0, m.k3, 0.3), (m.a1, m.k3, 0.3), (m.a1, m.k2, 0.85)]
+            + [(m.b1, m.k1, 5.0), (m.unsealed, m.k1, 5.0), (m.a2, m.gone, 9.0)],
+        )
+        ids = dict(admin.execute("SELECT external_id, document_id FROM ingestion.documents").fetchall())
+    return SimpleNamespace(**vars(m), doc_a=ids["a"], doc_b=ids["b"])
+
+
 def continued(url: str, run: str, epoch: int) -> str:
     """A succeeded run on `epoch` that continues every community of `run` as it was, as analytics writes it: its rows
     and a continuation event each, `run` superseded. Its id."""
@@ -281,17 +307,28 @@ def continued(url: str, run: str, epoch: int) -> str:
     return new
 
 
+def explained(conn: psycopg.Connection, statement: str, params: dict[str, Any], form: str = "TEXT") -> Any:
+    """The statement's plan as the service makes it, without its parameters' values (07 §6.1)."""
+    numbered = {  # a whole number with its type, which the driver sends
+        name: f"${at}::bigint" if type(value) is int else f"${at}" for at, (name, value) in enumerate(params.items(), 1)
+    }
+    query = f"EXPLAIN (GENERIC_PLAN, FORMAT {form}) " + statement % numbered
+    lines = [line for (line,) in conn.cursor(row_factory=tuple_row).execute(query)]
+    return lines[0] if form == "JSON" else "\n".join(lines)
+
+
 def planned(url: str, statements: list[tuple[str, str, dict[str, Any]]]) -> list[str]:
     """Each named statement's plan as `navigation_reader`, asserted to read no table whole: no sequential scan, and
-    a condition on the key of every index scan."""
+    a condition on the key of every index scan but the active growth runs', which holds one row a corpus."""
     plans = []
     with connect(url, "navigation_reader") as conn:
         conn.execute("SET enable_seqscan = off")  # a scan that no index can serve remains a sequential scan
         for name, statement, params in statements:
-            plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + statement, params))
+            plan = explained(conn, statement, params)
             assert "Seq Scan" not in plan, (name, plan)
             lines = plan.splitlines()  # and no index is read whole: each index scan has a condition on its key
             for at, line in enumerate(lines):
-                assert "Index Scan using" not in line or "Index Cond" in lines[at + 1], (name, plan)
+                whole = "Index Scan using" in line and "growth_runs_one_active" not in line
+                assert not whole or "Index Cond" in "".join(lines[at + 1 : at + 2]), (name, plan)
             plans.append(plan)
     return plans

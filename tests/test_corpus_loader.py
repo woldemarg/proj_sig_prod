@@ -1,6 +1,8 @@
-"""The corpus loader (02 §6.5): a directory, or article titles fetched over a recorded transport, registered through
-the ingestion API under one submission and sealed once none is waiting for the worker."""
+"""The corpus loader (02 §6.5): a directory, a file of records, or article titles fetched over a recorded transport,
+registered through the ingestion API under one submission and sealed once none is waiting for the worker; and what a
+file retires, sealed after them."""
 
+import json
 import sys
 import threading
 import time
@@ -96,7 +98,228 @@ def test_a_registration_the_api_refuses_stops_the_loader(url: str, blobs: Path) 
     bind(url, chunking=SPLITTING, embedding=ROUTED)
     app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain"}, 400)
     with proxied(app) as client, pytest.raises(httpx.HTTPStatusError, match="415.*unsupported_media_type"):
-        loader.load(client, "c", "source", [("a", "a", b"text", "text/markdown")])
+        loader.load(client, "c", "source", [loader.Document("a", "a", b"text", "text/markdown")])
+
+
+def lines(path: Path, *records: Any) -> Path:
+    path.write_text("".join(json.dumps(one, ensure_ascii=False) + "\n" for one in records), encoding="utf-8")
+    return path
+
+
+def test_a_file_of_records_gives_a_text_of_its_own_line_or_of_the_file_it_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "texts").mkdir()
+    (tmp_path / "texts" / "b.MD").write_bytes(b"# B")
+    source = lines(
+        tmp_path / "set.jsonl",
+        {"external_id": "a", "title": "A", "text": "Перший, ü.", "metadata": {"date": "2024-01-02", "n": 1}},
+        {"op": "retire", "external_id": "old"},
+        {"external_id": "b", "title": "B", "path": "texts/b.MD"},
+    )
+    source.write_text("\ufeff\n" + source.read_text(encoding="utf-8") + "\n", encoding="utf-8")  # blank lines pass
+    assert list(loader.jsonl(source)) == [
+        loader.Document("a", "A", "Перший, ü.".encode(), "text/plain", {"date": "2024-01-02", "n": 1}),
+        loader.Retirement("old"),
+        loader.Document("b", "B", tmp_path / "texts" / "b.MD", "text/markdown"),  # read when it is registered
+    ]
+    monkeypatch.chdir(tmp_path)  # the file as a person names it
+    assert [one.external_id for one in loader.jsonl(Path("set.jsonl"))] == ["a", "old", "b"]
+
+
+TEXT = {"external_id": "a", "title": "A", "text": "x"}
+
+
+@pytest.mark.parametrize(
+    ("record", "said"),
+    [
+        ({"external_id": "a", "title": "A"}, "a `text` or a `path`"),
+        (TEXT | {"path": "in.txt"}, "a `text` or a `path`"),
+        ({"external_id": "a", "text": "x"}, "title"),
+        ({"op": "delete", "external_id": "a"}, "op"),
+        ({"op": "retire", "external_id": "a", "title": "A"}, "external_id alone"),
+        ({"op": "retire"}, "external_id"),
+        (TEXT | {"date": "2024-01-02"}, "date"),  # a slip for `metadata` is not lost in silence
+        ([], "[^:] ?Input should be an object"),  # with no field to name
+        ({"external_id": "a", "title": "A", "text": 7654321}, "text"),
+        ({"external_id": "a", "title": "A", "path": "../out.txt"}, "outside"),
+        ({"external_id": "a", "title": "A", "path": "gone.txt"}, "no file"),
+        ({"external_id": "a", "title": "A", "path": "in.bin"}, "no file"),
+        (TEXT | {"external_id": "first"}, "a second document"),
+    ],
+)
+def test_a_line_that_is_no_record_stops_the_load_with_its_number(tmp_path: Path, record: Any, said: str) -> None:
+    (tmp_path / "set").mkdir()
+    for name in ("out.txt", "set/in.txt", "set/in.bin"):
+        (tmp_path / name).write_bytes(b"text")
+    source = lines(tmp_path / "set" / "set.jsonl", TEXT | {"external_id": "first"}, record)
+    with pytest.raises(ValueError, match=f"line 2.*{said}") as wrong:
+        list(loader.jsonl(source))
+    assert "7654321" not in str(wrong.value)  # what is wrong, not the value
+
+
+@pytest.mark.parametrize(
+    "line", [b'{"external_id": ', '{"external_id": "a", "title": "é", "text": "x"}'.encode("latin-1")]
+)
+def test_a_line_of_no_json_or_of_another_encoding_is_named_after_the_good_ones(tmp_path: Path, line: bytes) -> None:
+    source = lines(tmp_path / "set.jsonl", TEXT)
+    source.write_bytes(source.read_bytes() + b"\n" + line)
+    records = loader.jsonl(source)
+    assert next(records) == loader.Document("a", "A", b"x", "text/plain")
+    with pytest.raises(ValueError, match=r"^set\.jsonl, line 3: Invalid JSON: .*at column \d+$"):
+        next(records)
+
+
+def test_the_files_of_several_lines_are_looked_up_at_once_and_their_records_keep_the_file_s_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    several = threading.Barrier(4)  # broken after its time when the look-ups come one after another
+    inside = loader.inside
+    monkeypatch.setattr(loader, "inside", lambda *asked: several.wait(10) >= 0 and inside(*asked))
+    (tmp_path / "a.txt").write_bytes(b"text")
+    said = [{"external_id": str(number), "title": "A", "path": "a.txt"} for number in range(40)]
+    records = list(loader.jsonl(lines(tmp_path / "set.jsonl", *said)))
+    assert [record.external_id for record in records] == [str(number) for number in range(40)]
+
+
+def test_a_link_that_leaves_the_file_s_folder_is_refused_as_a_path_that_does(tmp_path: Path) -> None:
+    (tmp_path / "set").mkdir()
+    (tmp_path / "out.txt").write_bytes(b"text")
+    try:
+        (tmp_path / "set" / "link.txt").symlink_to(tmp_path / "out.txt")
+    except OSError:
+        pytest.skip("this host gives no right to make a link")
+    source = lines(tmp_path / "set" / "set.jsonl", {"external_id": "a", "title": "A", "path": "link.txt"})
+    with pytest.raises(ValueError, match="outside"):
+        list(loader.jsonl(source))
+
+
+@needs_database
+def test_what_a_file_retires_is_one_batch_after_its_documents_and_none_when_it_is_loaded_again(
+    url: str, blobs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bind(url, chunking=SPLITTING, embedding=ROUTED)
+    app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain", "text/markdown"}, 400)
+    texts = [{"external_id": n, "title": n, "text": f"Text {n}.", "metadata": {"kind": n}} for n in ("a", "b", "c")]
+    gone = [{"op": "retire", "external_id": n} for n in ("a", "c")]
+    source = lines(tmp_path / "set.jsonl", gone[0], *texts, gone[1])  # wherever its line stands
+
+    def work(_: float) -> None:
+        while run(url, blobs, Gateway()):
+            pass
+        sweep(url)
+
+    def batches() -> list[Any]:
+        with connect(url) as conn:
+            query = "SELECT documents, chunks_added > 0, chunks_retired FROM ingestion.batches ORDER BY batch_seq"
+            return conn.execute(query).fetchall()
+
+    seal, stopped = loader.seal, []
+
+    def once(*given: Any) -> Any:  # stopped between the deletions and their seal: at the second seal of the run
+        stopped.append(1)
+        if len(stopped) == 2:
+            raise KeyboardInterrupt
+        return seal(*given)
+
+    with proxied(app) as client:
+        monkeypatch.setattr(loader, "seal", once)
+        with pytest.raises(KeyboardInterrupt):
+            loader.load(client, "c", "set", loader.jsonl(source), work)
+        assert batches() == [(3, True, 0)]
+        monkeypatch.setattr(loader, "seal", seal)
+        states = {"deleted": 2, "ready": 1}
+        assert loader.load(client, "c", "set", loader.jsonl(source), work) == (states, [2])
+        assert batches() == [(3, True, 0), (0, False, 2)]  # one batch of retirements
+        assert loader.load(client, "c", "set", loader.jsonl(source), work) == (states, [])
+        own = lines(
+            tmp_path / "own.jsonl", texts[1] | {"external_id": "d", "text": "D."}, gone[0] | {"external_id": "d"}
+        )
+        assert loader.load(client, "c", "own", loader.jsonl(own), work) == ({"deleted": 1}, [3, 4])
+        never = lines(tmp_path / "never.jsonl", {"op": "retire", "external_id": "b"}, gone[0] | {"external_id": "z"})
+        with pytest.raises(ValueError, match="'z'"):  # never held: refused before anything is deleted
+            loader.load(client, "c", "set", loader.jsonl(never), work)
+    with connect(url) as conn:
+        query = (
+            "SELECT d.external_id, d.metadata, v.state FROM ingestion.documents d JOIN ingestion.document_versions v"
+        )
+        rows = conn.execute(query + " USING (document_id) ORDER BY 1").fetchall()
+    assert rows == [
+        (name, {"kind": kind}, state)
+        for name, kind, state in (
+            ("a", "a", "deleted"),
+            ("b", "b", "ready"),
+            ("c", "c", "deleted"),
+            ("d", "b", "deleted"),
+        )
+    ]
+
+
+@needs_database
+def test_a_document_keeps_the_text_that_it_shares_with_one_the_source_retires(
+    url: str, blobs: Path, tmp_path: Path
+) -> None:
+    bind(url, chunking=SPLITTING, embedding=ROUTED)
+    app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain"}, 400)
+
+    def work(_: float) -> None:
+        while run(url, blobs, Gateway()):
+            pass
+        sweep(url)
+
+    def held() -> list[Any]:
+        with connect(url) as conn:
+            query = (
+                "SELECT d.external_id, v.state, count(c.chunk_id) FILTER (WHERE c.retired_batch_seq IS NULL)"
+                " FROM ingestion.documents d JOIN ingestion.document_versions v"
+                " ON (v.document_id, v.document_version) = (d.document_id, d.current_version)"
+                " LEFT JOIN ingestion.chunks c"
+                " ON (c.document_id, c.document_version) = (v.document_id, v.document_version) GROUP BY 1, 2 ORDER BY 1"
+            )
+            return conn.execute(query).fetchall()
+
+    def text(name: str, of: str) -> dict[str, str]:
+        return {"external_id": name, "title": name, "text": f"Text {of}."}
+
+    def gone(*names: str) -> list[dict[str, str]]:
+        return [{"op": "retire", "external_id": name} for name in names]
+
+    def loaded(*records: Any) -> tuple[dict[str, int], list[int]]:
+        return loader.load(client, "c", "l", loader.jsonl(lines(tmp_path / "set.jsonl", *records)), work)
+
+    with proxied(app) as client:
+        renamed = [text("new", "one"), text("again", "one"), *gone("old")]
+        first = [text("old", "one"), *renamed[:2], text("other", "two"), text("copy", "two")]
+        assert loaded(*first) == ({"ready": 2, "duplicate": 3}, [1])
+        before = held()
+        with pytest.raises(ValueError, match="'again', 'new'"):  # not given by the source: their text would be lost
+            loaded(*gone("other", "copy", "old"))
+        assert held() == before  # refused before anything is deleted
+        assert loaded(*renamed) == ({"ready": 1, "duplicate": 1, "deleted": 1}, [2])  # the text goes and comes at once
+        after = held()
+        assert after[0] == ("again", "duplicate", 0) and after[2:4] == [("new", "ready", 1), ("old", "deleted", 0)]
+        assert loaded(*renamed) == ({"ready": 1, "duplicate": 1, "deleted": 1}, []) and held() == after
+        with pytest.raises(ValueError, match="'again'"):  # its original is `new` by now, not `old`
+            loaded(*gone("new"))
+        assert held() == after
+        assert loaded(renamed[1], *gone("new")) == ({"ready": 1, "deleted": 1}, [3])
+        # a duplicate has nothing to delete, and does not come back in place of the original that goes with it
+        assert loaded(text("copy", "two"), *gone("copy", "other")) == ({"deleted": 2}, [4])
+        assert held() == [
+            ("again", "ready", 1),
+            ("copy", "duplicate", 0),
+            ("new", "deleted", 0),
+            ("old", "deleted", 0),
+            ("other", "deleted", 0),
+        ]
+
+
+@needs_database
+def test_a_document_that_the_api_refuses_is_named(url: str, blobs: Path) -> None:
+    bind(url, chunking=SPLITTING, embedding=ROUTED)
+    app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain"}, 400)
+    with proxied(app) as client, pytest.raises(httpx.HTTPStatusError, match="'empty'.*400"):
+        loader.load(client, "c", "l", [loader.Document("empty", "E", b"", "text/plain")])
 
 
 def test_titles_are_fetched_with_the_prototypes_delays_and_one_that_fails_every_retry_is_skipped(
@@ -122,8 +345,8 @@ def test_titles_are_fetched_with_the_prototypes_delays_and_one_that_fails_every_
     with httpx.Client(transport=httpx.MockTransport(source)) as client:
         fetched = list(loader.articles(client, list(answers), slept.append))
     assert fetched == [
-        ("Alpha", "Alpha", "Text of the first, ü.".encode(), "text/plain"),
-        ("Beta", "Beta", b"Beta text.", "text/plain"),
+        loader.Document("Alpha", "Alpha", "Text of the first, ü.".encode(), "text/plain"),
+        loader.Document("Beta", "Beta", b"Beta text.", "text/plain"),
     ]
     assert asked == ["alpha", "Beta", "Beta"] + ["Gamma"] * 3 + ["Delta"] * 3 + ["Epsilon"] * 3
     assert slept == [1.5, 3.0] + [1.5, 3.0, 6.0] * 3
@@ -219,13 +442,15 @@ def test_the_command_line_labels_its_submission_reads_titles_and_ends_on_an_erro
         return {}, []
 
     def articles(source: httpx.Client, titles: list[str], url: str) -> Iterator[loader.Document]:
-        yield source.headers["User-Agent"], url, "|".join(titles).encode(), "text/plain"
+        yield loader.Document(source.headers["User-Agent"], url, "|".join(titles).encode(), "text/plain")
 
     monkeypatch.setattr(loader, "load", load)
     monkeypatch.setattr(loader, "articles", articles)
     (tmp_path / "set").mkdir()
     (tmp_path / "set" / "a.txt").write_bytes(b"x")
     (tmp_path / "titles.txt").write_text("\ufeffOne\n\n  Two  \n", encoding="utf-8")
+    lines(tmp_path / "set.jsonl", TEXT, {"op": "retire", "external_id": "b"})
+    lines(tmp_path / "bad.jsonl", {"op": "retire"})
     monkeypatch.chdir(tmp_path / "set")
     monkeypatch.setattr(sys, "argv", ["loader", "http://api", "c", "--directory", "."])
     monkeypatch.delenv("IG_API_TOKEN", raising=False)
@@ -233,13 +458,19 @@ def test_the_command_line_labels_its_submission_reads_titles_and_ends_on_an_erro
         loader.main()
     monkeypatch.setenv("IG_API_TOKEN", "t1")
     titles = ["--titles", "../titles.txt", "--user-agent", "agent/2", "--source", STAND_IN]
-    for given in (["--directory", "."], titles):
+    for given in (["--directory", "."], titles, ["--jsonl", "../set.jsonl"]):
         monkeypatch.setattr(sys, "argv", ["loader", "http://api", "c", *given])
         loader.main()
     assert loads == [
-        ("c", "set", [("a.txt", "a", b"x", "text/plain")]),
-        ("c", "titles.txt", [("agent/2", STAND_IN, b"One|Two", "text/plain")]),
+        ("c", "set", [loader.Document("a.txt", "a", Path("a.txt"), "text/plain")]),
+        ("c", "titles.txt", [loader.Document("agent/2", STAND_IN, b"One|Two", "text/plain")]),
+        ("c", "set.jsonl", [loader.Document("a", "A", b"x", "text/plain"), loader.Retirement("b")]),
     ]
+    for given, ended in (("../bad.jsonl", "line 1"), ("../absent.jsonl", "^2$")):  # its words alone; a usage error
+        monkeypatch.setattr(sys, "argv", ["loader", "http://api", "c", "--jsonl", given])
+        with pytest.raises(SystemExit, match=ended):
+            loader.main()
+    assert len(loads) == 3
 
     def refused(*given: Any) -> Any:
         raise httpx.ConnectError("refused")

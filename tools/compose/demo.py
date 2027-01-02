@@ -34,7 +34,8 @@ is the one `IG_PROXY_TOKEN_READER` names, as for the proxy (`dev-reader` by defa
 
 With `--model` it writes the reference corpus's summaries with the chat provider (plan WP8.8, decisions 23 and 26), in
 a Compose project of its own that is started with `models.yaml` over the base file and the provider's variables
-(`env.sample`), its key among them, in a file `--env-file` names, so that the gateway has the `summary` route:
+(`env.sample`), IG_CHAT_PROVIDER and its key among them, in a file `--env-file` names, so that the gateway has the
+`summary` route:
 
     COMPOSE_PROJECT_NAME=<project> IG_PROXY_PORT=18080 IG_POSTGRES_PORT=15432 \
         docker compose --env-file <file> -f deploy/compose/compose.yaml -f deploy/compose/models.yaml up --wait --build
@@ -93,6 +94,7 @@ SERVICES = (*PROFILES, "analytics", "description", "navigation")  # whose defaul
 LEDGER, BUDGET = os.environ.get("IG_REQUEST_LEDGER", ""), 4000  # the milestone's model requests (PL-93)
 HEADER = ("date", "phase", "requests", "note")  # the ledger's first line, tab-separated
 CHAT, SUMMARIES = "summary", os.environ.get("IG_SUMMARY_SAMPLE", "")  # the chat route
+KEYS = ("IG_ANTHROPIC_API_KEY", "IG_OPENROUTER_API_KEY")  # of a chat provider
 PROVIDER = (  # the key variable of the gateway's `summary` backend, read inside its container
     "import json; c = json.load(open('/config/gateway.json')); r = c['routes'].get('summary');"
     " print(r and c['backends'][r['backend']]['key_variable'])"
@@ -624,10 +626,14 @@ def model() -> int:
     held = subprocess.run([*COMPOSE, "exec", "-T", GATEWAY, "python", "-c", PROVIDER], capture_output=True, text=True)
     if held.returncode:  # the gateway is not up, or not this project's: Docker's own words
         sys.exit(held.stderr.strip())
-    if held.stdout.strip() != "IG_ANTHROPIC_API_KEY":  # the base file's `summary` route is the stub's
-        sys.exit("--model needs the provider's summary route: models.yaml with the provider's key in the --env-file")
+    if held.stdout.strip() not in KEYS:  # the base file's `summary` route is the stub's
+        sys.exit("--model needs a provider's summary route: models.yaml with IG_CHAT_PROVIDER and its key set")
     print(f"project {project}: summaries by the chat provider; the ledger holds {ledger()} of {BUDGET}", flush=True)
-    [summary] = [p for p in json.loads(DESCRIPTION.read_text(encoding="utf-8")) if p["kind"] == "summary"]
+    [summary] = [
+        p
+        for p in json.loads(DESCRIPTION.read_text(encoding="utf-8"))
+        if (p["kind"], p["name"]) == ("summary", "default")
+    ]
     try:
         warmed(summary)
         unasked = [node for node, row in written().items() if row["state"] is None and row["level"] == 0][:13]

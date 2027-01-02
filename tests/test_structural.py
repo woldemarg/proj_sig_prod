@@ -11,6 +11,7 @@ from collections import Counter
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 import pytest
 from contracts import validate
 from entities import pairs_sha256
@@ -36,7 +37,8 @@ SELECT count(*) FROM ingestion_api.chunks_v1 WHERE corpus_id = %s AND batch_seq 
 RESULTS = "SELECT result FROM pipeline.jobs WHERE job_type = %s ORDER BY (input->>'batch_seq')::int"
 LOGGED = "SELECT counts FROM graph.structural_log WHERE corpus_id = %s ORDER BY batch_seq"
 NODES = """
-SELECT entity_id, mention_degree, name_degree, anchor_status, name_status FROM graph.entity_nodes WHERE corpus_id = %s
+SELECT entity_id, mention_degree, name_degree, anchor_status, name_status, any_degree FROM graph.entity_nodes
+WHERE corpus_id = %s
 """
 HELD = "SELECT chunk_id, entity_id, link_type, label, score FROM graph.chunk_entities WHERE corpus_id = %s"
 EDGES = "SELECT entity_lo, entity_hi FROM graph.entity_comention WHERE corpus_id = %s"
@@ -77,6 +79,7 @@ def whole(url: str, caps: dict[str, Any], corpus: str = "c") -> Layers:
     `link_degree` chunks, that share a chunk."""
     current = links(url, corpus)
     degree = {kind: Counter(entity for _, entity, k in current if k == kind) for kind in ("mention", "name")}
+    either = Counter(entity for _, entity in {(chunk, entity) for chunk, entity, _ in current})
 
     def status(d: int, cap: int) -> str:
         return "singleton" if d < 2 else "bridging" if d <= cap else "hub"
@@ -84,7 +87,7 @@ def whole(url: str, caps: dict[str, Any], corpus: str = "c") -> Layers:
     nodes = {}
     for (entity,) in rows(url, "SELECT entity_id FROM entity.entities WHERE corpus_id = %s", corpus):
         m, n = degree["mention"][entity], degree["name"][entity]
-        nodes[entity] = (m, n, status(m, caps["max_degree"]), status(n, caps["bridge_degree"]))
+        nodes[entity] = (m, n, status(m, caps["max_degree"]), status(n, caps["bridge_degree"]), either[entity])
     detail = {(c, e, t): (label, score) for c, e, t, label, score in rows(url, ADDED, corpus)}
     linked: dict[int, set[int]] = {}
     for chunk, entity, kind in current:
@@ -97,15 +100,15 @@ def whole(url: str, caps: dict[str, Any], corpus: str = "c") -> Layers:
 def counted(layers: Layers) -> dict[str, int]:
     """The counters of 04 §5 over a build's tables."""
     nodes, _, edges = layers
-    bridging = [m for m, _, anchor, _ in nodes.values() if anchor == "bridging"]
+    bridging = [m for m, _, anchor, *_ in nodes.values() if anchor == "bridging"]
     return {
         "anchors": sum(m > 0 for m, *_ in nodes.values()),
         "singleton_anchors": sum(m == 1 for m, *_ in nodes.values()),
-        "hub_anchors": sum(anchor == "hub" for _, _, anchor, _ in nodes.values()),
+        "hub_anchors": sum(anchor == "hub" for _, _, anchor, *_ in nodes.values()),
         "bridging_anchors": len(bridging),
         "attachments": sum(bridging),
         "comention_edges": len(edges),
-        "names_bridging": sum(name == "bridging" for *_, name in nodes.values()),
+        "names_bridging": sum(name == "bridging" for *_, name, _ in nodes.values()),
     }
 
 
@@ -181,7 +184,7 @@ def test_incremental_layers_equal_a_whole_corpus_build_as_entities_cross_each_ca
         layers = built(url)
         assert layers == whole(url, SMALL)
         nodes = layers[0]  # 04 §7.5: a new node is `created`, a node whose anchor or name status moved `status_changed`
-        changed = [e for e, node in nodes.items() if e not in before or before[e][2:] != node[2:]]
+        changed = [e for e, node in nodes.items() if e not in before or before[e][2:4] != node[2:4]]
         filed = {(f"entity:{e}", "status_changed" if e in before else "created") for e in changed}
         assert set(rows(url, PENDING, "c", seq)) == filed
         before = nodes
@@ -208,6 +211,30 @@ def test_incremental_layers_equal_a_whole_corpus_build_as_entities_cross_each_ca
     with connect(url, "navigation") as conn:  # the read contracts (10 §8), as a reader
         specificity = conn.execute("SELECT specificity FROM graph_api.entity_nodes_v1 WHERE corpus_id = 'o'")
         assert [s for (s,) in specificity] == [pytest.approx(math.log(2))] * 2  # ln(1 + 2 chunks / degree 2)
+
+
+def test_a_chunk_counts_once_by_either_link_as_its_two_links_come_and_go(url: str) -> None:
+    bound(url, structural=SMALL)
+    document(url, "a", ["Ada Ito.", "ada ito."])  # the second by its name alone
+    sealed(url)
+    settle(url)
+    [(chunk, ada)] = rows(url, "SELECT chunk_id, entity_id FROM graph.chunk_entities WHERE link_type = 'mention'")
+    params = {"corpus": "c", "seq": 1, "applied_batch": 1, "every": False} | SMALL
+    steps = [
+        ([], (1, 2, 2)),
+        ([("remove", "name")], (1, 1, 2)),
+        ([("add", "name")], (1, 2, 2)),
+        ([("remove", "mention")], (0, 2, 2)),
+        ([("add", "mention"), ("remove", "name")], (1, 1, 2)),
+        ([("remove", "mention")], (0, 1, 1)),
+        ([("add", "mention"), ("add", "name")], (1, 2, 2)),
+    ]
+    with connect(url, "graph") as conn:
+        for changes, degrees in steps:
+            structural._apply(conn, params, [(op, chunk, ada, link, None, None) for op, link in changes])
+            assert rows(url, "SELECT mention_degree, name_degree, any_degree FROM graph.entity_nodes") == [degrees]
+    with connect(url) as admin, pytest.raises(psycopg.errors.CheckViolation):  # as a build that moves two of the three
+        admin.execute("UPDATE graph.entity_nodes SET mention_degree = mention_degree + 2")
 
 
 def test_a_batch_without_link_changes_is_built_once_and_a_repeated_job_writes_nothing(url: str) -> None:

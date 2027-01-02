@@ -7,7 +7,7 @@ before its precondition fails as retryable and succeeds later; a community that 
 no summary and no passport; after a run that replaces every community (as after a `regrow`), the old ones leave the
 level; a job whose run a later run has already ended in part writes only what is still active, and one whose run
 it ended whole, like a pruned run, completes without work; a retry after a crash skips the level already on its
-basis."""
+basis; a `repassport` writes every passport again under its profile and leaves the summaries (09 §8)."""
 
 import contextlib
 import itertools
@@ -18,11 +18,23 @@ from typing import Any
 import numpy as np
 import pytest
 from descriptiontest import CONFIG, DEMO, described, detected, grown, key, planted, states, summary
-from graphtest import ADAPTIVE, MEAN, SCRIPT_MEANS, latin, read_on, rebind, schedule, switched
+from graphtest import (
+    ADAPTIVE,
+    MEAN,
+    REQUEUE,
+    SCRIPT_MEANS,
+    latin,
+    read_on,
+    rebind,
+    schedule,
+    started,
+    switched,
+)
 from ig_coordinator.rules import RUN
-from ig_description import communities, passport
+from ig_description import communities, concepts, passport
 from pgtest import connect, needs_database, rows
 from pipelinetest import Crash, enqueue, envelope, logged_events, once, publish, reclaim
+from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 JOBS = "SELECT job_id::text, status, result, scope->>'id' FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
@@ -35,9 +47,28 @@ JOIN analytics.communities p ON p.community_id = rc.parent_id
 WHERE m.run_id = %s ORDER BY 1
 """  # in the handler's order, so that the sums agree to the last bit
 STORED = """
-SELECT node_ref, member_count, members_sketch, top_entities, medoid_chunks, top_terms, basis, updated_at
+SELECT node_ref, member_count, members_sketch, top_entities, entity_profile, medoid_chunks, top_terms, basis, updated_at
 FROM description.passports WHERE node_ref LIKE 'community:%%' ORDER BY node_ref
 """
+
+
+CUT = """
+SELECT node_ref FROM description.passports WHERE node_ref LIKE 'concept:%%' AND (entity_profile->>'capped')::boolean
+"""
+NAMED = """
+SELECT e.entity_id, e.canonical_form, e.label, n.mention_degree FROM entity.entities e
+JOIN graph.entity_nodes n USING (entity_id)
+"""
+HELD = """
+SELECT 'community:' || g.community, e.label, count(DISTINCT x.entity_id), count(*)
+FROM analytics_api.community_members_v1 m
+JOIN analytics_api.communities_v1 c ON (c.run_id, c.community_id) = (m.run_id, m.community_id)
+CROSS JOIN LATERAL (VALUES (m.community_id), (c.parent_id)) AS g (community)
+JOIN graph_api.chunk_concepts_v1 a ON a.concept_id = m.concept_id
+JOIN graph_api.chunk_entities_v1 x ON x.chunk_id = a.chunk_id AND x.link_type = 'mention'
+JOIN entity_api.entities_v1 e ON e.entity_id = x.entity_id
+WHERE m.run_id = %s GROUP BY 1, 2
+"""  # from the read contracts: each community's distinct entities and its members' chunk mentions, by type
 
 
 def jobs(url: str) -> list[tuple[Any, ...]]:
@@ -132,6 +163,11 @@ def expected(
             " WHERE node_ref LIKE 'concept:%%'",
         )
     }
+    cut = {key(node) for (node,) in rows(url, CUT)}
+    entities_of: dict[int, dict[int, int]] = defaultdict(dict)
+    for node, entity, chunks in rows(url, "SELECT node_ref, entity_id, chunks FROM description.node_entities"):
+        entities_of[key(node)][entity] = chunks
+    named = {e: named for e, *named in rows(url, NAMED)}
     terms: dict[int, Counter[str]] = defaultdict(Counter)
     for node, term, tf in rows(
         url, "SELECT node_ref, term, tf FROM description.node_terms WHERE node_ref LIKE 'concept:%%'"
@@ -156,6 +192,7 @@ def expected(
         frequency = Counter[int]()
         for c in own:
             frequency.update({e["entity_id"]: e["chunks"] for e in stored[c][1]})
+        summed = sum((Counter(entities_of[c]) for c in own), Counter[int]())
         weighted = [(stored[c][0], centroids[c]) for c in own if c in centroids]
         ids = [m["chunk_id"] for c in own for m in stored[c][2]]
         medoids: list[dict[str, Any]] = []
@@ -169,6 +206,12 @@ def expected(
             "terms": counts,
             "entities": passport.top_entities(
                 [(e, forms[e][0], n, forms[e][1]) for e, n in frequency.items()], config["entities"]["count"]
+            ),
+            "profile": passport.entity_profile(
+                ((e, named[e][0], named[e][1], n, named[e][2]) for e, n in summed.items()),
+                sum(stored[c][0] for c in own),
+                config["entities"]["per_label"],
+                len(own) < len(held) or bool(cut & set(own)),
             ),
             "medoids": medoids,
             "member_count": len(held),
@@ -195,13 +238,14 @@ def found(url: str) -> dict[str, dict[str, Any]]:
         node: {
             "terms": terms[node],
             "entities": entities,
+            "profile": profile,
             "medoids": medoids,
             "member_count": count,
             "sketch": sketch,
             "basis": basis,
             "top": top,
         }
-        for node, count, sketch, entities, medoids, top, basis, _ in rows(url, STORED)
+        for node, count, sketch, entities, profile, medoids, top, basis, _ in rows(url, STORED)
     }
 
 
@@ -254,6 +298,8 @@ def test_the_join_waits_for_the_concept_passports_and_every_community_gets_its_p
     if centred:  # the representative chunks are then the nearest the centroids among the rows the growth read
         rebind(url, growth, "centred", script_means=SCRIPT_MEANS)
     ids = grown(url, 4, analytics=dict(DEMO["config"]))
+    with connect(url) as admin:  # a second type: the stub extractor knows one
+        admin.execute("UPDATE entity.entities SET label = 'place' WHERE entity_id %% 2 = 0", ())
     for step in (detected, described) if run_first else (described, detected):
         assert not jobs(url)  # never before both: the run, and the concept passports at its epoch
         assert step(url)
@@ -266,6 +312,13 @@ def test_the_join_waits_for_the_concept_passports_and_every_community_gets_its_p
     other = expected(url, run_id, centred=not centred)
     assert [p["medoids"] for p in parts.values()] != [p["medoids"] for p in other.values()], "premise: spaces differ"
     assert found(url) == parts and len(parts) > 2
+    assert {(node, label): tuple(counts) for node, label, *counts in rows(url, HELD, run_id)} == {
+        (node, of["label"]): (of["entities"], of["chunks"])
+        for node, p in parts.items()
+        for of in p["profile"]["labels"]
+    }
+    assert not any(part["profile"]["capped"] for part in parts.values())
+    assert any(len(part["profile"]["labels"]) > 1 for part in parts.values()), "premise: a community of two types"
     counted(url, run_id)
     [(_, status, result, _)] = jobs(url)
     assert status == "succeeded" and result == {
@@ -313,6 +366,69 @@ def test_a_community_keeps_only_its_profile_s_highest_summed_counts(url: str, gr
     assert any(len(part["terms"]) > 5 for part in expected(url, run_id).values())  # the cut matters
     assert found(url) == expected(url, run_id, small)
     counted(url, run_id)
+
+
+@pytest.mark.parametrize("keys", [{"kept_per_node": 1}, None], ids=["cut", "no-cap"])
+def test_a_community_s_entity_profile_is_a_lower_bound_over_cut_members_and_null_without_the_cap(
+    url: str, growth: str, keys: dict[str, int] | None
+) -> None:
+    entities = {"count": 5} if keys is None else CONFIG["entities"] | keys
+    grown(url, 4, analytics=dict(DEMO["config"]), passport=CONFIG | {"entities": entities})
+    for step in (described, detected):
+        assert step(url)
+        schedule(url)
+    [(run_id,)] = rows(url, "SELECT run_id::text FROM analytics.runs WHERE status = 'succeeded'")
+    assert described(url, communities.JOB)
+    profiles = [part["profile"] for part in found(url).values()]
+    if keys is None:
+        assert profiles and not any(profiles)
+        return
+    assert found(url) == expected(url, run_id, CONFIG | {"entities": entities})
+    held = Counter(node for node, _, n, _ in rows(url, HELD, run_id) for _ in range(n))
+    assert all(p["capped"] and p["entities"] < held[node] for node, p in zip(found(url), profiles, strict=True))
+
+
+def test_a_member_without_an_entity_profile_makes_its_communities_lower_bounds(url: str, growth: str) -> None:
+    """A concept whose passport another passport profile wrote, or a release before the profile's: it stores none of its
+    entities, so a community that holds it cannot be exact (06 §7.3)."""
+    grown(url, 4, analytics=dict(DEMO["config"]))
+    for step in (described, detected):
+        assert step(url)
+        schedule(url)
+    [(run_id,)] = rows(url, "SELECT run_id::text FROM analytics.runs WHERE status = 'succeeded'")
+    [(bare, *_), *_] = members = rows(url, MEMBERS, run_id)
+    with connect(url) as admin:
+        admin.execute("DELETE FROM description.node_entities WHERE node_ref = %s", (f"concept:{bare}",))
+        admin.execute(
+            "UPDATE description.passports SET entity_profile = NULL WHERE node_ref = %s", (f"concept:{bare}",)
+        )
+    assert described(url, communities.JOB)
+    held = {f"community:{c}" for concept, first, _, second, _ in members if concept == bare for c in (first, second)}
+    assert {node for node, part in found(url).items() if part["profile"]["capped"]} == held < found(url).keys()
+
+
+def test_a_concept_refresh_that_commits_during_a_level_s_reads_is_not_seen_in_part(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As a second worker's of a later epoch: a profile that says it is exact would miss the removed member's."""
+    grown(url, 4, analytics=dict(DEMO["config"]))
+    for step in (described, detected):
+        assert step(url)
+        schedule(url)
+    [(run_id,)] = rows(url, "SELECT run_id::text FROM analytics.runs WHERE status = 'succeeded'")
+    [(gone, first, *_), *_] = rows(url, MEMBERS, run_id)
+    before, framed = expected(url, run_id)[f"community:{first}"], concepts.frame
+
+    def meanwhile(*args: Any) -> Any:
+        with connect(url) as admin:
+            for table in ("passports", "node_terms", "node_entities"):
+                admin.execute(f"DELETE FROM description.{table} WHERE node_ref = %s", (f"concept:{gone}",))
+        return framed(*args)
+
+    monkeypatch.setattr(concepts, "frame", meanwhile)
+    assert described(url, communities.JOB)
+    after = found(url)[f"community:{first}"]
+    assert after["profile"] == before["profile"] and after["terms"] == before["terms"]
 
 
 def levels(url: str, run_id: str) -> dict[tuple[int, frozenset[int]], int]:
@@ -600,11 +716,75 @@ def test_a_crash_after_a_level_then_the_retry_skips_the_level_on_its_basis(
     counted(url, run_id)
 
 
-def test_a_run_whose_rows_are_pruned_completes_without_work(url: str, growth: str) -> None:
-    grown(url)
+def test_a_repassport_writes_every_passport_under_its_profile_and_leaves_the_summaries(url: str, growth: str) -> None:
+    old = CONFIG | {"entities": {"count": CONFIG["entities"]["count"]}}  # as registered before the entity profile
+    grown(url, passport=old)
     assert described(url)
-    run_of(url, 1, {}, {}, {}, [])
+    c = concepts_with_passports(url)
+    one, tops = {"A": [c[0], c[1]], "B": c[2:]}, {"P": ["A", "B"]}
+    lineage = [(1, "expansion", ["A"], ["A"]), (1, "continuation", ["B"], ["B"]), (2, "birth", [], ["P"])]
+    run_id, names = run_of(url, 1, one, tops, {}, lineage)
     assert described(url, communities.JOB)
+    [(members,)] = rows(url, "SELECT array_agg(chunk_id) FROM graph.chunk_concepts WHERE concept_id = %s", c[0])
+    summary(url, f"concept:{c[0]}", members)
+    summary(url, f"community:{names['A']}", one["A"])
+    with connect(url) as admin:
+        made = "UPDATE description.summaries SET basis = %s WHERE node_ref LIKE 'community:%%'"
+        admin.execute(made, (Jsonb({"epoch": 1, "run_id": run_id}),))  # written after the run: its expansion shows
+    summaries = rows(url, "SELECT to_jsonb(s) FROM description.summaries s ORDER BY node_ref")
+    assert set(states(url).values()) == {"fresh"}
+    parts = "SELECT node_ref, top_entities, medoid_chunks, member_count, members_sketch, basis"
+    parts += " FROM description.passports ORDER BY 1"  # the concepts' top terms are ranked again (06 §7.2)
+    before, profiles = rows(url, parts), "SELECT passport_profile, entity_profile IS NULL, count(*) {} GROUP BY 1, 2"
+    profiles = profiles.format("FROM description.passports")
+    with connect(url, "coordinator") as conn:
+        register = "SELECT pipeline.register_profile('passport', 'new', %s)"
+        [(to,)] = conn.execute(register, (Jsonb(CONFIG),)).fetchall()
+    [(was, *_)] = rows(url, profiles)
+    campaign = started(url, "repassport", to)
+    assert described(url)
+    schedule(url)
+    assert rows(url, profiles + " ORDER BY 2") == [(to, False, len(c)), (was, True, 3)]  # the concepts first
+    assert described(url, communities.JOB)
+    schedule(url)
+    assert rows(url, "SELECT status FROM pipeline.campaigns WHERE campaign_id = %s", campaign) == [("completed",)]
+    assert rows(url, "SELECT profile_id FROM pipeline.corpus_profiles WHERE (corpus_id, kind) = ('c', 'passport')") == [
+        (to,)
+    ]
+    assert rows(url, profiles) == [(to, False, len(before))] and rows(url, parts) == before
+    assert found(url) == expected(url, run_id)
+    assert rows(url, "SELECT to_jsonb(s) FROM description.summaries s ORDER BY node_ref") == summaries
+    stamps, events = rows(url, "SELECT node_ref, updated_at FROM description.passports ORDER BY 1"), logged_events(url)
+    with connect(url) as admin:  # both jobs delivered again
+        for job_type in (concepts.JOB, communities.JOB):
+            admin.execute(REQUEUE + " AND campaign_id IS NOT NULL", (job_type,))
+    assert described(url) and described(url, communities.JOB)
+    assert logged_events(url) == events
+    started(url, "repassport", to)  # to the profile already bound: nothing to write
+    for job_type in (concepts.JOB, communities.JOB):
+        assert described(url, job_type)
+        schedule(url)
+    assert rows(url, "SELECT DISTINCT status FROM pipeline.campaigns") == [("completed",)]
+    assert rows(url, "SELECT node_ref, updated_at FROM description.passports ORDER BY 1") == stamps
+
+
+@pytest.mark.parametrize("campaign", [False, True])
+def test_a_run_whose_rows_are_pruned_completes_without_work(url: str, growth: str, campaign: bool) -> None:
+    """In a campaign with its event, which closes it: without one the campaign would hold its corpus for good."""
+    ids = grown(url)
+    assert described(url)
+    run_id, _ = run_of(url, 1, {}, {}, {}, [])
+    if campaign:
+        with connect(url) as admin:
+            given = "UPDATE pipeline.jobs SET campaign_id = gen_random_uuid() WHERE job_type = %s"
+            admin.execute(given, (communities.JOB,))
+    assert described(url, communities.JOB)
+    if campaign:
+        payload = {"scope": "communities", "basis": {"epoch": 1, "run_id": run_id}, "nodes_updated": 0}
+        payload |= {"summaries_staled": 0, "passport_profile": ids["passport"], "members_without_parts": 0}
+        assert [e["payload"] for e in logged_events(url) if e["payload"].get("scope") == "communities"] == [payload]
+        assert not found(url)
+        return
     [(_, status, result, _)] = jobs(url)
     assert (status, result, found(url)) == ("succeeded", None, {})
     assert not [e for e in logged_events(url) if e["payload"].get("scope") == "communities"]

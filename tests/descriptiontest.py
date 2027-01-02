@@ -1,4 +1,4 @@
-"""Helpers of the description service's job tests: the default passport profile, a corpus's texts and vectors, one
+"""Helpers of the description service's job tests: the default profiles, a corpus's texts and vectors, one
 job of a type by a description worker with the process's own handlers, planted summaries, and the gateway's chat
 route faked as its contract says."""
 
@@ -22,16 +22,19 @@ from ig_common import gateway
 from ig_common.profiles import profile_set
 from ig_common.worker import Handler, Worker
 from ig_coordinator.rules import EPOCH
-from ig_description import api, concepts, generate, passport, summaries
+from ig_description import communities, concepts, generate, passport, summaries
 from ig_description.__main__ import HANDLERS
+from ig_description.generator import Generator
 from ig_graph import epochs
 from jsonschema import Draft202012Validator
 from pgtest import connect, role_url, rows
 from pipelinetest import bind, envelope, publish
 from psycopg.types.json import Jsonb
 
-[PASSPORT, SUMMARY_PROFILE] = profile_set("ig_description")
-SUMMARY: dict[str, Any] = SUMMARY_PROFILE["config"]
+[PASSPORT, SOURCED_PROFILE] = profile_set("ig_description")
+SOURCED: dict[str, Any] = SOURCED_PROFILE["config"]  # the prompt's version 3
+# the default before it, of version 2, which a corpus bound to it keeps
+SUMMARY: dict[str, Any] = json.loads(Path(__file__).with_name("summary_v2.json").read_text(encoding="utf-8"))
 LEASE, COOLDOWN = dt.timedelta(minutes=5), dt.timedelta(hours=1)
 REJECTED = httpx.Response(422, json={"error": {"code": "content_rejected", "message": "declined", "retryable": False}})
 CONFIG: dict[str, Any] = PASSPORT["config"]
@@ -98,10 +101,10 @@ def planted(url: str, changes: dict[str, str], *statements: tuple[str, Any], sch
 
 def generator(
     url: str, chat: Any, concurrency: int = 4, cooldown: dt.timedelta = COOLDOWN, lease: dt.timedelta = LEASE
-) -> api.Generator:
+) -> Generator:
     """Description's generations, their gateway answering by `chat`, each within five seconds."""
     client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(chat))
-    return api.Generator(role_url(url, "description"), client, 5.0, lease, cooldown, TOKEN.encode(), concurrency)
+    return Generator(role_url(url, "description"), client, 5.0, lease, cooldown, TOKEN.encode(), concurrency)
 
 
 def detected(url: str, handler: Handler | None = None, keep: int = 3) -> bool:
@@ -217,6 +220,37 @@ def prepared(url: str, config: dict[str, Any] = SUMMARY) -> tuple[str, tuple[str
     return node, (profile, config), token
 
 
+def communities_of(url: str, **profiles: dict[str, Any]) -> list[tuple[str, list[str], list[str]]]:
+    """Corpus `c` grown to a run with its community passports: each community, its bridges by weight and its children
+    by size (a level-1 community's concepts by member count), as node references."""
+    grown(url, 4, analytics=dict(DEMO["config"]), **profiles)
+    for step in (detected, described):
+        assert step(url)
+        schedule(url)
+    assert described(url, communities.JOB)
+    [(run,)] = rows(url, "SELECT run_id FROM analytics_api.runs_v1 WHERE current")
+    nodes = rows(
+        url, "SELECT community_id, level, parent_id, size FROM analytics_api.communities_v1 WHERE run_id = %s", run
+    )
+    edges = rows(
+        url, "SELECT community_lo, community_hi, weight FROM analytics_api.community_edges_v1 WHERE run_id = %s", run
+    )
+    members = rows(
+        url,
+        "SELECT m.community_id, m.concept_id, c.member_count FROM analytics_api.community_members_v1 m"
+        " JOIN graph_api.concepts_v1 c USING (concept_id) WHERE m.run_id = %s",
+        run,
+    )
+    found = []
+    for community, _, _, _ in nodes:
+        bridges = sorted((-w, hi if lo == community else lo) for lo, hi, w in edges if community in (lo, hi))
+        children = sorted((-size, c, "community") for c, _, parent, size in nodes if parent == community)
+        children += sorted((-n, c, "concept") for k, c, n in members if k == community)
+        parts = [f"{kind}:{c}" for _, c, kind in children]
+        found.append((f"community:{community}", [f"community:{c}" for _, c in bridges], parts))
+    return found
+
+
 def limited(app: FastAPI, threads: int) -> Callable[..., Awaitable[None]]:
     """`app` on a server that runs its synchronous work on `threads` worker threads at most (anyio's default is 40)."""
 
@@ -239,10 +273,10 @@ JSON = {"Authorization": f"Bearer {TOKEN}", "X-Caller": "navigation"}
 
 
 def parsed(text: str) -> list[tuple[str, Any]]:
-    """A stream's events: each one's name and data."""
+    """A stream's events, its comments aside: each one's name and data."""
     found = []
     for block in text.split("\n\n"):
-        fields = dict(line.split(": ", 1) for line in block.splitlines() if line)
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if line.strip(":"))
         if fields:
             found.append((fields["event"], json.loads(fields["data"])))
     return found
@@ -259,7 +293,7 @@ def shape(events: list[tuple[str, Any]]) -> list[str]:
 
 def settled(url: str, node: str) -> dict[str, Any]:
     """The node's row once it has left `generating`."""
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 60  # with its parts' own, under `generate`
     while (found := row(url, node))["state"] == "generating":
         assert time.monotonic() < deadline, "the generation did not end"
         time.sleep(0.05)

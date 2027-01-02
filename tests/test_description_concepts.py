@@ -21,6 +21,7 @@ from graphtest import (
     MEAN,
     SCRIPT_MEANS,
     around,
+    jobs,
     latin,
     moved,
     read_on,
@@ -36,6 +37,7 @@ from ig_description import concepts, passport
 from ig_graph import epochs
 from pgtest import connect, needs_database, rows
 from pipelinetest import Crash, bind, logged_events, once, reclaim
+from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 STOP = passport.stop_words(CONFIG["terms"], None)
@@ -43,7 +45,8 @@ ENTITIES, TERMS = CONFIG["entities"]["count"], CONFIG["terms"]["count"]
 MEDOIDS = (CONFIG["medoids"]["candidates"], CONFIG["medoids"]["count"], CONFIG["medoids"]["diversity"])
 JOBS = "SELECT job_id::text, status, result FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
 TABLES = [
-    *(f"SELECT * FROM description.{t} ORDER BY 1, 2, 3" for t in ("passports", "node_terms", "term_totals")),
+    *(f"SELECT * FROM description.{t} ORDER BY 1, 2, 3" for t in ("passports", "node_terms", "node_entities")),
+    "SELECT * FROM description.term_totals ORDER BY 1, 2, 3",
     "SELECT * FROM description.level_stats",
     "SELECT node_ref, state FROM description.summaries ORDER BY 1",
 ]
@@ -57,12 +60,15 @@ JOIN ingestion.chunks c USING (chunk_id) JOIN ingestion.chunk_vectors v USING (c
 WHERE m.assigned_batch_seq <= %s AND (c.retired_batch_seq IS NULL OR c.retired_batch_seq > %s) ORDER BY 2
 """
 MENTIONS = """
-SELECT x.chunk_id, x.entity_id, e.canonical_form, coalesce(n.specificity, 0) FROM graph.chunk_entities x
+SELECT x.chunk_id, x.entity_id, e.canonical_form, coalesce(n.specificity, 0), e.label, n.mention_degree,
+       n.anchor_status = 'bridging'
+FROM graph.chunk_entities x
 JOIN graph_api.entity_nodes_v1 n USING (entity_id) JOIN entity.entities e USING (entity_id)
-WHERE x.link_type = 'mention' AND n.anchor_status = 'bridging'
+WHERE x.link_type = 'mention'
 """
 STORED = """
-SELECT node_ref, member_count, members_sketch, top_entities, medoid_chunks, top_terms, basis, updated_at
+SELECT node_ref, member_count, members_sketch, top_entities, medoid_chunks, entity_profile, top_terms, basis,
+       updated_at
 FROM description.passports ORDER BY node_ref
 """
 
@@ -83,15 +89,17 @@ def expected(url: str, centred: bool = False) -> dict[str, dict[str, Any]]:
     for concept, chunk, text, vector in rows(url, MEMBERS, through, through):
         if concept in active:
             members[concept].append((chunk, text, vector))
-    mentions: dict[int, list[tuple[int, str, float]]] = defaultdict(list)
-    for chunk, entity, form, specificity in rows(url, MENTIONS):
-        mentions[chunk].append((entity, form, specificity))
+    mentions: dict[int, list[tuple[Any, ...]]] = defaultdict(list)
+    for chunk, *mention in rows(url, MENTIONS):
+        mentions[chunk].append(tuple(mention))
     parts = {}
     for concept, centroid in active.items():
         held = members[concept]
         grams = (CONFIG["terms"]["ngrams"], CONFIG["terms"]["min_letters"])  # the default profile's: no digit-only word
         counts = sum((passport.term_counts(text, STOP, *grams) for _, text, _ in held), Counter())
-        chunks = Counter((entity, form, s) for chunk, _, _ in held for entity, form, s in mentions[chunk])
+        chunks = Counter(mention for chunk, _, _ in held for mention in mentions[chunk])
+        bridging = ((e, form, n, s) for (e, form, s, _, _, bridges), n in chunks.items() if bridges)
+        named = [(e, form, label, n, degree) for (e, form, _, label, degree, _), n in chunks.items()]
         vectors = np.array([v for *_, v in held], dtype=np.float64).reshape(len(held), len(centroid))
         vectors = latin(vectors, read_on(url)) if centred else vectors
         ids = [chunk for chunk, *_ in held]
@@ -99,7 +107,9 @@ def expected(url: str, centred: bool = False) -> dict[str, dict[str, Any]]:
             "terms": passport.kept(counts, CONFIG["terms"]["kept_per_node"]),
             "member_count": len(held),
             "sketch": passport.sketch(ids, CONFIG["sketch"]["size"]),
-            "entities": passport.top_entities(((e, f, n, s) for (e, f, s), n in chunks.items()), ENTITIES),
+            "entities": passport.top_entities(bridging, ENTITIES),
+            "profile": passport.entity_profile(named, len(held), CONFIG["entities"]["per_label"], capped=False),
+            "stored": {e: n for e, _, _, n, _ in named},
             "medoids": passport.medoids(ids, vectors, np.array(centroid), *MEDOIDS),
             "basis": {"epoch": epoch},
         }
@@ -111,16 +121,22 @@ def found(url: str) -> dict[str, dict[str, Any]]:
     terms: dict[str, dict[str, int]] = defaultdict(dict)
     for node, term, tf in rows(url, "SELECT node_ref, term, tf FROM description.node_terms"):
         terms[node][term] = tf
+    stored: dict[str, dict[int, int]] = defaultdict(dict)
+    for node, entity, chunks in rows(url, "SELECT node_ref, entity_id, chunks FROM description.node_entities"):
+        stored[node][entity] = chunks
+    assert terms.keys() | stored.keys() <= {node for node, *_ in rows(url, STORED)}  # a node without one has no rows
     return {
         node: {
             "terms": terms[node],
             "member_count": count,
             "sketch": sketch,
             "entities": entities,
+            "profile": profile,
+            "stored": stored[node],
             "medoids": medoids,
             "basis": basis,
         }
-        for node, count, sketch, entities, medoids, _, basis, _ in rows(url, STORED)
+        for node, count, sketch, entities, medoids, profile, _, basis, _ in rows(url, STORED)
     }
 
 
@@ -191,6 +207,62 @@ def test_every_active_concept_gets_the_passport_of_its_member_chunks(url: str, g
     assert rows(url, "SELECT stream, epoch FROM description_api.passports_v1, description.applied LIMIT 1") == [
         ("concepts", 1)
     ]
+
+
+COUNTED = """
+SELECT 'concept:' || m.concept_id, e.label, count(DISTINCT x.entity_id), count(*)
+FROM graph_api.chunk_concepts_v1 m JOIN graph_api.chunk_entities_v1 x USING (corpus_id, chunk_id)
+JOIN entity_api.entities_v1 e USING (entity_id) WHERE x.link_type = 'mention' GROUP BY 1, 2
+"""
+
+
+def labelled(url: str) -> dict[tuple[str, str], tuple[int, int]]:
+    """Each stored profile's entities and chunks by node and type."""
+    profiles = rows(url, "SELECT node_ref, entity_profile FROM description_api.passports_v1")
+    return {(n, part["label"]): (part["entities"], part["chunks"]) for n, p in profiles for part in p["labels"]}
+
+
+@pytest.mark.parametrize("cap", [None, 1])
+def test_a_profile_counts_every_mention_by_type_also_beyond_the_cap_of_the_stored_rows(
+    url: str, growth: str, cap: int | None
+) -> None:
+    kept = {} if cap is None else {"kept_per_node": cap}
+    grown(url, passport=CONFIG | {"entities": CONFIG["entities"] | kept})
+    with connect(url) as admin:  # a hub: counted by its type, though no bridging anchor
+        admin.execute("UPDATE graph.entity_nodes SET anchor_status = 'hub' WHERE entity_id = 1")
+    assert described(url)
+    counted = {(node, label): (entities, chunks) for node, label, entities, chunks in rows(url, COUNTED)}
+    assert labelled(url) == counted and max(n for n, _ in counted.values()) > 1
+    parts = expected(url)
+    assert any(1 in part["stored"] for part in parts.values()), "premise: a concept mentions the hub"
+    if cap is None:
+        assert found(url) == parts
+    for node, part in found(url).items():
+        most = sorted(parts[node]["stored"].items(), key=lambda en: (-en[1], en[0]))[:cap]
+        assert part["stored"] == dict(most)
+        assert part["profile"]["capped"] == (len(parts[node]["stored"]) > len(most))
+
+
+def test_a_profile_without_the_cap_writes_no_entity_profile_and_clears_the_rows(url: str, growth: str) -> None:
+    grown(url)
+    assert described(url)
+    assert rows(url, "SELECT FROM description.node_entities")
+    without = Jsonb(CONFIG | {"entities": {"count": 5}})
+    with connect(url, "coordinator") as conn:
+        [(profile,)] = conn.execute("SELECT pipeline.register_profile('passport', 'before', %s)", (without,)).fetchall()
+        conn.execute("UPDATE pipeline.corpus_profiles SET profile_id = %s WHERE kind = 'passport'", (profile,))
+    planted(url, dict.fromkeys(found(url), "members_changed"))
+    assert described(url)
+    assert set(rows(url, "SELECT passport_profile, entity_profile FROM description.passports")) == {(profile, None)}
+    assert not rows(url, "SELECT FROM description.node_entities")
+
+
+def test_a_profile_that_caps_the_stored_rows_without_the_names_per_type_fails_its_job_at_once(
+    url: str, growth: str
+) -> None:
+    grown(url, passport=CONFIG | {"entities": {"count": 5, "kept_per_node": 200}})
+    assert described(url)
+    assert jobs(url, concepts.JOB) == [("dead", 1, "profile_mismatch")]
 
 
 def test_under_adaptive_centring_each_passport_reads_its_centroid_and_its_run_s_means_in_one_frame(
@@ -327,11 +399,33 @@ def test_a_crash_between_nodes_then_the_retry_ends_in_the_rows_of_a_job_without_
     consistent(url)
 
 
+def test_the_repair_writes_a_passport_of_another_profile_again(url: str, growth: str) -> None:
+    """What a `repassport` cancelled before its switch leaves behind (09 §8, rule 5)."""
+    grown(url)
+    assert described(url)
+    x, *others = ordered(found(url))
+    before = {node: stamp for node, *_, stamp in rows(url, STORED)}
+    with connect(url) as admin:
+        other = "UPDATE description.passports SET passport_profile = 'passport:other@000000000000', top_terms = '[]'"
+        admin.execute(other + " WHERE node_ref = %s", (x,))
+    planted(url, {})
+    assert described(url)
+    assert found(url)[x] == expected(url)[x]
+    assert {node: stamp for node, *_, stamp in rows(url, STORED) if node in others} == {n: before[n] for n in others}
+    assert len(rows(url, "SELECT DISTINCT passport_profile FROM description.passports")) == 1
+    consistent(url)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
 @pytest.mark.parametrize("late", ["write", "removal"])
-def test_an_attempt_whose_lease_ran_out_leaves_a_node_a_later_attempt_wrote(url: str, growth: str, late: str) -> None:
+def test_an_attempt_whose_lease_ran_out_leaves_a_node_a_later_attempt_wrote(
+    url: str, growth: str, late: str, cancelled: bool
+) -> None:
     """The late attempt computed the node on epoch 1, as active or, with a batch bound before the node's batch, as not
-    active; it writes after a later attempt of its job wrote the node on epoch 2 (06 §7.6)."""
-    profile = grown(url)["passport"]
+    active; it writes after a later attempt of its job wrote the node on epoch 2 (06 §7.6), or, the attempt of a
+    cancelled `repassport`, after the bound profile's refresh did (09 §8, rule 5)."""
+    bound = grown(url)["passport"]
+    profile = "passport:cancelled@000000000000" if cancelled else bound
     planted(url, {})
     assert described(url)  # every passport on epoch 2
     [(through, run_id)] = rows(url, "SELECT through_batch_seq, growth_run FROM graph.epochs WHERE epoch = 1")
@@ -339,7 +433,7 @@ def test_an_attempt_whose_lease_ran_out_leaves_a_node_a_later_attempt_wrote(url:
     concept = key(ordered(found(url))[0])
     named = {"corpus": "c", "applied": 0, "epoch": 1, "through": through if late == "write" else 0, "concept": concept}
     with connect(url, "description") as conn:
-        assert concepts.refreshed(conn, named | {"run": run_id}, profile, CONFIG) == (False, False)
+        assert concepts.refreshed(conn, named | {"run": run_id, "profile": profile}, CONFIG) == (False, False)
     assert [rows(url, query) for query in TABLES] == before
 
 
@@ -367,7 +461,7 @@ def test_an_attempt_whose_lease_ran_out_restores_no_node_a_later_attempt_removed
     monkeypatch.setattr(concepts, "ahead", late)
     named = {"corpus": "c", "applied": 1, "epoch": 1, "through": through, "concept": concept, "run": run_id}
     with connect(url, "description") as conn:
-        assert concepts.refreshed(conn, named, profile, CONFIG) == (False, False)
+        assert concepts.refreshed(conn, named | {"profile": profile}, CONFIG) == (False, False)
     assert after and [rows(url, query) for query in TABLES] == after[0]
     assert node not in found(url) and states(url)[node] == "closed"
 

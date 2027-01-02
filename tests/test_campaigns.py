@@ -1,7 +1,8 @@
-"""Campaigns on a migrated database (09 §6, §8; plan WP3.2): the coordinator's side of `regrow`, `restructure` and
-`reresolve`, on stub handlers that emit what the real ones will and write nothing else. A batch job emits its stage's
-event; a replay job emits nothing, also when it runs again; a switch job emits its switch event; a publication emits
-its epoch, of any cause. The scheduler and the operations API act as `coordinator`."""
+"""Campaigns on a migrated database (09 §6, §8; plan WP3.2): the coordinator's side of `regrow`, `restructure`,
+`reresolve` and `repassport`, on stub handlers that emit what the real ones will and write nothing else. A batch job
+emits its stage's event; a replay job emits nothing, also when it runs again; a switch job emits its switch event; a
+publication emits its epoch, of any cause; a run and the two refreshes of passports emit theirs. The scheduler and the
+operations API act as `coordinator`."""
 
 import contextlib
 import threading
@@ -16,10 +17,22 @@ from fastapi.testclient import TestClient
 from graphtest import schedule
 from ig_common.worker import Handler, JobFailed, Task, Worker
 from ig_coordinator import api, scheduler
-from ig_coordinator.rules import BUILT, CAMPAIGN, EPOCH, EXTRACTED, GROWN, JOB_TYPES, RESOLVED, Event, evaluate
+from ig_coordinator.rules import (
+    BUILT,
+    CAMPAIGN,
+    EPOCH,
+    EXTRACTED,
+    GROWN,
+    JOB_TYPES,
+    PASSPORTS,
+    RESOLVED,
+    RUN,
+    Event,
+    evaluate,
+)
 from ingestiontest import OPERATOR
 from pgtest import connect, held, needs_database, role_url, rows
-from pipelinetest import Crash, bind, envelope, job, logged_events, publish, sealed_event
+from pipelinetest import Crash, bind, envelope, job, logged_events, once, publish, sealed_event
 from psycopg import errors
 from psycopg.types.json import Jsonb
 
@@ -35,6 +48,7 @@ STATUS = "SELECT status FROM pipeline.campaigns WHERE campaign_id = %s"
 BOUND = "SELECT profile_id FROM pipeline.corpus_profiles WHERE corpus_id = 'c' AND kind = %s"
 PAYLOADS = "SELECT payload FROM pipeline.events WHERE event_type = %s ORDER BY event_seq"
 MADE = "SELECT job_type, ordering_key, sequence, input - 'batch_id' FROM pipeline.jobs WHERE campaign_id = %s"
+CONCEPTS, COMMUNITIES = "description.refresh_concepts", "description.refresh_communities"
 
 
 @pytest.fixture
@@ -70,6 +84,15 @@ def stubs(fail: Callable[[dict[str, Any]], bool] = lambda job: False) -> dict[st
             event_type, payload = GROWN, {"batch_seq": seq, "cause": "rebuild" if campaign else "batch"}
             payload |= {"growth_run": 1, "concepts_total": 4, "concepts_minted": 4, "concepts_merged": 0}
             payload |= {"related_edges": 0, "growth_profile": profile}
+        elif job_type == "analytics.detect_communities":
+            basis = job["input"]["epoch"]
+            event_type, payload = RUN, {"run_id": str(uuid.UUID(int=basis)), "based_on_epoch": basis, "levels": 2}
+            payload |= {"communities_by_level": {}, "lineage": {}, "analytics_profile": profile}
+        elif job_type in (CONCEPTS, COMMUNITIES):
+            given, whole = job["input"], job_type == CONCEPTS
+            basis = {"epoch": given["epoch" if whole else "based_on_epoch"], "run_id": given.get("run_id")}
+            event_type, payload = PASSPORTS, {"scope": "concepts" if whole else "communities", "basis": basis}
+            payload |= {"nodes_updated": 1, "summaries_staled": 0, "passport_profile": profile}
         else:  # graph.publish_epoch
             through = job["input"]["through_batch_seq"] or job["sequence"]
             number = through if cause == "batch" else 100 + job["sequence"]
@@ -80,15 +103,15 @@ def stubs(fail: Callable[[dict[str, Any]], bool] = lambda job: False) -> dict[st
             pass
 
     types = ("entity.extract", "entity.resolve", "graph.build_structural", "graph.grow_latent", "graph.publish_epoch")
-    return dict.fromkeys(types, handler)
+    return dict.fromkeys((*types, "analytics.detect_communities", CONCEPTS, COMMUNITIES), handler)
 
 
 @contextlib.contextmanager
 def workers(url: str, handlers: dict[str, Handler]) -> Iterator[Callable[[], bool]]:
-    """An entity and a graph worker, as their own roles; a call of what it yields runs one stub job, if any."""
+    """A worker of each stubbed service, as its own role; a call of what it yields runs one stub job, if any."""
     with contextlib.ExitStack() as stack:
         held = []
-        for role in ("entity", "graph"):
+        for role in ("entity", "graph", "analytics", "description"):
             mine = {t: h for t, h in handlers.items() if t.startswith(f"{role}.")}
             held.append(stack.enter_context(Worker(role_url(url, role), role, mine, validate=validate)))
         yield lambda: any(worker.run_once() for worker in held)
@@ -199,6 +222,81 @@ def made(kind: str, campaign: str) -> list[tuple[Any, ...]]:
 def campaign_jobs(url: str, campaign: str, job_type: str) -> list[tuple[str, dict[str, Any]]]:
     """The campaign's jobs of `job_type`, or of every type for an empty one, as (status, input)."""
     return [(s, i) for t, s, c, _, i in rows(url, JOBS) if c == campaign and job_type in ("", t)]
+
+
+def test_a_repassport_rebinds_at_its_concept_passports_and_its_community_passports_close_it_and_start_nothing(
+    url: str, client: TestClient
+) -> None:
+    before = corpus_with_batches(url, 2, growth={}, analytics={}, passport={})["passport"]
+    bind(url, summary={}, layout={})  # after the run: a settled corpus whose run had no pre-warm and no layout yet
+    to, normal = registered(url, "passport"), len(rows(url, JOBS))
+    campaign = start(client, "repassport", to).json()["campaign_id"]
+    assert rows(url, MADE, campaign) == [(CONCEPTS, f"{CONCEPTS}|c", 2, {"epoch": 2})]  # the stage's key, its highest
+    assert error(start(client, "repassport", to)) == (409, "conflict")  # it is open
+    with workers(url, stubs()) as one:
+        assert one()
+    assert rows(url, BOUND, "passport") == [(before,)]
+    assert error(cancel(client, campaign)) == (409, "conflict")  # the concept passports are its switch
+    schedule(url)
+    assert rows(url, BOUND, "passport") == [(to,)] and rows(url, STATUS, campaign) == [("running",)]
+    settle(url, stubs())
+    assert rows(url, STATUS, campaign) == [("completed",)]
+    payload = {"campaign_id": campaign, "kind": "repassport", "jobs_succeeded": 2, "jobs_dead": 0}
+    assert rows(url, PAYLOADS, CAMPAIGN) == [(payload,)]
+    schedule(url)  # a later pass does not read the campaign's events
+    run = {"run_id": str(uuid.UUID(int=2)), "based_on_epoch": 2}
+    assert rows(url, JOBS)[normal:] == [
+        (CONCEPTS, "succeeded", campaign, to, {"epoch": 2}),
+        (COMMUNITIES, "succeeded", campaign, to, run),
+    ]  # no layout, which reads no passport, and no pre-warm, which calls the model
+
+
+def test_without_a_run_a_repassport_rebinds_and_closes_in_the_pass_that_reads_its_concept_passports(
+    url: str, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = corpus_with_batches(url, 1, growth={}, passport={})["passport"]
+    to = registered(url, "passport")
+    campaign = start(client, "repassport", to).json()["campaign_id"]
+    publish(url, sealed_event(2))  # held
+    with workers(url, stubs()) as one:
+        assert one()
+    crashed = once(monkeypatch, scheduler, "envelope")
+    with pytest.raises(Crash):
+        schedule(url)  # stopped between the close and its event
+    assert crashed.is_set() and rows(url, STATUS, campaign) == [("running",)]
+    assert rows(url, BOUND, "passport") == [(before,)] and rows(url, PAYLOADS, CAMPAIGN) == []
+    schedule(url)
+    assert rows(url, STATUS, campaign) == [("completed",)] and rows(url, BOUND, "passport") == [(to,)]
+    assert [p["jobs_succeeded"] for (p,) in rows(url, PAYLOADS, CAMPAIGN)] == [1]
+    assert [(t, c) for t, status, c, *_ in rows(url, JOBS) if status == "queued"] == [("graph.grow_latent", None)]
+
+
+def test_passports_end_a_repassport_alone_and_a_campaign_of_another_kind_reads_its_own_as_any_event(
+    url: str, client: TestClient
+) -> None:
+    corpus_with_batches(url, 2, growth={}, analytics={}, passport={})
+    campaign = start(client, "regrow", registered(url, "growth")).json()["campaign_id"]
+    run = str(uuid.UUID(int=2))
+    payload = {"scope": "communities", "basis": {"epoch": 2, "run_id": run}, "nodes_updated": 1, "summaries_staled": 0}
+    payload["passport_profile"] = registered(url, "passport")
+    for layouts in (0, 1):  # its community passports start nothing, then the layout bound meanwhile
+        if layouts:
+            bind(url, layout={})
+        seq = publish(url, envelope(PASSPORTS, f"run:{run}", payload))
+        with connect(url) as admin:  # as `complete_job` does for the event of a campaign's job
+            admin.execute("UPDATE pipeline.events SET campaign_id = %s WHERE event_seq = %s", (campaign, seq))
+        schedule(url)
+        assert rows(url, STATUS, campaign) == [("running",)]
+        assert len(campaign_jobs(url, campaign, "navigation.build_layout")) == layouts
+
+
+def test_a_repassport_cancelled_before_its_switch_rebinds_nothing(url: str, client: TestClient) -> None:
+    before = corpus_with_batches(url, 1, growth={}, passport={})["passport"]
+    campaign = start(client, "repassport", registered(url, "passport")).json()["campaign_id"]
+    assert cancel(client, campaign).json()["status"] == "cancelled"
+    settle(url, stubs())
+    assert rows(url, BOUND, "passport") == [(before,)]
+    assert campaign_jobs(url, campaign, "") == [("cancelled", {"epoch": 1})]
 
 
 def test_a_campaign_whose_replay_died_is_cancelled_and_the_seal_it_held_gets_jobs_under_the_old_profile(
@@ -330,6 +428,13 @@ def test_a_campaign_starts_only_on_a_quiet_corpus_that_binds_what_it_needs_and_w
         (409, "conflict"),
         {"kinds": ["growth"]},  # every campaign ends with an epoch, a growth job
     )
+    passport = registered(url, "passport")
+    refused = start(client, "repassport", passport, "d")  # it ends with passports: it needs its own kind alone
+    assert (error(refused), refused.json()["error"]["details"]) == ((409, "conflict"), {"kinds": ["passport"]})
+    bind(url, "d", passport={})
+    refused = start(client, "repassport", passport, "d")  # no passport written yet
+    assert error(refused) == (409, "conflict") and not refused.json()["error"].get("details")
+    assert error(start(client, "repassport", structural, "d")) == (400, "invalid_request")
     bind(url, growth={})
     assert error(start(client, "regrow", growth)) == (409, "conflict")  # no batch grown yet
     assert error(start(client, "reextract", growth)) == (400, "invalid_request")  # a later stage's

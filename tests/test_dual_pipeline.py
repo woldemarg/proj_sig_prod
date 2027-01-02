@@ -41,7 +41,6 @@ from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import Crash, bind, logged_events, once, reclaim, running, until
 
 pytestmark = needs_database
-GRAPH = HANDLERS | {structural.JOB: structural.build}
 ENTITY = {extract.JOB: extract.handler(STUB, 16), resolve.JOB: resolve.resolve}
 ANALYTICS = {analytics.JOB: analytics.handler(30, 3)}
 [DEMO] = profile_set("ig_analytics")
@@ -114,7 +113,7 @@ def test_three_batches_with_every_layer_reach_their_epochs_with_each_process_sto
 
     analysing = working(url, ANALYTICS, 2, role="analytics")
     describing = working(url, DESCRIPTION, 3, role="description")  # two of them are stopped
-    with working(url, GRAPH, 2), working(url, ENTITY, 2, role="entity"), analysing, describing:
+    with working(url, HANDLERS, 2), working(url, ENTITY, 2, role="entity"), analysing, describing:
         written(1)
         with monkeypatch.context() as patched:  # epoch 1's concept refresh stops after its first node
             refreshed = once(patched, concepts, "refreshed")
@@ -230,7 +229,7 @@ def test_a_dead_resolution_stops_the_later_resolutions_and_builds_of_its_corpus_
         gone = admin.execute("DELETE FROM entity.mentions WHERE text_hash = ingestion.utf8_sha256(%s)", (texts(2)[3],))
         assert gone.rowcount == 1
 
-    with working(url, GRAPH, 2), working(url, ENTITY, 2, role="entity"), running(url):
+    with working(url, HANDLERS, 2), working(url, ENTITY, 2, role="entity"), running(url):
         assert until(lambda: (resolve.JOB, "2", "dead", 1) in rows(url, JOBS, "c"), 60)
         assert until(lambda: {status for _, _, status, _ in rows(url, JOBS, "d")} == {"succeeded"}, 60)
         assert until(lambda: (latent.JOB, "3", "succeeded", 1) in rows(url, JOBS, "c"), 60)

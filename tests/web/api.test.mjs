@@ -55,21 +55,27 @@ test("reads name their node, chunk and relations", async () => {
   );
 });
 
-test("the start view lists the corpora, creates one, starts and lists its loads and retries a job", async () => {
+test("the start view lists the corpora and demonstrations, creates one, loads it, lists its loads and retries a job", async () => {
   const { calls, fetching } = recorder();
   const api = client("t", "a b", fetching);
   await api.corpora();
+  await api.demonstrations();
   await api.create("A title");
+  await api.profile({ kind: "analytics", name: "own", config: {} });
+  await api.bind("A title", { analytics: "own@1" });
   await api.submissions(1);
-  await api.load("a label", ["One", "Two"]);
+  await api.load("a-set");
   await api.retry("job 1");
   assert.deepEqual(
     calls.map((c) => [c.init.method ?? "GET", c.url, c.init.body && JSON.parse(c.init.body)]),
     [
       ["GET", "/v1/corpora", undefined],
+      ["GET", "/v1/demonstrations", undefined],
       ["PUT", "/v1/corpora/a%20b", { title: "A title" }],
+      ["POST", "/v1/profiles", { kind: "analytics", name: "own", config: {} }],
+      ["PUT", "/v1/corpora/a%20b", { title: "A title", profiles: { analytics: "own@1" } }],
       ["GET", "/v1/corpora/a%20b/submissions?limit=1", undefined],
-      ["POST", "/v1/corpora/a%20b/submissions:load", { label: "a label", titles: ["One", "Two"] }],
+      ["POST", "/v1/corpora/a%20b/submissions:load", { label: "a-set", demonstration: "a-set" }],
       ["POST", "/v1/jobs/job%201:retry", undefined],
     ],
   );
@@ -175,4 +181,43 @@ test("a corpus's epochs, by page, and its entity types are status reads", async 
       "/v1/corpora/c/status/entity-types",
     ],
   );
+});
+
+test("the agent is asked in a session: its turn is streamed under a key, read again and stopped", async () => {
+  const { calls, fetching } = recorder(200, { session_id: "s1" });
+  const api = client("secret", "a b", fetching);
+  assert.deepEqual(await api.openSession(), { session_id: "s1" });
+  await api.session("s/1");
+  await api.turn("s1", "t1");
+  await api.cancel("s1", "t1");
+  await api.sessions();
+  await api.forget("s/1");
+  await api.notes("s1");
+  const base = "/v1/corpora/a%20b/agent/sessions";
+  assert.deepEqual(
+    calls.map(({ url, init }) => [init.method ?? "GET", url]),
+    [
+      ["POST", base], ["GET", `${base}/s%2F1`], ["GET", `${base}/s1/turns/t1`], ["POST", `${base}/s1/turns/t1:cancel`],
+      ["GET", `${base}?limit=100`], ["DELETE", `${base}/s%2F1`], ["GET", `${base}/s1/workspace`],
+    ],
+  );
+  assert.equal(calls.at(-1).init.headers.Accept, "application/json"); // or the service may give the archive
+  const body = new Response("event: done\ndata: {}\n\n").body;
+  const asked = [];
+  const { signal } = new AbortController();
+  const answering = async (url, init) => asked.push({ url, init }) && { ok: true, body };
+  const pieces = [];
+  for await (const piece of client("secret", "a b", answering).ask("s1", "What is alpha?", "k1", signal)) pieces.push(piece);
+  assert.equal(pieces.join(""), "event: done\ndata: {}\n\n");
+  const [{ url, init }] = asked;
+  assert.deepEqual([init.method, url, init.signal, JSON.parse(init.body)], ["POST", `${base}/s1/turns`, signal, { question: "What is alpha?" }]);
+  assert.equal(init.headers["Idempotency-Key"], "k1");
+  assert.equal(init.headers.Accept, "text/event-stream");
+  assert.equal(init.headers.Authorization, "Bearer secret");
+});
+
+test("a refusal carries the details the service gave, and none is an empty object", async () => {
+  const refused = async (error) => client("t", "c", recorder(409, { error }).fetching).openSession().catch((e) => e.details);
+  assert.deepEqual(await refused({ code: "conflict", message: "no profile", details: { kind: "agent" } }), { kind: "agent" });
+  assert.deepEqual(await refused({ code: "conflict", message: "another key" }), {});
 });

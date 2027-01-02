@@ -164,7 +164,7 @@ def rendered(source: httpx.Client, title: str, sleep: Sleep, url: str) -> Docume
         else:
             reader = Rendered()
             reader.feed(page["text"])
-            return page["title"], page["title"], reader.text().encode(), "text/plain"
+            return Document(page["title"], page["title"], reader.text().encode(), "text/plain")
     return failure
 
 
@@ -189,7 +189,8 @@ def take(
         if (len(taken) if rows is None else held) >= (count if rows is None else rows):
             break
         fetched = [read(source, title, sleep, url=spec["editions"][e]) for e, title in candidate.items()]
-        texts = [t[2] for t in fetched if not isinstance(t, Exception) and len(t[2].decode()) >= spec["min_length"]]
+        texts = [t.content for t in fetched if isinstance(t, Document) and isinstance(t.content, bytes)]
+        texts = [text for text in texts if len(text.decode()) >= spec["min_length"]]
         if len(texts) == len(candidate):
             taken.append((candidate, dict(zip(candidate, texts, strict=True)), kind))
             held += sum(map(chunks, texts))

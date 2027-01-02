@@ -258,7 +258,7 @@ The sequence diagram and the failure, incremental and reprocessing variants are 
 | # | Constraint | Origin |
 |---|---|---|
 | K1 | The graph composition is fixed: latent concepts with `RELATED_TO`; entity anchors with capped co-mention; the name layer. No concept-level co-occurrence relation. | [Existing] accepted decision in the prototype (`docs/architecture-decisions/003-entity-bridges.md`) |
-| K2 | The bridge query is the retrieval path. No model other than the question embedder runs at query time. | [Existing] the only mechanism confirmed above the strongest non-graph baseline |
+| K2 | The bridge query is the retrieval path. No model other than the question embedder runs at query time. The agent that answers questions is a chat model above retrieval, and adds no ranking ([ADR 0012](adr/0012-question-answering-agent.md)). | [Existing] the only mechanism confirmed above the strongest non-graph baseline |
 | K3 | Entity extraction is by a span-extraction model, not by LLM triple extraction. | [Intended] proposal §3 |
 | K4 | LLM calls happen for descriptions, not during indexing of every chunk. | [Intended] proposal §5 |
 | K5 | The latent growth is order-dependent: the same batches in a different order give a different graph. | [Existing] EMA updates in `engine.py` |

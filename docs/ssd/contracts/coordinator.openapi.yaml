@@ -86,7 +86,10 @@ paths:
     post:
       tags: [registry]
       operationId: registerProfile
-      description: (`admin`) Register a profile. The same configuration registered again returns the same `profile_id`.
+      description: >
+        (`admin`) Register a profile. The same configuration registered again returns the same `profile_id`. A `summary`
+        profile whose prompt's version is not one this release generates, or is 3 without a `language` of a `tag`, a
+        `name` and a `script`, is `invalid_request` (06 §3.2).
       security:
         - userId: []
           userRoles: []
@@ -267,9 +270,10 @@ paths:
       operationId: startCampaign
       description: >
         (`operator`) Start a reprocessing campaign (09 §8). `conflict` unless the corpus is quiet, has no open campaign,
-        binds the campaign's kind and a `growth` profile (a `reresolve` also a `structural` one), and its stage has
-        applied a batch; `invalid_request` for a kind of a later stage, or a `to_profile` that is not a registered
-        profile of the campaign's kind.
+        binds the campaign's kind and, except for a `repassport`, a `growth` profile (a `reresolve` also a `structural`
+        one), and its stage has applied a batch (a `repassport`'s has refreshed the concepts' passports);
+        `invalid_request` for a kind of a later stage, or a `to_profile` that is not a registered profile of the
+        campaign's kind.
       security:
         - userId: []
           userRoles: []
@@ -594,7 +598,7 @@ components:
       pattern: '^[a-z][a-z0-9-]{0,39}$'
     ProfileKind:
       type: string
-      enum: [chunking, embedding, extractor, resolution, growth, structural, analytics, passport, summary, layout]
+      enum: [chunking, embedding, extractor, resolution, growth, structural, analytics, passport, summary, layout, agent]
     ProfileRequest:
       type: object
       required: [kind, name, config]
