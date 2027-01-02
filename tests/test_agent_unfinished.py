@@ -27,6 +27,7 @@ from agenttest import (
     found,
     graph,
     hit,
+    lying,
     marks,
     part,
     profile,
@@ -97,6 +98,8 @@ def having(
             sent.append((path, body))
         if path == "search":
             return found()
+        if path == "chunks:facet":
+            return lying()
         if path == "entities:search":
             items = [entity(names.index(body["name"]) + 1, body["name"], match)] if body["name"] in names else []
             return {"items": items, "total": len(items), "truncated": False, "basis": BASIS}
@@ -435,7 +438,7 @@ def test_a_thing_that_a_scope_named_is_told_of_by_the_name_that_a_result_gave_it
     known = having({"A": 3})
 
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
-        if path != "chunks:facet":
+        if path != "chunks:facet" or body["by"] != "entity":
             return known(path, body)
         item = {"ref": "entity:1", "name": "A", "label": "place", "chunks": 3, "of_item": 3}
         size = {"scope_size": {"chunks": 3, "documents": 3}, "resolved": []}
@@ -687,12 +690,12 @@ def test_no_request_passes_the_window_however_many_answers_are_put_together(name
         return {"model": "m", "choices": [choice], "usage": usage}
 
     def answer(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        if path == "search":
+            return found(20)
+        if path == "chunks:facet":
+            return lying(90)
         if path != "entities:search":
-            return (
-                found(20)
-                if path == "search"
-                else part(200, left=2) | {"scope_size": {"chunks": 3, "documents": 3}, "resolved": []}
-            )
+            return part(200, left=2) | {"scope_size": {"chunks": 3, "documents": 3}, "resolved": []}
         items = [entity(int(body["name"][1:]), body["name"])]
         return {"items": items, "total": 1, "truncated": False, "basis": BASIS}
 
@@ -803,8 +806,8 @@ def test_what_the_mark_of_a_draft_tells_is_sent_to_no_model(monkeypatch: pytest.
         assert len(marks(kept)) == 2
         return re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", "", json.dumps(model.sent))  # its last calls bear their time
 
-    now = sent()
-    monkeypatch.setattr(loop, "drafted", lambda turn, reason, text: {"reason": reason})
+    now, mark = sent(), loop.Turn.mark
+    monkeypatch.setattr(loop.Turn, "mark", lambda turn, usage, code, _: mark(turn, usage, code, {}))
     assert sent() == now
 
 

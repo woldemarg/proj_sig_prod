@@ -196,6 +196,17 @@ def graph(answer: Callable[[str, dict[str, Any]], dict[str, Any]], card: dict[st
     return httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle))
 
 
+def lying(communities: int = 0) -> dict[str, Any]:
+    """A facet by community over the passages of a turn: they lie in so many, each of a long title, or in none."""
+    items = [
+        {"ref": f"community:{n}", "level": 1, "size": 90, "title": "A long title " * 20, "top_terms": ["one"]}
+        | {"chunks": 9, "share": 0.5, "of_item": 0.1}
+        for n in range(1, communities + 1)
+    ]
+    said = {"items": items, "total": communities, "truncated": False, "next_cursor": None, "basis": BASIS}
+    return said | {"scope_size": {"documents": 1, "chunks": 9}, "resolved": []}
+
+
 def small(path: str, body: dict[str, Any]) -> dict[str, Any]:
     return found() if path == "search" else extract("The text.")
 

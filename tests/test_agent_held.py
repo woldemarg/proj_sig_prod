@@ -180,3 +180,12 @@ def test_a_call_that_may_come_to_something_else_is_run_again() -> None:
     assert told(replace(whole, more_from=0)) is None  # it goes on
     assert held.answered([held.Had(("describe", "{}"), whole)], ("describe", "{}"), 4_000) is None
     assert held.answered([held.Had(None, whole)], call, 4_000) is None  # the loop's own
+
+
+def test_a_passage_of_which_a_part_was_given_was_read_and_one_that_a_search_lists_was_not() -> None:
+    def read(chunk: int, **more: Any) -> held.Had:
+        return held.Had(None, Result("", extracts=[{"document": {}, "text": {f"chunk:{chunk}": "A"}} | more]))
+
+    listed = Result("", excerpts=[{"document": {}, "text": {"chunk:1": "A", "chunk:2": "A", "chunk:3": "A"}}])
+    had = [read(1, cut=True), held.Had(None, listed), read(2)]
+    assert held.seen(had) == {"chunk:1": True, "chunk:2": True, "chunk:3": False} and [*held.texts(had)] == ["chunk:2"]
