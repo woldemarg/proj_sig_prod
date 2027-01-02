@@ -32,9 +32,9 @@ so no rule ends a look early; a card of each node that `find_nodes` lists and th
 built on a branch and read on both models, where neither is ahead or behind and a rule of no harm fails on one, so
 they are not merged ([report](../reports/graph-exploration.md)). [N4](../plans/graph-navigation.md), epic #556, is
 done: whole cards for the nodes that lead a list, for neighbours and on the map, a count of what a turn left unopened,
-and fewer calls that close a turn. Read together on both models, they take fewer calls with neither behind in quality,
-the open model's overviews confirm fewer parts of the map by a source, and neither model goes to the graph more often
-([report](../reports/graph-navigation.md)). What is left is in the [Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the
+and fewer calls that close a turn. Read together on both models, neither is behind in quality; a question about one fact
+takes fewer calls on both, and one over several branches on the open model; that model's overviews confirm fewer parts of
+the map by a source, and both go to the map less often ([report](../reports/graph-navigation.md)). What is left is in the [Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the
 graph the agent reads and everything that is built, the agent in [13](../ssd/services/13-agent-ssd.md), and follows
 its conventions.
 

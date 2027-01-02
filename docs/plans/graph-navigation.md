@@ -1,6 +1,6 @@
 # N4: the agent explores the graph by itself (cards, map, coverage, fewer closing steps)
 
-**Status: open, 2027-01-01.** Milestone `N4 Autonomous graph navigation`, epic #556, six tasks, N4.1 to N4.6, one
+**Status: done, 2027-01-02** ([report](../reports/graph-navigation.md)). Milestone `N4 Autonomous graph navigation`, epic #556, six tasks, N4.1 to N4.6, one
 pull request each. Approved by the owner on 2027-01-01 after four reviews. N3 is merged
 ([plan](graph-exploration.md), [report](../reports/graph-exploration.md)), and this milestone starts from it.
 
@@ -269,6 +269,9 @@ any other: one miss over two passes of the 16 questions, a loss of 0.031, is acc
 the rule for the calls stays. Where the one pass of `window-200k` has a miss, both builds are asked a second time there
 and the two passes are read the same way. `design.json` keeps 0.03, so `arms.py` prints such a loss as a failure, and
 the report gives both.
+
+`window-32k`, which this table leaves out, was read by rule H too, after a review of N4.5 asked for it: the 16 one-fact
+questions, the open model, one pass of each build. That was written down before the pass; the report has its numbers.
 
 **Signals**, which reject nothing by one number:
 

@@ -235,12 +235,12 @@ before the borders between them (PL-207). N4.4 (#560) counts where on the map th
 draft that goes back which parts it passed over (PL-208). N4.5 (#561) takes a draft that holds for the
 answer, where it cites half of what the turn read, and asks for no reasoning where an answer is written over a draft
 (PL-209). N4.6 (#562) read the four together on both models on 2027-01-02
-([report](../reports/graph-navigation.md)): every rule that can stop a merge holds, with one lost fact of 32 on the open
-model, 0.031 where 0.03 is allowed, which the owner accepted, so the four go for merging. A question about one fact
-takes fewer calls of the model on both, and one over several branches of the map half the calls and tokens on the open
-model. Its overviews confirm fewer parts by a source, and neither model turns to the graph more often.
+([report](../reports/graph-navigation.md)). Every rule that can stop a merge holds but one, which fails as it is written
+on the open model: one lost fact of 32, 0.031 where 0.03 is allowed. The owner accepted it, so the four go for merging. A
+question about one fact takes fewer calls of the model on both, and one over several branches of the map half the calls
+and tokens on the open model. Its overviews confirm fewer parts by a source, and both models turn to the map less often.
 
-**Status on 2027-01-01.**
+**Status on 2027-01-02.**
 
 | Stage | Milestone | Status |
 |---|---|---|

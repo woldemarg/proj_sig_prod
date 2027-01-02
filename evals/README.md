@@ -486,7 +486,7 @@ after ([plan](../docs/plans/graph-exploration.md), N3.6). No model is asked and 
   entity or the session's earlier turns gave first; a reading by a passage's or a document's name is told by what gave
   that name first, so a passage that a node named and a search found is the search's. They decide nothing, and no
   number of calls is asked of a model.
-- **Cost and time.** Seconds, 0 USD. The reading of N4, with the research questions, cost 7.46 USD.
+- **Cost and time.** Seconds, 0 USD. The reading of N4, with the research questions, cost 8.08 USD.
 - **Last result** (2027-01-02), the build before N4 and the one with it, both models, in `window-64k` and, for the
   questions of one fact, in `window-200k` ([report](../docs/reports/graph-navigation.md#the-set-that-can-stop-a-merge)):
   neither model is ahead and neither is behind. Questions of one fact take 0.71 and 0.91 times the calls in the smaller
