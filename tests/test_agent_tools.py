@@ -445,6 +445,14 @@ def test_the_leading_nodes_of_a_list_keep_their_cards_whole_and_the_others_come_
     assert nodes_at(answer, taken + more - 2, 25)[0].counts["cards"] == cards
 
 
+@pytest.mark.parametrize("limit", [10, 15, 20, 25])
+def test_eight_cards_lead_a_list_of_described_nodes_within_the_bound_that_is_shipped(limit: int) -> None:
+    bound = profile("window-64k").limits.result_chars
+    answer = matches([topic(n, community=f"community:{n}", **DESCRIBED) for n in range(1, limit + 1)])
+    result, shown, _ = nodes_at(answer, bound, limit)
+    assert (len(shown), bound) == (limit, 8_000) and result.counts["cards"] >= 8
+
+
 def test_the_titles_of_the_passages_documents_give_way_to_the_eighth_card_alone() -> None:
     answer = matches([topic(n, community=f"community:{n}") for n in range(1, 16)])
     seen = dict[int, tuple[int, bool]]()
