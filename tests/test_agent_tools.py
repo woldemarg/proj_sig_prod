@@ -155,6 +155,16 @@ def test_a_level_of_the_map_gives_its_largest_nodes_their_cards_beside_its_stron
     result, said, _ = at(short)  # all of them whole, and not all the borders
     assert {len(one["lead"]) for one in said["nodes"]} == {300} and said["cut"].startswith("18 of 19 borders fit")
     assert "left_out" not in said and result.more_from == short + 1
+    kept = {"cut": "10 of 19 borders fit: the strongest", "borders": said["borders"][: nodes.BORDERS]}
+    least = len(spelt(said | kept))
+    result, said, _ = at(least + 2)  # whole as soon as they fit beside the kept borders and the word on the others
+    assert {len(one["lead"]) for one in said["nodes"]} == {300} and len(said["borders"]) == nodes.BORDERS
+    assert "left_out" not in said and len(result.content) == least
+    assert at(least - 1)[1]["left_out"] == nodes.LESS
+    few = top(*many, edges=[edge(1, n, 1 / n) for n in range(2, 12)])  # no border but those that are kept
+    whole = len(called(over(few), "map", 30_000)[0].content)
+    assert "left_out" not in called(over(few), "map", whole + 2)[1]
+    assert called(over(few), "map", whole - 1)[1]["left_out"] == nodes.LESS
     lines = [{"ref": f"community:{n}", "size": 1000 - n, "title": f"Topic {n}"} for n in range(1, 21)]
     before = 0
     for bound in itertools.count(3_000, 100):

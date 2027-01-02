@@ -129,12 +129,16 @@ def map_(call: Call, asked: Map) -> Result:
         counts = {"documents": facts["documents"], "chunks": facts["chunks"]}
     borders = [{"between": [one["source"], one["target"]], "weight": round(one["weight"], 3)} for one in found["edges"]]
     every, lines = len(borders), [line(node) for node in nodes]
-    left = max(LESS, missing(len(nodes)), key=len)
-    frame = head | {"left_out": left, "cut": cut(every, every, "borders", STRONGEST)}
-    room = call.bound - len(spelt(frame | {"nodes": [], "borders": borders[:BORDERS]}))
-    items, cards = progressive([whole(node) for node in nodes], lines, room)
+    others = {"cut": cut(every, every, "borders", STRONGEST)}
+
+    def room(**said: str) -> int:
+        """What the nodes may take beside the borders that are kept and what the map says of the rest."""
+        return call.bound - len(spelt(head | said | {"nodes": [], "borders": borders[:BORDERS]}))
+
+    items, cards = progressive([whole(node) for node in nodes], lines, room(**others if every > BORDERS else {}))
     if cards < len(nodes):
-        items, cards = progressive([brief(node) for node in nodes], lines, room)
+        left = max(LESS, missing(len(nodes)), key=len)
+        items, cards = progressive([brief(node) for node in nodes], lines, room(**others, left_out=left))
         head |= {"left_out": missing(cards) if cards < len(nodes) else LESS}
     content, drawn = fitted(head | {"nodes": items}, "borders", borders, call.bound, STRONGEST)
     shown = len(nodes)

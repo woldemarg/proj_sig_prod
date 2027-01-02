@@ -228,7 +228,7 @@ a node is called is its title or, without one, its three leading terms.
   keep their order.
 - **A node's neighbours and a level of the map by the same rule** (PL-207). `neighbors` lists topics and communities as
   `find_nodes` does, the strongest ties first. `map` gives all its nodes whole where they fit beside the ten strongest
-  of the borders; else the largest come by a brief card each, as many as fit, and every other by a line, and then as
+  of the borders and the word on those left out; else the largest come by a brief card each, as many as fit, and every other by a line, and then as
   many more borders as there is room for. A brief card is that of a list, with the titles of two of the node's documents
   for the passages, which the map does not have, and with the density of each type of its entities for their names, since
   the nodes of a level are compared by it. `left_out` says what such cards lack. A node is taken as read where its lead
