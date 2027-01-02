@@ -9,13 +9,14 @@ import subprocess
 import sys
 from typing import Any
 
+import httpx
 import ig_entity.__main__ as entity
 import pytest
-from entitytest import bound, document, sealed
+from entitytest import CONFIGS, bound, document, sealed
 from fastapi.testclient import TestClient
 from ig_common import settings
 from ig_coordinator import scheduler
-from ig_entity import mentions
+from ig_entity import extract, mentions
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import until
 
@@ -89,6 +90,19 @@ def test_the_process_holds_a_remote_server_s_model_when_its_route_is_set_and_the
     assert "extractor-key" not in repr(config) and "entity_extractor_key" not in config.model_dump()
     assert list(entity.held(settings.load(entity.Settings, environment))) == [entity.extract.key(configs["stub"])]
     assert len(served) == 1  # the stub runs here whatever the route
+
+
+def test_a_remote_extractor_s_key_goes_with_every_request_and_without_one_no_credential_does() -> None:
+    sent: list[str | None] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers.get("Authorization"))
+        return httpx.Response(200, json={"model": "stub", "entities": []})
+
+    for key in ("a-key", ""):
+        remote = extract.Remote(CONFIGS["stub"], "http://extractor.test/gliner", 4, httpx.MockTransport(answer), key)
+        remote(["Ab Cd."], ["person"], 0.5)
+    assert sent == ["Bearer a-key"] * 2 + [None] * 2  # the readiness and the text
 
 
 def served_by(served: list[Any]) -> type:

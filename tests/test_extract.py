@@ -353,18 +353,6 @@ def test_a_profile_s_descriptions_reach_the_model_and_its_mentions_keep_the_labe
     assert (span["surface"], span["label"]) == ("Ab Cd", "code")
 
 
-def test_a_remote_extractor_s_key_goes_with_every_request_and_without_one_no_credential_does() -> None:
-    sent: list[str | None] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        sent.append(request.headers.get("Authorization"))
-        return httpx.Response(200, json={"model": "stub", "entities": []})
-
-    for key in ("a-key", ""):
-        extract.Remote(CONFIGS["stub"], ROUTE, 4, httpx.MockTransport(answer), key)(["Ab Cd."], ["person"], 0.5)
-    assert sent == ["Bearer a-key"] * 2 + [None] * 2  # the readiness and the text
-
-
 def test_a_remote_extractor_refuses_a_server_of_another_model() -> None:
     with pytest.raises(RuntimeError, match="serves org/other-model; the profile names urchade/gliner_multi-v2.1"):
         extract.Remote(MULTILINGUAL, ROUTE, 4, server("org/other-model"))
