@@ -211,6 +211,10 @@ class Turn:
         kept = {"steps": KEPT}
         return next((name for name, left in self.left(usage).items() if left <= kept.get(name, 0)), None)
 
+    def due(self, usage: Usage, size: int) -> str:
+        """What comes instead of another request, of `size` tokens, in this context: nothing where it can go."""
+        return "budget" if self.over(usage) else "handoff" if size > self.profile.context.handoff_tokens else ""
+
     def near(self, usage: Usage) -> set[str]:
         """The budgets of which the share that the model is told at is spent."""
         budget = self.profile.budget
@@ -461,11 +465,9 @@ def onward(state: State, runtime: Runtime[Turn], more: list[Message], lines: lis
     turn, usage, change = runtime.context, state["usage"], dict[str, Any]()
     size = state["size"] + turn.tokens(sum(len(message["content"]) + FRAME for message in more))
     marks = []
-    if over := turn.over(usage):
-        change["last"] = "budget"
-        marks.append(turn.mark(usage, "budget", {"budget": over}))
-    elif size > turn.profile.context.handoff_tokens:
-        change["last"] = "handoff"
+    if due := turn.due(usage, size):
+        change["last"] = due
+        marks += [turn.mark(usage, due, {"budget": turn.over(usage)})] if due == "budget" else []
     else:
         if (near := turn.near(usage)) - state["noticed"]:
             change["noticed"] = state["noticed"] | near
@@ -894,9 +896,9 @@ def complete(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
         }
     lines = [prompt.LACKING.format(parts="\n".join(f"- {one}" for one in parts))] if parts else []
     details, unopened = drafted(turn, "unfinished", text), list[Covered]()
-    goes_on = not turn.over(usage) and state["size"] <= turn.profile.context.handoff_tokens  # as `onward` will find
-    if goes_on and not state["mapped"]:
+    if not state["mapped"] and not turn.due(usage, state["size"]):
         unopened = turn.chart.left(state["passages"], cites(turn, state, details["cited"]))
+        unopened = [] if turn.due(usage, state["size"]) else unopened  # the count takes of the turn's time
     keep(runtime, usage, state["basis"], turn.mark(usage, "again", details | passed(unopened)))
     lines += [*telling(things, turn.profile.limits), *coverage.telling(unopened)]
     said = prompt.UNFINISHED.format(left="\n\n".join(lines))

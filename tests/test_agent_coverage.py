@@ -6,6 +6,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -191,14 +192,28 @@ def test_a_mark_names_what_the_model_was_told_of_and_no_more(monkeypatch: pytest
     now = [0.0]
     monkeypatch.setattr(loop, "clock", lambda: now[0])
 
-    def slow(path: str, body: Json) -> Json:
-        now[0] += 1000 if path == "entities:search" else 0
-        return placing(tens)(path, body)
+    counts = []
+    for late in ("entities:search", "chunks:facet"):  # as the draft is checked, or as its communities are counted
+        sent = list[Json]()
 
-    model = Model(calls(WIDE), calls(read(10)), draft, LACKS, draft)
-    _, kept = turned(model, on(budget={"seconds": 900}), slow, question=ASKED)
-    assert [(code, "unopened" in details) for _, code, details in marks(kept)] == [("again", False), ("budget", False)]
-    assert not any(UNOPENED in str(one) for one in model.sent)
+        def slow(path: str, body: Json, late: str = late, sent: list[Json] = sent) -> Json:
+            now[0] += 1000 if path == late else 0
+            return placing(tens, sent)(path, body)
+
+        model = Model(calls(WIDE), calls(read(10)), draft, LACKS, draft)
+        _, kept = turned(model, on(budget={"seconds": 900}), slow, question=ASKED)
+        counts.append(len(sent))
+        assert [(code, "unopened" in told) for _, code, told in marks(kept)] == [("again", False), ("budget", False)]
+        assert not any(UNOPENED in str(one) for one in model.sent)
+    assert counts == [2, 3]  # what the turn opened with and what it ends with; the draft's only while time is left
+
+
+def test_a_request_goes_until_a_budget_has_ended_or_its_context_is_full() -> None:
+    def due(size: int, over: str | None = None) -> str:
+        of: Any = SimpleNamespace(over=lambda usage: over, profile=on(context={"handoff_tokens": 20_000}))
+        return loop.Turn.due(of, loop.Usage(), size)
+
+    assert [due(20_000), due(20_001), due(20_001, "seconds")] == ["", "handoff", "budget"]
 
 
 def test_nor_twice_over_its_contexts() -> None:
