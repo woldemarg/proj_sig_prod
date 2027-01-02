@@ -17,6 +17,7 @@ server {
     server_tokens off;
     access_log /dev/stdout users;
     client_max_body_size 4m;
+    limit_req_status 429;  # the stack tries again later, on both routes
     resolver 127.0.0.11 valid=10s;  # Docker's: a restarted model container may have a new address
 
     location = /health {
@@ -28,18 +29,15 @@ server {
     location = /embed/v1/embeddings {
         if ($key_user = "") { return 401; }
         limit_req zone=embed burst=40;
-        limit_req_status 429;
         set $embed embed:8000;
         proxy_pass http://$embed/v1/embeddings;
         proxy_set_header Authorization "Bearer ${BACKEND_KEY}";
         proxy_read_timeout 120s;
     }
 
-    # The stack sends one text a request and gives a text up on 429, but tries again on 503
     location = /gliner {
         if ($key_user = "") { return 401; }
         limit_req zone=gliner burst=100;
-        limit_req_status 503;
         set $gliner gliner:8000;
         proxy_pass http://$gliner/gliner;
         proxy_set_header Authorization "";

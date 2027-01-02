@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Writes the gateway's key to the models (.env) and one key per user (nginx/keys.map), and prints each user's key once.
-# A rerun replaces every key: ./make-keys.sh user1 user2
+# Writes the gateway's key to the embeddings server (.env) and one key per user (nginx/keys.map), and prints each
+# user's key once. A rerun replaces every user's key and keeps .env, so that no model restarts: ./make-keys.sh user1 user2
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
@@ -11,15 +11,17 @@ for user in "$@"; do
 done
 [ -z "$(printf '%s\n' "$@" | sort | uniq -d)" ] || { echo "a name is repeated" >&2; exit 2; }
 
-backend=$(openssl rand -hex 32)
 map="" shown=""
 for user in "$@"; do
   key=$(openssl rand -hex 24)
   map+="\"Bearer $key\" $user;"$'\n'
   shown+="$user  $key"$'\n'
 done
-printf 'BACKEND_KEY=%s\n' "$backend" > .env.new
+if [ ! -s .env ]; then
+  backend=$(openssl rand -hex 32)
+  printf 'BACKEND_KEY=%s\n' "$backend" > .env.new
+  mv .env.new .env
+fi
 printf '%s' "$map" > nginx/keys.map.new
-mv .env.new .env
 mv nginx/keys.map.new nginx/keys.map
 printf '%s' "$shown"

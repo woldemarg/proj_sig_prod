@@ -61,6 +61,10 @@ services:
   gateway:  # the only published port, on loopback: Tailscale Serve is the way in from other machines
     <<: *service
     image: nginx:1.30-alpine
+    read_only: true  # the models' containers are not: what vLLM and Ray write is not known before a run on a GPU
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]  # root reads keys.map, its owner's alone; the workers are `nginx`
+    tmpfs: [/etc/nginx/conf.d, /run, /var/cache/nginx]
     environment:
       BACKEND_KEY: ${BACKEND_KEY:?run ./make-keys.sh first}
       NGINX_ENVSUBST_FILTER: ^BACKEND_KEY$$
