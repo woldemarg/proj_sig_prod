@@ -264,6 +264,12 @@ descriptions restored before every pass.
 
 H over two passes is N3's rule read with less chance: in N3.6 one pass decided it, and two turns moved it.
 
+**Amended by the owner on 2027-01-02**, after the open model's first pass of "now" in `window-64k` was read and before
+any other: one miss over two passes of the 16 questions, a loss of 0.031, is accepted. Two misses fail as before, and
+the rule for the calls stays. Where the one pass of `window-200k` has a miss, both builds are asked a second time there
+and the two passes are read the same way. `design.json` keeps 0.03, so `arms.py` prints such a loss as a failure, and
+the report gives both.
+
 **Signals**, which reject nothing by one number:
 
 | Signal | What is looked at |
