@@ -109,8 +109,18 @@ def test_a_remote_extractor_s_key_goes_with_every_request_and_without_one_no_cre
 @pytest.mark.parametrize("status", [401, 403])
 def test_a_key_that_the_remote_server_refuses_stops_the_start_up(status: int) -> None:
     refuse = httpx.MockTransport(lambda _: httpx.Response(status))
-    with pytest.raises(Released, match=f"HTTP {status}"):  # `main` ends the process on any error here
+    with pytest.raises((Released, httpx.HTTPStatusError), match=f"HTTP {status}"):  # `main` ends on any error
         extract.Remote(CONFIGS["stub"], "http://extractor.test/gliner", 4, refuse, "a-key")
+
+
+def test_a_text_that_a_filter_before_the_remote_server_refuses_fails_alone_and_the_worker_goes_on() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"model": "stub"}) if request.method == "GET" else httpx.Response(403)
+
+    remote = extract.Remote(CONFIGS["stub"], "http://extractor.test/gliner", 4, httpx.MockTransport(answer))
+    with pytest.raises(httpx.HTTPStatusError, match="HTTP 403"):  # `Released` would claim its job again forever
+        remote(["Ab Cd."], ["person"], 0.5)
+    assert remote.up
 
 
 def served_by(served: list[Any]) -> type:

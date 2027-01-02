@@ -49,8 +49,9 @@ FREE = 7 * 2**29  # 3.5 GiB: the extractor's share of one 8 GB card beside the e
 DEVICE = {"MemoryError", "OutOfMemoryError", "AcceleratorError", "Released"}  # no text's fault: a retry, or unspent
 # ponytail: device faults known by class name; any other fault fails the texts it met for good
 # A remote server's refusals that say nothing about a text: its proxy's while it is down or starting, a key replaced or
-# revoked (PL-210), a rate passed
-UNAVAILABLE = {401, 403, 429, 502, 503, 504}
+# revoked (PL-210), a rate passed. Not 403: a filter before the server gives it to one text while the readiness answers,
+# and that text's job would go back and be claimed again without end
+UNAVAILABLE = {401, 429, 502, 503, 504}
 log = logging.getLogger(__name__)
 Entity = dict[str, Any]  # a model's span: text, label, score, start, end
 Labels = list[str] | dict[str, str]  # the labels, or each with the text the model reads for it (03 §3.1)

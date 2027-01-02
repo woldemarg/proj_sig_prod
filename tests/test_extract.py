@@ -377,7 +377,7 @@ def test_a_remote_extractor_s_route_and_key_reach_no_log_and_no_error(caplog: py
     assert "HTTP 401" in shown and "extractor.test" not in shown and KEY not in shown
 
 
-@pytest.mark.parametrize("away", [503, 401, 403, 429])  # down, the key replaced, the key barred, the rate passed
+@pytest.mark.parametrize("away", [503, 401, 429])  # down, the key replaced or revoked, the rate passed
 def test_a_remote_server_away_gives_the_job_back_unspent_until_it_answers_and_a_text_it_refuses_fails_alone(
     url: str, away: int, caplog: pytest.LogCaptureFixture
 ) -> None:

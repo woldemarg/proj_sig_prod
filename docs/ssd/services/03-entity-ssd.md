@@ -535,10 +535,10 @@ serve, which no answer of the server shows, so the server is started from that r
 `{text, labels, threshold}` to `{entities}`, with `IG_ENTITY_BATCH_SIZE` requests in flight, which the server batches
 with the library's defaults (`flat_ner`, no `multi_label`), as the local model reads them; `truncated` is counted
 here, against the profile's window, as before. A server out of reach (no connection, a time-out, or its proxy's 502,
-503 or 504), [Proposed, PL-210] or one that refuses the caller (401, 403) or its rate (429), is no text's failure: the
+503 or 504), [Proposed, PL-210] or one that refuses the key (401) or the rate (429), is no text's failure: the
 worker logs the status once, the job goes back to the queue unspent, and the extract worker claims none until the
 server's readiness names the model again, as ingestion waits for the embeddings route (02 §7.2); any other refusal is
-the text's. The server is `gliner.serve` of `gliner` 0.2.30 or later, the first with that API, while the local model
+the text's, a 403 too, which a filter before the server gives to one text and not to the readiness. The server is `gliner.serve` of `gliner` 0.2.30 or later, the first with that API, while the local model
 pins 0.2.29: like the revision, the library is the server's to keep, and the readiness names the server's `--model-id`,
 which defaults to its `--model`, so a server started from a folder is given the model's name. The `stub` profile runs in
 the process whatever the setting. [Proposed, PL-210] `IG_ENTITY_EXTRACTOR_KEY`
