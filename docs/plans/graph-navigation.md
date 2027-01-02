@@ -241,8 +241,10 @@ passages are counted whole.
   again without reasoning. It holds where, against the recorded answers, recall falls by no more than 0.03, no model
   is behind by the exact paired test, and the answers keep their drafts' sources as often. If it does not hold,
   `final` stays as it is.
-- `catalogue.writes` learns the two forms of a call written as text that O1's report tells of. Every answer stored in
-  earlier runs is checked: none that is a real answer may be taken for a call.
+- `catalogue.writes` learns the forms of a call written as text that it still took for an answer. *Built*: a call set as
+  code on the last line after a stray word, an object inside a tag of a tool's name, and a line that begins with an
+  object under a tool's name, the last two with an argument of that tool. Every answer stored in earlier runs is
+  checked: none that is a real answer may be taken for a call.
 
 If `loop.py` would pass 1,000 lines, `lacking`, `remaining` and `complete` first move to a module of their own, in a
 commit that changes nothing else.

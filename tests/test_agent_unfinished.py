@@ -612,7 +612,7 @@ def test_what_was_sent_back_stands_beside_what_is_found_after_it() -> None:
     assert BOTH in last(model, 5)  # and that is what the check is asked of
     model = Model(NAMED, DRAFT, ALL, READS[0], OF_B, ALL, says("I will look on."))
     _, kept = turned(model, on(context={"rewrite": True}), having({"A": 3}))
-    assert BOTH in last(model, 6) and kept.answer and kept.answer.text == BOTH
+    assert BOTH in last(model, 6) and kept.answer and kept.answer.text == BOTH  # put together, so written once more
 
 
 OF_B_CUT, OF_B_WRITTEN = says("Of B [chunk:2], and", "length"), says('Of B [chunk:2].\n\nsearch {"query": "B"}')
@@ -777,6 +777,7 @@ def test_a_look_at_what_is_unread_ends_with_the_turn_and_with_its_time(monkeypat
     assert [body["name"] for path, body in sent if path == "entities:search"] == ["B"]
 
 
+@pytest.mark.usefixtures("unsettled")
 def test_a_look_that_goes_on_is_written_from_all_that_it_read() -> None:
     model = Model(NAMED, DRAFT, ALL, READS[0], says("Of A, more [chunk:1]."), ALL, says("The answer [chunk:1]."))
     _, kept = turned(model, on(context={"rewrite": True}), having({"A": 3}))
@@ -799,6 +800,7 @@ def test_the_mark_of_what_two_replies_come_to_tells_of_both() -> None:
     assert [one["cited"] for _, _, one in marks(kept)][:2] == [["chunk:1"], ["chunk:1", "chunk:2"]]
 
 
+@pytest.mark.usefixtures("unsettled")
 def test_what_the_mark_of_a_draft_tells_is_sent_to_no_model(monkeypatch: pytest.MonkeyPatch) -> None:
     def sent() -> str:
         model = Model(NAMED, DRAFT, ALL, READS[0], says("Of A, more [chunk:1]."), ALL, says("The answer [chunk:1]."))

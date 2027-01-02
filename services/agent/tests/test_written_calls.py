@@ -36,6 +36,12 @@ FACETED = held.Had(("facet", '{"by":"entity"}'), Result('{"groups":[]}'))
         "<tool_call>search\n<arg_key>query</arg_key>\n<arg_value>Alpha</arg_value>",
         'It is not whole yet.\n\n`find_entities {"name": "Alpha"}`\n',  # a line of the log, less its time and outcome
         '``search(query="Alpha")``',
+        'I will read its description.\n\nслово `describe {"node_ref":"concept:19"}`',  # and a word that strayed there
+        'I search.\n\nthought\n<search>\n{"k":20,"query":"Alpha"}\n</search>\n\nthought\n<results>\n[chunk:3] 9 l.',
+        '<search>{"limit": 5, "query": "Alpha"}</search>',
+        'I will search.\n\nthought\n\n```json\n[\n  {\n    "facet": {\n      "text": [\n        "Alpha"\n      ],\n'
+        '      "scope": {\n        "all": []\n      }\n    },\n    "mode": "lexical"\n  }\n]\n```\n\nthought\nNothing.',
+        'I will look.\n\n[{"facet": {"text": ["Alpha"], "by": "concept"}}]',
     ],
 )
 def test_a_call_that_a_text_holds_is_known(text: str) -> None:
@@ -58,6 +64,15 @@ def test_a_call_that_a_text_holds_is_known(text: str) -> None:
         "Models mark a call with <tool_call> tags, which a server must read, and </tool_call> [chunk:7].",
         "The text between <tool_call></tool_call> is the call; my last call: search (by words) found 3 [chunk:7].",
         'I looked by these:\n\n- `search {"query": "Alpha"}`\n- `facet {"text": "Alpha"}`',
+        "The page has a <search> box and a <map>{{ rows }}</map> [chunk:8].",
+        'The docs say <map>{"query": "x"}</map> is invalid [chunk:1].',  # an argument of another tool
+        'See <search>{"limit": 5}</search> in the UI [chunk:1].',
+        'Nothing was found.\n\nI looked by `search {"query": "Alpha"}`',
+        'Its file opens with {"search": {"fuzzy": 1, "query": "Alpha"}} and no more [chunk:8].',
+        'The file has:\n\n{"map": {"zoom": 4}, "title": "Overview", "query": "Alpha"}\n\n[chunk:8]',
+        'The file has:\n\n{"map": {"name": "base"}}\n\n[chunk:8]',  # another tool's argument
+        'The file has:\n\n{"search": {"fuzzy": true, "in": {"query": "Alpha"}}}\n\n[chunk:8]',
+        'Settings:\n\n```json\n{\n  "map": {\n    "zoom": 4\n  },\n  "search": {"fuzzy": true}\n}\n```\n\n[chunk:8]',
         "So I looked:\n\n"
         + workspace.entry(CALLED)
         + "\n"

@@ -64,6 +64,16 @@ def test_a_reading_of_what_is_no_reference_is_refused(given: dict[str, Any]) -> 
     assert model.sent[1]["messages"][-1]["is_error"]
 
 
+def test_a_document_of_which_a_part_was_read_was_read_and_its_passage_may_be_read_whole_yet() -> None:
+    of_a, of_b = {"ref": "document:a"}, {"ref": "document:b"}
+    extracts = [
+        {"document": of_a, "text": {"chunk:1": "All."}},
+        {"document": of_b, "text": {"chunk:2": "So"}, "cut": True},
+    ]
+    had = [held.Had(None, replace(Result("{}"), extracts=extracts))]
+    assert [*held.texts(had)] == ["chunk:1"] and [*held.documents(had)] == ["document:a", "document:b"]
+
+
 def test_a_call_that_was_answered_in_a_context_is_not_run_again_in_it() -> None:
     seen = list[str]()
     one, other = ("search", {"query": "a"}), ("search", {"query": "b"})

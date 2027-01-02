@@ -27,6 +27,11 @@ def texts(had: list[Had]) -> dict[str, None]:
     return dict.fromkeys(ref for extract in extracts for ref in extract["text"])
 
 
+def documents(had: list[Had]) -> dict[str, None]:
+    """The documents that a context was given a text of, if only a part."""
+    return dict.fromkeys(extract["document"]["ref"] for one in had for extract in one.result.extracts)
+
+
 def glimpsed(had: list[Had]) -> dict[str, dict[str, Any]]:
     """Of each chunk that a search of the context listed and nothing read, an extract of the parts that were shown."""
     read, found = texts(had), dict[str, tuple[dict[str, Any], dict[str, None]]]()

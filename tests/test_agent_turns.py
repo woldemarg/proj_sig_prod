@@ -201,7 +201,7 @@ def test_an_answer_cites_what_its_session_was_given_and_nothing_else(url: str, s
 
     cites = f"So it is [chunk:1, {DOCUMENT['ref']}]."
     reads_it, told = calls(("read", {"refs": ["chunk:2"]}), say="I read."), says("Read [chunk:2].")
-    with served(url, Model(reads_it, told, told, LOOK, says(cites)), answer=reads) as client:
+    with served(url, Model(reads_it, told, LOOK, says(cites)), answer=reads) as client:
         ended(client, session, begun(client, session, "What does chunk:2 say?"))
         answer = ended(client, session, begun(client, session))["answer"]
         assert (answer["text"], answer["grounded"], answer["removed"]) == (cites, True, 0)
@@ -227,7 +227,7 @@ IN_ONE = "What does chunk:1 say of A?"  # and so it may be read at once
 def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: str, session: str) -> None:
     adds = calls(("notes", {"command": "insert", "path": "findings/t.md", "content": "| b |"}))
     first = says("So:\n\n[[findings/t.md]]")
-    model = Model(NOTED, first, first, adds, says("Of B nothing more."))
+    model = Model(NOTED, first, adds, says("Of B nothing more."))
     path = f"{SESSIONS}/{session}/workspace"
     with served(url, model) as client, served(url, model) as second:
         assert client.get(path).json() == {"notes": []}
@@ -238,7 +238,7 @@ def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: st
         assert [one["ref"] for one in answer["citations"]] == ["chunk:1"]
 
         ended(second, session, begun(second, session, "And of B?"))  # another replica of the service
-        said = model.sent[3]["messages"][1]["content"]
+        said = model.sent[2]["messages"][1]["content"]
         assert "- [Rows](findings/t.md): Rows" in said and f"Question 1: {IN_ONE}" in said
         assert "Answer 1: So:\n\n\n\n| a[chunk:1] |" in said and "Your last calls" not in said
 
