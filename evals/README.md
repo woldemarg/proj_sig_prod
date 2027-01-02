@@ -369,6 +369,10 @@ its answers cite. It says nothing of whether an answer is right.
   `google/gemma-4-26b-a4b-it` 8.67 where 8.44, with 0.81 and 0.78 of their marks inside; neither is ahead and neither
   behind. `find_nodes` is called in 14 and 15 of Haiku's 18 turns where in 10 and 10, and in 9 and 11 of the other's
   where in 12 and 9 ([report](../docs/reports/graph-exploration.md#how-the-turns-went-to-the-map)).
+- **After N4** (2027-01-02), one pass of `claude-haiku-5-5` and two of `google/gemma-4-26b-a4b-it` against the same
+  two passes of the build before: 16.78 documents where 16.22, and 8.61 where 8.44, with 0.78 and 0.75 of their marks
+  inside where 0.80 and 0.78; neither is ahead and neither behind
+  ([report](../docs/reports/graph-navigation.md#the-set-that-can-stop-a-merge)).
 
 ### Research over a real corpus
 
@@ -398,7 +402,7 @@ is right.
   list of entity types is read from it), and navigation and description started on it.
 - **Cost and time**, a pass under `window-64k`: `google/gemma-4-26b-a4b-it` 34 and 38 minutes, 0.31 USD;
   `claude-haiku-5-5` 17 and 13 minutes, 0.19 and 0.16 USD.
-- **Last result** (2027-01-01), two passes of each model, with the tools as they were before the milestone's changes:
+- **The tools before N4** (2027-01-01), two passes of each model:
 
   | | `google/gemma-4-26b-a4b-it` | `claude-haiku-5-5` |
   |---|---|---|
@@ -415,6 +419,17 @@ is right.
 - **Without the entity layer** (2027-01-01), one pass of each model on the four questions: 10 of their 19 parts are
   confirmed by `google/gemma-4-26b-a4b-it` and 17 by `claude-haiku-5-5`, where 10 and 7, and 11 and 11, with it. No
   turn failed for want of a name. One pass of four questions shows no more than that.
+- **Last result** (2027-01-02), the tools after N4, two passes of each model
+  ([report](../docs/reports/graph-navigation.md#the-research-questions)):
+
+  | | `google/gemma-4-26b-a4b-it` | `claude-haiku-5-5` |
+  |---|---|---|
+  | parts that the overviews confirm, of 23 | 4, 0 | 11, 13 |
+  | communities that the multi-branch answers confirm, of 17 | 17, 16 | 16, 15 |
+
+  The first model answers a multi-branch question in 16.2 calls where it took 30.0. Its overviews describe the parts by
+  the map's own descriptions, and one turn of eight opened a passage. Without the entity layer, one pass: 9 and 18 of
+  the 19 parts.
 
 ### The steps of recorded turns
 
@@ -471,9 +486,14 @@ after ([plan](../docs/plans/graph-exploration.md), N3.6). No model is asked and 
   entity or the session's earlier turns gave first; a reading by a passage's or a document's name is told by what gave
   that name first, so a passage that a node named and a search found is the search's. They decide nothing, and no
   number of calls is asked of a model.
-- **Cost and time.** Seconds, 0 USD. The 360 turns that it read last cost 7.80 USD.
-- **Last result** (2026-12-31), the build before a node's card and the one with it, which is on a branch and not
-  merged, two passes of each on both models
+- **Cost and time.** Seconds, 0 USD. The reading of N4, with the research questions, cost 8.08 USD.
+- **Last result** (2027-01-02), the build before N4 and the one with it, both models, in `window-64k` and, for the
+  questions of one fact, in `window-200k` ([report](../docs/reports/graph-navigation.md#the-set-that-can-stop-a-merge)):
+  neither model is ahead and neither is behind. Questions of one fact take 0.71 and 0.91 times the calls in the smaller
+  window, 0.89 and 0.79 times in the larger. No harm fails as it is written on `google/gemma-4-26b-a4b-it`, by one lost
+  fact of 32, 0.031 where 0.03 is allowed, which the owner accepted.
+- **The result before it** (2026-12-31), the build before a node's card and the one with it, which is on a branch and
+  not merged, two passes of each on both models
   in `window-64k` ([report](../docs/reports/graph-exploration.md#the-two-builds-read-together-p)): neither model is
   ahead and neither is behind. An answer over the lifelong corpus cites 8.67 documents of the subject where it cited
   8.44 on `google/gemma-4-26b-a4b-it`, and 15.78 where 16.22 on `claude-haiku-5-5`; the recall of the 16 sweeps is
