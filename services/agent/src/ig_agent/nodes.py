@@ -17,6 +17,7 @@ from ig_agent.results import (
     Call,
     Result,
     clipped,
+    cut,
     fitted,
     given,
     held,
@@ -31,6 +32,10 @@ PAUSE = 2.0  # seconds between two readings of a node whose description is being
 TERMS = 5  # of a node in a list
 LEAD = 160  # characters of a description's first paragraph in a list
 FULL = 8  # of a list of nodes, those that are to have their cards before the cards say more
+BORDERS = 10  # of a level's borders, the strongest, for which it keeps room before its nodes have their cards
+STRONGEST = "the strongest"
+PAPERS, PAPER = 2, 80  # titles of documents on a card of the map, and the characters of one
+LESS = "a part of each node's terms, lead and documents, and the names of its entities"  # by such a card
 APART = 3  # topics of one community at the most among the first `FULL`
 RELATIONS = {"community": "BRIDGES", "concept": "RELATED_TO", "entity": "CO_MENTIONED"}  # 10 §2.1, of nodes of one kind
 clock = time.monotonic
@@ -90,29 +95,32 @@ def line(node: dict[str, Any]) -> dict[str, Any]:
     return held({"ref": node["node_ref"], "size": node["size"], "title": called(node)})
 
 
-def brief(node: dict[str, Any], names: bool = False) -> dict[str, Any]:
+def whole(node: dict[str, Any]) -> dict[str, Any]:
+    """All that the map has of a node."""
     kinds = {
-        label: held({"entities": of["entities"], "density": round(of["density"], 3), "top": names and of["top"]})
+        label: held({"entities": of["entities"], "density": round(of["density"], 3), "top": of["top"]})
         for label, of in (node["entity_counts"] or {}).items()
     }
-    return line(node) | held({"terms": node["top_terms"], "entities": kinds, "at_least": node["entity_counts_partial"]})
+    more = {"terms": node["top_terms"], "entities": kinds, "at_least": node["entity_counts_partial"]}
+    return line(node) | held(
+        more | {"lead": node["lead"], "documents": node["documents"], "state": node["summary_state"]}
+    )
 
 
-def whole(node: dict[str, Any]) -> dict[str, Any]:
-    more = {"lead": node["lead"], "documents": node["documents"], "state": node["summary_state"]}
-    return brief(node, names=True) | held(more)
-
-
-FORMS = (  # of the nodes of a level, the fullest first, each with what it says is left out
-    (whole, None),
-    (brief, "leads, documents, states, the names of entities"),
-    (line, "terms, entities, leads, documents, states"),
-)
+def brief(node: dict[str, Any]) -> dict[str, Any]:
+    """A node of the map as the card that it has where not all of a level come whole. Of its entities it says how dense
+    each type is, by which the nodes of a level are compared, and not who they are."""
+    papers = [clipped(title, PAPER) for title in node["documents"][:PAPERS]]
+    kinds = {label: {"density": round(of["density"], 3)} for label, of in (node["entity_counts"] or {}).items()}
+    return told(node | {"ref": node["node_ref"], "entity_counts": None}) | held(
+        {"entities": kinds, "documents": papers}
+    )
 
 
 def map_(call: Call, asked: Map) -> Result:
-    """A level in the fullest of the `FORMS` that the bound holds, with the heaviest of its borders that fit beside it;
-    where even a line a node is too much, the largest nodes."""
+    """A level of the map: its nodes whole where all of them fit beside the strongest `BORDERS` of its borders, else the
+    largest by a `brief` card each, as many as fit, and every other by a line; then as many more borders as there is
+    room for. Where not even the lines fit, the largest nodes."""
     found = call.ask("map", params=asked.model_dump(exclude_none=True))
     nodes, head, counts = found["nodes"], held({"truncated": found["truncated"]}), dict[str, int]()
     if not asked.parent:
@@ -120,18 +128,29 @@ def map_(call: Call, asked: Map) -> Result:
         head |= {"corpus": facts | {"entity_types": call.ask("status/entity-types")["labels"]}}
         counts = {"documents": facts["documents"], "chunks": facts["chunks"]}
     borders = [{"between": [one["source"], one["target"]], "weight": round(one["weight"], 3)} for one in found["edges"]]
-    for form, without in FORMS:
-        items, head = [form(node) for node in nodes], head | held({"left_out": without})
-        content, drawn = fitted(head | {"nodes": items}, "borders", borders, call.bound, "the strongest")
-        shown = len(nodes)
-        if len(content) <= call.bound:
-            break
-    else:
-        head |= {"left_out": f"{without}, borders"} if borders else {}
+    every, lines = len(borders), [line(node) for node in nodes]
+    others = {"cut": cut(every, every, "borders", STRONGEST)}
+
+    def room(**said: str) -> int:
+        """What the nodes may take beside the borders that are kept and what the map says of the rest."""
+        return call.bound - len(spelt(head | said | {"nodes": [], "borders": borders[:BORDERS]}))
+
+    items, cards = progressive([whole(node) for node in nodes], lines, room(**others if every > BORDERS else {}))
+    if cards < len(nodes):
+        left = max(LESS, missing(len(nodes)), key=len)
+        items, cards = progressive([brief(node) for node in nodes], lines, room(**others, left_out=left))
+        head |= {"left_out": missing(cards) if cards < len(nodes) else LESS}
+    content, drawn = fitted(head | {"nodes": items}, "borders", borders, call.bound, STRONGEST)
+    shown = len(nodes)
+    if len(content) > call.bound:
+        head |= {"left_out": f"{missing(0)}, borders"} if borders else {}
         content, shown = fitted(head, "nodes", items, call.bound, "the largest")
-    refs = [listed(one["ref"], read="lead" in one, title=one.get("title")) for one in items[:shown]]
-    more_from = call.bound + 1 if "left_out" in head or drawn < len(borders) or shown < len(items) else None
-    return Result(content, {"nodes": shown} | counts, refs, found["basis"], more_from=more_from)
+    refs = [
+        listed(one["ref"], read="lead" in one and one["lead"] == node["lead"], title=one.get("title"))
+        for one, node in zip(items[:shown], nodes, strict=False)
+    ]
+    more_from = call.bound + 1 if "left_out" in head or drawn < every else None
+    return Result(content, {"nodes": shown, "cards": cards} | counts, refs, found["basis"], more_from=more_from)
 
 
 def source(n: int, one: dict[str, Any]) -> dict[str, Any]:
@@ -196,27 +215,40 @@ def describe(call: Call, asked: Describe) -> Result:
     return Result(content, counts, once([itself, *given(result)]), node["basis"])
 
 
+def over(node: dict[str, Any]) -> str:
+    """The key by which a listed node names the community next above it: a topic's own, or a community's domain."""
+    return "community" if node["ref"].startswith("concept:") else "domain"
+
+
+def stands(node: dict[str, Any]) -> dict[str, Any]:
+    """Why a node is on its list: its share of a search's passages, or the weight of its tie."""
+    return {key: round(node[key], 3) for key in ("score", "weight") if key in node}
+
+
 def row(node: dict[str, Any]) -> dict[str, Any]:
     """A listed node as a line: what it is called, how much of it there is, and the community next above it."""
-    over = {"community": node["community"]} if node["community"] else {"domain": node["domain"]}
-    return held(
-        {"ref": node["ref"], "title": called(node), "size": node["size"], "score": round(node["score"], 3)} | over
+    above = {over(node): node["parent"]["ref"]} if node["parent"] else {}
+    return held({"ref": node["ref"], "title": called(node), "size": node["size"]} | stands(node) | above)
+
+
+def told(node: dict[str, Any]) -> dict[str, Any]:
+    """What a card says of a node on any list: what it is called and about, how it is described, and the names of its
+    leading entities where there are any."""
+    names = {label: of["top"] for label, of in (node["entity_counts"] or {}).items() if of["top"]}
+    return placed(node) | held(
+        {"state": node["summary_state"], "lead": clipped(node["lead"] or "", LEAD), "names": names}
     )
 
 
 def card(node: dict[str, Any], papers: bool) -> dict[str, Any]:
     """A listed node with what the map shows of it, the community next above it by its name, and two passages to enter
     it by, each with its document's title where `papers` says so."""
-    over = {"community": node["community"], "domain": node["domain"]}
-    if above := node["parent"]:
-        told = {"ref": above["ref"], "title": called(above), "state": above["summary_state"]}
-        over |= {("community", "domain")[node["level"]]: held(told)}
-    names = {label: of["top"] for label, of in (node["entity_counts"] or {}).items() if of["top"]}
+    above = {key: node.get(key) for key in ("community", "domain")}
+    if parent := node["parent"]:
+        named = {"ref": parent["ref"], "title": called(parent), "state": parent["summary_state"]}
+        above |= {over(node): held(named)}
     passages = [entry(one) if papers else one["ref"] for one in node["passages"]]
-    shown = placed(node) | {"state": node["summary_state"], "lead": clipped(node["lead"] or "", LEAD), "names": names}
-    return held(
-        shown | {"score": round(node["score"], 3)} | over | {"concepts": node["concepts"], "passages": passages}
-    )
+    return told(node) | held(stands(node) | above | {"concepts": node.get("concepts"), "passages": passages})
 
 
 def entry(passage: dict[str, Any]) -> dict[str, Any]:
@@ -245,16 +277,21 @@ def missing(whole: int) -> str:
 
 
 def carded(
-    call: Call, answer: dict[str, Any], forms: list[list[dict[str, Any]]], lines: list[dict[str, Any]], advice: str
+    call: Call,
+    answer: dict[str, Any],
+    forms: list[list[dict[str, Any]]],
+    lines: list[dict[str, Any]],
+    advice: str,
+    **more: Any,
 ) -> Result:
-    """The list of nodes that `answer` holds, the leading ones by their cards and every other by its line. `forms` are
-    the cards, those that say more first: the first form of which the bound holds `FULL`, else the one it holds most
-    of."""
-    frame = len(listing(call, answer, "nodes", [], advice, left_out=missing(len(lines))).content) - len("[]")
+    """The list of nodes that `answer` holds, after `more`, the leading ones by their cards and every other by its line.
+    `forms` are the cards, those that say more first: the first form of which the bound holds `FULL`, else the one it
+    holds most of."""
+    frame = len(listing(call, answer, "nodes", [], advice, **more, left_out=missing(len(lines))).content) - len("[]")
     tried = (progressive(cards, lines, call.bound - frame) for cards in forms)
     items, whole = max(tried, key=lambda one: min(one[1], FULL))
     left = {"left_out": missing(whole)} if whole < len(lines) else {}
-    result = listing(call, answer, "nodes", items, advice, **left)
+    result = listing(call, answer, "nodes", items, advice, **more, **left)
     more_from = None if items == forms[0] else call.bound + 1
     return dataclasses.replace(result, counts=result.counts | {"cards": whole}, more_from=more_from)
 
@@ -270,12 +307,19 @@ def find_nodes(call: Call, asked: FindNodes) -> Result:
 
 
 def neighbors(call: Call, asked: Neighbors) -> Result:
+    """What a node is tied to. A neighbour on the map comes with its card, less the names of entities: so the map leads
+    on by what its parts are about, whatever an extractor found."""
     node = asked.node_ref
     relation = RELATIONS[node.partition(":")[0]]
     found = call.ask(f"nodes/{node}/neighbors", params={"relation": relation, "limit": asked.limit})
     weights = {(one["target"] if one["source"] == node else one["source"]): one["weight"] for one in found["edges"]}
-    items = [
-        held({"ref": one["node_ref"], "title": one["label"], "size": one["size"], "weight": weights[one["node_ref"]]})
+    if relation == "CO_MENTIONED":
+        items = [held({"ref": one["node_ref"], "title": one["label"], "size": one["size"]}) for one in found["nodes"]]
+        return listing(call, found, "nodes", items, FEWER, relation=relation)
+    near = [
+        one["card"]
+        | {"ref": one["node_ref"], "size": one["size"], "weight": weights[one["node_ref"]], "entity_counts": None}
         for one in found["nodes"]
     ]
-    return listing(call, found, "nodes", items, FEWER, relation=relation)
+    forms = [[card(one, papers) for one in near] for papers in (True, False)]
+    return carded(call, found, forms, [row(one) for one in near], FEWER, relation=relation)

@@ -185,7 +185,7 @@ def test_neighbours_come_by_relation_heaviest_first_nulls_last_then_by_id_the_sa
 
         k1 = ref("concept", g.k1)
         assert near(k1, "ACTIVATES", limit=2) == {
-            "nodes": [chunk_node(g.a0), chunk_node(g.a2)],  # a1 and a2 tie: the lower id
+            "nodes": [chunk_node(n) | {"card": None} for n in (g.a0, g.a2)],  # a1 and a2 tie: the lower id
             "edges": [edge("ACTIVATES", ref("chunk", g.a0), k1, 0.9), edge("ACTIVATES", ref("chunk", g.a2), k1, 0.5)],
             "truncated": True,
             "basis": {"epoch": None, "run_id": None},

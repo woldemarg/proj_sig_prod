@@ -10,7 +10,8 @@ import uuid
 from typing import Any
 
 import pytest
-from ig_navigation import api, expand, served
+from agenttest import valid
+from ig_navigation import api, expand, nodes, served
 from ingestiontest import OPERATOR, READER
 from navigationtest import (
     PASSPORT,
@@ -250,6 +251,85 @@ def test_part_of_and_bridges_walk_the_served_run(url: str) -> None:
         assert refs(answer.json()) == [m1, t1, k1, k2]
         answer = c.get(f"{C}/subgraph", params={"seeds": [t2], "hops": 2}, headers=READER)  # every relation
         assert set(refs(answer.json())) == {t2, t1, m3, ref("concept", m.k5), m1, m2}
+
+
+def test_a_neighbour_on_the_map_comes_with_the_map_s_card_of_it_its_passages_and_the_community_above(url: str) -> None:
+    m = corpus(url)
+    k1, k2, m1, m2, m3, t1 = (
+        ref(*of)
+        for of in (
+            ("concept", m.k1), ("concept", m.k2), ("community", m.m1), ("community", m.m2), ("community", m.m3),
+            ("community", m.t1),
+        )
+    )  # fmt: skip
+    chunks = json.dumps([{"chunk_id": chunk, "cosine": 0.5} for chunk in (m.b1, m.a1, m.unsealed, m.a0, m.a2)])
+    with connect(url) as admin:
+        admin.execute("UPDATE description.passports SET medoid_chunks = %s", (chunks,))  # of k1 and m1
+        [(paper, title)] = admin.execute(
+            "SELECT document_id, title FROM ingestion.documents WHERE external_id = 'a'"
+        ).fetchall()
+    document = {"ref": f"document:{paper}", "title": title, "date": None, "kind": None}
+    with client(url) as c:
+
+        def near(node: str, relation: str) -> dict[str, Any]:
+            answer = c.get(f"{C}/nodes/{node}/neighbors", params={"relation": relation}, headers=READER)
+            assert answer.status_code == 200, answer.text
+            valid("navigation", "Neighbors", answer.json())
+            return {node["node_ref"]: node["card"] for node in answer.json()["nodes"]}
+
+        def drawn(parent: str) -> dict[str, Any]:
+            answer = c.get(f"{C}/map", params={"parent": parent}, headers=READER).json()
+            own = {"node_ref", "level", "x", "y", "r", "size"}  # what the map says of a place, and not of the node
+            return {n["node_ref"]: {key: n[key] for key in n.keys() - own} for n in answer["nodes"]}
+
+        # the best two of the passport's chunks that are current: one is retired, one was never sealed
+        passages = [{"ref": ref("chunk", chunk), "document": document} for chunk in (m.a1, m.a0)]
+        nameless = {"title": None, "top_terms": [], "summary_state": "absent"}
+        cards = near(m2, "BRIDGES")
+        assert cards[m1] == drawn(t1)[m1] | {"passages": passages, "parent": {"ref": t1} | nameless}
+        assert cards[m1]["title"] == "A title" and cards[m1]["top_terms"] == ["t"]
+        t2 = ref("community", m.t2)
+        assert cards[m3] == drawn(t2)[m3] | {"passages": [], "parent": {"ref": t2} | nameless}  # without a passport
+        above = {"ref": m1, "title": "A title", "top_terms": ["t"], "summary_state": "fresh"}
+        assert near(k2, "RELATED_TO")[k1] == drawn(m1)[k1] | {"passages": passages, "parent": above}
+        mixed = near(m1, "PART_OF")  # both kinds in one answer, each read as what it is
+        assert [*mixed] == [t1, k1, k2] and mixed[t1]["parent"] is None and mixed[k2]["parent"] == above
+
+
+def test_a_topic_that_the_served_run_does_not_place_has_its_card_and_no_community_above(url: str) -> None:
+    """One that grew since: its links are the growth's, and only a run that is not served has it in a community."""
+    m = corpus(url)
+    planted(url, 2, {"t": {"m": [m.k2]}})
+    with connect(url) as admin:
+        admin.execute("DELETE FROM analytics.community_members WHERE run_id = %s AND concept_id = %s", (m.r1, m.k2))
+    with client(url) as c:
+        path = f"{C}/nodes/{ref('concept', m.k1)}/neighbors"
+        answer = c.get(path, params={"relation": "RELATED_TO"}, headers=READER).json()
+    valid("navigation", "Neighbors", answer)
+    [near] = answer["nodes"]
+    assert near["node_ref"] == ref("concept", m.k2)
+    assert near["card"]["summary_state"] == "absent" and near["card"]["parent"] is None
+
+
+def test_a_neighbour_off_the_map_has_no_card_and_nothing_is_read_for_one(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m = corpus(url)
+    monkeypatch.setattr(nodes, "lookup", lambda kind: pytest.fail("a card was read"))
+    with client(url) as c:
+        for node, relation in ((ref("entity", m.ada), "MENTIONS"), (ref("chunk", m.a0), "MENTIONS")):
+            answer = c.get(f"{C}/nodes/{node}/neighbors", params={"relation": relation}, headers=READER).json()
+            valid("navigation", "Neighbors", answer)
+            assert answer["nodes"] and {one["card"] for one in answer["nodes"]} == {None}
+
+
+def test_a_subgraph_s_nodes_have_no_card(url: str) -> None:
+    m = corpus(url)
+    with client(url) as c:
+        answer = c.get(f"{C}/subgraph", params={"seeds": [ref("community", m.m1)], "hops": 2}, headers=READER).json()
+    valid("navigation", "Graph", answer)
+    assert len(answer["nodes"]) > 2
+    assert {key for node in answer["nodes"] for key in node} == {"node_ref", "type", "status", "label", "size"}
 
 
 def test_what_the_answers_describe_changes_the_validator_and_nothing_else_does(url: str) -> None:

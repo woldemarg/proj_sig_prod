@@ -33,12 +33,12 @@ import httpx
 from fastapi import APIRouter, Depends, FastAPI, Header, Path, Query, Request, Response
 from ig_common import documents, gateway, http
 from ig_common.http import Connection, CorpusId
-from ig_common.scope import NODE_REF, NodeRef, Scope, Strict, sendable
+from ig_common.scope import NODE_REF, ChunkRef, CommunityRef, NodeRef, Scope, Strict, sendable
 from ig_common.worker import JobFailed
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
 
-from ig_navigation import expand, preview, search, served
+from ig_navigation import expand, nodes, preview, search, served
 from ig_navigation.expand import NodeStatus, Relation, parsed, shown
 from ig_navigation.scope import DocumentBrief, Resolved, ScopeSize, compiled
 
@@ -177,6 +177,36 @@ class Card(BaseModel):
     entity_counts: dict[str, EntityCount] | None
     entity_counts_partial: bool
     documents: list[str]
+
+
+class NodePassage(BaseModel):
+    ref: ChunkRef
+    document: DocumentBrief
+
+
+class NodeParent(BaseModel):
+    ref: CommunityRef
+    title: str | None
+    top_terms: list[str]
+    summary_state: SummaryState
+
+
+class PlacedCard(Card):
+    """A node's card with two of its passages and the community above it (`nodes.cards`)."""
+
+    passages: list[NodePassage]
+    parent: NodeParent | None
+
+
+class Neighbor(Node):
+    card: PlacedCard | None
+
+
+class Neighbors(BaseModel):
+    nodes: list[Neighbor]
+    edges: list[Edge]
+    truncated: bool
+    basis: Basis
 
 
 class MapNode(Card):
@@ -577,7 +607,7 @@ def get_node_documents(
     return NodeDocuments(node_ref=node_ref, items=items, truncated=len(rows) > most, total=total, basis=basis)
 
 
-@router.get("/nodes/{node_ref}/neighbors", tags=["graph"], response_model=Graph, responses=READ)
+@router.get("/nodes/{node_ref}/neighbors", tags=["graph"], response_model=Neighbors, responses=READ)
 def get_neighbors(
     who: Reader,
     corpus_id: CorpusId,
@@ -589,14 +619,17 @@ def get_neighbors(
     names: Names = "bridging",
     limit: Bound = None,
     if_none_match: IfNoneMatch = None,
-) -> Graph:
+) -> Neighbors:
     corpus = http.corpus(conn, corpus_id)
     basis, _ = based(conn, corpus, response, if_none_match)
     bounds = request.app.state.bounds
     most = min(limit or bounds[0], bounds[0])
     run, seed = basis.run_id, parsed(node_ref)
-    nodes, edges, truncated = graph(conn, corpus, run, [seed], 1, [relation], names, most + 1, bounds[1])
-    return Graph(nodes=nodes[1:], edges=edges, truncated=truncated, basis=basis)  # the node itself comes first
+    found, edges, truncated = graph(conn, corpus, run, [seed], 1, [relation], names, most + 1, bounds[1])
+    near = found[1:]  # the node itself comes first
+    cards = nodes.neighbours(conn, corpus, run, [one.node_ref for one in near])
+    listed = [Neighbor.model_validate(vars(one) | {"card": cards.get(one.node_ref)}) for one in near]
+    return Neighbors(nodes=listed, edges=edges, truncated=truncated, basis=basis)
 
 
 @router.get("/subgraph", tags=["graph"], response_model=Graph, responses=READ)

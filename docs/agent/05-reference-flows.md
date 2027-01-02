@@ -34,8 +34,9 @@ No flow is a script. The model chooses its calls; a flow shows that a short path
   `mentions {5512} within document`.
 - Step 0 of every flow is the opening the loop provides: the question, the corpus card (the corpus's facts, then the
   top level of the map with each domain's size, entity counts, terms, leading names and document titles, and its title
-  and lead once it is described; in a briefer form where the profile's bound is small), the workspace's index and the
-  plan ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)).
+  and lead once it is described; where the profile's bound is small the largest by brief cards, which keep the density
+  of each type, and the others by lines), the workspace's index and the plan
+  ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)).
 
 ---
 
@@ -46,7 +47,7 @@ and how are they connected?" over a corpus of thousands of documents.
 
 | Step | Calls | Gives | Written down |
 |---|---|---|---|
-| 0 | opening | per domain: `size` and `entity_counts[T]` | — |
+| 0 | opening | per domain that has a card: `size` and `entity_counts[T]` | — |
 | 1 | `notes str_replace plan.md` | — | the domains where T is dense, in the order to visit: by the `density` of T in `entity_counts` |
 | 2 | `describe community:7`; `map parent=community:7`; `facet in community:7, by entity, labels [T]` | what the domain is about; which of its communities hold T; the names of type T, the domain's own first, with their chunks, `of_item` and `anchor_status` | — |
 | 3 | `facet in community:7 ∧ mentions {top names}, by document`; `facet in community:7 ∧ mentions {top names}, by entity` | the documents that carry those names here; what other names occur with them | — |

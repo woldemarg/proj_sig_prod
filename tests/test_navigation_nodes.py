@@ -465,5 +465,7 @@ def test_a_request_beyond_the_rules_is_refused_and_a_corpus_without_a_map_has_no
 def test_the_topics_and_a_page_are_read_by_index(url: str) -> None:
     m = mapped(url)
     named = {"corpus": "c", "run": m.r1, "parents": [m.t1], "chunks": [m.a0], "keys": [m.k1]}
-    statements = [(name, getattr(nodes, name), named) for name in ("HOLDING", "WORDED", "ABOVE", "LYING")]
-    planned(url, [*statements, *((kind, nodes.lookup(kind), named) for kind in ("concept", "community"))])
+    statements: list[Any] = [(name, getattr(nodes, name), named) for name in ("HOLDING", "WORDED", "ABOVE", "LYING")]
+    made = [(nodes.lookup, "a card"), (nodes.around, "what lies around a node")]
+    statements += [(f"{kind}, {what}", of(kind), named) for of, what in made for kind in ("concept", "community")]
+    planned(url, statements)
