@@ -48,7 +48,10 @@ FLOOR = 20  # the guard's floor: a smaller batch fails only when every text fail
 FREE = 7 * 2**29  # 3.5 GiB: the extractor's share of one 8 GB card beside the embeddings server (11 §8)
 DEVICE = {"MemoryError", "OutOfMemoryError", "AcceleratorError", "Released"}  # no text's fault: a retry, or unspent
 # ponytail: device faults known by class name; any other fault fails the texts it met for good
-UNAVAILABLE = {502, 503, 504}  # a remote server's proxy while the server is down or starting: no answer about a text
+# A remote server's refusals that say nothing about a text: its proxy's while it is down or starting, a key replaced or
+# revoked (PL-210), a rate passed
+UNAVAILABLE = {401, 403, 429, 502, 503, 504}
+log = logging.getLogger(__name__)
 Entity = dict[str, Any]  # a model's span: text, label, score, start, end
 Labels = list[str] | dict[str, str]  # the labels, or each with the text the model reads for it (03 §3.1)
 Predict = Callable[[list[str], Labels, float], list[list[Entity]]]  # texts, labels, threshold -> spans per text
@@ -178,9 +181,10 @@ class Remote:
     server shows. A text is a request, `{text, labels, threshold}` to `{entities}`, `in_flight` at a time, which the
     server batches with the library's defaults, as `load`'s model reads them. It is also the extract worker's readiness
     (`ready`), as the embeddings route is ingestion's (02 §7.2): a job that finds the server out of reach (no answer,
-    or its proxy's 502, 503 or 504) goes back to the queue unspent (`Released`), and no job is claimed until the server
-    answers again; any other refusal is the text's. Every request carries `key`, when there is one, as its bearer token;
-    a server that checks no caller has its route for a key: neither reaches a log or an error."""
+    or a status of `UNAVAILABLE`, a refused key's among them) goes back to the queue unspent (`Released`), and no job is
+    claimed until the server answers again; any other refusal is the text's. Every request carries `key`, when there
+    is one, as its bearer token; a server that checks no caller has its route for a key: neither reaches a log or an
+    error."""
 
     def __init__(
         self,
@@ -228,6 +232,8 @@ class Remote:
             self.up = False
             raise Released(type(error).__name__) from None
         if answer.status_code in UNAVAILABLE:
+            if self.up:  # once, not for each request in flight or each look at the readiness
+                log.warning("the remote extractor answers HTTP %s; no claim until it is ready", answer.status_code)
             self.up = False
             raise Released(f"HTTP {answer.status_code}")
         if answer.is_error:

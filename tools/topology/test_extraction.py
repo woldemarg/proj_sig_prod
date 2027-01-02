@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 from extraction import ask, gold, leak, measure, requested, same
 from ig_entity import extract
@@ -64,9 +66,17 @@ def test_a_label_left_out_leaks_where_its_spans_return_under_another_and_moves_t
 
 def test_the_server_is_asked_as_the_profile_has_the_worker_ask_it(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("IG_EXTRACTOR_URL", "http://extractor.test")
-    monkeypatch.setattr(extract, "Remote", lambda config, url, in_flight: extract.stub)
+    monkeypatch.setenv("IG_EXTRACTOR_KEY", "a-key")
+    keys: list[str] = []
+
+    def remote(config: dict[str, Any], url: str, in_flight: int, key: str) -> extract.Predict:
+        keys.append(key)
+        return extract.stub
+
+    monkeypatch.setattr(extract, "Remote", remote)
     found = {"text": "Fund «Ab Cd»", "label": "organization", "score": 1.0, "start": 3, "end": 15}
     assert ask(["та Fund «Ab Cd»."], 0.5, ["organization"]) == ([[found]], 0)
+    assert keys == ["a-key"]
 
 
 def test_stage_3a_asks_the_label_last_and_without_it_whether_the_profile_names_it_or_not() -> None:

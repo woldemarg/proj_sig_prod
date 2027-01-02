@@ -247,14 +247,15 @@ def server(
     refuse: Callable[[str], int | None] = lambda text: None,
     seen: list[Any] | None = None,
     down: Callable[[], bool] = lambda: False,
+    away: int = 503,
 ) -> httpx.MockTransport:
     """A GLiNER server's stand-in: its readiness names `model`; a text gets the stub's spans, or the status `refuse`
-    gives it; while `down`, its proxy answers 503 to everything."""
+    gives it; while `down`, its proxy answers `away` to everything."""
     seen = [] if seen is None else seen
 
     def answer(request: httpx.Request) -> httpx.Response:
         if down():
-            return httpx.Response(503, text="no healthy upstream")
+            return httpx.Response(away, text="no healthy upstream")
         if request.method == "GET":
             assert request.url.path == "/gliner/v1/ready"
             return httpx.Response(200, json={"status": "ok", "model": model})
@@ -372,13 +373,14 @@ def test_a_remote_extractor_s_route_reaches_no_log_and_no_error(caplog: pytest.L
     assert "extractor.test" not in traces + caplog.text
 
 
+@pytest.mark.parametrize("away", [503, 401, 403, 429])  # down, the key replaced, the key barred, the rate passed
 def test_a_remote_server_away_gives_the_job_back_unspent_until_it_answers_and_a_text_it_refuses_fails_alone(
-    url: str,
+    url: str, away: int, caplog: pytest.LogCaptureFixture
 ) -> None:
     corpus(url, [["Ab Cd.", "Ef Gh."]])
     down = [False]
-    refuse = server("stub", lambda text: 500 if "Ef" in text else None, down=lambda: down[0])
-    predict = extract.Remote(CONFIGS["stub"], ROUTE, 4, refuse)
+    refuse = server("stub", lambda text: 500 if "Ef" in text else None, down=lambda: down[0], away=away)
+    predict = extract.Remote(CONFIGS["stub"], ROUTE, 4, refuse, key="a-key")
     down[0] = True  # its proxy answers for it while it restarts
     for _ in range(4):  # more than the job's attempts
         with worker(url, holding(predict), 16) as w:
@@ -387,6 +389,7 @@ def test_a_remote_server_away_gives_the_job_back_unspent_until_it_answers_and_a_
     attempts = "SELECT status, attempt FROM pipeline.jobs WHERE job_type = 'entity.extract'"
     assert rows(url, attempts) == [("queued", 0)]  # given back unspent each time
     assert rows(url, "SELECT text_hash FROM entity.extraction_failures") == []
+    assert f"HTTP {away}" in caplog.text and "extractor.test" not in caplog.text and "a-key" not in caplog.text
     down[0] = False
     assert predict.ready()
     assert run(url, holding(predict)) == 1

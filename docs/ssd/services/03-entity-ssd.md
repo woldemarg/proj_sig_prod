@@ -341,8 +341,9 @@ of the profile it was loaded for; labels and threshold are read per job. A batch
 completes on a worker whose model does not serve the profile, and a batch with a missing text fails there with
 `profile_mismatch`. A corpus whose mentions were imported therefore runs on a worker with the `stub` model only.
 Model files are read from a local cache, offline; a worker never downloads them. [Proposed, PL-120] Or the profile's
-model is served by a remote GLiNER server, which the worker asks text by text (section 9): a server out of reach gives
-the job back unspent and holds the worker's claims until it answers, while any other refusal is the text's failure.
+model is served by a remote GLiNER server, which the worker asks text by text (section 9): a server out of reach,
+or one that refuses the key or the rate, gives the job back unspent and holds the worker's claims until it answers,
+while any other refusal is the text's failure.
 
 ### 7.3 Resolution
 
@@ -534,14 +535,16 @@ serve, which no answer of the server shows, so the server is started from that r
 `{text, labels, threshold}` to `{entities}`, with `IG_ENTITY_BATCH_SIZE` requests in flight, which the server batches
 with the library's defaults (`flat_ner`, no `multi_label`), as the local model reads them; `truncated` is counted
 here, against the profile's window, as before. A server out of reach (no connection, a time-out, or its proxy's 502,
-503 or 504) is no text's failure: the job goes back to the queue unspent, and the extract worker claims none until the
+503 or 504), [Proposed, PL-210] or one that refuses the caller (401, 403) or its rate (429), is no text's failure: the
+worker logs the status once, the job goes back to the queue unspent, and the extract worker claims none until the
 server's readiness names the model again, as ingestion waits for the embeddings route (02 §7.2); any other refusal is
 the text's. The server is `gliner.serve` of `gliner` 0.2.30 or later, the first with that API, while the local model
 pins 0.2.29: like the revision, the library is the server's to keep, and the readiness names the server's `--model-id`,
 which defaults to its `--model`, so a server started from a folder is given the model's name. The `stub` profile runs in
 the process whatever the setting. [Proposed, PL-210] `IG_ENTITY_EXTRACTOR_KEY`
 (`IG_EXTRACTOR_KEY` of the deployment), when set, goes with every request as `Authorization: Bearer <key>`, the
-readiness included, so a wrong key stops the start-up; empty, no credential is sent. The key and the route are both
+readiness included, so a wrong key stops the start-up, and one replaced or revoked later holds the worker's claims until
+the process starts with the right one; empty, no credential is sent. The key and the route are both
 `Secret`, since the address of a server that checks no caller is the key to it. The chunks' texts leave the deployment
 for the server. The extractor behind the LLM gateway stays the later design (L5).
 
