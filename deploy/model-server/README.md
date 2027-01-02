@@ -11,7 +11,8 @@ shared between the processor and the GPU); the images are published for amd64 to
 
 Any other path is 404, and a missing or wrong key is 401. The gateway listens on `127.0.0.1:8080` only; Tailscale Serve
 gives it HTTPS inside the private network. Both model containers have no route out. The machine's own accounts are
-trusted: one of them may reach the GLiNER container at its address, past the gateway and its keys.
+trusted: one of them may reach a model container at its address, past the gateway and its users' keys. The embeddings
+server then still asks for a key, the gateway's own (`BACKEND_KEY` in `.env`); `gliner.serve` has no option for one.
 
 ## Deploy
 

@@ -3,3 +3,5 @@ evals/demos/agent-cases-dev/documents.jsonl -text
 evals/suites/agent-cases/** -text
 evals/demos/agent-cases-2-dev/documents.jsonl -text
 evals/suites/agent-cases-2/** -text
+# A shell script with converted line endings does not start on Linux, where a checkout may be copied to.
+*.sh text eol=lf

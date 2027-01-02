@@ -24,7 +24,7 @@ services:
       - --gpu-memory-utilization=0.15
       - --port=8000
     environment:
-      VLLM_API_KEY: ${BACKEND_KEY:?run ./make-keys.sh first}
+      VLLM_API_KEY: ${BACKEND_KEY:?run ./make-keys.sh first}  # against the machine's own accounts (README.md)
     networks: [embed]
     gpus: all
     shm_size: 1gb
@@ -60,7 +60,7 @@ services:
 
   gateway:  # the only published port, on loopback: Tailscale Serve is the way in from other machines
     <<: *service
-    image: nginx:1.30-alpine
+    image: nginx:1.30.9-alpine
     read_only: true  # the models' containers are not: what vLLM and Ray write is not known before a run on a GPU
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]  # root reads keys.map, its owner's alone; the workers are `nginx`

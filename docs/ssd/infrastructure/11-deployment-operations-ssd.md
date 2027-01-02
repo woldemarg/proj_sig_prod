@@ -96,7 +96,7 @@ flowchart TB
 | `entity-extractor` | worker | none (model weights in a cache volume) | one replica per GPU | yes |
 | `entity-resolver`, `graph-latent`, `graph-epochs` (publishes epochs), `graph-structural` | worker, serial per corpus | in the database (`graph-latent` caches centroids in memory from Stage 5) | replicas only help with several corpora | no |
 | `analytics-worker`, `navigation-layout` | worker, memory-bound | none between jobs | one | no |
-| Model servers | external to this repository | model weights | by the server's own means | yes |
+| Model servers | external to this repository ([Proposed, PL-210] but for the one of `deploy/model-server`, section 2.1) | model weights | by the server's own means | yes |
 | PostgreSQL | data | all durable state | vertical first; read replica for `navigation-api` when measured load asks for it | no |
 | Blob store | data | source files | — | no |
 
@@ -135,7 +135,7 @@ deployables run as threads of one process, selected by an entry-point flag; no p
 | `description` | `description-worker`, `description-api` | from Stage 7 (the worker); `description-api` from Stage 8 |
 | `navigation` | `navigation-api`, `navigation-layout` | [Proposed, PL-59] from Stage 9 the API runs under the read-only role `navigation_reader` and the layout worker thread under `navigation`, each with its own database address; before it the API alone, under `navigation` ([07 §9](../services/07-navigation-ssd.md#9-deployment-and-configuration)) |
 | `agent` | `agent-api` | [Proposed, PL-165] no port published; ready without navigation or the gateway |
-| model server | embeddings; chat from Stage 8 | external to this repository ([Proposed, PL-96] amended for the single node by `embeddings` below); optional when the gateway routes to an existing endpoint; on the M-demo path chat is a hosted provider's (section 6, Models; PL-62) |
+| model server | embeddings; chat from Stage 8 | external to this repository ([Proposed, PL-96] amended for the single node by `embeddings` below, and by PL-210 for `deploy/model-server`, section 2.1); optional when the gateway routes to an existing endpoint; on the M-demo path chat is a hosted provider's (section 6, Models; PL-62) |
 | `model-init` | lays the model files out in the `models` volume and verifies them, then exits | [Proposed, PL-96] the override of real models only (below); from the `ig-common` image |
 | `mlflow` | what a chat model was given and what it answered (section 7) | [Proposed, PL-195] the override `tracing.yaml` only; the published image, which runs as root, with the rest of the services' hardening; SQLite on the volume `mlflow`; the page on the loopback, without a sign-in; no service waits for it |
 | `embeddings` | the gateway package's embeddings server ([08 §9](../services/08-llm-gateway-ssd.md#9-deployment-and-configuration)) | [Proposed, PL-96] the override of real models only; on the internal `models` network; the GPU |
@@ -177,7 +177,7 @@ stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; rea
   model, and each extractor's model with the encoder its library reads: [Proposed, PL-117] the multilingual one, the
   default, and `parity`'s), each at the revision the manifest pins. [Proposed, PL-133] `scripts/stack.py up` (below)
   fetches the files the directory lacks, on the host; a copy from another machine is as good, since the manifest
-  decides. Nothing downloads a model while an image is built or a container starts.
+  decides. Nothing downloads a model while an image of the stack is built or a container starts.
 - **`model-init`** (`python -m ig_common.model_store`, a one-shot service) copies the files into the named volume
   `models`, each where its loader reads it: the embedding model as a plain folder; the extractors' models and encoders
   as the model hub's cache, under their snapshot folders, with the `main` reference the extractor checks. It
@@ -203,6 +203,11 @@ stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; rea
   gateway sends the Qwen3 server `IG_EMBEDDER_KEY` as its bearer token (`local` when empty, which a server that checks
   no caller ignores); [Proposed, PL-210] the entity service sends the GLiNER server `IG_EXTRACTOR_KEY` the same
   way, and no credential when it is empty.
+- [Proposed, PL-210] **`deploy/model-server`** is a server of both open models for one GPU machine, a Compose project
+  of its own that the stack reaches by those two addresses. It departs from this chapter in three ways. Its image
+  builds download the models, at the manifest's revisions, since the machine holds no `models/` and its containers have
+  no route out. The packages of its GLiNER image, `gliner` apart, are not pinned until a run on a GPU shows versions
+  that work on NVIDIA's base image. And its containers fall short of the hardening of section 6, which says how.
 - **One model image** runs the model processes in the stack: the gateway's and the entity service's packages with
   their model extras (`local`, `model`), from the one `Dockerfile` by build arguments, under one image name; every
   other image stays without `torch`. The build downloads wheels from the lock, never a model.

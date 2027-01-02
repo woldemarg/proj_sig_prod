@@ -240,6 +240,7 @@ def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(
 
 
 ROUTE = "http://extractor.test/gliner"  # a remote GLiNER server's route (gliner.serve)
+KEY = "a-key"  # and its key; by name, since a traceback shows the lines that it passes
 
 
 def server(
@@ -359,18 +360,21 @@ def test_a_remote_extractor_refuses_a_server_of_another_model() -> None:
         extract.Remote(MULTILINGUAL, ROUTE, 4, server("org/other-model"))
 
 
-def test_a_remote_extractor_s_route_reaches_no_log_and_no_error(caplog: pytest.LogCaptureFixture) -> None:
+def test_a_remote_extractor_s_route_and_key_reach_no_log_and_no_error(caplog: pytest.LogCaptureFixture) -> None:
     def mismatch(request: httpx.Request) -> httpx.Response:  # the TLS check's words name the host it asked for
         raise httpx.ConnectError("certificate is not valid for 'extractor.test'", request=request)
 
     with caplog.at_level(logging.INFO):  # the route is the server's key: it checks no caller
-        predict = extract.Remote(CONFIGS["stub"], ROUTE, 4, server("stub", lambda text: 404))
+        predict = extract.Remote(CONFIGS["stub"], ROUTE, 4, server("stub", lambda text: 404), KEY)
         with pytest.raises(httpx.HTTPStatusError) as refused:
             predict(["Ab Cd."], ["person"], 0.5)
         with pytest.raises(Released) as away:  # at start-up, logged with its traceback
-            extract.Remote(CONFIGS["stub"], ROUTE, 4, httpx.MockTransport(mismatch))
-    traces = "".join(line for error in (refused.value, away.value) for line in traceback.format_exception(error))
-    assert "extractor.test" not in traces + caplog.text
+            extract.Remote(CONFIGS["stub"], ROUTE, 4, httpx.MockTransport(mismatch), KEY)
+        with pytest.raises(Released) as barred:
+            extract.Remote(CONFIGS["stub"], ROUTE, 4, server("stub", down=lambda: True, away=401), KEY)
+    errors = (refused.value, away.value, barred.value)
+    shown = "".join(line for error in errors for line in traceback.format_exception(error)) + caplog.text
+    assert "HTTP 401" in shown and "extractor.test" not in shown and KEY not in shown
 
 
 @pytest.mark.parametrize("away", [503, 401, 403, 429])  # down, the key replaced, the key barred, the rate passed
@@ -380,7 +384,7 @@ def test_a_remote_server_away_gives_the_job_back_unspent_until_it_answers_and_a_
     corpus(url, [["Ab Cd.", "Ef Gh."]])
     down = [False]
     refuse = server("stub", lambda text: 500 if "Ef" in text else None, down=lambda: down[0], away=away)
-    predict = extract.Remote(CONFIGS["stub"], ROUTE, 4, refuse, key="a-key")
+    predict = extract.Remote(CONFIGS["stub"], ROUTE, 4, refuse, key=KEY)
     down[0] = True  # its proxy answers for it while it restarts
     for _ in range(4):  # more than the job's attempts
         with worker(url, holding(predict), 16) as w:
@@ -389,7 +393,7 @@ def test_a_remote_server_away_gives_the_job_back_unspent_until_it_answers_and_a_
     attempts = "SELECT status, attempt FROM pipeline.jobs WHERE job_type = 'entity.extract'"
     assert rows(url, attempts) == [("queued", 0)]  # given back unspent each time
     assert rows(url, "SELECT text_hash FROM entity.extraction_failures") == []
-    assert f"HTTP {away}" in caplog.text and "extractor.test" not in caplog.text and "a-key" not in caplog.text
+    assert f"HTTP {away}" in caplog.text and "extractor.test" not in caplog.text and KEY not in caplog.text
     down[0] = False
     assert predict.ready()
     assert run(url, holding(predict)) == 1

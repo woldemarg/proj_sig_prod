@@ -3,6 +3,7 @@ models are the manifest's, its script writes the keys, and the gateway, run befo
 them."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -15,13 +16,14 @@ from pathlib import Path
 import httpx
 import pytest
 import yaml
+from ig_entity import mentions
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "deploy" / "model-server"
 ROUTES = ("/embed/v1/embeddings", "/gliner", "/gliner/v1/ready")
 STANDIN = 'server { listen 8000; location / { return 200 "$request_uri $http_authorization"; } }'
 MODEL = """
-    image: nginx:1.30-alpine
+    image: nginx:1.30.9-alpine
     build: !reset null
     command: !reset null
     gpus: !reset null
@@ -69,7 +71,24 @@ def test_the_images_hold_the_manifests_revisions() -> None:
     assert set(re.findall(r"\b[0-9a-f]{40}\b", dockerfile)) == {revisions[repository] for repository in served}
 
 
-@pytest.mark.skipif(not (shutil.which("bash") and shutil.which("openssl")), reason="needs bash and openssl")
+def test_the_servers_run_as_the_stack_s_profile_and_route_ask() -> None:
+    """What the vectors and the scores depend on, which no answer of the servers shows."""
+    services = yaml.safe_load((BUNDLE / "compose.yaml").read_text(encoding="utf-8"))["services"]
+    embed, gliner = services["embed"]["command"], services["gliner"]["command"]
+    assert "--dtype=float32" in embed and "--dtype=float32" in gliner
+
+    gateway = json.loads((ROOT / "deploy" / "compose" / "gateway.qwen3.json").read_text(encoding="utf-8"))
+    names = embed[embed.index("--served-model-name") + 1 :]
+    assert gateway["routes"]["embedding_qwen3"]["model"] in names and "--runner=pooling" in embed
+
+    [profile] = [p["config"] for p in mentions.PROFILES if (p["kind"], p["name"]) == ("extractor", "multilingual")]
+    assert f"--model-id={profile['models']['default']['name']}" in gliner
+    assert f"--max-model-len={profile['max_tokens']}" in gliner
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or not (shutil.which("bash") and shutil.which("openssl")), reason="needs POSIX, bash and openssl"
+)
 def test_the_script_writes_one_key_per_user(tmp_path: Path) -> None:
     (tmp_path / "nginx").mkdir()
     script = shutil.copy(BUNDLE / "make-keys.sh", tmp_path)
@@ -109,7 +128,7 @@ def bundle(tmp_path: Path) -> Iterator[tuple[Path, list[str]]]:
         subprocess.run([*compose, "down", "-v", "-t", "1"], capture_output=True, check=False)
 
 
-@pytest.mark.skipif(not docker_runs(), reason="needs Docker with Compose")
+@pytest.mark.skipif(os.name != "posix" or not docker_runs(), reason="needs POSIX and Docker with Compose")
 def test_the_gateway_asks_for_a_key_and_forwards_none_of_a_user_s(bundle: tuple[Path, list[str]]) -> None:
     folder, compose = bundle
 

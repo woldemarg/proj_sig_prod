@@ -15,6 +15,7 @@ import pytest
 from entitytest import CONFIGS, bound, document, sealed
 from fastapi.testclient import TestClient
 from ig_common import settings
+from ig_common.worker import Released
 from ig_coordinator import scheduler
 from ig_entity import extract, mentions
 from pgtest import connect, needs_database, role_url, rows
@@ -103,6 +104,13 @@ def test_a_remote_extractor_s_key_goes_with_every_request_and_without_one_no_cre
         remote = extract.Remote(CONFIGS["stub"], "http://extractor.test/gliner", 4, httpx.MockTransport(answer), key)
         remote(["Ab Cd."], ["person"], 0.5)
     assert sent == ["Bearer a-key"] * 2 + [None] * 2  # the readiness and the text
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_key_that_the_remote_server_refuses_stops_the_start_up(status: int) -> None:
+    refuse = httpx.MockTransport(lambda _: httpx.Response(status))
+    with pytest.raises(Released, match=f"HTTP {status}"):  # `main` ends the process on any error here
+        extract.Remote(CONFIGS["stub"], "http://extractor.test/gliner", 4, refuse, "a-key")
 
 
 def served_by(served: list[Any]) -> type:
