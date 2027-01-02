@@ -1,6 +1,8 @@
 """Where the passages of a turn lie on the map (docs/agent/04 §7.2): what of it a turn that is sent back is told, what
 the writer of its answer, and what the stored answer keeps."""
 
+import hashlib
+import json
 import re
 from collections import Counter
 from collections.abc import Callable
@@ -405,6 +407,26 @@ def test_a_profile_without_the_map_asks_for_nothing_and_says_nothing_of_it() -> 
     _, kept = turned(model, given, placing(tens, sent), question=ASKED, window=32_000)
     assert not sent and kept.answer and kept.answer.coverage == []
     assert not any(UNOPENED in str(one) or prompt.PLACED in str(one) for one in model.sent)
+
+
+def test_a_profile_without_the_map_sends_the_bytes_that_it_sent_before_the_count() -> None:
+    """Taken on the build before `coverage`. A wording that `window-32k` is sent changes it too: if that is what was
+    meant to change, take it anew."""
+    near, draft, sent = [calls(WIDE), calls(read(10, 20))], says("A [chunk:10]."), list[Json]()
+    back = [*near, draft, LACKS, calls(search(40)), draft, ALL]  # a draft goes back, and is written again at the end
+    probe = Model(*back)
+    turned(probe, on("window-32k"), placing(tens), question=ASKED, window=32_000)
+    full = {"handoff_tokens": probe(probe.sent[1])["usage"]["prompt_tokens"] + 20}
+    over = [*near, says("- A [chunk:10]"), draft, LACKS, draft, ALL]
+    for script, context, codes in ((back, REWRITES, {"again"}), (over, full, {"handoff", "again"})):
+        model = Model(*script)
+        _, kept = turned(model, on("window-32k", context=context), placing(tens), question=ASKED, window=32_000)
+        assert kept.answer and {code for _, code, _ in marks(kept)} == codes
+        sent += model.sent
+    said = re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", "then", json.dumps(sent, sort_keys=True))  # when a tool was called
+    assert (
+        hashlib.sha256(said.encode()).hexdigest() == "385517761abd18df88d3e40af9b7bc432e13c9583b222dd2e776e067237d41ab"
+    )
 
 
 def test_a_community_that_an_answer_names_is_no_citation() -> None:

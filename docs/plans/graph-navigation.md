@@ -60,7 +60,7 @@ N4.4, what "read" is in N4.5) is fixed on exact drafts only.
 | What does a limit of 3 topics a community do? | `lifelong`: 3.8 → 4.8 communities among the first 8 topics, the subject's share 0.49 → 0.47. `dev-cases-2`: no change | Taken, in the agent |
 | When can the second writing be skipped? (exact drafts) | Any valid draft: the open model loses 0.012 of recall on sweeps, 0.028 on profiles. Draft cites at least half of the documents the turn read, in a turn without a hand-off: skipped in 63 of 128 turns of the open model and 72 of 120 of Haiku, recall +0.001 and +0.002 | The strict rule, never after a hand-off |
 | How often is the second writing cut and asked again? | In 35 of 54 `lifelong` turns of the open model and 34 of 54 of Haiku (from the turns' marks, which need no draft) | A probe decides whether to ask without reasoning from the start (N4.5) |
-| Which unopened communities are worth telling? (exact drafts, made-up corpora) | A community with at least 4 listed passages, at least 15 % of what the turn was listed, none read. Joined to a send-back already due: told on 3 of 32 one-fact turns of each model, with no new send-back. Sending a draft back for it alone would add nothing on the open model and 27 send-backs on Haiku's 64 sweeps, where 10 of 75 told communities hold the subject | Only the joining half is built (N4.4) |
+| Which unopened communities are worth telling? (exact drafts, made-up corpora) | A community with at least 4 listed passages, at least 15 % of what the turn was listed, none read. Joined to a send-back already due: told on 3 of 32 one-fact turns of each model, with no new send-back. Sending a draft back for it alone would add nothing on the open model and 27 send-backs on Haiku's 64 sweeps, where 10 of 75 told communities hold the subject | Only the joining half is built (N4.4), and with a fifth for the 15 %: the replay that fixed the share is in that task |
 
 Facts that differ from the owner's brief:
 
@@ -188,23 +188,25 @@ references, the counts summed. No model call. It runs only in a profile that has
 - **State**: for each community the passages listed and read, and whether a tool named it. It is kept in the turn's
   `again` or `handoff` mark and **with the answered turn** (added fields in `agent.openapi.yaml`), so every answer has
   it as data, whether its second writing was skipped or not. The page's drawing of it is not in this milestone.
-- **An unopened community**: at least 4 listed passages, at least 15 % of what the turn was listed, none read. Up to 3
-  are told, by title, count and a ready scope, once a turn.
-- **What the 15 % is a share of** is fixed by a replay on exact drafts before the rule is built, because several
+- **An unopened community**: at least 4 listed passages, at least a fifth of what the turn was listed, none read. Up to
+  3 are told, by title, count and a ready scope, once a turn.
+- **The share, and what it is a share of**, are fixed by a replay on exact drafts before the rule is built, because several
   searches inside one community swell the total and can hide a branch that an early wide search found: (a) every
   passage the turn was listed; (b) those listed by searches that had no scope; (c) those listed outside the communities
   in which the turn read something. The one taken reaches the most drafts that cite at most two communities while no
   more than 1 in 10 one-fact turns is told on either model and the share of told communities that hold the subject
   does not fall; if none beats (a), (a) stays. The PR prints all three, on the made-up turns and on N4.1's `lifelong`
-  turns.
+  turns. *Fixed by it*: (a), and a fifth. At the 15 % that this plan began with, 4 of 32 one-fact turns of Haiku are told
+  by each count; at a fifth, 3 by (a) and 4 by the other two.
 - **When**: the lines join what a draft is sent back with for any other reason, where the communities that the draft
   cites and the unopened ones are 3 or more together. They never send a draft back by themselves. A context after a
   hand-off is told the same.
 - **In the second writing**: that request, and the answer written at the budget's end, see passages only, and no
-  passage says where it lies. On a turn that read in two or more communities, or has an unopened one, they get the
+  passage says where it lies. On a turn in which the communities read and the unopened ones are three or more together
+  (at two, as this plan had it, 26 and 21 of 32 one-fact turns would be given it), they get the
   state as a short block after the passages: the communities read, each by title with the number of its passages read
-  (the six largest, then "and n more"), and the unopened ones. At most about 500 characters, counted in the profile's
-  fit; built in `coverage.py`, passed to `apart` as one more string. It names places, not sources, and asks for
+  (the six largest, then "and n more"), and the unopened ones. At most 600 characters, counted where the request
+  is built; built in `coverage.py`, passed to `apart` as one more string. It names places, not sources, and asks for
   nothing. A test holds that a community named in an answer is neither taken for a citation nor breaks the check of
   the marks. An answer whose second writing is skipped (N4.5) does not get the block; it has the state as data.
 - **Opening of `window-200k`**: the passages come with one line on which communities they lie in, and the loop's line
