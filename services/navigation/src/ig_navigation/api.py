@@ -164,20 +164,28 @@ class EntityCount(BaseModel):
     top: list[str]
 
 
-class MapNode(BaseModel):
+SummaryState = Literal["absent", "fresh", "stale", "generating", "failed", "closed"]
+
+
+class Card(BaseModel):
+    """A node's card without a model (`served.CARD`)."""
+
+    title: str | None
+    lead: str | None
+    top_terms: list[str]
+    summary_state: SummaryState
+    entity_counts: dict[str, EntityCount] | None
+    entity_counts_partial: bool
+    documents: list[str]
+
+
+class MapNode(Card):
     node_ref: NodeRef
     level: int
     x: float
     y: float
     r: float
     size: int
-    title: str | None
-    lead: str | None
-    top_terms: list[str]
-    summary_state: Literal["absent", "fresh", "stale", "generating", "failed", "closed"]
-    entity_counts: dict[str, EntityCount] | None
-    entity_counts_partial: bool
-    documents: list[str]
 
 
 class Map(BaseModel):

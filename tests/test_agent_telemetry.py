@@ -99,6 +99,9 @@ def test_a_cited_document_is_told_by_what_first_gave_it() -> None:
     assert by(finds, into, said=f"[chunk:5] [{THIRD}]") == {"graph": 1}  # a document, by whatever it is named
     assert by(tool(0, "search", text(1)), finds, said="[chunk:1]") == {"opening": 1}
     assert by(tool(1, "find_nodes", ref("chunk:1", document=PAPER), query="q"), into, said="[chunk:1]") == {"graph": 1}
+    bare = tool(1, "find_nodes", ref("chunk:1"), query="q")  # a card that had no room for the document's title
+    plain = tool(2, "read", text(1), refs=["chunk:1"])
+    assert by(bare, plain, said="[chunk:1]") == by(bare, plain, said=f"[{PAPER}]") == {"graph": 1}
     of = {"scope": {"all": [{"mentions": ["entity:4"]}]}}
     assert by(tool(1, "facet", ref(PAPER), by="document", **of), said=f"[{PAPER}]") == {"entity": 1}
     both = {"scope": {"all": [{"mentions": ["entity:4"]}, {"in": [COLD]}]}}
@@ -138,7 +141,17 @@ def test_the_tools_are_printed_by_the_families_of_the_questions(capsys: pytest.C
     two, wide = turned(said="So.", family="follow-up"), turned(tool(1, "notes"), family="overview")
     telemetry.printed({"a": [one, two, wide], "b": [two]})
     said = capsys.readouterr().out
-    assert "| a | one fact | 2 | find_nodes | 50% | 0.5 | 0% | 0% | 100% |" in said
-    assert "| a | one fact | 2 | read | 50% | 2.0 | 25% | 50% | 25% |" in said and "| map |" not in said
-    assert "| a | overview | 1 | notes | 100% | 1.0 | 0% | 0% |  |" in said
+    assert "| a | one fact | 2 | find_nodes | 50% | 0.5 | 0% | 0% | 100% |  |" in said
+    assert "| a | one fact | 2 | read | 50% | 2.0 | 25% | 50% | 25% |  |" in said and "| map |" not in said
+    assert "| a | overview | 1 | notes | 100% | 1.0 | 0% | 0% |  |  |" in said
     assert "| a | one fact | 2 | 0.5 | 0% | 0% | 100% | 0% | 0% |" in said and "| b | one fact | 1 | 0.0 |" in said
+
+
+def test_a_list_of_nodes_with_few_cards_is_told_by_the_cards_that_it_had_room_for() -> None:
+    def few(*counts: dict[str, int]) -> str:
+        [row] = telemetry.rows([turned(*(tool(1, "find_nodes", query="q") | {"counts": one} for one in counts))])
+        return str(row[-1])
+
+    assert few({"nodes": 25, "cards": 8}, {"nodes": 25, "cards": 7}) == "50%"
+    assert few({"nodes": 3, "cards": 3}) == "0%" and few({"nodes": 3, "cards": 2}) == "100%"
+    assert few({"nodes": 25}) == "" and few({"nodes": 25}, {"nodes": 9, "cards": 0}) == "100%"  # as before the cards

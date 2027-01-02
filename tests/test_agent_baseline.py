@@ -30,7 +30,8 @@ def entity(number: int, match: str) -> dict[str, Any]:
 
 def topic(number: int) -> dict[str, Any]:
     one = {"ref": f"concept:{number}", "title": None, "top_terms": ["one"], "size": 5, "score": 0.5}
-    return one | {"community": None, "domain": None, "concepts": None}
+    one |= {"community": None, "domain": None, "concepts": None, "parent": None, "summary_state": "absent"}
+    return one | {"lead": None, "entity_counts": None, "documents": 1, "passages": []}
 
 
 def turned(
@@ -119,7 +120,7 @@ def test_the_second_searches_the_nearest_topic_where_no_name_leads(name: str | N
     given, sent = turned(Model(says("B.")), second=True, name=name)
     asked = [path for path, _ in sent]
     assert asked == [*(["entities:search"] if name else []), "nodes:search", "search", "chunks:read"]
-    assert sent[-3][1] == {"query": "Who keeps A?", "level": 0, "limit": 1}
+    assert sent[-3][1] == {"query": "Who keeps A?", "level": 0, "limit": 9}  # the tool's own eight more, one is taken
     assert sent[-2][1]["scope"] == {"all": [{"in": ["concept:4"]}]}
     assert given["state"] == "answered"
 

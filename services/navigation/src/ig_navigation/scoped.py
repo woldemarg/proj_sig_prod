@@ -16,7 +16,7 @@ from ig_common.scope import ChunkRef, CommunityRef, DocumentRef, EntityRef, Node
 from pydantic import BaseModel, Field
 
 from ig_navigation import entities, expand, facet, nodes, preview, reading
-from ig_navigation.api import Basis, Reader, Snapshot, bound, embedded, place, snapshot
+from ig_navigation.api import Basis, Card, Reader, Snapshot, SummaryState, bound, embedded, place, snapshot
 from ig_navigation.expand import NodeStatus
 from ig_navigation.scope import CURRENT, DOCUMENTS, DocumentBrief, Resolved, ScopeSize, compiled, shape
 
@@ -138,16 +138,28 @@ class EntitySearchResponse(BaseModel):
     basis: Basis
 
 
-class NodeMatch(BaseModel):
-    ref: NodeRef
-    level: int
+class NodePassage(BaseModel):
+    ref: ChunkRef
+    document: DocumentBrief
+
+
+class NodeParent(BaseModel):
+    ref: CommunityRef
     title: str | None
     top_terms: list[str]
+    summary_state: SummaryState
+
+
+class NodeMatch(Card):
+    ref: NodeRef
+    level: int
     size: int
     score: float
     community: CommunityRef | None
     domain: CommunityRef | None
     concepts: int | None
+    passages: list[NodePassage]
+    parent: NodeParent | None
 
 
 class NodeSearchResponse(BaseModel):

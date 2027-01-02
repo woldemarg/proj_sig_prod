@@ -4,7 +4,7 @@ counts first and references ready to use, and beside it what the caller keeps of
 import json
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field
-from itertools import accumulate
+from itertools import accumulate, takewhile
 from typing import Any, Protocol
 
 LEAST = 1000  # characters: the smallest bound that every result keeps to
@@ -13,6 +13,7 @@ TITLE = 200  # characters of a title or a name in a result
 FEWER = "make fewer calls at once"
 NARROWER = f"ask in a narrower scope, or {FEWER}"
 BARE = ("via", "parent", "community", "domain", "became", "links", "passages")  # keys of references without a name
+QUIET = ("document", "names")  # keys that hold none: a chunk's document, and names by types of any name
 
 
 @dataclass(frozen=True)
@@ -69,20 +70,22 @@ def listed(ref: str, document: dict[str, Any] | None = None, read: bool = False,
     return {"ref": ref, "read": read, "title": title, "document": of}
 
 
-def given(part: Any) -> Iterator[dict[str, Any]]:
-    """The references that a part of a result names, in their order: the `ref` of an item, a chunk's with its document
-    and as read where its snippet is, and those of the keys `BARE`."""
+def given(part: Any, bare: bool = False) -> Iterator[dict[str, Any]]:
+    """The references that a part of a result names, in their order: the `ref` of an item, by its name, a chunk's with
+    its document and as read where its snippet is; and under the keys `BARE`, as `bare` says of `part`, one that stands
+    by itself, or an item without its name, since what a result lists is told by that from what it names beside it."""
     if isinstance(part, dict):
         if "ref" in part:
-            yield listed(part["ref"], part.get("document"), "snippet" in part, part.get("title") or part.get("name"))
+            name = None if bare else part.get("title") or part.get("name")
+            yield listed(part["ref"], part.get("document"), "snippet" in part, name)
         for key, value in part.items():
-            if key in BARE:
-                yield from map(listed, [value] if isinstance(value, str) else value or [])
-            elif key != "document":
-                yield from given(value)
+            if key not in QUIET:
+                yield from given(value, key in BARE)
     elif isinstance(part, list):
         for one in part:
-            yield from given(one)
+            yield from given(one, bare)
+    elif bare and part:
+        yield listed(part)
 
 
 def once(refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -149,6 +152,17 @@ def fitted(
     room = bound - len(first(0)) - len(str(len(items)))  # what the number of those shown may take
     shown = sum(end <= room for end in accumulate(len(spelt(one)) + 1 for one in items))
     return first(shown), shown
+
+
+def progressive(
+    cards: list[dict[str, Any]], lines: list[dict[str, Any]], room: int
+) -> tuple[list[dict[str, Any]], int]:
+    """The items of a list, each as its card or as its line, and how many are cards: the leading ones, as many as leave
+    the list within `room` characters with a line for every other. No card is cut, and none costs the list an item."""
+    left = room - len(spelt(lines))
+    more = accumulate(len(spelt(card)) - len(spelt(line)) for card, line in zip(cards, lines, strict=True))
+    whole = len([*takewhile(lambda end: end <= left, more)])
+    return cards[:whole] + lines[whole:], whole
 
 
 def listing(

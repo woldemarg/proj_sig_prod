@@ -111,10 +111,11 @@ def test_the_map_and_its_nodes_come_as_the_corpus_has_them(url: str, graph: navi
     _, said = called(graph, "describe", node_ref=f"concept:{m.k5}")
     assert (said["status"], said["became"]) == ("split", [k2, f"concept:{m.k3}"])
 
-    for level, first in (
-        (0, {"ref": k1, "title": "t", "size": 3, "community": m1, "domain": t1}),
-        (1, {"ref": m1, "title": "A title", "size": 4, "domain": t1, "concepts": 1}),
-        (2, {"ref": t1, "size": 6, "concepts": 1}),
+    above = {"ref": m1, "title": "A title", "state": "fresh"}
+    for level, first in (  # by words, and so without passages
+        (0, {"ref": k1, "title": "t", "size": 3, "state": "absent", "community": above, "domain": t1}),
+        (1, above | {"size": 4, "domain": {"ref": t1, "state": "absent"}, "concepts": 1}),
+        (2, {"ref": t1, "size": 6, "state": "absent", "concepts": 1}),
     ):
         _, said = called(graph, "find_nodes", query="t", level=level)
         assert said["mode_used"] == "lexical" and said["total"] == len(said["nodes"]) == 1

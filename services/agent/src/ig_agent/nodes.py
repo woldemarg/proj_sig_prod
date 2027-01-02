@@ -1,7 +1,9 @@
 """The agent's tools over the nodes of the map (13 §7.1; docs/agent/01-toolset-ssd.md §5.1, §5.2, §5.7, §5.9): a level
 of it, what a node is about, the nodes where a subject lies, and those that a node is linked to."""
 
+import dataclasses
 import time
+from collections import Counter
 from collections.abc import Iterator
 from typing import Annotated, Any, Literal
 
@@ -9,10 +11,27 @@ from ig_common.http import ApiError
 from ig_common.scope import CommunityRef, Strict, sendable
 from pydantic import AfterValidator, Field, StringConstraints
 
-from ig_agent.results import FEWER, Call, Result, clipped, fitted, given, held, listed, listing, once, spelt
+from ig_agent.results import (
+    FEWER,
+    TITLE,
+    Call,
+    Result,
+    clipped,
+    fitted,
+    given,
+    held,
+    listed,
+    listing,
+    once,
+    progressive,
+    spelt,
+)
 
 PAUSE = 2.0  # seconds between two readings of a node whose description is being written
 TERMS = 5  # of a node in a list
+LEAD = 160  # characters of a description's first paragraph in a list
+FULL = 8  # of a list of nodes, those that are to have their cards before the cards say more
+APART = 3  # topics of one community at the most among the first `FULL`
 RELATIONS = {"community": "BRIDGES", "concept": "RELATED_TO", "entity": "CO_MENTIONED"}  # 10 §2.1, of nodes of one kind
 clock = time.monotonic
 
@@ -177,13 +196,77 @@ def describe(call: Call, asked: Describe) -> Result:
     return Result(content, counts, once([itself, *given(result)]), node["basis"])
 
 
+def row(node: dict[str, Any]) -> dict[str, Any]:
+    """A listed node as a line: what it is called, how much of it there is, and the community next above it."""
+    over = {"community": node["community"]} if node["community"] else {"domain": node["domain"]}
+    return held(
+        {"ref": node["ref"], "title": called(node), "size": node["size"], "score": round(node["score"], 3)} | over
+    )
+
+
+def card(node: dict[str, Any], papers: bool) -> dict[str, Any]:
+    """A listed node with what the map shows of it, the community next above it by its name, and two passages to enter
+    it by, each with its document's title where `papers` says so."""
+    over = {"community": node["community"], "domain": node["domain"]}
+    if above := node["parent"]:
+        told = {"ref": above["ref"], "title": called(above), "state": above["summary_state"]}
+        over |= {("community", "domain")[node["level"]]: held(told)}
+    names = {label: of["top"] for label, of in (node["entity_counts"] or {}).items() if of["top"]}
+    passages = [entry(one) if papers else one["ref"] for one in node["passages"]]
+    shown = placed(node) | {"state": node["summary_state"], "lead": clipped(node["lead"] or "", LEAD), "names": names}
+    return held(
+        shown | {"score": round(node["score"], 3)} | over | {"concepts": node["concepts"], "passages": passages}
+    )
+
+
+def entry(passage: dict[str, Any]) -> dict[str, Any]:
+    """A passage of a listed node with its document, of which a list has room for the reference and the title."""
+    document = passage["document"]
+    return {"ref": passage["ref"], "document": {"ref": document["ref"], "title": clipped(document["title"], TITLE)}}
+
+
+def spread(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The nodes in their order, but that a community has `APART` of the first `FULL` at the most, where there are
+    others to take the places: the rest of its own follow."""
+    first, after, of = list[dict[str, Any]](), list[dict[str, Any]](), Counter[str]()
+    for node in nodes:
+        above = node["community"]
+        if len(first) < FULL and (not above or of[above] < APART):
+            first.append(node)
+            of[above] += 1
+        else:
+            after.append(node)
+    return first + after
+
+
+def missing(whole: int) -> str:
+    """What a list leaves out of which the first `whole` nodes have their cards."""
+    return "the cards of the nodes" + (f" after the first {whole}" if whole else "")
+
+
+def carded(
+    call: Call, answer: dict[str, Any], forms: list[list[dict[str, Any]]], lines: list[dict[str, Any]], advice: str
+) -> Result:
+    """The list of nodes that `answer` holds, the leading ones by their cards and every other by its line. `forms` are
+    the cards, those that say more first: the first form of which the bound holds `FULL`, else the one it holds most
+    of."""
+    frame = len(listing(call, answer, "nodes", [], advice, left_out=missing(len(lines))).content) - len("[]")
+    tried = (progressive(cards, lines, call.bound - frame) for cards in forms)
+    items, whole = max(tried, key=lambda one: min(one[1], FULL))
+    left = {"left_out": missing(whole)} if whole < len(lines) else {}
+    result = listing(call, answer, "nodes", items, advice, **left)
+    more_from = None if items == forms[0] else call.bound + 1
+    return dataclasses.replace(result, counts=result.counts | {"cards": whole}, more_from=more_from)
+
+
 def find_nodes(call: Call, asked: FindNodes) -> Result:
-    found = call.ask("nodes:search", asked.model_dump(exclude_none=True))
-    items = [
-        placed(one) | held({"score": round(one["score"], 3)} | {k: one[k] for k in ("community", "domain", "concepts")})
-        for one in found["items"]
-    ]
-    return listing(call, found, "nodes", items, f"name a `parent`, or {FEWER}")
+    """The nodes where a subject lies: of some more than were asked for, so that the first ones lie `spread`."""
+    wide = asked.model_dump(exclude_none=True) | {"limit": asked.limit + FULL}
+    found = call.ask("nodes:search", wide)
+    nodes = spread(found["items"])[: asked.limit]
+    found["truncated"] = found["total"] > len(nodes)
+    forms = [[card(one, papers) for one in nodes] for papers in (True, False)]
+    return carded(call, found, forms, [row(one) for one in nodes], f"name a `parent`, or {FEWER}")
 
 
 def neighbors(call: Call, asked: Neighbors) -> Result:

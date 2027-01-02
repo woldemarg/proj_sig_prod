@@ -463,13 +463,14 @@ after ([plan](../docs/plans/graph-exploration.md), N3.6). No model is asked and 
   0.03 lower and the model's calls no more than 1.1 times what they were). It ends with 0 where no harm holds on every
   model and none is behind.
 - **The tools, by both programs** (`tools/agent/telemetry.py`). By model and family of questions, of each tool: the
-  share of the turns in which the model calls it and its calls a turn; the shares of calls refused and repeated; and
-  the share that came to something, which is of `search` and `read` an answer or a note that cites a passage whose
-  text the call gave first, and of a tool over the graph a later call that gets a new passage by a reference that it
-  gave. And of the documents that
-  the answers cite, the share whose text the turn's opening, a plain search, the graph, an entity or the session's
-  earlier turns gave first; a reading by a passage's or a document's name is told by what gave that name first, so a
-  passage that a node named and a search found is the search's. They decide nothing, and no number of calls is asked of a model.
+  share of the turns in which the model calls it and its calls a turn; the shares of calls refused and repeated; of the
+  lists of nodes, the share that came with fewer than eight whole cards, or than all the nodes of a shorter list; and
+  the share that came to something, which is of `search` and `read` an answer or a note that cites a passage whose text
+  the call gave first, and of a tool over the graph a later call that gets a new passage by a reference that it gave.
+  And of the documents that the answers cite, the share whose text the turn's opening, a plain search, the graph, an
+  entity or the session's earlier turns gave first; a reading by a passage's or a document's name is told by what gave
+  that name first, so a passage that a node named and a search found is the search's. They decide nothing, and no
+  number of calls is asked of a model.
 - **Cost and time.** Seconds, 0 USD. The 360 turns that it read last cost 7.80 USD.
 - **Last result** (2026-12-31), the build before a node's card and the one with it, which is on a branch and not
   merged, two passes of each on both models

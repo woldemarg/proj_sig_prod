@@ -92,12 +92,14 @@ known or `notes` is not among them) or that fails one of the four rules of the w
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
 (`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Version 1 is the
 text that the third gate was read under, and the rule holds from there. Every profile offers `notes`: what a turn leaves
-a context with is in them. The two for the larger windows offer all nine tools, which take 21,390 characters with
-version 3 of the text, or 9,723 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
+a context with is in them. The two for the larger windows offer all nine tools, which take 21,492 characters with
+version 3 of the text, or 9,769 tokens as the profiles estimate. With them `window-32k` would fail rule 2, so it offers
 `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on the others: 13,115 characters,
-5,961 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-64k`, 95 tokens, and
-past that is paid for with another part. A corpus stays on the profile that it is bound to. One of version 1 fits too,
-and its text is the same to the letter, and its answer is the one that the model ends its look with, as before; the
+5,961 tokens. All three fit; a longer text or tool finds the least room under rule 2 in `window-64k`, 49 tokens. A
+corpus stays on the profile that it is bound to, whose turns have the tools of this release: so a longer tool has the
+least room of any profile that was shipped, 6 tokens under version 2 of `window-64k`, and past that a corpus on that
+profile would be refused its turns until it is bound anew. That is so of version 1 of `window-32k`, whose opening map was
+of 3,000 characters. In the larger windows one of version 1 fits too, and its text is the same to the letter, and its answer is the one that the model ends its look with, as before; the
 tools and the rest of the loop are those of this release, so its turns differ from those of the release before. Version
 2 is written for models of modest size too, and `window-200k` alone opens a turn with the passages nearest to its
 question (section 7.5): the two others have no room for them. Version 3 is version 2 without the plan: it does not ask
@@ -196,7 +198,7 @@ same tools for another agent would copy nothing of it.
 | `search` | `POST /search:batch` ([07 §7.3](07-navigation-ssd.md#73-search)), the things that the query names in at most four requests at once | `mode_used`, `not_looked_for` | `results`: `ref`, `rank`, `score`, `for`, `role`, `via`, `in_scope`, the document, the snippet |
 | `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `chars`, `truncated`, `left` | `extracts`: the document, `complete`, `next`, the text of each chunk under its reference |
 | `find_entities` | `POST /entities:search` | `total` | `entities`: `ref`, `name`, `label`, `match`, `chunks` (in a scope), the two degrees, `anchor_status`; `status` and `became` of one that is not active |
-| `find_nodes` | `POST /nodes:search` | `mode_used`, `total`, `truncated` | `nodes`: `ref`, `title`, five leading `terms`, `size`, `score`, `community`, `domain`, `concepts` |
+| `find_nodes` | `POST /nodes:search` | `mode_used`, `total`, `truncated`, `left_out` | `nodes`: the leading ones by their cards, `ref`, `title`, five leading `terms`, `size`, `state`, `lead`, `names`, `score`, `community`, `domain`, `concepts`, `passages`; the others by a line, `ref`, `title`, `size`, `score` and the community next above |
 | `facet` | `POST /chunks:facet` ([07 §7.6](07-navigation-ssd.md#76-the-facet)), the whole corpus where no scope is given | `total`, `truncated`, `next_cursor` | `items`: `ref` with what it is called, `chunks`, `share`, `of_item`, and what the dimension adds |
 | `map` | `GET /map`; for the top also `GET /status/documents` and `GET /status/entity-types` | `corpus` (the top): its documents, chunks, dates, kinds and types of entity; `left_out`, what a form less than the fullest leaves out | `nodes`, and `borders` between them, the strongest first |
 | `describe` | `POST /nodes/{node_ref}/summary`, then `GET /nodes/{node_ref}` | the node's title, size, place and state | the `text`, its `sources` by the numbers of its marks, `coverage`, `links`; `terms`, `passages` and `entities` of the passport, `at_least` where these are not all |
@@ -204,6 +206,29 @@ same tools for another agent would copy nothing of it.
 
 `scope_size` and `resolved` come first wherever a scope or a `parent` is given. An item names itself in `ref`, and what
 a node is called is its title or, without one, its three leading terms.
+
+- **Cards for the nodes that lead, a line for every other** (PL-206; [plan](../../plans/graph-navigation.md), N4.2). Of
+  the nodes that `find_nodes` lists, as many of the leading ones as its bound holds come with their cards
+  ([07 §7.9](07-navigation-ssd.md#79-topics-by-subject)): the `state` of the description and the `lead` of one that is
+  written, cut to 160 characters; `names`, the leading entities by type; `passages`, the best two of the node's
+  passages, each by its document's reference and title; and the community next above it by its title and the state of
+  its description. Every other node is a line: what it is called, its size, its score and the reference of the
+  community next above it. So a card is never cut for the sake of a node further down, and never costs the list a node;
+  `left_out` says after which node the lines begin, and the record's `counts` say how many `cards` there were. Where
+  fewer than eight would fit, the titles of the passages' documents go first. A list with no card is cut, as any other,
+  where not even the lines fit. The same rule stands in every profile that offers the tool; no key turns it on.
+  [Measured] Of 172 lists that recorded turns asked for, asked again at 10, 15, 20 and 25 nodes, every one keeps eight
+  cards or more at 8,000 characters, the bound of `window-64k`, or all its nodes where it has fewer; with a lead of the
+  full length given to every node all do up to 20 nodes, and 147 at 25. At 6,000 characters, a step of four calls,
+  eight cards are there in 9 of 10 up to 15 nodes.
+- **The first nodes lie apart.** Navigation ranks by passages alone, and one community may hold all the first topics.
+  The tool asks for eight nodes more than the model did, and puts three topics of a community at the most among the
+  first eight where there are others to take the places; the rest follow in their order. [Measured] On the lists above the first eight topics lie in 4.5
+  communities at the mean and not in 3.8. Communities and domains, which lie in none, and the topics of one community
+  keep their order.
+- **The passages on a card are samples.** They are references that the result gave, so that the model may read them, and
+  the description of the tool says that they are two to enter by. A call that repeats a list of nodes is told to ask in
+  other words and not to read them.
 
 - **The arguments.** The corpus, the reader and the bound of the result are arguments of every call and stand in no
   definition: nothing the model writes chooses them. What it writes is held to the whole schema, whatever its provider
