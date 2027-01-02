@@ -48,7 +48,7 @@ from agent_gate import Records, Run, ask, counted, kept, number, recorded, said,
 from planted import EVALS, told
 from ready import CURRENT, where
 from score import Where, looked, share
-from telemetry import NODES, OVERVIEW, cited, gave, named, new, ordered, own
+from telemetry import NODES, OVERVIEW, TEXTS, cited, gave, named, new, ordered, own, through
 
 Json = dict[str, Any]
 Lies = dict[str, list[str]]  # of a passage or a document, the community and the domain that it lies in
@@ -95,13 +95,12 @@ def parts(asked: Json, lies: Lies, gives: dict[str, list[str]], rubrics: dict[st
     if asked["kind"] == OVERVIEW:
         laid = [on for ref, on in lies.items() if ref.startswith("chunk:")]
         area = [lies[ref][1] for ref in chain(*of.values()) if ref.startswith("chunk:")]
-        under = (
-            Counter(home for home, domain in laid if domain == most(area)) if area else Counter(on[1] for on in laid)
-        )
+        of_it = most(area) if area else None
+        under = Counter((home for home, domain in laid if domain == of_it) if area else (on[1] for on in laid))
         found = {node for node, count in under.items() if count >= number("part", "research") * under.total()}
     else:
         homes = [Counter(lies[ref][0] for ref in refs if ref.startswith("document:")) for refs in of.values()]
-        if (apart := len({most(home.elements()) for home in homes})) < number("communities", "research"):
+        if (apart := len({most(home) for home in homes})) < number("communities", "research"):
             raise SystemExit(f"{asked['id']}: its rubrics lie in {apart} communities")
         least = number("home", "research")
         found = {node for home in homes for node, count in home.items() if count >= least * home.total()}
@@ -136,13 +135,15 @@ def begin(url: str, corpus: str, folder: Path, out: Path, suite: Path | None = N
 def moves(record: Json, levels: dict[str, int]) -> Counter[str]:
     """How a turn's model went over the map. A node that a call of its names for the first time was entered where the
     last call that had given it named no node, as the map that opens a turn does not and a list by a subject; else the
-    model went to it from the node that this call named: down, up or sideways by their levels. And the calls that name
-    a node and gave the text of a passage which the turn had not."""
+    model went to it from the node that this call named: down, up or sideways by their levels. And the calls that gave
+    the text of a passage which the turn had not, by a node or by the name of a passage or a document that a call over
+    the graph had given first."""
     rows = [row for row in ordered(record) if not row["error"]]
     came, found, been = new(rows), Counter[str](), set[str]()
     for row in own(rows):
         nodes = {name for name in named(row) if name.startswith(NODES)}
-        if nodes and came[row["seq"]]:
+        texts = {name for name in named(row) if name.startswith(TEXTS)}
+        if came[row["seq"]] and through(row, rows, texts) == "graph":
             found["into passages"] += 1
         for node in nodes - been:
             by = [named(one) for one in rows if one["call"] < row["call"] and node in gave(one)][-1:]

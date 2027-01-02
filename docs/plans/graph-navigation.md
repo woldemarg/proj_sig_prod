@@ -134,7 +134,7 @@ an answer confirms with a source, and the moves between levels (up, down, sidewa
 |---|---|
 | Turn Reach | share of turns in which the model calls the tool, and its mean calls a turn |
 | Discovery Yield | for the map's tools, `facet` and `find_entities`: share of calls whose reference a later call uses to get the text of a new passage. For these, `search` and `read`: share of calls that first gave a passage cited in the answer or a note |
-| Source Attribution | of the cited documents, the share first reached by the loop's opening, by a plain search, by the graph (a node's reference or a scope with one), by an entity |
+| Source Attribution | of the cited documents, the share whose text was first reached by the loop's opening, by a plain search, by the graph (a node's reference, a scope with one, or a passage that a node had named first), by an entity |
 | Operating Hygiene | shares of calls refused and repeated; from N4.2 on, whose results count their cards, of those shown with fewer than 8 full ones |
 
 It reuses `arms.named`, `arms.fresh`, `arms.gave`, `steps.cited` and `agent_gate.tools`, and must first reproduce N3's

@@ -95,7 +95,7 @@ def test_a_cited_document_is_told_by_what_first_gave_it() -> None:
 
     finds = tool(1, "search", text(1), ref("chunk:3", document=OTHER), query="q")
     into = tool(2, "read", text(1), text(3, OTHER), text(5, THIRD), **within(COLD))
-    assert by(finds, into, said="[chunk:1] [chunk:3] [chunk:5]") == {"plain": 2, "graph": 1}  # one was listed before
+    assert by(finds, into, said="[chunk:1] [chunk:3] [chunk:5]") == {"plain": 1, "graph": 2}  # by who gave the text
     assert by(finds, into, said=f"[chunk:5] [{THIRD}]") == {"graph": 1}  # a document, by whatever it is named
     assert by(tool(0, "search", text(1)), finds, said="[chunk:1]") == {"opening": 1}
     assert by(tool(1, "find_nodes", ref("chunk:1", document=PAPER), query="q"), into, said="[chunk:1]") == {"graph": 1}
@@ -104,6 +104,31 @@ def test_a_cited_document_is_told_by_what_first_gave_it() -> None:
     both = {"scope": {"all": [{"mentions": ["entity:4"]}, {"in": [COLD]}]}}
     assert by(tool(1, "read", text(1), **both), said="[chunk:1]") == {"graph": 1}
     assert by(finds, said=f"[{THIRD}] [concept:1]") == {"session": 1}  # a node is no document
+
+
+def test_a_document_on_a_card_is_the_graph_s_only_where_a_call_goes_by_the_card() -> None:
+    def by(*rows: Json, said: str = "[chunk:1]") -> dict[str, int]:
+        return dict(telemetry.reached(turned(*rows, said=said)))
+
+    card = tool(1, "find_nodes", ref(COLD), ref("chunk:1", document=PAPER), query="q")
+    finds = tool(2, "search", text(1), query="p")
+    assert by(card, finds) == {"plain": 1}  # nothing used it
+    assert by(card, tool(2, "read", text(1), refs=["chunk:1"])) == {"graph": 1}
+    assert by(card, tool(2, "read", text(2), refs=[PAPER]), said="[chunk:2]") == {"graph": 1}  # by the document
+    assert by(card, tool(1, "read", text(1), refs=["chunk:1"])) == {"plain": 1}  # written before the card was seen
+    bare = tool(1, "describe", ref("chunk:1"), node_ref=COLD)  # a description names a passage without its document
+    assert by(bare, tool(2, "read", text(1), refs=["chunk:1"])) == {"graph": 1}
+    listed = tool(1, "search", ref("chunk:1", document=PAPER), query="q")
+    later, reads = card | {"call": 2}, tool(3, "read", text(1), refs=["chunk:1"])
+    assert by(listed, later, reads) == {"plain": 1}  # a search had named it first
+    assert by(listed, tool(2, "read", text(1), refs=["chunk:1"], **within(COLD))) == {"graph": 1}  # but a node is named
+    both = tool(2, "read", text(1), text(3, OTHER), refs=["chunk:1", "chunk:3"])
+    other = tool(1, "search", ref("chunk:3", document=OTHER), query="q")
+    assert by(card, other, both, said="[chunk:1] [chunk:3]") == {"graph": 1, "plain": 1}  # each by its own reference
+    of = {"scope": {"all": [{"mentions": ["entity:4"]}]}}
+    facet = tool(1, "facet", ref(PAPER), by="document", **of)
+    assert by(facet, tool(2, "read", text(1), refs=[PAPER])) == {"entity": 1}
+    assert by(card, said=f"[{PAPER}]") == {"graph": 1}  # cited by its name, with no text of it
 
 
 def test_the_tools_are_printed_by_the_families_of_the_questions(capsys: pytest.CaptureFixture[str]) -> None:

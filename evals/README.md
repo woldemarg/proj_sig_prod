@@ -387,7 +387,7 @@ is right.
   confirms a part where it cites a passage or a document that lies there; a part that it only names is counted apart,
   since the map that opens a turn names every domain. Beside them: the documents of the rubrics that it cites, and how
   the model went over the map, which are the nodes that it entered by a list, went down, up or sideways to from
-  another, and read passages by.
+  another, and the calls that got a new text by a node, or by a passage or a document that a node had named first.
 - **Commands.** Those of [the agent over a real corpus](#the-agent-over-a-real-corpus), with `lifelong-research` for
   `<suite>`. The run's folder gains `map.json`, where each passage and document lies.
 - **Without the entity layer.** Two questions of each kind, those with the smallest hashes (`overview-2`, `overview-3`,
@@ -405,7 +405,7 @@ is right.
   | parts that the overviews confirm, of 23 | 7, 7 | 13, 13 |
   | communities that the multi-branch answers confirm, of 17 | 15, 16 | 15, 15 |
   | documents of the subject that a multi-branch answer cites | 13.2, 11.2 | 19.5, 16.2 |
-  | of all the documents that it cites, those first given by the graph | 22 %, 5 % | 30 %, 57 % |
+  | of all the documents that it cites, those whose text came by the graph first | 13 %, 5 % | 30 %, 57 % |
   | turns of 8 in which the model went down from a node | 1, 0 | 1, 1 |
 
   So a question that names its subjects is answered from nearly all of them, in three passes of four by search more
@@ -467,8 +467,9 @@ after ([plan](../docs/plans/graph-exploration.md), N3.6). No model is asked and 
   the share that came to something, which is of `search` and `read` an answer or a note that cites a passage whose
   text the call gave first, and of a tool over the graph a later call that gets a new passage by a reference that it
   gave. And of the documents that
-  the answers cite, the share that the turn's opening, a plain search, the graph, an entity or the session's earlier
-  turns gave first. They decide nothing, and no number of calls is asked of a model.
+  the answers cite, the share whose text the turn's opening, a plain search, the graph, an entity or the session's
+  earlier turns gave first; a reading by a passage's or a document's name is told by what gave that name first, so a
+  passage that a node named and a search found is the search's. They decide nothing, and no number of calls is asked of a model.
 - **Cost and time.** Seconds, 0 USD. The 360 turns that it read last cost 7.80 USD.
 - **Last result** (2026-12-31), the build before a node's card and the one with it, which is on a branch and not
   merged, two passes of each on both models

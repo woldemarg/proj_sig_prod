@@ -69,14 +69,13 @@ from agent_gate import Json, Refused, number, recall, seconds, table, tools
 from places import nameless
 from score import gained, share
 from steps import Pass
-from telemetry import NODES, ONE_FACT, RESEARCH, TEXTS, named
+from telemetry import LAID, NODES, ONE_FACT, RESEARCH, TEXTS, named
 
 WAYS = COLD, ENTITY, PASSAGE, LINKED = ("a cold node", "a card's entity", "a card's passage", "a linked node")
 OLD = "a listed node"  # the way that recorded turns took before the cards: counted for nothing
 READS = ("holds", "in part", "nothing")  # a screening's, the best first
 BUILDS = ("before", "now")
 KINDS = {False: "labelled", True: "planted"}  # of questions, by whether they are planted, as `steps` calls them
-MAP = ("find_nodes", "describe", "map")
 MERGED = "the cards go for merging"  # the last of the rules: what the reading of two builds comes to
 Arms = dict[str, list[Pass]]  # the passes of one model over one kind of questions, by their build
 Measure = Callable[[Json], Any]  # of a turn's record: a number, or None where it has none
@@ -93,7 +92,7 @@ def fresh(row: Json, before: list[Json], sentences: set[str] | None) -> bool:
     return any(ref["ref"] in sentences and ref["ref"] not in had for ref in texts)
 
 
-def gave(
+def hooked(
     rows: list[Json], described: set[str], shown: dict[str, list[str]], question: str
 ) -> dict[str, dict[str, int]]:
     """Of each way, the references that it gave in a turn, each with the call of the model that it came by."""
@@ -127,7 +126,7 @@ def gave(
 def ways(record: Json, described: set[str]) -> set[str]:
     """The ways that a turn took, `OLD` among them: `described` are the nodes that had a text before its pass."""
     rows = sorted((row for row in tools([record]) if not row["error"]), key=lambda row: row["seq"])
-    hooks = gave(rows, described, record["shown"], record["asked"]["question"])
+    hooks = hooked(rows, described, record["shown"], record["asked"]["question"])
     found = set[str]()
     for row in rows:
         if row["call"] and fresh(row, [one for one in rows if one["call"] < row["call"]], record["sentences"]):
@@ -288,7 +287,7 @@ def spent(one: Pass) -> list[Any]:
     return [
         one.name, one.model, KINDS[one.planted], build(one), len(one.records),
         *(form.format(sum(map(of, one.records)) / each) for of, form in took),
-        *(f"{own.count(name) / each:.1f}" for name in MAP),
+        *(f"{own.count(name) / each:.1f}" for name in LAID),
     ]  # fmt: skip
 
 
@@ -355,7 +354,7 @@ def paired(every: list[Pass]) -> bool:
     """Prints what the passes took and each rule as it is read, and says whether the cards go for merging."""
     found = builds(every)
     heads = "pass|model|questions|build|turns|the model's calls|tokens, thousands|USD|seconds"
-    table([*heads.split("|"), *MAP], [spent(one) for one in every])
+    table([*heads.split("|"), *LAID], [spent(one) for one in every])
     rows, told = verdicts(found)
     yes = {True: "yes", False: "NO", None: "not read"}
     table(["model", "questions", "rule", "holds", "read"], [[*row[:3], yes[row[3]], row[4]] for row in rows])

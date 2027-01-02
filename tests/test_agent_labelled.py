@@ -112,15 +112,15 @@ def lying(*counts: tuple[str, str, int]) -> tuple[tuple[str, str, str], ...]:
 
 def test_an_overview_looks_for_the_large_domains_or_for_the_large_communities_of_the_area_of_its_rubrics() -> None:
     lies = {one: on for one, *on in lying((M1, T1, 10), (M2, T1, 189), (M3, T2, 191), (M4, T3, 10))}
-    gives = {"a": ["chunk:1"], "b": ["chunk:11"], "c": ["chunk:200"]}
-    rubrics = {"r-1": ["a", "b"], "r-2": ["c", "gone"]}
+    gives = {"a": ["chunk:1"], "b": ["chunk:11"], "c": ["chunk:200"], "d": ["chunk:201"]}
+    rubrics = {"r-1": ["a", "b"], "r-2": ["c", "gone"], "r-4": ["a", "c", "d"]}
 
     def of(*codes: str) -> list[str]:
         return labelled.parts({"id": "o", "kind": "overview", "rubrics": [*codes]}, lies, gives, rubrics)
 
     assert of() == [T1, T2]  # 10 passages of 400 are no large part
     assert of("r-1") == [M1, M2] and of("r-1", "r-2") == [M1, M2]  # 10 of 199 are; the area holds the most of them
-    assert of("r-2") == [M3]
+    assert of("r-2") == [M3] and of("r-4") == [M3]  # two of the last one's three lie there
     lies["chunk:401"] = [M2, T1]
     assert of("r-1") == [M1, M2]  # one in twenty exactly
     lies["chunk:402"] = [M2, T1]
@@ -206,6 +206,13 @@ def test_the_model_goes_over_the_map_from_the_node_whose_call_gave_the_next_one(
     lists = tool(1, "facet", ref(M2), by="community", **of_entity)
     assert went(opening, lists, tool(2, "describe", node_ref=M2)) == {"entered": 1}
     assert went(opening, tool(1, "search", text(1), query="q")) == {}  # passages, and by no node
+    card = tool(1, "find_nodes", ref("concept:5"), ref("chunk:1"), query="q")
+    by_card = tool(2, "read", text(1), refs=["chunk:1"])
+    assert went(opening, card, by_card) == {"into passages": 1}  # by a passage that a node's card named
+    assert (
+        went(opening, card, tool(2, "search", text(1), query="p")) == {} == went(opening, card, by_card | {"call": 1})
+    )
+    assert went(opening, tool(1, "read", text(1), refs=["chunk:1"]), card | {"call": 2}, by_card | {"call": 3}) == {}
     both = tool(0, "map", ref(T1), ref(T2))  # the opening names them all, and a neighbour is gone to from its node
     near = tool(1, "neighbors", ref(T2), node_ref=T1)
     assert went(both, near, tool(2, "map", parent=T2)) == {"entered": 1, "sideways": 1}

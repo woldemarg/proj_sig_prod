@@ -385,7 +385,7 @@ def test_what_research_questions_confirm_is_printed_by_build_and_decides_nothing
 def test_a_pass_is_printed_with_what_a_turn_took_and_the_model_s_own_calls_of_the_tools_over_the_map() -> None:
     one = record(tool(0, "map"), LIST, tool(2, "find_nodes"), tool(2, "describe", node_ref=COLD), calls=6)
     assert arms.spent(whole(one, record(calls=2), name="p/now-2")) == [
-        "p/now-2", HAIKU, "labelled", "now", 2, "4.0", "4.1", "0.0100", "10", "1.0", "0.5", "0.0",
+        "p/now-2", HAIKU, "labelled", "now", 2, "4.0", "4.1", "0.0100", "10", "0.0", "1.0", "0.5", "0.0",
     ]  # fmt: skip
 
 

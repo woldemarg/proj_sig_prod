@@ -10,10 +10,11 @@ tool:
 - **refused** and **repeated**: the shares of its calls that the service did not take, and of those whose whole answer
   the context held already.
 
-And of the documents that the answers cite, by the call that first gave each, itself or a passage of it: the turn's
-**opening**, which the loop makes; a **plain** search or reading, which names nothing of the graph; a tool over the
-map's nodes, or a call that names one of them (**graph**); a call that names an **entity**; or none of this turn's,
-where the **session** gave it before.
+And of the documents that the answers cite, by the call that first gave a text of each, or its name where none did: the
+turn's **opening**, which the loop makes; a **plain** search or reading, which names nothing of the graph; a tool over
+the map's nodes, or a call that names one of them (**graph**); a call that names an **entity**; or none of this turn's,
+where the **session** gave it before. A reading by a passage's or a document's own name is told by the call that gave
+that name first: so a passage on a node's card is the graph's where a call goes by it, and not where a search finds it.
 
 The calls are the model's own: those of a turn's opening and the notes that the loop writes as it leaves a context
 are none. The calls of one reply were written before any of them was answered: none is later than another. What a call
@@ -33,7 +34,8 @@ from score import REF, folded, refs, whole
 
 NODES, TEXTS = ("concept:", "community:"), ("chunk:", "document:")
 ONE_FACT = ("focused", "follow-up")
-RESEARCH = OVERVIEW, BRANCHES = ("overview", "multi-branch")  # the kinds of questions of `lifelong-research`
+OVERVIEW = "overview"
+RESEARCH = (OVERVIEW, "multi-branch")  # the kinds of questions of `lifelong-research`
 LAID = ("map", "find_nodes", "describe", "neighbors")  # the tools over the map's nodes
 GRAPH = (*LAID, "facet", "find_entities")  # those that lead to a passage
 GIVES = ("search", "read")
@@ -127,13 +129,23 @@ def source(row: Json) -> str:
     return "entity" if any(name.startswith("entity:") for name in names) else "plain"
 
 
+def through(row: Json, rows: Iterable[Json], names: set[str]) -> str:
+    """By what one of a turn's calls, in their order, found what it gave (`source`): where it names nothing of the
+    graph but some of these `names`, by what the call did that the model had seen give one of them first."""
+    asks = names & named(row)
+    first = next((one for one in rows if one["call"] < row["call"] and asks & gave(one)), row)
+    return source(first) if source(row) == "plain" else source(row)
+
+
 def reached(record: Json) -> Counter[str]:
     """The documents that a turn's answer cites, itself or a passage of each, by what first gave them."""
     rows = [row for row in ordered(record) if not row["error"]]
-    came = {name: row for row in reversed(rows) for name in gave(row)}  # by the first that gave it
-    held = texts(rows)
-    marks = (held.get(ref, ref) for ref in cited(record) if ref.startswith(TEXTS))
-    return Counter(source(came[one]) if one in came else "session" for one in {*marks} if one)
+    held, last = texts(rows), rows[::-1]
+    came = {name: row for row in last for name in gave(row)}  # by the first that named it
+    came |= {paper: row for row in last for paper in texts([row]).values() if paper}  # or that gave a text of it
+    papers = (held.get(ref, ref) for ref in cited(record) if ref.startswith(TEXTS))
+    of = {one: {one, *(ref for ref, paper in held.items() if paper == one)} for one in {*papers} if one}
+    return Counter(through(came[one], rows, of[one]) if one in came else "session" for one in of)
 
 
 def family(record: Json) -> str:
