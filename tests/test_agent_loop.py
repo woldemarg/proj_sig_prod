@@ -334,6 +334,20 @@ def test_a_draft_that_cites_half_of_what_the_turn_read_is_the_answer(draft: str,
     assert len(model.sent) == (3 if settled else 4) and kept.answer and kept.answer.grounded
 
 
+def test_a_draft_after_a_hand_off_is_written_again_whatever_it_cites() -> None:
+    def read(*of: int) -> Reply:
+        return calls(("read", {"refs": [f"chunk:{n}" for n in of]}))
+
+    draft, whole = says("A [chunk:1]."), says("A [chunk:1], and C [chunk:5].")
+    probe = Model(REST, read(5, 6, 7, 8), draft)
+    turned(probe, answer=of_its_own)
+    full = {"handoff_tokens": probe(probe.sent[1])["usage"]["prompt_tokens"] + 20}
+    model = Model(REST, read(5, 6, 7, 8), says("- C [chunk:5]"), read(1, 2), draft, whole)
+    _, kept = turned(model, profile(context=full), of_its_own)
+    assert [told.get("reason", code) for _, code, told in marks(kept)] == ["handoff", "draft"]
+    assert len(model.sent) == 6 and kept.answer and kept.answer.text == "A [chunk:1], and C [chunk:5]."
+
+
 @pytest.mark.parametrize(
     ("own", "draft", "settled"),
     [

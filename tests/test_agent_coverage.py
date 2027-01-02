@@ -290,6 +290,15 @@ def test_the_writer_of_an_answer_is_told_where_its_passages_lie() -> None:
     valid("agent", "Answer", kept.answer.model_dump(mode="json"))
 
 
+def test_a_draft_that_is_the_answer_keeps_where_its_passages_lie_and_nobody_is_told() -> None:
+    model = Model(calls(WIDE), calls(read(10, 11, 20)), says("A [chunk:10]."), ALL)
+    _, kept = turned(model, on(context=REWRITES), placing(tens), question=ASKED)
+    assert len(model.sent) == 4 and not any(prompt.PLACED in str(one) for one in model.sent)
+    assert kept.answer and [(one.ref, one.listed, one.read) for one in kept.answer.coverage] == [
+        ("community:1", 6, 2), ("community:2", 6, 1), ("community:3", 6, 0),
+    ]  # fmt: skip
+
+
 @pytest.mark.parametrize("taken", [(10, 11), (10, 20)])  # with one left unopened, and two read
 @pytest.mark.usefixtures("unsettled")
 def test_what_lies_in_two_communities_needs_no_word_of_where(taken: tuple[int, ...]) -> None:

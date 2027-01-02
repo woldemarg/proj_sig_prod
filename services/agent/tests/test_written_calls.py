@@ -38,6 +38,7 @@ FACETED = held.Had(("facet", '{"by":"entity"}'), Result('{"groups":[]}'))
         '``search(query="Alpha")``',
         'I will read its description.\n\nслово `describe {"node_ref":"concept:19"}`',  # and a word that strayed there
         'I search.\n\nthought\n<search>\n{"k":20,"query":"Alpha"}\n</search>\n\nthought\n<results>\n[chunk:3] 9 l.',
+        '<search>{"limit": 5, "query": "Alpha"}</search>',
         'I will search.\n\nthought\n\n```json\n[\n  {\n    "facet": {\n      "text": [\n        "Alpha"\n      ],\n'
         '      "scope": {\n        "all": []\n      }\n    },\n    "mode": "lexical"\n  }\n]\n```\n\nthought\nNothing.',
         'I will look.\n\n[{"facet": {"text": ["Alpha"], "by": "concept"}}]',
@@ -64,6 +65,8 @@ def test_a_call_that_a_text_holds_is_known(text: str) -> None:
         "The text between <tool_call></tool_call> is the call; my last call: search (by words) found 3 [chunk:7].",
         'I looked by these:\n\n- `search {"query": "Alpha"}`\n- `facet {"text": "Alpha"}`',
         "The page has a <search> box and a <map>{{ rows }}</map> [chunk:8].",
+        'The docs say <map>{"query": "x"}</map> is invalid [chunk:1].',  # an argument of another tool
+        'See <search>{"limit": 5}</search> in the UI [chunk:1].',
         'Nothing was found.\n\nI looked by `search {"query": "Alpha"}`',
         'Its file opens with {"search": {"fuzzy": 1, "query": "Alpha"}} and no more [chunk:8].',
         'The file has:\n\n{"map": {"zoom": 4}, "title": "Overview", "query": "Alpha"}\n\n[chunk:8]',

@@ -375,8 +375,8 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 - **A call written as text is no answer.** A small model sometimes ends a reply with a call in words, which nothing
   runs. The catalogue knows one by its form (`writes`): a tag of calls that opens one, a tool's name with one of that
   tool's own arguments, a line that begins with a tool's name and an object, an object that names a tool and its
-  arguments, a line that begins with an object under a tool's name, or a tag of a tool's name before an object. A tool's
-  name in a sentence, a call set as code inside a line, as the log and the headings of results have it, and a function
+  arguments, a line that begins with an object under a tool's name, or a tag of a tool's name before an object, the last
+  two with one of that tool's own arguments in the object. A tool's name in a sentence, a call set as code inside a line, as the log and the headings of results have it, and a function
   of that name with arguments of its own are none; a call set as code that is all of the last line, as a model copies it
   from there, is one, also with a stray word before it. With tools the model is told so and goes on; without them it is
   asked once more, and then what stands for an empty reply stands for this one (the draft, the answer not repaired, or
