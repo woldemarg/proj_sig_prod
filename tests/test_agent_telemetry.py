@@ -48,7 +48,10 @@ def test_a_call_over_the_graph_comes_to_something_where_a_later_call_reads_by_wh
     assert fruits(tool(0, "read", text(1)), lists, reads) == []  # which the turn had
     assert fruits(tool(0, "read", text(1)), lists, tool(2, "read", text(1), text(2), **within(COLD))) == [1]
     count = tool(2, "facet", text(1), by="chunk", **within(COLD))  # the one of these that gives text
-    assert fruits(lists, count) == [0] and fruits(lists, count, said="So [chunk:1].") == [0, 1]
+    assert fruits(lists, count) == [0] == fruits(lists, count, said="So [chunk:1].")  # cited, and led to nothing
+    passages = tool(1, "find_nodes", ref(COLD), text(1), query="q")
+    assert fruits(passages, said="So [chunk:1].") == [] and fruits(passages, reads, said="So [chunk:1].") == []
+    assert fruits(passages, tool(2, "read", text(1), text(2), refs=["chunk:1"])) == [0]
     assert fruits(tool(0, "map", ref(COLD)), reads) == []  # the loop's own call is none of the model's
     assert fruits(lists | {"error": {"code": "upstream_timeout"}}, reads) == []
 

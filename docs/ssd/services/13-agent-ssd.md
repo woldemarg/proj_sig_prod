@@ -357,8 +357,9 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   more than four such words is a sentence and has none. A thing with more than 100 passages is passed over, and of the
   others the twelve with the most are told. The model is told that its draft is kept, and gets it back with them, each by
   its name, its scope and its count, and with the call that reads one on, or with the request to read several in one
-  step, as many as `limits.parallel` allows and as its bound gives 5,000 characters each (`again`, `reason`
-  `unfinished`). A thing is
+  step, as many as `limits.parallel` allows and as its bound gives 5,000 characters each. The mark of it (`again`,
+  `reason` `unfinished`) keeps the references that the draft cites and how many of its marks fail, and none of its
+  text. A thing is
   told of until a `read` asks for it by its scope (`followed`), and none where all were told of and no count fell since;
   the parts are told of as long as they become fewer. A line of which neither the whole nor a word of four letters
   stands in the question is no part of it, so that "none" ends the look in any language. The request for the parts is

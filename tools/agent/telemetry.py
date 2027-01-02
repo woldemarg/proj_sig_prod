@@ -3,10 +3,10 @@
 tool:
 
 - **reach**: the share of the turns whose model calls it, and its calls a turn;
-- **yield**: the share of its calls that came to something: a passage whose text the call was the first to give is
-  cited by the answer or in a note, itself or its document; or, of a tool over the graph, a later call names a
-  reference that this one gave, others before it or not, or the node that it described, and is given by it the text
-  of a passage which the turn had not;
+- **yield**: the share of its calls that came to something. Of `search` and `read`: a passage whose text the call was
+  the first to give is cited by the answer or in a note, itself or its document. Of a tool over the graph, which is
+  there to lead to a passage: a later call names a reference that this one gave, others before it or not, or the node
+  that it described, and is given by it the text of a passage which the turn had not;
 - **refused** and **repeated**: the shares of its calls that the service did not take, and of those whose whole answer
   the context held already.
 
@@ -108,10 +108,11 @@ def fruitful(record: Json) -> list[int]:
     notes = [row["input"].get(key) for row in rows if row["tool"] == "notes" for key in ("content", "new")]
     used = cited(record) | {ref for text in notes if isinstance(text, str) for ref in refs(folded(text))}
     for row in own(rows):
-        fruit = bool(used & {*came[row["seq"]], *came[row["seq"]].values()})
         if row["tool"] in GRAPH:
             leads = gave(row) | ({row["input"]["node_ref"]} if row["tool"] == "describe" else set())
-            fruit |= any(one["call"] > row["call"] and came[one["seq"]] and leads & named(one) for one in rows)
+            fruit = any(one["call"] > row["call"] and came[one["seq"]] and leads & named(one) for one in rows)
+        else:
+            fruit = bool(used & {*came[row["seq"]], *came[row["seq"]].values()})
         found += [row["seq"]] if fruit else []
     return found
 

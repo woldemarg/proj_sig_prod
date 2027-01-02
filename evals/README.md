@@ -464,8 +464,9 @@ after ([plan](../docs/plans/graph-exploration.md), N3.6). No model is asked and 
   model and none is behind.
 - **The tools, by both programs** (`tools/agent/telemetry.py`). By model and family of questions, of each tool: the
   share of the turns in which the model calls it and its calls a turn; the shares of calls refused and repeated; and
-  the share that came to something, which is an answer or a note that cites a passage whose text the call gave first,
-  or a later call that gets a new passage by a reference that a tool over the graph gave. And of the documents that
+  the share that came to something, which is of `search` and `read` an answer or a note that cites a passage whose
+  text the call gave first, and of a tool over the graph a later call that gets a new passage by a reference that it
+  gave. And of the documents that
   the answers cite, the share that the turn's opening, a plain search, the graph, an entity or the session's earlier
   turns gave first. They decide nothing, and no number of calls is asked of a model.
 - **Cost and time.** Seconds, 0 USD. The 360 turns that it read last cost 7.80 USD.
