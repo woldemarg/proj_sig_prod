@@ -101,9 +101,11 @@ model.
 ### What was asked
 
 "Before" is the head of N4.1 (#563), whose requests are those of `develop` byte for byte. "Now" is N4.5 (#567) with all
-four packages in it, as it was built before its last reviews. Two things changed in the code since, and neither touches
-a recorded turn: a level of the map that fits whole comes whole (no turn asked for the one map that this changes), and a
-written call needs an argument of its own tool (over 14,798 stored texts the old rule and the new take the same 17).
+four packages in it, as it was built before its last reviews. Three things changed in the code since, and none touches a
+recorded turn: a level of the map that fits whole comes whole (no turn asked for the one map that this changes), a
+written call needs an argument of its own tool (over 14,798 stored texts the old rule and the new take the same 17), and
+a draft's mark names no community where the turn's time ended while they were counted (no mark of these turns that names
+one is followed by the end of a budget).
 One profile a run, the description service on, and the saved descriptions put back before every pass. The rules and the
 numbers of their limits are N3's (`tools/agent/design.json`), fixed in the plan before a pass.
 
@@ -138,6 +140,8 @@ and 8.61 documents, behind p 0.50, marks inside the subject 0.79 and 0.75; Haiku
 Rule Q fails where a model is behind by the exact paired test (p below 0.05) or where the share of cited passages that
 bear on the subject falls by more than 0.05. Rule H fails where recall falls by more than 0.03 or the model's calls rise
 by more than 1.1 times.
+`arms.py` prints Q as N3 read it, as a gain: its `NO` beside Q says that no model is ahead, and it says so in all four
+places. So the packages claim no gain in the quality of answers. What stops a merge is a model that is behind.
 
 | Rule and questions | | Open model, before and now | Haiku, before and now |
 |---|---|---|---|
