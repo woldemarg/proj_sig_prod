@@ -30,8 +30,9 @@ their answers is shown. [N3](../plans/graph-exploration.md), epic #546, is done:
 reading inside it. Its audit of recorded turns found almost no step that gives its context nothing in `window-64k`,
 so no rule ends a look early; a card of each node that `find_nodes` lists and the topic of a found passage were
 built on a branch and read on both models, where neither is ahead or behind and a rule of no harm fails on one, so
-they are not merged ([report](../reports/graph-exploration.md)). What is left is in the
-[Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the
+they are not merged ([report](../reports/graph-exploration.md)). [N4](../plans/graph-navigation.md), epic #556, is
+open: moves over the map that say enough by themselves, a count of what a turn left unopened, and fewer calls that
+close a turn. What is left is in the [Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the
 graph the agent reads and everything that is built, the agent in [13](../ssd/services/13-agent-ssd.md), and follows
 its conventions.
 

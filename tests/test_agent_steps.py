@@ -240,6 +240,11 @@ def test_a_number_of_empty_steps_holds_by_the_calls_saved_and_what_is_lost_at_th
     assert steps.cost([passed(10, 2)], 2) == [
         (HAIKU, "labelled", 2, 1, 100, 10, Fraction(1, 10), 100, 2, Fraction(1, 50), 0)
     ]
+    wide = record(stopping(tool(4, "search", ref("chunk:7")), calls=50), name="w", family="overview")
+    alone = whole(*passed(10, 2).records, wide)  # a research question is credited with nothing, and is left out
+    assert steps.cost([alone], 2) == steps.cost([passed(10, 2)], 2)
+    made_up = record(turn(3, NEW), name="w", family="overview", items=[1])  # a family of the made-up corpora too
+    assert steps.cost([whole(made_up, planted=True)], 2)[0].turns == 1
     judged = passed(0, 0, 2, planted=True).records  # two turns of 100 items each, and one of a question without items
     [mixed] = steps.cost([whole(*judged, record(turn(1, NEW), name="s"), planted=True)], 2)
     assert (mixed.turns, mixed.recall) == (3, Fraction(1, 100))  # the mean of the turns that have items
@@ -329,7 +334,8 @@ def test_the_runs_are_read_from_their_folders_and_the_tables_end_with_what_is_ta
     assert "| held/off | claude-haiku-5-5 | window-64k | 1 | 30.0 | 6.0 | 1 | 0% |" in said
     assert "| D, 2 empty steps running, chosen on. model |" in said and "taken: 2" in said
     assert "| claude-haiku-5-5 | labelled | 1 | 1 | 30 | 25 | 0.833 | 1 | 0 | 0.000 | 0.000 |" in said
-    assert said.count("| lost/off |") == 5 and ", beside." not in said  # in the tables A to C, and in no other
+    assert said.count("| lost/off |") == 8 and ", beside." not in said  # in the tables A to C, and of the tools
+    assert "| held/off | place | 1 | find_nodes | 100% | 1.0 | 0% | 0% | 0% |" in said
     assert "| held/off, lost/off | 1 | 0.00, at most 0.00 |" in said
     assert steps.main([held, "--checked", lost]) == 1 and "taken: none" in capsys.readouterr().out
     assert steps.main([held]) == 1  # held nowhere but where it was chosen

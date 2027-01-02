@@ -247,7 +247,8 @@ def test_an_answer_is_written_once_more_from_every_passage_that_was_read() -> No
     whole = says("A is so [chunk:1], and so is B [chunk:2].")
     model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), whole)
     given, kept = turned(model, answer=of_two)
-    assert marks(kept) == [(3, "again", {"reason": "draft"})] and kept.usage.calls == 4
+    told = {"reason": "draft", "cited": ["chunk:1"], "failed": 0}  # what the draft cites, and no word of it
+    assert marks(kept) == [(3, "again", told)] and kept.usage.calls == 4
     assert kept.answer and (kept.answer.text, kept.answer.partial) == (whole["message"]["content"], False)
     assert asked(model)[2:] == [("auto", 8000), (None, 8000)] and "tools" not in model.sent[3]  # nothing to call
     assert model.until[3] < model.until[2] - 300  # it is not waited for as long as the turn has time
@@ -262,6 +263,11 @@ def test_an_answer_is_written_once_more_from_every_passage_that_was_read() -> No
     assert parts[-1] == f"Your draft of the answer\n\nA is so [chunk:1].\n\n{asks}"
     shown = [one.text for one in given if isinstance(one, TurnDelta) and one.call == 4]
     assert "".join(shown) == whole["message"]["content"]
+
+
+def test_the_mark_of_a_draft_that_cites_nothing_tells_so() -> None:
+    _, kept = turned(Model(LOOK, READ_TWO, says("A is so."), says("A is so [chunk:1].")), answer=of_two)
+    assert marks(kept) == [(3, "again", {"reason": "draft", "cited": [], "failed": 0})]
 
 
 @pytest.mark.parametrize(
@@ -370,7 +376,8 @@ def test_an_answer_that_did_not_come_of_the_passages_is_asked_for_once_more_with
     model = Model(LOOK, READ_TWO, says("A is so [chunk:1]."), first, whole)
     _, kept = turned(model, answer=of_two)
     assert kept.answer and kept.answer.text == whole["message"]["content"]
-    assert [mark[1:] for mark in marks(kept)] == [("again", {"reason": "draft"}), ("again", {"reason": reason})]
+    told = {"reason": "draft", "cited": ["chunk:1"], "failed": 0}
+    assert [mark[1:] for mark in marks(kept)] == [("again", told), ("again", {"reason": reason})]
     first_of, again = model.sent[3:]
     assert again == first_of | {"effort": "none", "max_tokens": cap} and "effort" not in first_of
     assert model.until[4] < model.until[2] - 300  # neither is waited for as long as the turn has time

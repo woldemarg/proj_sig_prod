@@ -357,8 +357,9 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   more than four such words is a sentence and has none. A thing with more than 100 passages is passed over, and of the
   others the twelve with the most are told. The model is told that its draft is kept, and gets it back with them, each by
   its name, its scope and its count, and with the call that reads one on, or with the request to read several in one
-  step, as many as `limits.parallel` allows and as its bound gives 5,000 characters each (`again`, `reason`
-  `unfinished`). A thing is
+  step, as many as `limits.parallel` allows and as its bound gives 5,000 characters each. The mark of it (`again`,
+  `reason` `unfinished`) keeps the references that the draft cites and how many of its marks fail, and none of its
+  text. A thing is
   told of until a `read` asks for it by its scope (`followed`), and none where all were told of and no count fell since;
   the parts are told of as long as they become fewer. A line of which neither the whole nor a word of four letters
   stands in the question is no part of it, so that "none" ends the look in any language. The request for the parts is
@@ -569,7 +570,8 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   told less than the same model did of those passages alone ([report](../../reports/agent-service.md)).
 - **The answer is written in a context of its own**, where the profile's `context.rewrite` is on, as the shipped ones
   have it. Where its context read passages, or began after a hand-off with several notes, of which an opening shows the
-  last that fit, the model's answer is a draft (`again`, `reason` `draft`): the question, the notes, every passage of
+  last that fit, the model's answer is a draft (`again`, `reason` `draft`, with the references that it cites and how
+  many of its marks fail, and none of its text): the question, the notes, every passage of
   its context as plain text, by document and in the document's order, and the draft are sent once more, and that reply
   is the answer. [Measured] At the end of a long context the model of 26 billion parameters left out what stood far
   above, whatever it was told there; the draft keeps what it had right, the order of dated values first. The draft stays

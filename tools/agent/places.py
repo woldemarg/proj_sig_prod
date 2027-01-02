@@ -313,11 +313,12 @@ def planted(truth: Json, folder: Path) -> list[Asked]:
     return found
 
 
-def suite(folder: Path) -> list[tuple[Json, str]]:
-    """The questions over the lifelong corpus, each with its text, which is the one that the suite names."""
+def suite(folder: Path, of: Path | None = None) -> list[tuple[Json, str]]:
+    """The questions over the lifelong corpus, each with its text, which is the one that the suite names: those of its
+    places, or of another suite `of` that is kept so."""
     texts, questions = (
         json.loads((folder / "questions.json").read_text("utf-8")),
-        json.loads(LIFELONG.read_text("utf-8")),
+        json.loads((of or LIFELONG).read_text("utf-8")),
     )
     for one in questions:
         if hashlib.sha256(texts[one["id"]].encode()).hexdigest() != one["sha256"]:

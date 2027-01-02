@@ -48,60 +48,38 @@ A question has the mean of the passes of a build that asked it, and is read wher
   the model are no more than `dearer` times the earlier ones.
 
 It ends with 0 where the cards go for merging: H holds and no model is behind. Q and E are the milestone's measures
-and are printed whatever that says.
+and are printed whatever that says. After them, and deciding nothing, come what the answers to research questions
+confirm of the map, and how each model worked with its tools in both builds (`telemetry.py`).
 """
 
 import argparse
 import json
-import re
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from fractions import Fraction
+from functools import partial
 from math import inf
 from pathlib import Path
 from statistics import median
 from typing import Any
 
 import steps
+import telemetry
 from agent_gate import Json, Refused, number, recall, seconds, table, tools
-from ig_agent.catalogue import TOOLS, meant
-from ig_agent.held import BETWEEN
 from places import nameless
-from score import REF, gained, share
+from score import gained, share
 from steps import Pass
+from telemetry import LAID, NODES, ONE_FACT, RESEARCH, TEXTS, named
 
 WAYS = COLD, ENTITY, PASSAGE, LINKED = ("a cold node", "a card's entity", "a card's passage", "a linked node")
 OLD = "a listed node"  # the way that recorded turns took before the cards: counted for nothing
 READS = ("holds", "in part", "nothing")  # a screening's, the best first
-NODES, TEXTS = ("concept:", "community:"), ("chunk:", "document:")
 BUILDS = ("before", "now")
 KINDS = {False: "labelled", True: "planted"}  # of questions, by whether they are planted, as `steps` calls them
-ONE_FACT = ("focused", "follow-up")
-MAP = ("find_nodes", "describe", "map")
 MERGED = "the cards go for merging"  # the last of the rules: what the reading of two builds comes to
 Arms = dict[str, list[Pass]]  # the passes of one model over one kind of questions, by their build
 Measure = Callable[[Json], Any]  # of a turn's record: a number, or None where it has none
 Pair = tuple[Fraction, Fraction]  # a question's measure in the later build and in the earlier one
-
-
-def asks(part: Any) -> set[str]:
-    """The references that a call's input names, but those that a clause of its scope leaves out."""
-    if isinstance(part, dict):
-        return set[str]().union(*(asks(one) for key, one in part.items() if key != "not"))
-    if isinstance(part, list):
-        return set[str]().union(*map(asks, part))
-    return {part} if isinstance(part, str) and re.fullmatch(REF, part) else set()
-
-
-def named(row: Json) -> set[str]:
-    """The references that a call names, as the service read it: its arguments with their shapes set right
-    (`catalogue.meant`), and the references of a reading told apart where one text holds several. What the service
-    would refuse, and a call of a tool that the catalogue has not, are read as they were written. What it does to a
-    reading by what the context knew (`held.grounded`) is not repeated: a record does not keep that apart."""
-    given = row["input"]
-    read = (meant(row["tool"], given) if row["tool"] in TOOLS else {}) or given
-    refs = given.get("refs") if isinstance(given.get("refs"), list) else [given.get("refs")]
-    return asks(read) | asks(BETWEEN.sub(" ", " ".join(one for one in refs if isinstance(one, str))).split())
 
 
 def fresh(row: Json, before: list[Json], sentences: set[str] | None) -> bool:
@@ -114,7 +92,7 @@ def fresh(row: Json, before: list[Json], sentences: set[str] | None) -> bool:
     return any(ref["ref"] in sentences and ref["ref"] not in had for ref in texts)
 
 
-def gave(
+def hooked(
     rows: list[Json], described: set[str], shown: dict[str, list[str]], question: str
 ) -> dict[str, dict[str, int]]:
     """Of each way, the references that it gave in a turn, each with the call of the model that it came by."""
@@ -148,7 +126,7 @@ def gave(
 def ways(record: Json, described: set[str]) -> set[str]:
     """The ways that a turn took, `OLD` among them: `described` are the nodes that had a text before its pass."""
     rows = sorted((row for row in tools([record]) if not row["error"]), key=lambda row: row["seq"])
-    hooks = gave(rows, described, record["shown"], record["asked"]["question"])
+    hooks = hooked(rows, described, record["shown"], record["asked"]["question"])
     found = set[str]()
     for row in rows:
         if row["call"] and fresh(row, [one for one in rows if one["call"] < row["call"]], record["sentences"]):
@@ -256,10 +234,15 @@ def tokens(record: Json) -> int:
     return int(record["turn"]["usage"]["prompt_tokens"] + record["turn"]["usage"]["completion_tokens"])
 
 
+def labelled(asked: Json) -> bool:
+    """Whether the rules read a question over the corpus with labels: a research question is a signal, and none."""
+    return bool(asked["family"] not in RESEARCH)
+
+
 def quality(arms: Arms, planted: bool) -> tuple[bool, bool, str]:
     """Whether the later build is ahead on a model's questions of one kind, whether it is behind, and what was read."""
-    wanted, marks = (nameless, "support") if planted else (lambda asked: True, "inside")
-    pairs = sides(arms, recall if planted else lambda one: one["score"]["documents"], wanted)
+    wanted, marks = (nameless, "support") if planted else (labelled, "inside")
+    pairs = sides(arms, recall if planted else documents, wanted)
     if not pairs:
         return False, False, "none of them was asked"
     (_, ahead), (_, loss) = gained(pairs), gained([(was, now) for now, was in pairs])
@@ -273,7 +256,7 @@ def quality(arms: Arms, planted: bool) -> tuple[bool, bool, str]:
 def economy(arms: Arms) -> tuple[bool, str]:
     """Whether a model's turns over the corpus with labels took fewer calls of the model, by their median, and no
     more tokens."""
-    made, took = sides(arms, calls), sides(arms, tokens)
+    made, took = sides(arms, calls, labelled), sides(arms, tokens, labelled)
     now, was = (median(side) for side in zip(*made, strict=True))
     more, less = (sum(side) for side in zip(*took, strict=True))
     holds = now <= (1 - number("saved", "arms")) * was and more <= less
@@ -304,7 +287,7 @@ def spent(one: Pass) -> list[Any]:
     return [
         one.name, one.model, KINDS[one.planted], build(one), len(one.records),
         *(form.format(sum(map(of, one.records)) / each) for of, form in took),
-        *(f"{own.count(name) / each:.1f}" for name in MAP),
+        *(f"{own.count(name) / each:.1f}" for name in LAID),
     ]  # fmt: skip
 
 
@@ -320,7 +303,7 @@ def verdicts(found: dict[tuple[str, bool], Arms]) -> tuple[list[list[Any]], dict
         if planted:
             unharmed[model], said = harmless(arms)
             rows.append([model, KINDS[planted], "H", unharmed[model], said])
-        elif sides(arms, calls):
+        elif sides(arms, calls, labelled):
             fewer, said = economy(arms)
             saved |= {model} if fewer else set()
             rows.append([model, KINDS[planted], "E", fewer, said])
@@ -339,6 +322,30 @@ def verdicts(found: dict[tuple[str, bool], Arms]) -> tuple[list[list[Any]], dict
     return rows, told
 
 
+def parts(record: Json) -> Fraction | None:
+    return share(record["score"]["parts"]) if "parts" in record["score"] else None
+
+
+def documents(record: Json) -> int:
+    return int(record["score"]["documents"])
+
+
+def is_of(kind: str, asked: Json) -> bool:
+    return bool(asked["family"] == kind)
+
+
+def breadth(found: dict[tuple[str, bool], Arms]) -> list[list[Any]]:
+    """Of each model and kind of research questions, the questions that both builds asked, and by build the share of
+    the parts of the map (`labelled.py`) that an answer confirms and the documents of the subject that it cites."""
+    rows = list[list[Any]]()
+    for (model, planted), arms in sorted(found.items()):
+        for kind in () if planted else RESEARCH:  # the made-up corpora have a family of overviews too
+            pairs = [sides(arms, of, partial(is_of, kind)) for of in (parts, documents)]
+            if pairs[0]:
+                rows.append([model, kind, len(pairs[0]), *("{:.2f} to {:.2f}".format(*mean(one)) for one in pairs)])
+    return rows
+
+
 def those(models: set[str] | list[str]) -> str:
     return ", ".join(sorted(models)) or "none"
 
@@ -347,11 +354,21 @@ def paired(every: list[Pass]) -> bool:
     """Prints what the passes took and each rule as it is read, and says whether the cards go for merging."""
     found = builds(every)
     heads = "pass|model|questions|build|turns|the model's calls|tokens, thousands|USD|seconds"
-    table([*heads.split("|"), *MAP], [spent(one) for one in every])
+    table([*heads.split("|"), *LAID], [spent(one) for one in every])
     rows, told = verdicts(found)
     yes = {True: "yes", False: "NO", None: "not read"}
     table(["model", "questions", "rule", "holds", "read"], [[*row[:3], yes[row[3]], row[4]] for row in rows])
     table(["rule", "holds", "read"], [[name, yes[holds], said] for name, (holds, said) in told.items()])
+    if wide := breadth(found):
+        print("the parts of the map that the answers to research questions confirm, which decides nothing\n")
+        table(["model", "questions", "asked", "parts", "documents"], wide)
+    telemetry.printed(
+        {
+            f"{model} {KINDS[planted]} {name}": [record for one in arms[name] for record in one.records]
+            for (model, planted), arms in sorted(found.items())
+            for name in BUILDS
+        }
+    )
     return told[MERGED][0]
 
 

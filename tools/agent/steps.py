@@ -1,6 +1,7 @@
 """The steps of recorded turns, counted (docs/plans/graph-exploration.md, N3.3): what a turn's calls of the model
 were, how the nodes that `find_nodes` listed were entered, which steps gave their context nothing (`idle.py`), what
-ending a look after so many of them running would have saved and lost, and what two passes of one build differ by.
+ending a look after so many of them running would have saved and lost, what two passes of one build differ by, and how
+the model worked with its tools (`telemetry.py`).
 No model is asked and nothing is written.
 
     python steps.py <run> ... [--checked <run> ...] [--beside <run> ...] [--counted <run> ...]
@@ -34,11 +35,11 @@ from statistics import fmean, median
 from typing import Any, NamedTuple
 
 import labelled
-from agent_gate import BASELINES, Json, said, scored, seconds, table, tools, usd, within
+import telemetry
+from agent_gate import BASELINES, Json, scored, seconds, table, tools, usd, within
 from idle import Called, after, empty, stored
-from ig_agent.workspace import READ
 from planted import DESIGN, told
-from score import folded, refs, whole
+from telemetry import RESEARCH, cited, noted
 
 NUMBERS: Json = DESIGN["steps"]
 TERMS = re.compile(r"[^,]+(, [^,]+){2}")  # what a node without a title is called: its three leading terms
@@ -96,11 +97,6 @@ class Cost(NamedTuple):
     recall: Fraction
 
 
-def cited(record: Json) -> set[str]:
-    """The references that a turn's answer cites."""
-    return {*refs(folded(whole(said(record))))}
-
-
 def credited(record: Json, papers: dict[str, list[str]], where: dict[str, set[str]]) -> list[set[str]]:
     """Of the documents of its question's rubrics that an answer cites, or of the planted items that it states, the
     references that give each."""
@@ -135,12 +131,6 @@ def passes(out: Path) -> list[Pass]:
 
 def rows(turn: Json) -> list[Json]:
     return sorted(turn["steps"], key=lambda row: row["seq"])
-
-
-def noted(row: Json) -> bool:
-    """Whether a row is a note of what a context read, at the paths that the loop writes them to as it leaves one. The
-    model may write to such a path too: a row is the loop's by where it stands as well (`departed`, `roles`)."""
-    return row["kind"] == "tool" and row["tool"] == "notes" and str(row["input"].get("path", "")).startswith(READ)
 
 
 def departed(later: list[Json]) -> bool:
@@ -330,7 +320,13 @@ def cost(some: list[Pass], k: int) -> list[Cost]:
     found = []
     by = sorted({(one.model, one.planted) for one in some})
     for model, planted in by:
-        records = [record for one in some if (one.model, one.planted) == (model, planted) for record in one.records]
+        records = [
+            record
+            for one in some
+            if (one.model, one.planted) == (model, planted)
+            for record in one.records
+            if planted or record["asked"]["family"] not in RESEARCH  # which is credited with no document of a subject
+        ]
         ended = [(record, came) for record in records if (came := stopped(record, k))]
         calls = sum(record["turn"]["usage"]["calls"] for record in records)
         saved, late = sum(came.saved for _, came in ended), sum(came.late for _, came in ended)
@@ -439,6 +435,7 @@ def main(arguments: list[str] | None = None) -> int:
                 shown(f"D, {k} empty steps running, {name}. {heads}", cost(some, k))
     twice = [apart(*(passes(out)[0] for out in two)) for two in asked.twice]
     shown("E. passes|questions|model calls|prompt tokens, thousands|recall", twice)
+    telemetry.printed({one.name: one.records for one in every})
     k, held = taken(read["chosen on"], read["checked on"])
     shown("empty steps running|holds where chosen|holds where checked", [[one, *both] for one, both in held.items()])
     print(f"taken: {k}" if k else "taken: none")

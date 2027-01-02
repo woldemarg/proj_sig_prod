@@ -652,7 +652,8 @@ components:
             than the draft does, and the answer is now written from the passages that were read, or it was an answer
             that left something of the question or of what was looked for (`unfinished`), and the look goes on, or
             `nothing` came of it: a second reply in a row was none, or the gateway failed after an answer was sent back,
-            and the turn ends with what it has.
+            and the turn ends with what it has. With an `unfinished` answer, and with a `draft` that is written again,
+            stand the references that it `cited` and how many of its marks `failed`, and none of its text.
     Answer:
       type: object
       description: >
