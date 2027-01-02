@@ -254,9 +254,11 @@ def test_where_each_model_runs_is_its_address_and_a_remote_model_has_nothing_in_
     remote = load("extractor.remote.yaml")["services"]["entity"]
     assert set(remote) == {"environment"}  # that image, without a GPU, the model volume or `model-init`
     assert remote["environment"]["IG_ENTITY_EXTRACTOR_URL"] == "${IG_EXTRACTOR_URL}"
+    assert remote["environment"]["IG_ENTITY_EXTRACTOR_KEY"] == "${IG_EXTRACTOR_KEY:-}"
     sample = (ROOT / "env.sample").read_text(encoding="utf-8").splitlines()
     addresses = [line for line in sample if line.startswith(("IG_EMBEDDER_URL=", "IG_EXTRACTOR_URL="))]
     assert addresses == ["IG_EMBEDDER_URL=", "IG_EXTRACTOR_URL="]  # nobody's server: the operator sets both
+    assert {"IG_EMBEDDER_KEY=", "IG_EXTRACTOR_KEY="} <= set(sample)  # nor anybody's key
     extractors = [p["config"] for p in mentions.PROFILES if p["kind"] == "extractor" and p["name"] != "stub"]
     models_of = [config["models"]["default"] for config in extractors]
     read = {part["name"] for m in models_of for part in (m, m.get("labels_encoder"), m.get("encoder")) if part}

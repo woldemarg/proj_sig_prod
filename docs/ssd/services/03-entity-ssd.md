@@ -341,8 +341,9 @@ of the profile it was loaded for; labels and threshold are read per job. A batch
 completes on a worker whose model does not serve the profile, and a batch with a missing text fails there with
 `profile_mismatch`. A corpus whose mentions were imported therefore runs on a worker with the `stub` model only.
 Model files are read from a local cache, offline; a worker never downloads them. [Proposed, PL-120] Or the profile's
-model is served by a remote GLiNER server, which the worker asks text by text (section 9): a server out of reach gives
-the job back unspent and holds the worker's claims until it answers, while any other refusal is the text's failure.
+model is served by a remote GLiNER server, which the worker asks text by text (section 9): a server out of reach,
+or one that refuses the key or the rate, gives the job back unspent and holds the worker's claims until it answers,
+while any other refusal is the text's failure.
 
 ### 7.3 Resolution
 
@@ -484,7 +485,7 @@ Sequence: the entity branch of [01 §9.1](../01-target-architecture.md#91-normal
 | Replicas | one per GPU | one or more; the ordering key guarantees one active job per corpus |
 | Configuration | `IG_ENTITY_DEVICE` (`cuda` or `cpu`), `IG_ENTITY_BATCH_SIZE`, `IG_ENTITY_PRECISION`, `IG_ENTITY_RUNTIME`, `IG_ENTITY_MODEL_CACHE` ([Proposed, PL-96] the last gives way to the model hub's own cache variable, below) | none beyond the database; the retro-projection bound is in the profile, the consolidation schedule in `pipeline.timers` |
 | Secrets | database credential (role `entity`); a model hub token only where the cache is filled at start-up | database credential |
-| External dependencies | PostgreSQL; the model files ([Proposed, PL-120] or the remote GLiNER server, whose route `IG_ENTITY_EXTRACTOR_URL` is a secret: the server checks no caller) | PostgreSQL |
+| External dependencies | PostgreSQL; the model files ([Proposed, PL-120] or the remote GLiNER server, whose route `IG_ENTITY_EXTRACTOR_URL` is a secret, as is its key, `IG_ENTITY_EXTRACTOR_KEY`, [Proposed, PL-210]) | PostgreSQL |
 | Health | `/ready` after the model is loaded and a one-sentence inference succeeds | `/ready` when the database is reachable |
 
 [Proposed, PL-28] Both run as worker threads of one container, `entity`. On the stub stack it holds the `stub` model;
@@ -534,13 +535,18 @@ serve, which no answer of the server shows, so the server is started from that r
 `{text, labels, threshold}` to `{entities}`, with `IG_ENTITY_BATCH_SIZE` requests in flight, which the server batches
 with the library's defaults (`flat_ner`, no `multi_label`), as the local model reads them; `truncated` is counted
 here, against the profile's window, as before. A server out of reach (no connection, a time-out, or its proxy's 502,
-503 or 504) is no text's failure: the job goes back to the queue unspent, and the extract worker claims none until the
+503 or 504), [Proposed, PL-210] or one that refuses the key (401) or the rate (429), is no text's failure: the
+worker logs the status once, the job goes back to the queue unspent, and the extract worker claims none until the
 server's readiness names the model again, as ingestion waits for the embeddings route (02 §7.2); any other refusal is
-the text's. The server is `gliner.serve` of `gliner` 0.2.30 or later, the first with that API, while the local model
+the text's, a 403 too, which a filter before the server gives to one text and not to the readiness. The server is `gliner.serve` of `gliner` 0.2.30 or later, the first with that API, while the local model
 pins 0.2.29: like the revision, the library is the server's to keep, and the readiness names the server's `--model-id`,
 which defaults to its `--model`, so a server started from a folder is given the model's name. The `stub` profile runs in
-the process whatever the setting. The route is a `Secret`: the server checks no caller, so its address is the key to it,
-and the chunks' texts leave the deployment for it. The extractor behind the LLM gateway stays the later design (L5).
+the process whatever the setting. [Proposed, PL-210] `IG_ENTITY_EXTRACTOR_KEY`
+(`IG_EXTRACTOR_KEY` of the deployment), when set, goes with every request as `Authorization: Bearer <key>`, the
+readiness included, so a wrong key stops the start-up, and one replaced or revoked later holds the worker's claims until
+the process starts with the right one; empty, no credential is sent. The key and the route are both
+`Secret`, since the address of a server that checks no caller is the key to it. The chunks' texts leave the deployment
+for the server. The extractor behind the LLM gateway stays the later design (L5).
 
 [Existing] The model is about 750 MB and needs roughly 5 GB of GPU memory at batch size 16
 (lac: `docs/v4-entity-bridges/configuration.md`). [Proposed, PL-96] Superseded on the single node by the budget of

@@ -20,14 +20,14 @@ updates:
       actions: { patterns: ["*"] }
 
   - package-ecosystem: docker
-    directory: /
+    directories: [/, /deploy/model-server]
     target-branch: develop
     schedule: { interval: weekly }
     groups:
       docker: { patterns: ["*"] }
 
   - package-ecosystem: docker-compose
-    directory: /deploy/compose
+    directories: [/deploy/compose, /deploy/model-server]
     target-branch: develop
     schedule: { interval: weekly }
     groups:

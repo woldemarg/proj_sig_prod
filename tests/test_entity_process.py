@@ -9,13 +9,15 @@ import subprocess
 import sys
 from typing import Any
 
+import httpx
 import ig_entity.__main__ as entity
 import pytest
-from entitytest import bound, document, sealed
+from entitytest import CONFIGS, bound, document, sealed
 from fastapi.testclient import TestClient
 from ig_common import settings
+from ig_common.worker import Released
 from ig_coordinator import scheduler
-from ig_entity import mentions
+from ig_entity import extract, mentions
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import until
 
@@ -80,21 +82,53 @@ def test_the_process_holds_a_remote_server_s_model_when_its_route_is_set_and_the
     monkeypatch.setattr(entity.extract, "load", load)
     route = "http://extractor.test/gliner"
     environment = {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_EXTRACTOR_URL": route}
+    environment["IG_ENTITY_EXTRACTOR_KEY"] = "extractor-key"
     held_here = {"IG_ENTITY_MODEL": "multilingual", "IG_ENTITY_BATCH_SIZE": "8"}
     config = settings.load(entity.Settings, environment | held_here)
     assert list(entity.held(config)) == [entity.extract.key(configs["multilingual"])]
-    assert served == [(configs["multilingual"], route, 8)]  # the batch size is the requests in flight
+    assert served == [(configs["multilingual"], route, 8, "extractor-key")]  # the batch size is the requests in flight
     assert route not in repr(config) and "entity_extractor_url" not in config.model_dump()  # a key to the server
+    assert "extractor-key" not in repr(config) and "entity_extractor_key" not in config.model_dump()
     assert list(entity.held(settings.load(entity.Settings, environment))) == [entity.extract.key(configs["stub"])]
     assert len(served) == 1  # the stub runs here whatever the route
+
+
+def test_a_remote_extractor_s_key_goes_with_every_request_and_without_one_no_credential_does() -> None:
+    sent: list[str | None] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers.get("Authorization"))
+        return httpx.Response(200, json={"model": "stub", "entities": []})
+
+    for key in ("a-key", ""):
+        remote = extract.Remote(CONFIGS["stub"], "http://extractor.test/gliner", 4, httpx.MockTransport(answer), key)
+        remote(["Ab Cd."], ["person"], 0.5)
+    assert sent == ["Bearer a-key"] * 2 + [None] * 2  # the readiness and the text
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_key_that_the_remote_server_refuses_stops_the_start_up(status: int) -> None:
+    refuse = httpx.MockTransport(lambda _: httpx.Response(status))
+    with pytest.raises((Released, httpx.HTTPStatusError), match=f"HTTP {status}"):  # `main` ends on any error
+        extract.Remote(CONFIGS["stub"], "http://extractor.test/gliner", 4, refuse, "a-key")
+
+
+def test_a_text_that_a_filter_before_the_remote_server_refuses_fails_alone_and_the_worker_goes_on() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"model": "stub"}) if request.method == "GET" else httpx.Response(403)
+
+    remote = extract.Remote(CONFIGS["stub"], "http://extractor.test/gliner", 4, httpx.MockTransport(answer))
+    with pytest.raises(httpx.HTTPStatusError, match="HTTP 403"):  # `Released` would claim its job again forever
+        remote(["Ab Cd."], ["person"], 0.5)
+    assert remote.up
 
 
 def served_by(served: list[Any]) -> type:
     """A remote server's stand-in for `extract.Remote`, which records what it was made with."""
 
     class Remote:
-        def __init__(self, config: dict[str, Any], url: str, in_flight: int) -> None:
-            served.append((config, url, in_flight))
+        def __init__(self, config: dict[str, Any], url: str, in_flight: int, key: str) -> None:
+            served.append((config, url, in_flight, key))
 
         def __call__(self, texts: list[str], labels: list[str], threshold: float) -> list[Any]:
             return [[] for _ in texts]

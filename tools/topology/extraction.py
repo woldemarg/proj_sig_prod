@@ -22,7 +22,8 @@ profile's labels unless `--labels` names others.
                                           without it, against `dates`' bounds (`leak`); the texts from
                                           `<vectors>.texts.json`
 
-The server's route is `IG_EXTRACTOR_URL`, read from the environment and never written out. A request the route
+The server's route is `IG_EXTRACTOR_URL` and its key, where it asks for one, `IG_EXTRACTOR_KEY`, both read from the
+environment and never written out. A request the route
 refuses (an error that is not the server's absence) is counted and its sentence left out. Public data; no cost.
 """
 
@@ -163,7 +164,7 @@ def ask(
     from ig_entity.extract import Remote, entities  # the entity service's client, only where a server is asked
 
     profile = topology.profiles("ig_entity", "multilingual")
-    remote = Remote(profile, os.environ["IG_EXTRACTOR_URL"], 1)
+    remote = Remote(profile, os.environ["IG_EXTRACTOR_URL"], 1, key=os.environ.get("IG_EXTRACTOR_KEY", ""))
     asked = profile | {"labels": labels or profile["labels"], "threshold": threshold}
 
     def one(text: str) -> list[dict[str, Any]] | None:

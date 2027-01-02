@@ -16,3 +16,5 @@ __pycache__/
 /corpora/
 # notes kept on one machine; never committed
 /docs/local/
+# the model server's user keys, written by its make-keys.sh; never committed
+/deploy/model-server/nginx/keys.map*
